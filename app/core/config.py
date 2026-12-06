@@ -1,0 +1,48 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from stravalib.protocol import Scope
+
+
+class Settings(BaseSettings):
+    """App settings, read from environment variables (and `.env` in local dev)."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    environment: Literal["local", "test", "production"] = "local"
+    project_name: str = "Strava Sync"
+    api_v1_prefix: str = "/api/v1"
+    log_level: str = "INFO"
+    cors_origins: list[str] = []
+
+    # Auth
+    secret_key: SecretStr
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 14
+    # Fernet key used to encrypt third-party OAuth tokens at rest.
+    token_encryption_key: SecretStr
+
+    # Infrastructure
+    database_url: str = "postgresql+psycopg://app:app@db:5432/app"
+    redis_url: str = "redis://redis:6379/0"
+    queue_name: str = "default"
+
+    # Strava
+    strava_client_id: int
+    strava_client_secret: SecretStr
+    strava_redirect_uri: str = "http://localhost:8000/api/v1/strava/callback"
+    strava_scopes: list[Scope] = ["read", "activity:read_all"]
+    # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
+    strava_post_connect_redirect: str | None = None
+
+    # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
+    strava_webhook_enabled: bool = False
+    strava_webhook_verify_token: SecretStr | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

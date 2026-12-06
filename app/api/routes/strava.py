@@ -1,0 +1,143 @@
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+
+import structlog
+from fastapi import APIRouter, HTTPException, Query, status
+from fastapi.responses import RedirectResponse
+from sqlmodel import col, func, select
+from starlette.concurrency import run_in_threadpool
+
+from app.api.deps import CurrentUser, QueueDep, SessionDep
+from app.core.config import get_settings
+from app.core.security import InvalidTokenError, create_token, decode_token, decrypt
+from app.models import Activity, StravaAccount
+from app.models.strava import ActivityPage, ActivityPublic, JobAccepted, StravaAccountPublic
+from app.services import strava
+from app.worker import jobs
+
+log = structlog.get_logger(__name__)
+router = APIRouter(prefix="/strava", tags=["strava"])
+
+
+async def _account(session: SessionDep, user: CurrentUser) -> StravaAccount:
+    account = (
+        await session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id))
+    ).first()
+    if account is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No Strava account linked")
+    return account
+
+
+@router.get("/connect")
+async def connect(user: CurrentUser) -> dict[str, str]:
+    """Return the Strava consent URL. `state` is a short-lived signed JWT naming the user."""
+    state = create_token(user.id, "strava_state", timedelta(minutes=10))
+    return {"authorization_url": strava.authorization_url(state)}
+
+
+@router.get("/callback", response_model=None)
+async def callback(
+    session: SessionDep,
+    queue: QueueDep,
+    state: str,
+    code: str | None = None,
+    scope: str | None = None,
+    error: str | None = None,
+) -> dict[str, Any] | RedirectResponse:
+    """Strava redirects here after consent. Links the athlete and queues a first full sync."""
+    if error or not code:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Strava authorization failed: {error}")
+    try:
+        user_id = decode_token(state, "strava_state")
+    except InvalidTokenError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired state") from None
+
+    token, athlete = await run_in_threadpool(strava.exchange_code, code)
+
+    existing = (
+        await session.exec(select(StravaAccount).where(StravaAccount.athlete_id == athlete.id))
+    ).first()
+    if existing and existing.user_id != user_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Athlete is linked to another user")
+    account = (
+        existing
+        or (
+            await session.exec(select(StravaAccount).where(StravaAccount.user_id == user_id))
+        ).first()
+    )
+    if account is None:
+        account = StravaAccount(
+            user_id=user_id,
+            athlete_id=athlete.id,  # type: ignore[arg-type]
+            access_token_enc="",
+            refresh_token_enc="",
+            expires_at=datetime.now(UTC),
+        )
+    account.athlete_id = athlete.id  # type: ignore[assignment]
+    account.firstname = athlete.firstname
+    account.lastname = athlete.lastname
+    account.scope = scope
+    strava.apply_tokens(account, token)
+    session.add(account)
+    await session.commit()
+
+    job = queue.enqueue(
+        jobs.sync_strava_activities, str(user_id), True, meta={"user_id": str(user_id)}
+    )
+    redirect = get_settings().strava_post_connect_redirect
+    if redirect:
+        return RedirectResponse(redirect, status_code=status.HTTP_303_SEE_OTHER)
+    return {"linked": True, "athlete_id": athlete.id, "sync_job_id": job.id}
+
+
+@router.get("/account", response_model=StravaAccountPublic)
+async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccount:
+    return await _account(session, user)
+
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+async def unlink(session: SessionDep, user: CurrentUser) -> None:
+    """Revoke access at Strava and forget the tokens. Synced activities are kept."""
+    account = await _account(session, user)
+    try:
+        client = strava.new_client(decrypt(account.access_token_enc))
+        await run_in_threadpool(client.deauthorize)
+    except Exception:
+        log.warning("strava.deauthorize_failed", athlete_id=account.athlete_id, exc_info=True)
+    await session.delete(account)
+    await session.commit()
+
+
+@router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
+async def sync(
+    session: SessionDep, user: CurrentUser, queue: QueueDep, full: bool = False
+) -> JobAccepted:
+    """Queue an activity sync. Incremental by default; `full=true` re-pulls everything."""
+    await _account(session, user)
+    job = queue.enqueue(
+        jobs.sync_strava_activities, str(user.id), full, meta={"user_id": str(user.id)}
+    )
+    return JobAccepted(job_id=job.id, status=job.get_status().value)
+
+
+@router.get("/activities")
+async def list_activities(
+    session: SessionDep,
+    user: CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    sport_type: str | None = None,
+) -> ActivityPage:
+    query = select(Activity).where(Activity.user_id == user.id)
+    if sport_type:
+        query = query.where(Activity.sport_type == sport_type)
+    total = (await session.exec(select(func.count()).select_from(query.subquery()))).one()
+    rows = await session.exec(
+        query.order_by(col(Activity.start_date).desc()).limit(limit).offset(offset)
+    )
+    return ActivityPage(
+        items=[ActivityPublic.model_validate(r) for r in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

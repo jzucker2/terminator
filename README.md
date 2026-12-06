@@ -1,1 +1,89 @@
 # terminator
+
+FastAPI service that links users' Strava accounts and syncs their activities into
+Postgres, with background jobs on Redis.
+
+**Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
+Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, Docker Compose.
+
+## Quick start
+
+1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
+   **Authorization Callback Domain** to `localhost`.
+2. Set up and run:
+
+   ```bash
+   make env          # creates .env with generated SECRET_KEY / TOKEN_ENCRYPTION_KEY
+   # edit .env: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET
+   make up           # db, redis, migrations, api, worker
+   ```
+
+3. Open <http://localhost:8000/docs>.
+
+## Using the API
+
+```bash
+API=http://localhost:8000/api/v1
+
+# Register and log in (OAuth2 password flow; username is the email)
+curl -X POST $API/auth/register -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"a-long-password"}'
+TOKEN=$(curl -s -X POST $API/auth/login -d 'username=me@example.com&password=a-long-password' | jq -r .access_token)
+
+# Link Strava: open the returned URL in a browser and approve.
+curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
+# Strava redirects to /strava/callback, which stores the tokens and queues a full sync.
+
+curl -H "Authorization: Bearer $TOKEN" $API/strava/activities
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
+curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
+| `GET /users/me` | Current user |
+| `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
+| `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
+| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
+| `GET /strava/activities` | Paginated activities (`limit`, `offset`, `sport_type`) |
+| `GET /jobs/{id}` | Status of your job |
+| `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+
+## Strava webhook (optional, off by default)
+
+Polling with `/strava/sync` works without it. To get pushes from Strava when
+activities are created, edited or deleted, or when a user revokes access:
+
+1. Expose the API on public HTTPS (e.g. a tunnel in dev).
+2. In `.env`: `STRAVA_WEBHOOK_ENABLED=true` and `STRAVA_WEBHOOK_VERIFY_TOKEN=<random>`, then `make up`.
+3. `make strava-subscribe url=https://<host>/api/v1/strava/webhook`
+
+Events are queued and handled by the worker, so the endpoint answers Strava fast.
+
+## Development
+
+```bash
+make install   # uv sync
+make check     # lint + tests (tests need Docker for testcontainers)
+make watch     # stack with live code sync into containers
+make migration m="add something"   # autogenerate a migration (stack must be up)
+```
+
+See [AGENTS.md](AGENTS.md) for layout and conventions.
+
+## CI / images
+
+- `.github/workflows/ci.yml`: `make lint`, `make test-cov`, and an `alembic check` that
+  fails if models changed without a migration.
+- `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
+  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver) with provenance.
+- Dependabot keeps Actions, Python deps and the base image current.
+
+## Security notes
+
+- Strava access and refresh tokens are Fernet-encrypted at rest (`TOKEN_ENCRYPTION_KEY`).
+  Rotating that key makes stored tokens unreadable, so users would need to reconnect.
+- Change `SECRET_KEY` and the Postgres password for any non-local deployment.

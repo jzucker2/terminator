@@ -1,0 +1,96 @@
+"""Test setup.
+
+Uses a real Postgres (testcontainers, or TEST_DATABASE_URL if set, e.g. in CI)
+with migrations applied, and fakeredis with a synchronous RQ queue so jobs run
+inline. Strava is never called: tests swap `strava.new_client` for a fake.
+"""
+
+import os
+from collections.abc import AsyncIterator, Iterator
+
+import pytest
+from cryptography.fernet import Fernet
+
+os.environ.update(
+    ENVIRONMENT="test",
+    SECRET_KEY="test-secret-key-that-is-long-enough-for-hs256",
+    TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+    STRAVA_CLIENT_ID="12345",
+    STRAVA_CLIENT_SECRET="test-client-secret",
+    STRAVA_WEBHOOK_ENABLED="true",
+    STRAVA_WEBHOOK_VERIFY_TOKEN="verify-me",
+    REDIS_URL="redis://unused:6379/0",
+)
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    if url := os.environ.get("TEST_DATABASE_URL"):
+        yield url
+        return
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:17-alpine", driver="psycopg") as pg:
+        yield pg.get_connection_url()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _migrated_db(database_url: str) -> None:
+    os.environ["DATABASE_URL"] = database_url
+    from alembic.config import Config
+
+    from alembic import command
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    command.upgrade(Config("alembic.ini"), "head")
+
+
+@pytest.fixture(scope="session")
+def app(_migrated_db: None):
+    from app.main import create_app
+
+    return create_app()
+
+
+@pytest.fixture
+def queue(app):
+    import fakeredis
+    from rq import Queue
+
+    from app.worker.queue import get_queue
+
+    q = Queue("test", connection=fakeredis.FakeRedis(), is_async=False)
+    app.dependency_overrides[get_queue] = lambda: q
+    yield q
+    app.dependency_overrides.pop(get_queue, None)
+
+
+@pytest.fixture(autouse=True)
+def _clean_tables(_migrated_db: None) -> Iterator[None]:
+    yield
+    from sqlalchemy import text
+
+    from app.core.db import get_sync_engine
+
+    with get_sync_engine().begin() as conn:
+        conn.execute(text("TRUNCATE activities, strava_accounts, users CASCADE"))
+
+
+@pytest.fixture
+async def client(app, queue) -> AsyncIterator:
+    from httpx import ASGITransport, AsyncClient
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def auth_headers(client) -> dict[str, str]:
+    await client.post(
+        "/api/v1/auth/register", json={"email": "runner@example.com", "password": "hunter2hunter2"}
+    )
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "runner@example.com", "password": "hunter2hunter2"}
+    )
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
