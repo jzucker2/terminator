@@ -64,6 +64,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+| `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 
 ### Access tokens
 
@@ -173,7 +174,40 @@ See [AGENTS.md](AGENTS.md) for layout and conventions.
   fails if models changed without a migration.
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
   multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver) with provenance.
+- `.github/workflows/release.yml`: when `VERSION` changes on `master`, creates the GitHub
+  release (see below) and starts the Docker build for its tag.
 - Dependabot keeps Actions, Python deps and the base image current.
+
+## Versioning and releases
+
+The version lives in [`VERSION`](VERSION), as plain `MAJOR.MINOR.PATCH` (semver without
+pre-release suffixes). `pyproject.toml` holds the same number; a test fails if they differ.
+The running app reports it at `GET /version` and in `/docs`.
+
+To release:
+
+```bash
+make bump part=patch    # 0.1.0 -> 0.1.1: fixes
+make bump part=minor    # 0.1.0 -> 0.2.0: new features, nothing breaks
+make bump part=major    # 0.1.0 -> 1.0.0: breaking API changes
+make bump version=1.4.0 # or set it exactly
+make version            # print the current version
+```
+
+`make bump` updates `VERSION`, `pyproject.toml` and `uv.lock`. Commit those three and merge to
+`master`. The Release workflow then:
+
+1. Checks `VERSION` is valid, matches `pyproject.toml`, and is higher than the last release.
+   If tag `v<VERSION>` already exists it does nothing, so merging other changes never re-releases.
+2. Creates tag `v<VERSION>` and a GitHub release. The notes start with a summary (version,
+   number of commits, Docker image) and every commit since the previous release, followed by
+   GitHub's generated list of merged pull requests and new contributors.
+3. Starts the Docker workflow for the tag, which pushes `ghcr.io/<owner>/<repo>:<version>` and
+   `:<major>.<minor>`.
+
+The first release is `v0.1.0`, created when `VERSION` first lands on `master`. To preview the
+notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, then read
+`release-notes.md` (it's gitignored).
 
 ## Security notes
 

@@ -5,6 +5,7 @@ from app.api.router import build_api_router
 from app.api.routes import health
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.version import get_version
 
 
 def create_app() -> FastAPI:
@@ -12,6 +13,7 @@ def create_app() -> FastAPI:
     configure_logging()
     app = FastAPI(
         title=settings.project_name,
+        version=get_version(),
         openapi_url=f"{settings.api_v1_prefix}/openapi.json",
         docs_url="/docs",
     )

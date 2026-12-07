@@ -1,0 +1,65 @@
+name: Release
+
+# When VERSION changes on master, tag v<VERSION> and publish a GitHub release whose notes
+# summarize the commits since the last release, followed by GitHub's generated PR list.
+# Then start the Docker workflow for the tag (pushes made with GITHUB_TOKEN don't trigger
+# other workflows; a workflow_dispatch does).
+#
+# To release: `make bump part=patch|minor|major`, commit, merge to master.
+
+on:
+  push:
+    branches: [master]
+    paths: [VERSION]
+  workflow_dispatch: # re-run by hand, e.g. if a release step failed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and release
+      actions: write # start the Docker workflow
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # full history and tags, for the summary
+
+      - id: prep
+        name: Check VERSION and write notes
+        run: .github/scripts/prepare-release.sh
+
+      - name: Create release
+        if: steps.prep.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          PREVIOUS: ${{ steps.prep.outputs.previous }}
+        run: |
+          args=(--target "$GITHUB_SHA" --title "$TAG" --notes-file release-notes.md --generate-notes)
+          [[ -n "$PREVIOUS" ]] && args+=(--notes-start-tag "$PREVIOUS")
+          gh release create "$TAG" "${args[@]}"
+
+      - name: Build the Docker image for the tag
+        if: steps.prep.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: gh workflow run docker.yml --ref "$TAG"
+
+      - name: Job summary
+        if: steps.prep.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          {
+            echo "# Released $TAG"
+            echo
+            cat release-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,8 @@ name: Docker image
 
 # Builds on every PR (no push). On master and on v* tags, pushes to
 # ghcr.io/<owner>/<repo> with tags: latest (master), sha-<short>, and semver for tags.
+# Releases (release.yml) start this with workflow_dispatch on the new tag, because tags
+# created with GITHUB_TOKEN don't trigger push events.
 
 on:
   push:

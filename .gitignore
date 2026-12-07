@@ -10,3 +10,6 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+
+# Written by .github/scripts/prepare-release.sh
+release-notes.md

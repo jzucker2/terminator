@@ -33,6 +33,7 @@ app/
   main.py               create_app(): middleware + routers
   core/config.py        Settings (pydantic-settings, env vars). get_settings() is cached.
   core/db.py            Lazy async engine (API) + sync engine (worker, Alembic). Same psycopg URL.
+  core/version.py       get_version() from the VERSION file; served at GET /version
   core/time.py          with_server_tz(): naive query datetimes -> TIMEZONE setting
   core/security.py      JWT (access/refresh/strava_state), argon2 hashing, Fernet encryption
   models/               SQLModel tables AND request/response schemas, side by side
@@ -75,6 +76,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Logging**: `structlog.get_logger(__name__)`, event names like `strava.sync_done`
   with key/value context.
 - **Style**: ruff (line length 100) and strict mypy. Type everything in `app/`.
+- **Versions**: `VERSION` is the source of truth, plain `MAJOR.MINOR.PATCH`. Change it only with
+  `make bump part=patch|minor|major`, which also updates `pyproject.toml` and `uv.lock`.
+  Merging a new `VERSION` to `master` publishes a release (`.github/workflows/release.yml`).
 
 ## Tests
 

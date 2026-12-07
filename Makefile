@@ -94,6 +94,22 @@ strava-subscribe: ## Register webhook: make strava-subscribe url=https://host/ap
 strava-subscriptions: ## List webhook subscriptions
 	$(COMPOSE) exec api python -m app.strava_webhook_cli list
 
+##@ Versioning
+.PHONY: version
+version: ## Print the current version
+	@cat VERSION
+
+.PHONY: bump
+bump: ## Bump the version: make bump part=patch|minor|major (or version=1.2.3)
+	@test -n "$(part)$(version)" || (echo 'usage: make bump part=patch|minor|major  (or version=1.2.3)' && exit 1)
+	@test -z "$(version)" || echo "$(version)" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$' \
+		|| (echo 'version must be MAJOR.MINOR.PATCH, e.g. 1.2.3' && exit 1)
+	@test -z "$(part)" || echo "$(part)" | grep -Eqx 'patch|minor|major' \
+		|| (echo 'part must be patch, minor or major' && exit 1)
+	uv version $(if $(version),$(version),--bump $(part))
+	@uv version --short > VERSION
+	@echo "Now at $$(cat VERSION). Commit VERSION, pyproject.toml and uv.lock; merging to master releases it."
+
 ##@ Help
 .PHONY: help
 help: ## Show this help
