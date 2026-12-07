@@ -22,7 +22,7 @@ RUN groupadd --system app && useradd --system --gid app --home /app app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
 USER app
-EXPOSE 8000
+EXPOSE 8847
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')" || exit 1
-CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8847/health/live')" || exit 1
+CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8847", "--proxy-headers"]

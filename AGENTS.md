@@ -20,7 +20,7 @@ Use the Makefile. Run `make help` for the full list.
 | Auto-fix | `make fmt` |
 | Tests | `make test` (needs Docker: testcontainers starts Postgres) |
 | Everything CI runs | `make check` |
-| Run stack | `make up`, then http://localhost:8000/docs |
+| Run stack | `make up`, then http://localhost:8847/docs |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
 Before you finish a change, run `make check` and make sure it passes. Never use `pip`;

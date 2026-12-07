@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # Strava
     strava_client_id: int
     strava_client_secret: SecretStr
-    strava_redirect_uri: str = "http://localhost:8000/api/v1/strava/callback"
+    strava_redirect_uri: str = "http://localhost:8847/api/v1/strava/callback"
     strava_scopes: list[Scope] = ["read", "activity:read_all"]
     # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
     strava_post_connect_redirect: str | None = None

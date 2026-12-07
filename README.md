@@ -18,12 +18,12 @@ Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, D
    make up           # db, redis, migrations, api, worker
    ```
 
-3. Open <http://localhost:8000/docs>.
+3. Open <http://localhost:8847/docs>.
 
 ## Using the API
 
 ```bash
-API=http://localhost:8000/api/v1
+API=http://localhost:8847/api/v1
 
 # Register and log in (OAuth2 password flow; username is the email)
 curl -X POST $API/auth/register -H 'content-type: application/json' \
