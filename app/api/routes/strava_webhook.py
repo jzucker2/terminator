@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api.deps import QueueDep
 from app.core.config import get_settings
 from app.worker import jobs
+from app.worker.queue import enqueue
 
 
 class StravaEvent(BaseModel):
@@ -47,5 +48,5 @@ async def receive(event: StravaEvent, queue: QueueDep) -> dict[str, bool]:
     if expected is not None and event.subscription_id != expected:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown subscription")
     # Strava expects a 200 within 2 seconds, so just enqueue and return.
-    queue.enqueue(jobs.handle_strava_event, event.model_dump())
+    enqueue(queue, jobs.handle_strava_event, event.model_dump())
     return {"ok": True}

@@ -17,6 +17,7 @@ from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
 from app.services import activities, strava
 from app.services.activities import ActivityFilters
 from app.worker import jobs
+from app.worker.queue import enqueue
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/strava", tags=["strava"])
@@ -110,9 +111,7 @@ async def callback(
     session.add(account)
     await session.commit()
 
-    job = queue.enqueue(
-        jobs.sync_strava_activities, str(user_id), True, meta={"user_id": str(user_id)}
-    )
+    job = enqueue(queue, jobs.sync_strava_activities, str(user_id), True, user_id=user_id)
     redirect = get_settings().strava_post_connect_redirect
     if redirect:
         return RedirectResponse(redirect, status_code=status.HTTP_303_SEE_OTHER)
@@ -152,9 +151,7 @@ async def sync(
 ) -> JobAccepted:
     """Queue an activity sync. Incremental by default; `full=true` re-pulls everything."""
     await _account(session, user)
-    job = queue.enqueue(
-        jobs.sync_strava_activities, str(user.id), full, meta={"user_id": str(user.id)}
-    )
+    job = enqueue(queue, jobs.sync_strava_activities, str(user.id), full, user_id=user.id)
     return JobAccepted(job_id=job.id, status=job.get_status().value)
 
 

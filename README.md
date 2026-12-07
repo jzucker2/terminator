@@ -43,6 +43,7 @@ curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # o
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
 curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
+curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" # job counts + recent
 ```
 
 | Endpoint | What it does |
@@ -56,6 +57,7 @@ curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # j
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, `sport_type`, `after`, `before`) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `GET /strava/activities` | Same listing as `/activities`, without date filters (kept for compatibility) |
+| `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 
@@ -70,6 +72,24 @@ the webhook) and read again once the job finishes.
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
+
+### Jobs
+
+Syncs and webhook events run as background jobs. `GET /jobs` returns totals plus the latest
+jobs, newest first:
+
+```json
+{"total": 3, "by_status": {"finished": 2, "failed": 1}, "by_source": {"strava": 3},
+ "by_kind": {"strava_sync": 2, "strava_webhook": 1}, "retention_s": 604800, "items": [...]}
+```
+
+- `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
+  `strava_webhook`). Filter on either, on `status` (`queued`, `started`, `finished`, `failed`, ...)
+  and on `since` (enqueued at or after; UTC if no zone). `limit` (0-100, default 20) caps `items`.
+- Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
+  failed jobs for a year.
+- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`. There's no
+  endpoint to make a superuser yet; set `users.is_superuser` in the database (`make psql`).
 
 ## Strava webhook (optional, off by default)
 

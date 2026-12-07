@@ -34,3 +34,20 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
             strava.unlink_if_revoked(session, owner_id)
     log.info("strava.webhook_handled", object_type=object_type, aspect=aspect)
     return {"object_type": object_type, "aspect_type": aspect, "object_id": object_id}
+
+
+# (source, kind) for each job function, as reported by GET /jobs. Register new jobs here;
+# anything missing shows up as source "other" with the function name as its kind.
+JOB_KINDS: dict[str, tuple[str, str]] = {
+    f"{func.__module__}.{func.__qualname__}": kind
+    for func, kind in (
+        (sync_strava_activities, ("strava", "strava_sync")),
+        (handle_strava_event, ("strava", "strava_webhook")),
+    )
+}
+
+
+def describe(func_name: str | None) -> tuple[str, str]:
+    """Return (source, kind) for an RQ job's `func_name`."""
+    name = func_name or "unknown"
+    return JOB_KINDS.get(name, ("other", name.rsplit(".", 1)[-1]))

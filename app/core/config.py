@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://app:app@db:5432/app"
     redis_url: str = "redis://redis:6379/0"
     queue_name: str = "default"
+    # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
+    job_result_ttl_s: int = 7 * 24 * 3600
 
     # Strava
     strava_client_id: int
