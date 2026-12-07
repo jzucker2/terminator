@@ -66,6 +66,10 @@ class Activity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     )
+    # The Strava athlete this activity came from. Lets us drop a previous athlete's
+    # activities when a user links a different Strava account. Nullable only for rows
+    # synced before this column existed.
+    athlete_id: int | None = Field(default=None, sa_type=BigInteger, index=True)
     # Full Strava payload, so new fields can be backfilled without re-fetching.
     raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
 

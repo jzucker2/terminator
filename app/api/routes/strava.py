@@ -4,12 +4,14 @@ from typing import Annotated, Any
 import structlog
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import delete
 from sqlmodel import col, func, select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core.config import get_settings
-from app.core.security import InvalidTokenError, create_token, decode_token, decrypt
+from app.core.db import sync_session
+from app.core.security import InvalidTokenError, create_token, decode_token
 from app.models import Activity, StravaAccount
 from app.models.strava import ActivityPage, ActivityPublic, JobAccepted, StravaAccountPublic
 from app.services import strava
@@ -73,6 +75,16 @@ async def callback(
             refresh_token_enc="",
             expires_at=datetime.now(UTC),
         )
+    if account.athlete_id != athlete.id or account.last_synced_at is None:
+        # A different athlete (or a fresh link): drop activities this user kept from any
+        # other athlete, and make the queued sync a full backfill.
+        await session.exec(
+            delete(Activity).where(
+                col(Activity.user_id) == user_id,
+                col(Activity.athlete_id).is_distinct_from(athlete.id),
+            )
+        )
+        account.last_synced_at = None
     account.athlete_id = athlete.id  # type: ignore[assignment]
     account.firstname = athlete.firstname
     account.lastname = athlete.lastname
@@ -97,15 +109,24 @@ async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccount:
 
 @router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
 async def unlink(session: SessionDep, user: CurrentUser) -> None:
-    """Revoke access at Strava and forget the tokens. Synced activities are kept."""
-    account = await _account(session, user)
+    """Revoke access at Strava and forget the tokens. Synced activities are kept.
+
+    If Strava can't be reached the account is kept and this returns 502, so the user
+    can retry instead of us silently losing the only token that can revoke the grant.
+    """
+    await _account(session, user)
+
+    def _revoke() -> bool:
+        with sync_session() as sync:
+            return strava.revoke_and_unlink(sync, user.id)
+
     try:
-        client = strava.new_client(decrypt(account.access_token_enc))
-        await run_in_threadpool(client.deauthorize)
+        await run_in_threadpool(_revoke)
     except Exception:
-        log.warning("strava.deauthorize_failed", athlete_id=account.athlete_id, exc_info=True)
-    await session.delete(account)
-    await session.commit()
+        log.warning("strava.deauthorize_failed", user_id=str(user.id), exc_info=True)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "Could not revoke access at Strava; try again"
+        ) from None
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)

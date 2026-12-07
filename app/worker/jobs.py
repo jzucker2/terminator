@@ -29,8 +29,8 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
         if object_type == "activity" and aspect in ("create", "update"):
             strava.sync_one_activity(session, owner_id, object_id)
         elif object_type == "activity" and aspect == "delete":
-            strava.delete_activity(session, object_id)
+            strava.delete_activity(session, owner_id, object_id)
         elif object_type == "athlete" and (event.get("updates") or {}).get("authorized") == "false":
-            strava.unlink_athlete(session, owner_id)
+            strava.unlink_if_revoked(session, owner_id)
     log.info("strava.webhook_handled", object_type=object_type, aspect=aspect)
     return {"object_type": object_type, "aspect_type": aspect, "object_id": object_id}

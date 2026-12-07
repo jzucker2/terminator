@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
     strava_webhook_enabled: bool = False
     strava_webhook_verify_token: SecretStr | None = None
+    # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
+    strava_webhook_subscription_id: int | None = None
 
 
 @lru_cache
