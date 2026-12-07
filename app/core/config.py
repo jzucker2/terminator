@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +17,9 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     log_level: str = "INFO"
     cors_origins: list[str] = []
+    # IANA zone (e.g. America/New_York) for query datetimes given without an offset.
+    # Storage and responses stay UTC.
+    timezone: ZoneInfo = ZoneInfo("UTC")
 
     # Auth
     secret_key: SecretStr

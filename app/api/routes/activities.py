@@ -24,11 +24,11 @@ async def list_activities(
     sport_type: str | None = None,
     after: Annotated[
         datetime | None,
-        Query(description="Start time at or after this (ISO 8601; UTC if no zone)"),
+        Query(description="Start time at or after this (ISO 8601; server TIMEZONE if no offset)"),
     ] = None,
     before: Annotated[
         datetime | None,
-        Query(description="Start time before this (ISO 8601; UTC if no zone)"),
+        Query(description="Start time before this (ISO 8601; server TIMEZONE if no offset)"),
     ] = None,
 ) -> ActivityPage:
     """Your synced activities, newest first. Reads the local database only."""

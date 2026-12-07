@@ -2,11 +2,13 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from rq import Queue
 from sqlmodel import select
 
+from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import User
 from app.services import strava
@@ -106,14 +108,19 @@ async def test_filters(client, auth_headers, seeded, params, expected):
     assert body["total"] == len(expected)
 
 
-async def test_since_filter(client, auth_headers, seeded):
+async def test_since_filter(client, auth_headers, seeded, monkeypatch):
     future = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
     body = (await client.get(URL, headers=auth_headers, params={"since": future})).json()
     assert body["total"] == 0
-    # Naive values are UTC.
+    # Naive values use TIMEZONE, which defaults to UTC.
     past = (datetime.now(UTC) - timedelta(hours=1)).replace(tzinfo=None).isoformat()
     body = (await client.get(URL, headers=auth_headers, params={"since": past})).json()
     assert body["total"] == 3
+
+    # Same naive value read in New York (UTC-4/-5) is hours in the future.
+    monkeypatch.setattr(get_settings(), "timezone", ZoneInfo("America/New_York"))
+    body = (await client.get(URL, headers=auth_headers, params={"since": past})).json()
+    assert body["total"] == 0
 
 
 @pytest.mark.parametrize("params", [{"status": "bogus"}, {"limit": 101}, {"limit": -1}])

@@ -68,10 +68,19 @@ fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` 
 the webhook) and read again once the job finishes.
 
 - `after` (inclusive) and `before` (exclusive) filter on the activity's start time. They
-  take ISO 8601 dates or datetimes; anything without a timezone is read as UTC.
+  take ISO 8601 dates or datetimes. Values without an offset are read in the server's
+  `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
+
+### Timezone
+
+Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
+times without an offset are read in that zone, with daylight saving applied, so
+`after=2026-01-01` means midnight there. A name that doesn't exist stops the app at startup.
+Storage and responses stay in UTC. Each activity also carries Strava's own `start_date_local`
+and `timezone`.
 
 ### Jobs
 
@@ -85,7 +94,7 @@ jobs, newest first:
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
   `strava_webhook`). Filter on either, on `status` (`queued`, `started`, `finished`, `failed`, ...)
-  and on `since` (enqueued at or after; UTC if no zone). `limit` (0-100, default 20) caps `items`.
+  and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
 - Webhook jobs belong to no user, so only superusers see them, with `all_users=true`. There's no

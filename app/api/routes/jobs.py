@@ -25,7 +25,7 @@ async def list_jobs(
     kind: Annotated[str | None, Query(description='e.g. "strava_sync", "strava_webhook"')] = None,
     state: Annotated[RQJobStatus | None, Query(alias="status")] = None,
     since: Annotated[
-        datetime | None, Query(description="Enqueued at or after (ISO 8601; UTC if no zone)")
+        datetime | None, Query(description="Enqueued at or after (ISO 8601; TIMEZONE if no offset)")
     ] = None,
     all_users: Annotated[
         bool, Query(description="Superusers only: include every user's jobs and system jobs")

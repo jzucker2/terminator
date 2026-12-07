@@ -14,6 +14,7 @@ from rq import Queue
 from rq.job import Job
 
 from app.core.config import get_settings
+from app.core.time import with_server_tz
 from app.models.job import JobInfo, JobSummary
 from app.worker.jobs import describe
 
@@ -35,7 +36,7 @@ class JobFilters:
     source: str | None = None
     kind: str | None = None
     status: str | None = None
-    since: datetime | None = None  # enqueued at or after; naive values are UTC
+    since: datetime | None = None  # enqueued at or after; naive values use TIMEZONE
 
 
 def error_line(job: Job) -> str | None:
@@ -79,9 +80,7 @@ def _matches(info: JobInfo, f: JobFilters, since: datetime | None) -> bool:
 
 
 def summarize(queue: Queue, filters: JobFilters, limit: int) -> JobSummary:
-    since = filters.since
-    if since is not None and since.tzinfo is None:
-        since = since.replace(tzinfo=UTC)
+    since = with_server_tz(filters.since)
 
     found: list[tuple[JobInfo, Job]] = []
     for batch in batched(_job_ids(queue), _FETCH_BATCH, strict=False):

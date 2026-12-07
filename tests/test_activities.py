@@ -2,10 +2,12 @@
 
 import uuid
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlmodel import select
 
+from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import Activity, User
 
@@ -106,6 +108,22 @@ async def test_filter_date_range(client, auth_headers, seeded):
 
     r = await client.get(URL, headers=auth_headers, params={"after": "2026-02-01"})
     assert _ids(r.json()) == [3, 2]
+
+
+async def test_naive_filters_use_server_timezone(client, auth_headers, seeded, monkeypatch):
+    # Activity 2 starts 2026-02-10 08:00 UTC, which is 03:00 in New York.
+    params = {"after": "2026-02-01", "before": "2026-02-10T04:00:00"}
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert _ids(r.json()) == []  # read as UTC: 04:00 UTC is before the start
+
+    monkeypatch.setattr(get_settings(), "timezone", ZoneInfo("America/New_York"))
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert _ids(r.json()) == [2]  # read as New York: 09:00 UTC
+
+    # An explicit offset always wins.
+    params["before"] = "2026-02-10T04:00:00Z"
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert _ids(r.json()) == []
 
 
 async def test_only_own_activities(client, auth_headers, other_headers, seeded):

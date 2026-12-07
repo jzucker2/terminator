@@ -33,6 +33,7 @@ app/
   main.py               create_app(): middleware + routers
   core/config.py        Settings (pydantic-settings, env vars). get_settings() is cached.
   core/db.py            Lazy async engine (API) + sync engine (worker, Alembic). Same psycopg URL.
+  core/time.py          with_server_tz(): naive query datetimes -> TIMEZONE setting
   core/security.py      JWT (access/refresh/strava_state), argon2 hashing, Fernet encryption
   models/               SQLModel tables AND request/response schemas, side by side
   api/deps.py           SessionDep, CurrentUser, QueueDep
@@ -66,6 +67,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   as an access token (or as the Strava OAuth `state`).
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
+- **Time**: store and return aware UTC datetimes. Datetimes from query params go through
+  `app.core.time.with_server_tz`, so values without an offset use the `TIMEZONE` setting.
 - **Units**: store SI units with the unit in the column name (`distance_m`,
   `moving_time_s`, `average_speed_mps`). Keep Strava's full payload in `raw` (JSONB).
 - **Logging**: `structlog.get_logger(__name__)`, event names like `strava.sync_done`
