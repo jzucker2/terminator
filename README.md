@@ -40,6 +40,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
 curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=20"
 curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=2026-01-01&before=2026-02-01"
 curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
@@ -55,9 +57,10 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
-| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, `sport_type`, `after`, `before`) |
+| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
+| `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
-| `GET /strava/activities` | Same listing as `/activities`, without date filters (kept for compatibility) |
+| `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
@@ -92,9 +95,21 @@ expires.
 fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
 the webhook) and read again once the job finishes.
 
-- `after` (inclusive) and `before` (exclusive) filter on the activity's start time. They
-  take ISO 8601 dates or datetimes. Values without an offset are read in the server's
-  `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
+`GET /activities` and `GET /activities/count` take the same filters, combined with AND:
+
+| Filter | Example | Matches |
+| --- | --- | --- |
+| `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names) |
+| `after` | `after=2026-01-01` | Started at or after this time |
+| `before` | `before=2026-02-01` | Started before this time |
+| `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+
+- `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
+  the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
+- A flag filter skips activities where Strava didn't report that flag at all.
+- The count response looks like `{"count": 412, "by_sport_type": {"Run": 300, "Ride": 112}}`,
+  largest first. Activities with no sport type are counted under `unknown`. The sport type
+  names in it are the values `sport_type` accepts.
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.

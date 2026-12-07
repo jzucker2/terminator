@@ -86,6 +86,12 @@ class ActivityDetail(ActivityPublic):
     raw: dict[str, Any]
 
 
+class ActivityCount(SQLModel):
+    count: int
+    # Sport type -> count, largest first. Activities without one are under "unknown".
+    by_sport_type: dict[str, int]
+
+
 class ActivityPage(SQLModel):
     items: list[ActivityPublic]
     total: int

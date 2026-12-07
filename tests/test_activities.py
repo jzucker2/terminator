@@ -161,3 +161,96 @@ async def test_strava_listing_matches(client, auth_headers, seeded):
     a = (await client.get(URL, headers=auth_headers)).json()
     b = (await client.get("/api/v1/strava/activities", headers=auth_headers)).json()
     assert a == b
+
+
+# --- GET /activities/count ------------------------------------------------------------
+
+COUNT_URL = f"{URL}/count"
+
+
+async def test_count_requires_auth(client):
+    r = await client.get(COUNT_URL)
+    assert r.status_code == 401
+
+
+async def test_count_empty(client, auth_headers):
+    r = await client.get(COUNT_URL, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json() == {"count": 0, "by_sport_type": {}}
+
+
+async def test_count_all_by_sport_type_largest_first(client, auth_headers, seeded):
+    body = (await client.get(COUNT_URL, headers=auth_headers)).json()
+    assert body["count"] == 4
+    assert list(body["by_sport_type"].items()) == [("Run", 3), ("Ride", 1)]
+
+
+async def test_count_date_range(client, auth_headers, seeded):
+    params = {"after": "2026-02-01", "before": "2026-04-01"}
+    body = (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()
+    assert body == {"count": 2, "by_sport_type": {"Ride": 1, "Run": 1}}  # ties sorted by name
+
+
+async def test_count_several_sport_types(client, auth_headers, seeded):
+    _add(_user_id(), 5, datetime(2026, 5, 1, tzinfo=UTC), sport_type="Swim")
+    params = [("sport_type", "Ride"), ("sport_type", "Swim")]
+    body = (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()
+    assert body == {"count": 2, "by_sport_type": {"Ride": 1, "Swim": 1}}
+
+
+async def test_count_missing_sport_type_is_unknown(client, auth_headers):
+    _add(_user_id(), 6, datetime(2026, 5, 1, tzinfo=UTC), sport_type=None)
+    body = (await client.get(COUNT_URL, headers=auth_headers)).json()
+    assert body == {"count": 1, "by_sport_type": {"unknown": 1}}
+
+
+@pytest.fixture
+def flagged(auth_headers) -> None:
+    uid = _user_id()
+    day = datetime(2026, 6, 1, tzinfo=UTC)
+    _add(uid, 10, day, sport_type="Ride", commute=True, trainer=False)
+    _add(uid, 11, day, sport_type="VirtualRide", trainer=True, commute=False)
+    _add(uid, 12, day, manual=True, private=True)
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"commute": "true"}, [10]),
+        ({"commute": "false"}, [11]),  # 12 has no commute flag, so it matches neither
+        ({"trainer": "true"}, [11]),
+        ({"manual": "true"}, [12]),
+        ({"private": "true"}, [12]),
+        ({"sport_type": "Ride", "commute": "true"}, [10]),
+        ({"sport_type": "Ride", "trainer": "true"}, []),
+    ],
+)
+async def test_flag_filters_list_and_count(client, auth_headers, flagged, params, expected):
+    listed = (await client.get(URL, headers=auth_headers, params=params)).json()
+    assert sorted(_ids(listed)) == expected
+    counted = (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()
+    assert counted["count"] == len(expected) == listed["total"]
+
+
+async def test_list_accepts_several_sport_types(client, auth_headers, seeded):
+    params = [("sport_type", "Ride"), ("sport_type", "Run")]
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert r.json()["total"] == 4
+
+
+async def test_count_only_own(client, auth_headers, other_headers, seeded):
+    body = (await client.get(COUNT_URL, headers=other_headers)).json()
+    assert body["count"] == 0
+
+
+@pytest.mark.parametrize("params", [{"commute": "maybe"}, {"after": "not-a-date"}])
+async def test_count_bad_params(client, auth_headers, params):
+    r = await client.get(COUNT_URL, headers=auth_headers, params=params)
+    assert r.status_code == 422
+
+
+async def test_count_uses_server_timezone(client, auth_headers, seeded, monkeypatch):
+    params = {"after": "2026-02-01", "before": "2026-02-10T04:00:00"}
+    assert (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()["count"] == 0
+    monkeypatch.setattr(get_settings(), "timezone", ZoneInfo("America/New_York"))
+    assert (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()["count"] == 1
