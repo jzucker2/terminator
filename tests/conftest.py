@@ -22,6 +22,11 @@ os.environ.update(
     REDIS_URL="redis://unused:6379/0",
 )
 
+from app.core.config import Settings
+
+# Never read the developer's .env: settings such as TIMEZONE there would change results.
+Settings.model_config["env_file"] = None
+
 
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:

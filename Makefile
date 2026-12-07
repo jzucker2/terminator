@@ -69,6 +69,11 @@ shell: ## Shell inside the api container
 psql: ## psql into the database
 	$(COMPOSE) exec db psql -U $${POSTGRES_USER:-app} $${POSTGRES_DB:-app}
 
+##@ Auth
+.PHONY: token
+token: ## Print an access token (stack up): TOKEN=$$(make token) [email=me@x.com] [minutes=N]
+	@$(COMPOSE) exec -T api python -m app.cli token $(if $(email),"$(email)") $(if $(minutes),--minutes $(minutes))
+
 ##@ Database
 .PHONY: migrate
 migrate: ## Apply migrations (in Docker)

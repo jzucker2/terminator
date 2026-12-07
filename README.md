@@ -30,6 +30,7 @@ API=http://localhost:8847/api/v1
 curl -X POST $API/auth/register -H 'content-type: application/json' \
   -d '{"email":"me@example.com","password":"a-long-password"}'
 TOKEN=$(curl -s -X POST $API/auth/login -d 'username=me@example.com&password=a-long-password' | jq -r .access_token)
+# Locally, `TOKEN=$(make token)` does the same without a password (see "Access tokens" below).
 
 # Link Strava: open the returned URL in a browser and approve.
 curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
@@ -60,6 +61,30 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+
+### Access tokens
+
+Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30). After that every call
+returns `401 {"detail":"Could not validate credentials"}`. You can get a new one three ways:
+
+- **`make token`** (local; stack must be up) prints a fresh token without a password. With a
+  single user it needs no arguments:
+
+  ```bash
+  TOKEN=$(make token)
+  TOKEN=$(make token email=me@example.com)              # when there are several users
+  TOKEN=$(make token email=me@example.com minutes=600)  # custom lifetime
+  ```
+
+  It signs the token with `SECRET_KEY` inside the api container, so it only works for someone
+  who can already run commands there.
+- **Log in again** with `POST /auth/login`, as above.
+- **Refresh**: `POST /auth/refresh` with `{"refresh_token": "..."}` from the login response
+  returns a new pair. Refresh tokens last 14 days.
+
+For local development, set a longer lifetime in `.env`, e.g. `ACCESS_TOKEN_EXPIRE_MINUTES=1440`
+(a day), then `make up`. Keep it short in production: a leaked access token works until it
+expires.
 
 ### Reading activities
 
