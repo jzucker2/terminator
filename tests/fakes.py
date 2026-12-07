@@ -44,6 +44,7 @@ class FakeStrava:
         self.deauthorize_error: Exception | None = None
         self.fail_after: int | None = None  # get_activities raises after N items
         self.missing: set[int] = set()  # get_activity 404s for these ids
+        self.on_activity: Any = None  # called once, after the first activity is yielded
 
     def __call__(self, access_token: str | None = None) -> "FakeStrava":
         self.access_token = access_token
@@ -80,6 +81,9 @@ class FakeStrava:
             if self.fail_after is not None and i >= self.fail_after:
                 raise exc.Fault("500 Server Error")
             yield SummaryActivity.model_validate(a)
+            if self.on_activity is not None:
+                hook, self.on_activity = self.on_activity, None
+                hook()
 
     def get_activity(self, activity_id: int, include_all_efforts: bool = False):
         self.calls.append(("get_activity", activity_id))

@@ -310,3 +310,32 @@ async def test_webhook_rejects_other_subscriptions(client, fake, monkeypatch):
     assert r.status_code == 403
     r = await client.post("/api/v1/strava/webhook", json=_event(subscription_id=42))
     assert r.status_code == 200
+
+
+async def test_sync_stops_if_account_is_relinked_midway(client, auth_headers, fake):
+    """A sync that started for the old athlete must not write its rows back after the
+    user switched athletes (which deletes the old athlete's activities)."""
+    fake.activities = []
+    await _link(client, auth_headers, fake)  # linked, nothing synced yet
+
+    with sync_session() as s:
+        before = s.exec(select(StravaAccount)).one()
+        user_id, synced_before = before.user_id, before.last_synced_at
+
+    def relink_during_sync():
+        # Runs in the middle of get_activities, like a callback request would.
+        with sync_session() as other:
+            account = other.exec(select(StravaAccount)).one()
+            account.athlete_id = 111
+            other.add(account)
+            other.commit()
+
+    fake.activities = [make_activity(1), make_activity(2)]
+    fake.on_activity = relink_during_sync
+    with sync_session() as s:
+        result = strava.sync_activities(s, user_id, full=True)
+
+    assert "aborted" in result
+    with sync_session() as s:
+        assert s.exec(select(Activity)).all() == []
+        assert s.exec(select(StravaAccount)).one().last_synced_at == synced_before

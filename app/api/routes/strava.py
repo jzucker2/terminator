@@ -56,15 +56,21 @@ async def callback(
 
     token, athlete = await run_in_threadpool(strava.exchange_code, code)
 
+    # Lock the rows we may change before touching activities, so a running sync job
+    # either finishes first or sees the change and discards its writes.
     existing = (
-        await session.exec(select(StravaAccount).where(StravaAccount.athlete_id == athlete.id))
+        await session.exec(
+            select(StravaAccount).where(StravaAccount.athlete_id == athlete.id).with_for_update()
+        )
     ).first()
     if existing and existing.user_id != user_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "Athlete is linked to another user")
     account = (
         existing
         or (
-            await session.exec(select(StravaAccount).where(StravaAccount.user_id == user_id))
+            await session.exec(
+                select(StravaAccount).where(StravaAccount.user_id == user_id).with_for_update()
+            )
         ).first()
     )
     if account is None:
