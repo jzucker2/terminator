@@ -165,22 +165,38 @@ class LinkChangedError(Exception):
     """The account was unlinked or relinked to another athlete while a job was running."""
 
 
-def commit_if_still_linked(session: Session, account_id: uuid.UUID, link: tuple[Any, Any]) -> None:
-    """Commit pending writes only if the account still links the same user and athlete.
+BATCH_SIZE = 100
 
-    Takes a share lock on the account row. Relinking (the OAuth callback) and unlinking
-    take an exclusive lock on that row before touching activities, so either they wait
-    for this commit and then clean up after it, or this sees their change and rolls back.
+
+def write_if_still_linked(
+    session: Session,
+    account: StravaAccount,
+    link: tuple[Any, Any],
+    activities: list[SummaryActivity],
+    completed_at: datetime | None = None,
+) -> None:
+    """Write a batch of activities, but only if the account still links the same user and
+    athlete as when the job started. Sets `last_synced_at` if `completed_at` is given.
+
+    Lock order is always account row first, then activity rows, matching the OAuth
+    callback and unlink. So a relink either waits for this batch and then cleans it up,
+    or this sees the relink and writes nothing. Strava is never called while the lock
+    is held: activities are fetched first and written here in one short transaction.
     """
     row = session.exec(
         select(StravaAccount)
-        .where(StravaAccount.id == account_id)
-        .with_for_update(read=True)
+        .where(StravaAccount.id == account.id)
+        .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
     if row is None or (row.user_id, row.athlete_id) != link:
         session.rollback()
-        raise LinkChangedError(str(account_id))
+        raise LinkChangedError(str(account.id))
+    for activity in activities:
+        upsert_activity(session, row, activity)
+    if completed_at is not None:
+        row.last_synced_at = completed_at
+        session.add(row)
     session.commit()
 
 
@@ -191,13 +207,12 @@ def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) ->
     sync has completed, every sync is a full one, so a backfill that failed partway is
     always finished by the next run instead of leaving a gap in older history.
 
-    If the account is relinked or unlinked mid-sync, the sync stops and discards its
-    uncommitted rows rather than writing the old link's data back.
+    If the account is relinked or unlinked mid-sync, the sync stops and writes nothing
+    more, rather than writing the old link's data back.
     """
     account = get_account(session, user_id)
     if account is None:
         raise LookupError(f"user {user_id} has no linked Strava account")
-    account_id = account.id
     link = (account.user_id, account.athlete_id)
 
     started_at = datetime.now(UTC)
@@ -206,19 +221,21 @@ def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) ->
         after = account.last_synced_at - INCREMENTAL_OVERLAP
 
     client = authed_client(session, account)
+    session.commit()  # hold no locks or snapshot while paging through Strava
     count = 0
+    batch: list[SummaryActivity] = []
     try:
         for activity in client.get_activities(after=after):
-            upsert_activity(session, account, activity)
-            count += 1
-            if count % 100 == 0:
-                commit_if_still_linked(session, account_id, link)
-        account.last_synced_at = started_at
-        session.add(account)
-        commit_if_still_linked(session, account_id, link)
+            batch.append(activity)
+            if len(batch) == BATCH_SIZE:
+                write_if_still_linked(session, account, link, batch)
+                count += len(batch)
+                batch = []
+        write_if_still_linked(session, account, link, batch, completed_at=started_at)
+        count += len(batch)
     except LinkChangedError:
         log.info("strava.sync_aborted_link_changed", user_id=str(user_id))
-        return {"synced": 0, "aborted": "account was relinked or unlinked during sync"}
+        return {"synced": count, "aborted": "account was relinked or unlinked during sync"}
     log.info("strava.sync_done", user_id=str(user_id), count=count, full=after is None)
     return {"synced": count, "full": after is None, "after": after.isoformat() if after else None}
 
@@ -255,14 +272,14 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
     account = get_account_by_athlete(session, athlete_id)
     if account is None:
         return False
+    link = (account.user_id, account.athlete_id)
     activity = authed_client(session, account).get_activity(activity_id)
+    session.commit()  # hold nothing open across the Strava call
     if activity.athlete is None or activity.athlete.id != athlete_id:
         log.warning("strava.webhook_owner_mismatch", activity_id=activity_id)
         return False
-    link = (account.user_id, account.athlete_id)
-    upsert_activity(session, account, activity)
     try:
-        commit_if_still_linked(session, account.id, link)
+        write_if_still_linked(session, account, link, [activity])
     except LinkChangedError:
         return False
     return True

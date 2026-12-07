@@ -350,3 +350,51 @@ async def test_sync_stops_if_account_is_relinked_midway(client, auth_headers, fa
     with sync_session() as s:
         assert s.exec(select(Activity)).all() == []
         assert s.exec(select(StravaAccount)).one().last_synced_at == synced_before
+
+
+async def test_sync_batch_takes_account_lock_before_activity_rows(client, auth_headers, fake):
+    """Same lock order as relink (account row, then activities), so the two can't deadlock:
+    while relink holds the account lock, a sync batch must wait without having locked any
+    activity rows, and must then see the relink and write nothing."""
+    import threading
+
+    from sqlalchemy import text
+    from stravalib.model import SummaryActivity
+
+    await _link(client, auth_headers, fake)  # stores activities 1 and 2
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        link = (account.user_id, account.athlete_id)
+        account_id = account.id
+
+    outcome: list[str] = []
+
+    def sync_batch():
+        with sync_session() as s:
+            acct = s.get(StravaAccount, account_id)
+            try:
+                strava.write_if_still_linked(
+                    s, acct, link, [SummaryActivity.model_validate(make_activity(1))]
+                )
+                outcome.append("written")
+            except strava.LinkChangedError:
+                outcome.append("aborted")
+
+    with sync_session() as relink:
+        acct = relink.exec(
+            select(StravaAccount).where(StravaAccount.id == account_id).with_for_update()
+        ).one()
+        worker = threading.Thread(target=sync_batch)
+        worker.start()
+        worker.join(timeout=1)
+        assert worker.is_alive()  # blocked on the account lock
+        relink.exec(text("SET LOCAL lock_timeout = '3s'"))
+        # Would time out (a deadlock in production) if the batch had locked row 1 first.
+        relink.exec(text("DELETE FROM activities WHERE strava_id = 1"))
+        acct.athlete_id = 111
+        relink.add(acct)
+        relink.commit()
+    worker.join(timeout=5)
+    assert outcome == ["aborted"]
+    with sync_session() as s:
+        assert s.exec(select(Activity).where(Activity.strava_id == 1)).first() is None
