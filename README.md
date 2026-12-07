@@ -9,7 +9,8 @@ Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, D
 ## Quick start
 
 1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
-   **Authorization Callback Domain** to `localhost`.
+   **Authorization Callback Domain** to `localhost`. When you connect, leave the activity
+   permission checked; the callback refuses links without it.
 2. Set up and run:
 
    ```bash
@@ -34,7 +35,11 @@ TOKEN=$(curl -s -X POST $API/auth/login -d 'username=me@example.com&password=a-l
 curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
 # Strava redirects to /strava/callback, which stores the tokens and queues a full sync.
 
-curl -H "Authorization: Bearer $TOKEN" $API/strava/activities
+# Read what's been synced (local database only; never calls Strava)
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=20"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=2026-01-01&before=2026-02-01"
+curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
+
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
 curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
@@ -48,9 +53,23 @@ curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # j
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
-| `GET /strava/activities` | Paginated activities (`limit`, `offset`, `sport_type`) |
+| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, `sport_type`, `after`, `before`) |
+| `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `GET /strava/activities` | Same listing as `/activities`, without date filters (kept for compatibility) |
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+
+### Reading activities
+
+`/activities` only returns what's already in Postgres. It never calls Strava, so it's
+fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
+the webhook) and read again once the job finishes.
+
+- `after` (inclusive) and `before` (exclusive) filter on the activity's start time. They
+  take ISO 8601 dates or datetimes; anything without a timezone is read as UTC.
+- Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
+  `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
+- The list leaves out `raw`; `GET /activities/{id}` includes it.
 
 ## Strava webhook (optional, off by default)
 

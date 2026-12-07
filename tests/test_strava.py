@@ -21,9 +21,8 @@ async def _link(client, auth_headers, fake) -> dict:
     r = await client.get("/api/v1/strava/connect", headers=auth_headers)
     url = r.json()["authorization_url"]
     state = url.split("state=")[1]
-    r = await client.get(
-        "/api/v1/strava/callback", params={"code": "abc", "state": state, "scope": "read"}
-    )
+    params = {"code": "abc", "state": state, "scope": "read,activity:read_all"}
+    r = await client.get("/api/v1/strava/callback", params=params)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -53,6 +52,18 @@ async def test_connect_and_callback_links_account_and_syncs(client, auth_headers
 async def test_callback_rejects_bad_state(client, fake):
     r = await client.get("/api/v1/strava/callback", params={"code": "x", "state": "bogus"})
     assert r.status_code == 400
+
+
+async def test_callback_rejects_missing_activity_scope(client, auth_headers, fake):
+    r = await client.get("/api/v1/strava/connect", headers=auth_headers)
+    state = r.json()["authorization_url"].split("state=")[1]
+    r = await client.get(
+        "/api/v1/strava/callback", params={"code": "abc", "state": state, "scope": "read"}
+    )
+    assert r.status_code == 400
+    assert not any(c[0] == "exchange" for c in fake.calls)  # never swapped the code
+    with sync_session() as s:
+        assert s.exec(select(StravaAccount)).first() is None
 
 
 async def test_callback_rejects_access_token_as_state(client, auth_headers, fake):

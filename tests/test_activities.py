@@ -1,0 +1,145 @@
+"""GET /activities: reads stored activities only, never Strava."""
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from sqlmodel import select
+
+from app.core.db import sync_session
+from app.models import Activity, User
+
+URL = "/api/v1/activities"
+
+
+def _user_id(email: str = "runner@example.com") -> uuid.UUID:
+    with sync_session() as s:
+        return s.exec(select(User).where(User.email == email)).one().id
+
+
+def _add(user_id: uuid.UUID, strava_id: int, start: datetime | None, **extra) -> uuid.UUID:
+    activity = Activity(
+        user_id=user_id,
+        strava_id=strava_id,
+        name=f"Activity {strava_id}",
+        sport_type=extra.pop("sport_type", "Run"),
+        start_date=start,
+        distance_m=5000.0,
+        raw={"id": strava_id, "kudos_count": 3},
+        **extra,
+    )
+    with sync_session() as s:
+        s.add(activity)
+        s.commit()
+        return activity.id
+
+
+@pytest.fixture
+async def other_headers(client) -> dict[str, str]:
+    creds = {"email": "other@example.com", "password": "otherpass123"}
+    await client.post("/api/v1/auth/register", json=creds)
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": creds["email"], "password": creds["password"]}
+    )
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture
+def seeded(auth_headers) -> dict[int, uuid.UUID]:
+    """Four activities for the logged-in user: three dated runs/rides and one undated."""
+    uid = _user_id()
+    return {
+        1: _add(uid, 1, datetime(2026, 1, 10, 8, tzinfo=UTC)),
+        2: _add(uid, 2, datetime(2026, 2, 10, 8, tzinfo=UTC), sport_type="Ride"),
+        3: _add(uid, 3, datetime(2026, 3, 10, 8, tzinfo=UTC)),
+        4: _add(uid, 4, None),
+    }
+
+
+def _ids(body: dict) -> list[int]:
+    return [item["strava_id"] for item in body["items"]]
+
+
+async def test_requires_auth(client):
+    r = await client.get(URL)
+    assert r.status_code == 401
+
+
+async def test_empty(client, auth_headers):
+    r = await client.get(URL, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
+
+
+async def test_newest_first_with_undated_last(client, auth_headers, seeded):
+    r = await client.get(URL, headers=auth_headers)
+    body = r.json()
+    assert body["total"] == 4
+    assert _ids(body) == [3, 2, 1, 4]
+    assert "raw" not in body["items"][0]  # list view stays light
+
+
+async def test_pagination(client, auth_headers, seeded):
+    r = await client.get(URL, headers=auth_headers, params={"limit": 2, "offset": 1})
+    body = r.json()
+    assert _ids(body) == [2, 1]
+    assert (body["total"], body["limit"], body["offset"]) == (4, 2, 1)
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 201}, {"offset": -1}])
+async def test_bad_paging_rejected(client, auth_headers, params):
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert r.status_code == 422
+
+
+async def test_filter_sport_type(client, auth_headers, seeded):
+    r = await client.get(URL, headers=auth_headers, params={"sport_type": "Ride"})
+    assert _ids(r.json()) == [2]
+    assert r.json()["total"] == 1
+
+
+async def test_filter_date_range(client, auth_headers, seeded):
+    # `after` is inclusive, `before` exclusive; plain dates and naive times are UTC.
+    params = {"after": "2026-02-10T08:00:00", "before": "2026-03-10T08:00:00Z"}
+    r = await client.get(URL, headers=auth_headers, params=params)
+    assert _ids(r.json()) == [2]
+
+    r = await client.get(URL, headers=auth_headers, params={"after": "2026-02-01"})
+    assert _ids(r.json()) == [3, 2]
+
+
+async def test_only_own_activities(client, auth_headers, other_headers, seeded):
+    _add(_user_id("other@example.com"), 99, datetime(2026, 4, 1, tzinfo=UTC))
+    r = await client.get(URL, headers=auth_headers)
+    assert 99 not in _ids(r.json())
+    r = await client.get(URL, headers=other_headers)
+    assert _ids(r.json()) == [99]
+
+
+async def test_get_one_includes_raw(client, auth_headers, seeded):
+    r = await client.get(f"{URL}/{seeded[1]}", headers=auth_headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == str(seeded[1])
+    assert body["strava_id"] == 1
+    assert body["distance_m"] == pytest.approx(5000.0)
+    assert body["raw"] == {"id": 1, "kudos_count": 3}
+    assert body["updated_at"]
+
+
+async def test_get_one_hides_other_users_activity(client, other_headers, seeded):
+    r = await client.get(f"{URL}/{seeded[1]}", headers=other_headers)
+    assert r.status_code == 404
+
+
+async def test_get_one_missing(client, auth_headers):
+    r = await client.get(f"{URL}/{uuid.uuid4()}", headers=auth_headers)
+    assert r.status_code == 404
+    r = await client.get(f"{URL}/not-a-uuid", headers=auth_headers)
+    assert r.status_code == 422
+
+
+async def test_strava_listing_matches(client, auth_headers, seeded):
+    a = (await client.get(URL, headers=auth_headers)).json()
+    b = (await client.get("/api/v1/strava/activities", headers=auth_headers)).json()
+    assert a == b

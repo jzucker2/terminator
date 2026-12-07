@@ -78,6 +78,14 @@ class ActivityPublic(ActivityBase):
     id: uuid.UUID
 
 
+class ActivityDetail(ActivityPublic):
+    """One activity, with Strava's full stored payload."""
+
+    created_at: datetime
+    updated_at: datetime
+    raw: dict[str, Any]
+
+
 class ActivityPage(SQLModel):
     items: list[ActivityPublic]
     total: int

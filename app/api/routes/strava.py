@@ -5,7 +5,7 @@ import structlog
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete
-from sqlmodel import col, func, select
+from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
@@ -13,12 +13,16 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
 from app.models import Activity, StravaAccount
-from app.models.strava import ActivityPage, ActivityPublic, JobAccepted, StravaAccountPublic
-from app.services import strava
+from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
+from app.services import activities, strava
+from app.services.activities import ActivityFilters
 from app.worker import jobs
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/strava", tags=["strava"])
+
+# Without one of these the account links but every sync fails, so refuse it up front.
+ACTIVITY_SCOPES = {"activity:read", "activity:read_all"}
 
 
 async def _account(session: SessionDep, user: CurrentUser) -> StravaAccount:
@@ -48,11 +52,18 @@ async def callback(
 ) -> dict[str, Any] | RedirectResponse:
     """Strava redirects here after consent. Links the athlete and queues a first full sync."""
     if error or not code:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Strava authorization failed: {error}")
+        reason = error or "no code returned"
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Strava authorization failed: {reason}")
     try:
         user_id = decode_token(state, "strava_state")
     except InvalidTokenError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired state") from None
+    granted = set((scope or "").split(","))
+    if not granted & ACTIVITY_SCOPES:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Activity access was not granted. Reconnect and leave the activity permission checked.",
+        )
 
     token, athlete = await run_in_threadpool(strava.exchange_code, code)
 
@@ -155,16 +166,7 @@ async def list_activities(
     offset: Annotated[int, Query(ge=0)] = 0,
     sport_type: str | None = None,
 ) -> ActivityPage:
-    query = select(Activity).where(Activity.user_id == user.id)
-    if sport_type:
-        query = query.where(Activity.sport_type == sport_type)
-    total = (await session.exec(select(func.count()).select_from(query.subquery()))).one()
-    rows = await session.exec(
-        query.order_by(col(Activity.start_date).desc()).limit(limit).offset(offset)
-    )
-    return ActivityPage(
-        items=[ActivityPublic.model_validate(r) for r in rows],
-        total=total,
-        limit=limit,
-        offset=offset,
+    """Synced Strava activities from the local database. Same data as `GET /activities`."""
+    return await activities.list_activities(
+        session, user.id, limit=limit, offset=offset, filters=ActivityFilters(sport_type=sport_type)
     )
