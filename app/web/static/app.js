@@ -1,5 +1,5 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
-// modals, the "Are you sure?" step and banners that go away.
+// modals, the "Are you sure?" step, banners that go away and "select all" checkboxes.
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -74,4 +74,23 @@ if (flash) {
     flash.addEventListener("mouseenter", () => clearTimeout(timer));
     flash.addEventListener("mouseleave", () => dismissIn(2000));
   }
+}
+
+// A header checkbox with class select-all checks or unchecks every row checkbox in its table,
+// and shows checked, unchecked or partly checked (indeterminate) as rows change.
+for (const all of document.querySelectorAll("input.select-all")) {
+  const table = all.closest("table");
+  const rows = () => [...table.querySelectorAll("tbody input[type=checkbox]")];
+  const sync = () => {
+    const checked = rows().filter((box) => box.checked).length;
+    all.checked = checked > 0 && checked === rows().length;
+    all.indeterminate = checked > 0 && checked < rows().length;
+  };
+  all.hidden = false;
+  all.addEventListener("change", () => {
+    for (const box of rows()) box.checked = all.checked;
+    all.indeterminate = false;
+  });
+  table.querySelector("tbody").addEventListener("change", sync);
+  sync(); // the browser may restore row checks on Back
 }

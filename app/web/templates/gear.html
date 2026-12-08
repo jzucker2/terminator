@@ -87,7 +87,8 @@
 <h2>{{ title }}</h2>
 <div class="scroll">
 <table>
-  <thead><tr><th><span class="visually-hidden">Select</span></th><th>Name</th>
+  {#- app.js shows the header checkbox (it needs JavaScript) and keeps it in step with the rows. #}
+  <thead><tr><th><span class="visually-hidden">Select</span><input type="checkbox" class="select-all" aria-label="Select all {{ title | lower }}" hidden></th><th>Name</th>
     {%- for column in gear_columns %}<th{% if gear_column_info[column][1] %} class="num"{% endif %}>{{ gear_column_info[column][0] }}</th>{% endfor -%}
     <th>Status</th></tr></thead>
   <tbody>

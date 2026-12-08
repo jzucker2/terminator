@@ -179,6 +179,8 @@ def _names(page: str) -> list[str]:
 async def test_gear_page_hides_inactive_and_bulk_marks(linked):
     page = (await linked.get("/gear")).text
     assert "Old pair" not in _names(page) and "1 not active hidden" in page
+    # Per table, a header checkbox that app.js shows (it needs JavaScript).
+    assert '<input type="checkbox" class="select-all" aria-label="Select all shoes" hidden>' in page
     assert "New pair, unworn" in _names(page)
     assert "Old pair" in _names((await linked.get("/gear?show=all")).text)
     assert _names((await linked.get("/gear?show=inactive")).text) == ["Old pair"]
