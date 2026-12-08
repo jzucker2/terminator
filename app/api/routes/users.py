@@ -2,14 +2,23 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import User
-from app.models.user import NamePresets, NamePresetsUpdate, UserPublic
-from app.services import presets
+from app.models.user import NamePresets, NamePresetsUpdate, Preferences, UserPublic
+from app.services import presets, users
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/me", response_model=UserPublic)
 async def read_me(user: CurrentUser) -> User:
+    return user
+
+
+@router.patch("/me/preferences", response_model=UserPublic)
+async def update_preferences(body: Preferences, session: SessionDep, user: CurrentUser) -> User:
+    """Change your display preferences: `week_start` (weekly totals, here and in the GUI) and
+    `units` (how the GUI shows distances). Omitted fields stay as they are. The API always
+    returns SI units (metres, seconds, m/s) whatever `units` says."""
+    await users.set_preferences(session, user, body)
     return user
 
 

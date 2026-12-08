@@ -16,8 +16,18 @@ DASH = "\u2013"  # en dash, for missing values
 PACE_SPORTS = frozenset({"Run", "TrailRun", "VirtualRun", "Walk", "Hike"})
 
 
-def km(metres: float | None, digits: int = 2) -> str:
-    return DASH if metres is None else f"{metres / 1000:,.{digits}f} km"
+METRES_PER_MILE = 1609.344
+FEET_PER_METRE = 1 / 0.3048
+METRIC, IMPERIAL = "metric", "imperial"  # app.models.user.Units values
+
+
+def distance(metres: float | None, digits: int = 2, units: str = METRIC) -> str:
+    """12.34 km, or 7.67 mi."""
+    if metres is None:
+        return DASH
+    if units == IMPERIAL:
+        return f"{metres / METRES_PER_MILE:,.{digits}f} mi"
+    return f"{metres / 1000:,.{digits}f} km"
 
 
 def duration(seconds: float | None) -> str:
@@ -34,18 +44,26 @@ def hours(seconds: float | None) -> str:
     return DASH if seconds is None else f"{seconds / 3600:,.1f} h"
 
 
-def metres(value: float | None) -> str:
-    return DASH if value is None else f"{value:,.0f} m"
+def elevation(metres: float | None, units: str = METRIC) -> str:
+    """Climbing: 120 m, or 394 ft."""
+    if metres is None:
+        return DASH
+    if units == IMPERIAL:
+        return f"{metres * FEET_PER_METRE:,.0f} ft"
+    return f"{metres:,.0f} m"
 
 
-def pace_or_speed(sport: str | None, distance_m: float | None, moving_s: int | None) -> str:
-    """Pace (min/km) for running and walking, otherwise speed (km/h)."""
+def pace_or_speed(
+    sport: str | None, distance_m: float | None, moving_s: int | None, units: str = METRIC
+) -> str:
+    """Pace (min/km or min/mi) for running and walking, otherwise speed (km/h or mph)."""
     if not distance_m or not moving_s:
         return DASH
+    unit_m, unit = (METRES_PER_MILE, "mi") if units == IMPERIAL else (1000.0, "km")
     if sport in PACE_SPORTS:
-        per_km = moving_s / (distance_m / 1000)
-        return f"{duration(per_km)} /km"
-    return f"{distance_m / moving_s * 3.6:.1f} km/h"
+        return f"{duration(moving_s / (distance_m / unit_m))} /{unit}"
+    per_hour = distance_m / moving_s * 3600 / unit_m
+    return f"{per_hour:.1f} {'mph' if units == IMPERIAL else 'km/h'}"
 
 
 def when(value: datetime | None) -> str:

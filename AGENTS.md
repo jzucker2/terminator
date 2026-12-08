@@ -122,6 +122,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `app.core.time.with_server_tz`, so values without an offset use the `TIMEZONE` setting.
 - **Units**: store SI units with the unit in the column name (`distance_m`,
   `moving_time_s`, `average_speed_mps`). Keep Strava's full payload in `raw` (JSONB).
+  The API always returns SI. The user's `units` preference (metric or imperial) is display
+  only: GUI templates format with the `distance` and `elevation` filters and `pace_or_speed`,
+  which read it from the page context, never with fixed km or m.
 - **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
   migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
   `activity_values`, rather than re-syncing from Strava.

@@ -21,6 +21,14 @@ class WeekStart(StrEnum):
         return 6 if self is WeekStart.sunday else 0
 
 
+class Units(StrEnum):
+    """How the GUI shows distances, elevation, pace and speed. Only display: everything is
+    stored, and returned by the API, in SI units."""
+
+    metric = "metric"  # km, m, min/km, km/h
+    imperial = "imperial"  # mi, ft, min/mi, mph
+
+
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=320)
     full_name: str | None = Field(default=None, max_length=255)
@@ -41,6 +49,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     week_start: WeekStart = Field(
         default=WeekStart.monday,
         sa_column=Column(String(10), nullable=False, server_default=WeekStart.monday.value),
+    )
+    # Units the GUI shows numbers in (display only; the data stays SI).
+    units: Units = Field(
+        default=Units.metric,
+        sa_column=Column(String(10), nullable=False, server_default=Units.metric.value),
     )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
@@ -77,6 +90,15 @@ class AdminUserUpdate(SQLModel):
 class UserPublic(UserBase):
     id: uuid.UUID
     is_active: bool
+    week_start: WeekStart
+    units: Units
+
+
+class Preferences(SQLModel):
+    """Display preferences. Omitted fields stay as they are."""
+
+    week_start: WeekStart | None = None  # first day of a week, for weekly totals
+    units: Units | None = None  # how the GUI shows distances (the API always returns SI)
 
 
 class TokenPair(SQLModel):

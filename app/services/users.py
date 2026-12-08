@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models import Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
-from app.models.user import AdminUser
+from app.models.user import AdminUser, Preferences
 
 INVITE_PREFIX = "inv"
 
@@ -124,6 +124,14 @@ async def log_out_everywhere(session: AsyncSession, user: User) -> None:
     ).scalar_one()
     await session.commit()
     set_committed_value(user, "session_epoch", epoch)
+
+
+async def set_preferences(session: AsyncSession, user: User, prefs: Preferences) -> None:
+    """Display preferences (week start, units). Fields left None stay as they are."""
+    for field, value in prefs.model_dump(exclude_none=True).items():
+        setattr(user, field, value)
+    session.add(user)
+    await session.commit()
 
 
 # --- Admin --------------------------------------------------------------------------

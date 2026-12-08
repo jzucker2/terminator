@@ -22,8 +22,8 @@
 <dl class="stats week-total">
   <div><dt>Activities</dt><dd>{{ total.count }}</dd></div>
   <div><dt>Moving time</dt><dd>{{ total.moving_time_s | duration }}</dd></div>
-  {% if total.distance_m %}<div><dt>Distance</dt><dd>{{ total.distance_m | km(1) }}</dd></div>{% endif %}
-  {% if total.total_elevation_gain_m %}<div><dt>Elevation gain</dt><dd>{{ total.total_elevation_gain_m | metres }}</dd></div>{% endif %}
+  {% if total.distance_m %}<div><dt>Distance</dt><dd>{{ total.distance_m | distance(1) }}</dd></div>{% endif %}
+  {% if total.total_elevation_gain_m %}<div><dt>Elevation gain</dt><dd>{{ total.total_elevation_gain_m | elevation }}</dd></div>{% endif %}
 </dl>
 
 <div class="sport-cards">
@@ -33,8 +33,8 @@
     <dl>
       <div><dt>Activities</dt><dd>{{ b.count }}</dd></div>
       <div><dt>Time</dt><dd>{{ b.moving_time_s | duration }}</dd></div>
-      {% if b.distance_m %}<div><dt>Distance</dt><dd>{{ b.distance_m | km(1) }}</dd></div>{% endif %}
-      {% if b.total_elevation_gain_m %}<div><dt>Elevation</dt><dd>{{ b.total_elevation_gain_m | metres }}</dd></div>{% endif %}
+      {% if b.distance_m %}<div><dt>Distance</dt><dd>{{ b.distance_m | distance(1) }}</dd></div>{% endif %}
+      {% if b.total_elevation_gain_m %}<div><dt>Elevation</dt><dd>{{ b.total_elevation_gain_m | elevation }}</dd></div>{% endif %}
     </dl>
   </a>
   {% endfor %}

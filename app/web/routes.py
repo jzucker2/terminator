@@ -19,6 +19,8 @@ import structlog
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
+from jinja2.runtime import Context
 from pydantic import ValidationError
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
@@ -36,7 +38,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, User
 from app.models.api_key import ApiKeyScope
 from app.models.strava import ActivitySums, GearKind, Period
-from app.models.user import UserCreate, WeekStart
+from app.models.user import Preferences, Units, UserCreate, WeekStart
 from app.services import activities, api_keys, gear, presets, rate_limit, strava, users
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
@@ -132,26 +134,44 @@ def _local(value: datetime | None) -> str:
     return value.astimezone(get_settings().timezone).strftime("%Y-%m-%d %H:%M")
 
 
-def _metric_fmt(metric: str, value: float) -> str:
+def _metric_fmt(metric: str, value: float, units: str) -> str:
     if metric == "distance":
-        return charts.km(value, 0 if value >= 100_000 else 1)
+        return charts.distance(value, 0 if value >= 100_000 else 1, units)
     if metric == "time":
         return charts.hours(value)
     if metric == "elevation":
-        return charts.metres(value)
+        return charts.elevation(value, units)
     return f"{value:,.0f}"
 
 
+# Distances follow the viewer's Units preference, which render() puts in every page's context.
+@pass_context
+def _distance(ctx: Context, metres: float | None, digits: int = 2) -> str:
+    return charts.distance(metres, digits, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _elevation(ctx: Context, metres: float | None) -> str:
+    return charts.elevation(metres, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _pace_or_speed(
+    ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
+) -> str:
+    return charts.pace_or_speed(sport, distance_m, moving_s, ctx.get("units", Units.metric))
+
+
 templates.env.filters.update(
-    km=charts.km,
+    distance=_distance,
     duration=charts.duration,
     hours=charts.hours,
-    metres=charts.metres,
+    elevation=_elevation,
     when=charts.when,
     local=_local,
 )
 templates.env.globals.update(
-    pace_or_speed=charts.pace_or_speed,
+    pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
@@ -201,6 +221,7 @@ def render(
         template,
         {
             "user": user,
+            "units": Units(user.units) if user else Units.metric,
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -628,7 +649,10 @@ async def totals_page(
         first_day = WeekStart(user.week_start).weekday
         points = charts.fill_periods(values, period.value, first, today, first_day)
         chart = charts.bar_chart(
-            points, period.value, lambda v: _metric_fmt(metric, v), bar_width=_bar_width(period)
+            points,
+            period.value,
+            lambda v: _metric_fmt(metric, v, user.units),
+            bar_width=_bar_width(period),
         )
     sports = await activities.count_activities(session, user.id)
     context: dict[str, Any] = {
@@ -870,11 +894,10 @@ async def save_profile(
 async def save_preferences(
     session: SessionDep,
     user: WebUser,
-    week_start: Annotated[WeekStart, Form()] = WeekStart.monday,
+    week_start: Annotated[WeekStart | None, Form()] = None,
+    units: Annotated[Units | None, Form()] = None,
 ) -> Response:
-    user.week_start = week_start
-    session.add(user)
-    await session.commit()
+    await users.set_preferences(session, user, Preferences(week_start=week_start, units=units))
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 

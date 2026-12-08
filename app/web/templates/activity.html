@@ -12,11 +12,11 @@
 {% if description %}<p class="description">{{ description }}</p>{% endif %}
 <div class="detail">
   <dl class="stats">
-    <div><dt>Distance</dt><dd>{{ activity.distance_m | km }}</dd></div>
+    <div><dt>Distance</dt><dd>{{ activity.distance_m | distance }}</dd></div>
     <div><dt>Moving time</dt><dd>{{ activity.moving_time_s | duration }}</dd></div>
     <div><dt>Elapsed time</dt><dd>{{ activity.elapsed_time_s | duration }}</dd></div>
     <div><dt>Pace / speed</dt><dd>{{ pace_or_speed(activity.sport_type, activity.distance_m, activity.moving_time_s) }}</dd></div>
-    <div><dt>Elevation gain</dt><dd>{{ activity.total_elevation_gain_m | metres }}</dd></div>
+    <div><dt>Elevation gain</dt><dd>{{ activity.total_elevation_gain_m | elevation }}</dd></div>
     {% if activity.average_heartrate %}<div><dt>Average heart rate</dt><dd>{{ "%.0f" | format(activity.average_heartrate) }} bpm</dd></div>{% endif %}
     {% if activity.max_heartrate %}<div><dt>Max heart rate</dt><dd>{{ "%.0f" | format(activity.max_heartrate) }} bpm</dd></div>{% endif %}
     {% if activity.average_watts %}<div><dt>Average power</dt><dd>{{ "%.0f" | format(activity.average_watts) }} W</dd></div>{% endif %}

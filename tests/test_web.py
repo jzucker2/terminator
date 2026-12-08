@@ -1,6 +1,6 @@
 """The web GUI: cookie login, CSRF, pages, Strava linking from the browser, settings."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from urllib.parse import parse_qs, urlparse
 
@@ -458,12 +458,79 @@ def test_bar_chart():
 
 
 def test_formatting():
-    assert charts.km(12345.6) == "12.35 km"
+    assert charts.distance(12345.6) == "12.35 km"
     assert charts.duration(3723) == "1:02:03"
     assert charts.duration(59.6) == "1:00"
     assert charts.pace_or_speed("Run", 10000, 3000) == "5:00 /km"
     assert charts.pace_or_speed("Ride", 36000, 3600) == "36.0 km/h"
     assert charts.pace_or_speed("Run", 0, 100) == charts.DASH
+
+
+def test_imperial_formatting():
+    mile = charts.METRES_PER_MILE
+    assert charts.distance(10 * mile, units="imperial") == "10.00 mi"
+    assert charts.distance(1500 * mile, 0, "imperial") == "1,500 mi"
+    assert charts.elevation(100, "imperial") == "328 ft"
+    assert charts.elevation(100) == "100 m"
+    assert charts.pace_or_speed("Run", 3 * mile, 1800, "imperial") == "10:00 /mi"
+    assert charts.pace_or_speed("Ride", 20 * mile, 3600, "imperial") == "20.0 mph"
+
+
+async def test_units_are_a_display_preference(client):
+    await signup(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        s.add(
+            StravaActivity(
+                user_id=user.id,
+                strava_id=1,
+                name="Long run",
+                sport_type="Run",
+                start_date=datetime.now(UTC),
+                distance_m=16093.44,  # 10 miles
+                moving_time_s=6000,
+                total_elevation_gain_m=100,
+                raw={},
+            )
+        )
+        s.commit()
+    page = (await client.get("/activities")).text
+    assert "16.09 km" in page and "6:13 /km" in page and "100 m" in page
+
+    r = await client.post("/settings/preferences", data={"units": "imperial", "csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=preferences_saved#preferences"
+    settings = (await client.get("/settings")).text
+    assert 'value="imperial" checked' in settings and 'value="monday" checked' in settings
+    page = (await client.get("/activities")).text
+    assert "10.00 mi" in page and "10:00 /mi" in page and "328 ft" in page
+    assert "10.0 mi" in (await client.get("/")).text  # the week's totals
+    r = await client.get("/api/v1/strava/activities", headers=await _api_headers(client))
+    assert r.json()["items"][0]["distance_m"] == 16093.44  # the API stays SI
+
+
+async def test_preferences_api(client):
+    await signup(client)
+    headers = await _api_headers(client)
+    me = (await client.get("/api/v1/users/me", headers=headers)).json()
+    assert (me["week_start"], me["units"]) == ("monday", "metric")
+    r = await client.patch(
+        "/api/v1/users/me/preferences", headers=headers, json={"units": "imperial"}
+    )
+    assert r.status_code == 200 and (r.json()["week_start"], r.json()["units"]) == (
+        "monday",
+        "imperial",
+    )
+    r = await client.patch(
+        "/api/v1/users/me/preferences", headers=headers, json={"units": "furlongs"}
+    )
+    assert r.status_code == 422
+
+
+async def _api_headers(client) -> dict[str, str]:
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "runner@example.com", "password": PASSWORD}
+    )
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
 async def test_secure_cookies_are_opt_in(client, monkeypatch):
