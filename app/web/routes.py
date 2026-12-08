@@ -431,7 +431,7 @@ async def home(
 
 
 # What the service worker (/sw.js) caches when it installs, besides the offline page.
-PRECACHE_STATIC = ("app.css", "app.js", "htmx.min.js", "favicon.svg")
+PRECACHE_STATIC = ("app.css", "app.js", "htmx.min.js", "favicon.svg", "manifest.webmanifest")
 OFFLINE_URL = "/offline"
 
 

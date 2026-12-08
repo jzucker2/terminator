@@ -131,7 +131,7 @@ with its own icon. Browsers allow that, and the service worker, only over HTTPS 
 - **Service worker** (`/sw.js`, from `app/web/templates/sw.js`): served from `/` so it controls
   every page. It never stores pages (they hold your data and a CSRF token): pages always come
   from the network, and when that fails it shows `/offline`, a page without anyone's data.
-  The scripts, styles and icon pages use have content-hashed addresses (`static_url`), so it
+  The scripts, styles, icon and manifest pages use have content-hashed addresses (`static_url`), so it
   caches them by full URL. The script lists those addresses, so it changes whenever one of
   the files does: the browser then installs the new worker, which takes over at once
   (`skipWaiting`, `clients.claim`) and deletes the old cache. Bump `REVISION` in it when

@@ -1,8 +1,8 @@
 // terminator's service worker, served at /sw.js (by app/web/routes.py, from this template) so
 // it controls every page. It never stores pages, which hold your data and a CSRF token: pages
 // always come from the network, and only when that fails does it show the offline page.
-// Scripts, styles and the icon have content-hashed addresses, so they're cached by full URL
-// and kept until a new worker replaces them.
+// Scripts, styles, the icon and the manifest have content-hashed addresses, so they're cached
+// by full URL and kept until a new worker replaces them.
 //
 // CACHE names everything precached here with its hash, so it changes (and the browser installs
 // a new worker) whenever any of those files changes. Bump REVISION when this logic changes in

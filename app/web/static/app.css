@@ -89,17 +89,18 @@ footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem;
   padding: 0.75rem 1.25rem; background: var(--card); border-bottom: 1px solid var(--border);
 }
+/* The icon with the name under it. */
 .brand {
-  display: inline-flex; align-items: center; gap: 0.55rem;
+  display: inline-flex; flex-direction: column; align-items: center; gap: 0.3rem;
   text-decoration: none; color: var(--text);
 }
-.brand-icon { display: block; width: 28px; height: 28px; border-radius: 7px; }
+.brand-icon { display: block; width: 34px; height: 34px; border-radius: 8px; }
 /* Heavy, wide-set capitals in steel (--chrome). The trailing letter-spacing is taken back so
-   the name doesn't look off-centre. */
+   the name sits centred under the icon. */
 .brand-name {
   font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
-  font-weight: 900; font-size: 1.05rem; line-height: 1;
-  text-transform: uppercase; letter-spacing: 0.24em; margin-right: -0.24em;
+  font-weight: 900; font-size: 0.62rem; line-height: 1;
+  text-transform: uppercase; letter-spacing: 0.28em; margin-right: -0.28em;
 }
 @supports ((background-clip: text) or (-webkit-background-clip: text)) {
   .brand-name {
@@ -337,7 +338,12 @@ td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   h1 { font-size: 1.35rem; }
   .top { padding: 0.6rem 0.9rem 0; gap: 0.3rem 1rem; }
   .brand { order: 1; }
-  .brand-name { font-size: 0.95rem; letter-spacing: 0.18em; margin-right: -0.18em; }
+  /* Just the icon on phones; screen readers still hear the name. */
+  .brand-icon { width: 32px; height: 32px; }
+  .brand-name {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; margin: 0;
+  }
   .logout { order: 2; margin-left: auto; }
   .top nav {
     order: 3; flex: 1 0 100%; flex-wrap: nowrap; gap: 1.1rem;
