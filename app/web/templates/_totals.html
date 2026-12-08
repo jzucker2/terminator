@@ -1,5 +1,37 @@
-{% if chart %}
-<p class="muted">{{ metric_label }} per {{ period }}{% if sport %}, {{ sport }} only{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.</p>
+{% macro period_name(start) %}{% if period == "year" %}{{ start.year }}{% elif period == "month" %}{{ start.strftime("%b %Y") }}{% else %}Week of {{ start.isoformat() }}{% endif %}{% endmacro %}
+{% if chart or stacked %}
+<p class="muted">{{ metric_label }} per {{ period }}{% if sport %}, {{ sport }} only{% else %}, by sport{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.</p>
+{% if stacked %}
+<div class="scroll chart-box">
+  <svg class="chart" width="{{ stacked.width }}" height="{{ stacked.height }}" viewBox="0 0 {{ stacked.width }} {{ stacked.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}, by sport">
+    <line class="grid" x1="0" x2="{{ stacked.width }}" y1="8" y2="8"/>
+    <text class="axis max" x="4" y="20">{{ stacked.max_label }}</text>
+    <line class="base" x1="0" x2="{{ stacked.width }}" y1="{{ stacked.baseline }}" y2="{{ stacked.baseline }}"/>
+    {% for b in stacked.bars %}
+    <g class="stack"><title>{{ b.title }}</title>
+      {% for seg in b.segments %}<path class="{{ seg.css }}" d="{{ seg.path }}"><title>{{ seg.title }}</title></path>{% endfor %}
+    </g>
+    {% if b.show_label %}<text class="axis" x="{{ "%.1f" | format(b.x + b.width / 2) }}" y="{{ stacked.baseline + 16 }}" text-anchor="middle">{{ b.label }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+</div>
+<ul class="legend" aria-label="Sports">
+  {% for css, name in legend %}<li><span class="swatch {{ css }}" aria-hidden="true"></span>{{ name }}</li>{% endfor %}
+</ul>
+<details class="by-sport">
+  <summary>{{ metric_label }} by sport, as a table</summary>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>{{ period | capitalize }}</th>{% for css, name in legend %}<th class="num">{{ name }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
+    <tbody>
+    {% for start, values, total in by_sport_rows %}
+    <tr><td class="nowrap">{{ period_name(start) }}</td>{% for v in values %}<td class="num">{{ metric_fmt(v) if v else "–" }}</td>{% endfor %}<td class="num">{{ metric_fmt(total) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% else %}
 <div class="scroll chart-box">
   <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}">
     <line class="grid" x1="0" x2="{{ chart.width }}" y1="8" y2="8"/>
@@ -11,6 +43,7 @@
     {% endfor %}
   </svg>
 </div>
+{% endif %}
 <dl class="stats">
   <div><dt>Activities</dt><dd>{{ "{:,}".format(totals.total.count) }}</dd></div>
   <div><dt>Distance</dt><dd>{{ totals.total.distance_m | distance(0) }}</dd></div>
@@ -23,7 +56,7 @@
   <tbody>
   {% for b in rows %}
   <tr>
-    <td class="nowrap">{% if period == "year" %}{{ b.start.year }}{% elif period == "month" %}{{ b.start.strftime("%b %Y") }}{% else %}Week of {{ b.start.isoformat() }}{% endif %}</td>
+    <td class="nowrap">{{ period_name(b.start) }}</td>
     <td class="num">{{ b.count }}</td>
     <td class="num">{{ b.distance_m | distance(1) }}</td>
     <td class="num">{{ b.moving_time_s | hours }}</td>

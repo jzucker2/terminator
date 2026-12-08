@@ -782,21 +782,59 @@ async def totals_page(
     )
     label, field = METRICS[metric]
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
-    chart = None
+    sports = await activities.count_activities(session, user.id)
+    chart = stacked = None
+    legend: list[tuple[str, str]] = []
+    by_sport_rows: list[tuple[date, list[float], float]] = []
     if values:
         first = after.date() if after else min(values)
         first_day = WeekStart(user.week_start).weekday
         points = charts.fill_periods(values, period.value, first, today, first_day)
-        chart = charts.bar_chart(
-            points,
-            period.value,
-            lambda v: _metric_fmt(metric, v, user.units),
-            bar_width=_bar_width(period),
-        )
-    sports = await activities.count_activities(session, user.id)
+
+        def fmt(v: float) -> str:
+            return _metric_fmt(metric, v, user.units)
+
+        if sport:
+            chart = charts.bar_chart(points, period.value, fmt, bar_width=_bar_width(period))
+        else:
+            # All sports: each bar split by sport. Colours follow each sport's all-time
+            # activity count, so a sport keeps its colour whatever the period or metric.
+            ranked = [s for s in sports.by_sport_type if s != activities.UNKNOWN_SPORT]
+            ranked = ranked[: charts.SERIES_SLOTS]
+            names = [charts.sport_label(s) for s in ranked] + [charts.OTHER]
+            split = await activities.activity_totals(
+                session,
+                user.id,
+                period,
+                by_sport=True,
+                filters=filters,
+                week_start=user.week_start,
+            )
+            per: dict[date, list[float]] = {}
+            for b in split.buckets:
+                n = ranked.index(b.sport_type) if b.sport_type in ranked else len(ranked)
+                per.setdefault(b.start, [0.0] * len(names))[n] += float(getattr(b, field))
+            series_points = [(d, per.get(d, [0.0] * len(names))) for d, _ in points]
+            stacked = charts.stacked_bar_chart(
+                series_points, names, period.value, fmt, bar_width=_bar_width(period)
+            )
+            present = [any(v[n] for v in per.values()) for n in range(len(names))]
+            legend = [
+                (charts.series_class(n, name), name) for n, name in enumerate(names) if present[n]
+            ]
+            # The chart as a table (newest first), for exact values and for readers who
+            # can't tell the colours apart.
+            by_sport_rows = [
+                (d, [v[n] for n in range(len(names)) if present[n]], sum(v))
+                for d, v in sorted(per.items(), reverse=True)
+            ]
     context: dict[str, Any] = {
         "totals": totals,
         "chart": chart,
+        "stacked": stacked,
+        "legend": legend,
+        "by_sport_rows": by_sport_rows,
+        "metric_fmt": lambda v: _metric_fmt(metric, v, user.units),
         "metric": metric,
         "metric_label": label,
         "metrics": {k: v[0] for k, v in METRICS.items()},

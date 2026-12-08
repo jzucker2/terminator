@@ -27,7 +27,7 @@ the GUI, uv, Docker Compose.
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
-- [Follow-up jobs (planned)](#follow-up-jobs-planned)
+  - [Follow-up jobs for new activities](#follow-up-jobs-for-new-activities)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -60,7 +60,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
-| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
+| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
@@ -646,16 +646,24 @@ Bigger features, roughly in order:
 - [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
   and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
   `/totals` combine sources.
-- [ ] **Totals split by sport**: stacked bars on the Totals page (running and workouts in the same
-  week), from the `by_sport` totals the API already has.
+- [x] **Totals split by sport** (0.10.0): with all sports shown, the Totals page stacks each bar by
+  sport, with a legend and the same numbers as a table.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
+- [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
+  429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
+  `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
+  the requests session `new_client` gives stravalib catches them all. Most calls run in the
+  worker, which has no `/metrics` and never loads prometheus_client, so both processes add to
+  counters in Redis and the API's `/metrics` reads them at scrape time (as it does the user
+  gauge). Strava's calls to our webhook are already counted by the HTTP metrics, by route
+  and status.
 - [ ] **Follow-up jobs for new activities**: weather and air quality for outdoor ones, a
-  webhook, and later others (see the next section). The hook they start from is built.
+  webhook, and later others (planned below). The hook they start from is built.
 
-## Follow-up jobs (planned)
+### Follow-up jobs for new activities
 
 New activities will be able to start more work, such as looking up the weather (from the
 National Weather Service) and air quality (from the EPA's AirNow) for an outdoor run.
