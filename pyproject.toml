@@ -1,6 +1,6 @@
 [project]
 name = "strava-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 dependencies = [
