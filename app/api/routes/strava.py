@@ -128,6 +128,7 @@ async def callback(
         True,
         user_id=user_id,
         replace=True,
+        rate_limit=jobs.strava_sync_limit(),
     )
     redirect = get_settings().strava_post_connect_redirect
     if redirect:
@@ -179,6 +180,7 @@ async def sync(
         str(user.id),
         full,
         user_id=user.id,
+        rate_limit=jobs.strava_sync_limit(),
     )
     return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
 

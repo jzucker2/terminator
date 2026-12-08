@@ -11,11 +11,12 @@ import pytest
 from rq import Queue, SimpleWorker
 from rq.job import Job
 
+from app.core.config import get_settings
 from app.services import strava
 from app.worker import jobs
 from app.worker.queue import CLAIM_TTL_S, enqueue, enqueue_once, get_queue
 from tests.fakes import FakeStrava, make_activity
-from tests.test_strava import _link
+from tests.test_strava import _link, _register
 
 SYNC_URL = "/api/v1/strava/sync"
 
@@ -167,3 +168,93 @@ async def test_queued_sync_runs(client, auth_headers, fake, async_queue):
     job = Job.fetch(linked["sync_job_id"], connection=async_queue.connection)
     assert job.is_finished
     assert job.return_value()["synced"] == 2
+
+
+# --- One sync at a time across the whole app ------------------------------------------
+
+
+async def _link_second_user(client, fake) -> tuple[dict[str, str], dict]:
+    headers = await _register(client, "second@example.com")
+    fake.athlete_id = 222  # a different Strava athlete
+    return headers, await _link(client, headers, fake)
+
+
+def _status(q: Queue, job_id: str) -> str:
+    return Job.fetch(job_id, connection=q.connection).get_status().value
+
+
+async def test_second_users_sync_waits_its_turn(client, auth_headers, fake, async_queue):
+    first = await _link(client, auth_headers, fake)
+    other, second = await _link_second_user(client, fake)
+    assert _status(async_queue, first["sync_job_id"]) == "queued"
+    assert _status(async_queue, second["sync_job_id"]) == "rate_limited"
+    assert async_queue.count == 1  # only the first is on the queue
+
+    # Asking again returns the waiting job: it counts as this user's sync.
+    r = await client.post(SYNC_URL, headers=other)
+    body = r.json()
+    assert body["job_id"] == second["sync_job_id"]
+    assert (body["status"], body["already_queued"]) == ("rate_limited", True)
+
+    # The worker runs them in turn; the second starts once the first frees its slot.
+    run_jobs(async_queue)
+    for linked in (first, second):
+        job = Job.fetch(linked["sync_job_id"], connection=async_queue.connection)
+        assert job.is_finished
+        assert job.return_value()["synced"] == 2
+
+
+async def test_failed_sync_frees_its_slot(client, auth_headers, fake, async_queue, monkeypatch):
+    first = await _link(client, auth_headers, fake)
+    _, second = await _link_second_user(client, fake)
+    failing_user = Job.fetch(first["sync_job_id"], connection=async_queue.connection).args[0]
+    real_sync = strava.sync_activities
+
+    def sync_failing_for_first(session, user_id, full=False):
+        if str(user_id) == failing_user:
+            raise RuntimeError("Strava is down")
+        return real_sync(session, user_id, full=full)
+
+    monkeypatch.setattr(strava, "sync_activities", sync_failing_for_first)
+    run_jobs(async_queue)
+    assert _status(async_queue, first["sync_job_id"]) == "failed"
+    assert _status(async_queue, second["sync_job_id"]) == "finished"
+
+
+async def test_concurrency_setting_allows_more(
+    client, auth_headers, fake, async_queue, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "strava_sync_concurrency", 2)
+    first = await _link(client, auth_headers, fake)
+    _, second = await _link_second_user(client, fake)
+    assert _status(async_queue, first["sync_job_id"]) == "queued"
+    assert _status(async_queue, second["sync_job_id"]) == "queued"
+
+
+async def test_jobs_lists_waiting_syncs(client, auth_headers, fake, async_queue):
+    await _link(client, auth_headers, fake)
+    other, second = await _link_second_user(client, fake)
+    r = await client.get("/api/v1/jobs", headers=other)
+    body = r.json()
+    assert body["by_status"] == {"rate_limited": 1}
+    assert body["items"][0]["job_id"] == second["sync_job_id"]
+    r = await client.get("/api/v1/jobs", headers=other, params={"status": "rate_limited"})
+    assert r.json()["total"] == 1
+
+
+async def test_webhook_events_are_not_held_back(client, auth_headers, fake, async_queue):
+    await _link(client, auth_headers, fake)
+    await _link_second_user(client, fake)  # waiting behind the first sync
+    event = {
+        "object_type": "activity",
+        "aspect_type": "create",
+        "object_id": 555,
+        "owner_id": 222,
+        "subscription_id": 1,
+        "event_time": 1700000000,
+        "updates": {},
+    }
+    r = await client.post("/api/v1/strava/webhook", json=event)
+    assert r.status_code == 200
+    statuses = sorted(_status(async_queue, job_id) for job_id in async_queue.get_job_ids())
+    assert statuses == ["queued", "queued"]  # the first sync and the webhook event

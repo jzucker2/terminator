@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from stravalib.protocol import Scope
 
@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     queue_name: str = "default"
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
     job_result_ttl_s: int = 7 * 24 * 3600
+    # Strava syncs (link backfills and POST /strava/sync) queued to run or running at once,
+    # across all users. Strava's rate limit is shared by the whole app; more syncs wait in
+    # turn with status "rate_limited". Webhook events aren't limited.
+    strava_sync_concurrency: int = Field(default=1, ge=1)
 
     # Prometheus metrics at GET /metrics (API only; the worker and migrations never load
     # them). Scrapes need an API key with the metrics scope: `make api-key`.

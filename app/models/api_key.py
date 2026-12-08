@@ -49,6 +49,7 @@ class ApiKeyCreate(SQLModel):
 class ApiKeyPublic(SQLModel):
     id: uuid.UUID
     user_id: uuid.UUID
+    owner_email: str
     name: str
     prefix: str
     scopes: list[str]

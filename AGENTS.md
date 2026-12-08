@@ -69,7 +69,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   so `GET /jobs` reports its source and kind.
   For work a user can trigger repeatedly and that is expensive (anything paging through a
   third-party API), use `enqueue_once(queue, key, ...)` with a per-user key, so only one such
-  job is queued or running at a time (see `strava_sync_key`).
+  job is queued or running at a time (see `strava_sync_key`). To cap such jobs across all
+  users too, pass `rate_limit=` an RQ `RateLimit` (see `strava_sync_limit`); waiting jobs have
+  status `rate_limited`, which `enqueue_once` treats as active.
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).

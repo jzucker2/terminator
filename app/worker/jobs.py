@@ -7,7 +7,9 @@ import uuid
 from typing import Any
 
 import structlog
+from rq import RateLimit
 
+from app.core.config import get_settings
 from app.core.db import sync_session
 from app.services import strava
 
@@ -17,6 +19,11 @@ log = structlog.get_logger(__name__)
 def strava_sync_key(user_id: uuid.UUID | str) -> str:
     """Redis key that allows one queued or running Strava sync per user."""
     return f"strava:sync:{user_id}"
+
+
+def strava_sync_limit() -> RateLimit:
+    """How many Strava syncs may be queued or running at once, across all users."""
+    return RateLimit("strava-sync", get_settings().strava_sync_concurrency)
 
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:

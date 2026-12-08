@@ -6,18 +6,27 @@ from typing import Any
 
 from redis import Redis
 from redis.exceptions import WatchError
-from rq import Queue
+from rq import Queue, RateLimit
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
 
 from app.core.config import get_settings
 
 JOB_TIMEOUT_S = 60 * 30
-# Statuses that mean a job will still run (or is running).
-ACTIVE_STATUSES = {JobStatus.QUEUED, JobStatus.STARTED, JobStatus.DEFERRED, JobStatus.SCHEDULED}
+# Statuses that mean a job will still run (or is running). RATE_LIMITED: waiting for a slot
+# under its RateLimit (see enqueue).
+ACTIVE_STATUSES = {
+    JobStatus.QUEUED,
+    JobStatus.STARTED,
+    JobStatus.DEFERRED,
+    JobStatus.SCHEDULED,
+    JobStatus.RATE_LIMITED,
+}
 # A claim key outlives the longest a job should wait plus run. After that a new job may start
-# even if the old one somehow never finished, so a lost job can't block a user forever.
-CLAIM_TTL_S = 2 * JOB_TIMEOUT_S
+# even if the old one somehow never finished, so a lost job can't block a user forever. Jobs
+# can wait a while for a rate limit slot, so this is generous; a finished job's claim is
+# freed by the next enqueue_once call anyway.
+CLAIM_TTL_S = 12 * 3600
 # Between claiming a key and enqueueing the job, the job doesn't exist yet. A claim this
 # fresh whose job is missing is treated as "being enqueued", not as stale.
 CLAIM_GRACE_S = 10
@@ -40,14 +49,24 @@ def enqueue(
     *args: Any,
     user_id: uuid.UUID | str | None = None,
     job_id: str | None = None,
+    rate_limit: RateLimit | None = None,
 ) -> Job:
     """Enqueue a job the way GET /jobs expects: owner in meta, kept for `job_result_ttl_s`.
 
     Pass `user_id` for jobs a user may poll; jobs without one are visible only to superusers.
+    With `rate_limit`, at most its `concurrency` jobs sharing its key are queued or running at
+    once (RQ's RateLimit, kept in Redis, so it holds across workers); the rest wait with
+    status "rate_limited" and are queued oldest first as slots free up. A synchronous queue
+    (tests) runs jobs inline, one at a time, so the limit isn't passed there.
     """
     meta = {"user_id": str(user_id)} if user_id is not None else {}
     return queue.enqueue(
-        func, *args, meta=meta, result_ttl=get_settings().job_result_ttl_s, job_id=job_id
+        func,
+        *args,
+        meta=meta,
+        result_ttl=get_settings().job_result_ttl_s,
+        job_id=job_id,
+        rate_limit=rate_limit if queue.is_async else None,
     )
 
 
@@ -93,6 +112,7 @@ def enqueue_once(
     *args: Any,
     user_id: uuid.UUID | str | None = None,
     replace: bool = False,
+    rate_limit: RateLimit | None = None,
 ) -> Enqueued:
     """Enqueue `func` unless a job claimed under `key` is still queued or running.
 
@@ -104,7 +124,7 @@ def enqueue_once(
     for _ in range(3):
         job_id = uuid.uuid4().hex
         if redis.set(key, job_id, nx=not replace, ex=CLAIM_TTL_S):
-            job = enqueue(queue, func, *args, user_id=user_id, job_id=job_id)
+            job = enqueue(queue, func, *args, user_id=user_id, job_id=job_id, rate_limit=rate_limit)
             return Enqueued(job.id, job.get_status().value, created=True)
 
         raw = redis.get(key)

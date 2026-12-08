@@ -278,6 +278,16 @@ For API clients:
 - Webhook events aren't limited this way, and clients that ignore `already_queued` keep
   working. Their only risk is assuming a `full=true` request ran when it didn't.
 
+**A limited number of syncs across the whole app.** On top of one per user, at most
+`STRAVA_SYNC_CONCURRENCY` syncs (default `1`) are queued to run or running at once, across all
+users, so one person's big backfill doesn't compete with another's for Strava's shared rate
+limit. Syncs beyond that wait with status `rate_limited` and start in the order they were
+requested as earlier ones finish or fail. A waiting sync still counts as that user's sync:
+asking again returns it with `"already_queued": true` and `"status": "rate_limited"`. It
+covers link backfills and `POST /strava/sync`; webhook events aren't held back. The limit is
+kept in Redis by RQ, so it holds however many workers run. Raising it lets more syncs run at
+once (each needs a free worker), at the cost of more Strava requests at the same time.
+
 `GET /jobs` returns totals plus the latest jobs, newest first:
 
 ```json
@@ -286,7 +296,7 @@ For API clients:
 ```
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
-  `strava_webhook`). Filter on either, on `status` (`queued`, `started`, `finished`, `failed`, ...)
+  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
@@ -343,6 +353,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 # List every user's keys, newest first (add ?include_revoked=true for revoked ones)
 curl -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys
 
+# Only keys whose name contains "prom", in any case
+curl -H "Authorization: Bearer $TOKEN" "localhost:8847/api/v1/api-keys?name=prom"
+
 # Revoke one, by the id from the list
 curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys/<id>
 ```
@@ -356,6 +369,7 @@ The list never includes the key or its hash. Each entry has:
 | `prefix` | The visible middle part of the key (`tk_<prefix>_…`), to tell keys apart |
 | `scopes` | e.g. `["metrics"]` |
 | `user_id` | The owner |
+| `owner_email` | The owner's email |
 | `created_at` | When it was created |
 | `last_used_at` | Last successful use (updated at most once a minute); `null` if never used |
 | `expires_at` | When it stops working; `null` if it never expires |
@@ -363,7 +377,7 @@ The list never includes the key or its hash. Each entry has:
 
 Revoking takes effect on the key's next request. The key stays in the database, so it still
 shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
-`404`. `make api-keys` shows the same information, with the owner's email, and
+`404`. `make api-keys` shows the same information, and
 `make revoke-api-key prefix=...` revokes by prefix.
 
 - A key looks like `tk_3f9a1c0b7e42_…`. The middle part is its prefix: it identifies the key in
