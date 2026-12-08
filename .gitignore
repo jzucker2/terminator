@@ -13,6 +13,7 @@ htmlcov/
 
 # readme app example
 terminator-api-key
+settings.json
 
 # Written by .github/scripts/prepare-release.sh
 release-notes.md
