@@ -34,7 +34,9 @@ from prometheus_client.platform_collector import PlatformCollector
 from prometheus_client.process_collector import ProcessCollector
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
+from prometheus_fastapi_instrumentator.routing import get_route_name
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 
 from app.api.deps import require_api_key
 from app.models.api_key import ApiKeyScope
@@ -45,6 +47,25 @@ METRICS_PATH = "/metrics"
 UNMATCHED = "none"
 # Any other method is labelled "other", for the same reason: clients can send any method.
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+def handler_label(info: instrumentator_metrics.Info) -> str:
+    """The route template to label a request with; never a raw path.
+
+    The instrumentator gives the template, or "none" when nothing matched, with one
+    exception: a request that only matches after adding or removing a trailing slash (which
+    Starlette answers with a 307 redirect) gets the raw path, ids included. Anyone could make
+    unbounded time series that way, without logging in. That's the only way the label is a
+    path while no route ran, so label those with the template they redirect to.
+    """
+    handler = info.modified_handler
+    scope = info.request.scope
+    if handler == UNMATCHED or scope.get("route") is not None:
+        return handler  # a template (a route ran) or already "none"
+    path = scope.get("path", "")
+    toggled = path[:-1] if path.endswith("/") else path + "/"
+    target = get_route_name(Request({**scope, "path": toggled}), should_include_root_path=False)
+    return target or UNMATCHED
 
 
 class Metrics:
@@ -75,7 +96,7 @@ class Metrics:
 
         def record(info: instrumentator_metrics.Info) -> None:
             method = info.method if info.method in METHODS else "other"
-            handler = info.modified_handler
+            handler = handler_label(info)
             self.requests.labels(method, handler, info.modified_status).inc()
             self.duration.labels(method, handler).observe(info.modified_duration)
 

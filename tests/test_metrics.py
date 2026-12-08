@@ -106,6 +106,58 @@ async def test_unknown_methods_share_one_label(metrics_app, mclient):
     assert _requests(metrics_app, "/health/live", "405", method="other") == 1
 
 
+async def test_trailing_slash_redirects_are_labelled_by_template(metrics_app, mclient):
+    # Starlette redirects /x/ to /x. The instrumentator labels those with the raw path, so
+    # without our fix every id would make a new time series, without logging in.
+    for _ in range(5):
+        r = await mclient.get(f"/api/v1/activities/{uuid.uuid4()}/")
+        assert r.status_code == 307
+    await mclient.get("/health/live/")
+    assert _requests(metrics_app, "/api/v1/activities/{activity_id}", "307") == 5
+    assert _requests(metrics_app, "/health/live", "307") == 1
+
+
+def _known_handlers(app: FastAPI) -> set[str]:
+    """Every route template the app serves, plus "none"."""
+    paths = {UNMATCHED, "/metrics", "/health/live", "/health/ready", "/version", "/docs"}
+    paths |= {f"/api/v1{p}" if not p.startswith("/api/v1") else p for p in app.openapi()["paths"]}
+    return paths | {"/api/v1/openapi.json", "/docs/oauth2-redirect", "/redoc"}
+
+
+async def test_handler_labels_are_always_templates(metrics_app, mclient):
+    """Odd requests must never put a raw path (or an id) into a label."""
+    some_id = uuid.uuid4()
+    paths = [
+        f"/api/v1/activities/{some_id}",
+        f"/api/v1/activities/{some_id}/",
+        f"/api/v1/activities/{some_id}//",
+        f"//api/v1/activities/{some_id}",
+        f"/api/v1/activities/{some_id}?x=1",
+        "/api/v1/activities/",
+        "/api/v1/gear/g123/",
+        "/api/v1/gear/g123/extra",
+        f"/api/v1/jobs/{some_id}/",
+        f"/api/v1/api-keys/{some_id}/",
+        f"/no/such/{some_id}",
+        f"/no/such/{some_id}/",
+        "/metrics/",
+        "/health/live/",
+        "/version/",
+    ]
+    for path in paths:
+        for method in ("GET", "POST", "DELETE", "BREW"):
+            await mclient.request(method, path)
+    labels = {
+        s.labels["handler"]
+        for m in metrics_app.state.metrics.registry.collect()
+        for s in m.samples
+        if "handler" in s.labels
+    }
+    assert labels, "nothing was recorded"
+    assert labels <= _known_handlers(metrics_app), labels - _known_handlers(metrics_app)
+    assert not any(str(some_id) in label for label in labels)
+
+
 async def test_metrics_not_in_openapi(mclient):
     r = await mclient.get("/api/v1/openapi.json")
     assert "/metrics" not in r.json()["paths"]

@@ -412,7 +412,8 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   `http_request_duration_seconds{method, handler}`: `handler` is the route template, such as
   `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
   bounded. Requests that match no route share `handler="none"`, and methods other than the
-  standard ones share `method="other"`. `status` is the exact code (`200`, `401`). Scrapes of
+  standard ones share `method="other"`. A trailing-slash redirect (`/x/` answered with `307`
+  to `/x`) is labelled with the template it redirects to. `status` is the exact code (`200`, `401`). Scrapes of
   `/metrics` itself aren't counted.
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
 
