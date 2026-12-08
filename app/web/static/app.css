@@ -16,6 +16,8 @@
   --strava: #fc4c02;
   --stripe: #f3f5f8;
   --row-hover: #e8eef9;
+  --head-bg: #e6eaf0;
+  --head-text: #2b3440;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -35,6 +37,8 @@
     --danger: #ef5350;
     --stripe: #20262e;
     --row-hover: #26303d;
+    --head-bg: #2a313b;
+    --head-text: #d5dbe3;
   }
 }
 * { box-sizing: border-box; }
@@ -104,7 +108,10 @@ details.danger summary { cursor: pointer; color: var(--danger); }
 
 table { width: 100%; border-collapse: collapse; background: var(--card); }
 th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+th {
+  font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--head-text); background: var(--head-bg); border-bottom: 2px solid var(--border);
+}
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.muted td { color: var(--muted); }
 /* Every other row shaded, and the row under the pointer highlighted, so rows are easy to follow. */
