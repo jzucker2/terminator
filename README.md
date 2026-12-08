@@ -649,6 +649,25 @@ Bigger features, roughly in order:
   `/totals` combine sources.
 - [x] **Totals split by sport** (0.10.0): with all sports shown, the Totals page stacks each bar by
   sport, with a legend and the same numbers as a table.
+- [ ] **Activity breakdowns**: laps, splits (per km and per mile) and best efforts, from an
+  activity's full details. They're stored in `raw` today ("Get full details from Strava") but
+  not shown or queryable. Likely tables of their own (`strava_activity_laps`,
+  `strava_activity_splits`, `strava_activity_best_efforts`), keyed to the activity and
+  replaced whole whenever full details are stored, filled from `raw` in the migration; then
+  tables on the activity page, and best efforts across activities (fastest 5k this year).
+  Segment efforts could follow the same way.
+- [ ] **Local gear fields**: columns of ours on `strava_gear` that syncs never change (like an
+  activity's `local_name`), set in the GUI:
+  - `is_running` and `is_active`, shown on the Gear page, filterable there and in
+    `GET /gear`, and editable in the GUI, including selecting several at once to mark them
+    not active (for a big backfill of old shoes).
+  - The activity edit dialog offers only active gear, so the list stays short (the
+    activity's current gear stays selectable even if it isn't active). `is_running` could
+    narrow it further by sport (running shoes for runs).
+  - Show Strava's default gear (`primary`, already stored per kind), filter on it, and an
+    endpoint for the default gear. Strava's API can't change which gear is primary, so a
+    default set in the GUI would be a local override: decide whether that's wanted.
+  - Check whether Strava's gear payload (`raw`) says retired, to fill in `is_active`.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
