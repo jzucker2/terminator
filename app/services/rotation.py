@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import StravaActivity, User
 from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
@@ -181,7 +182,7 @@ def _day(
 
 async def status(session: AsyncSession, user: User, today: date | None = None) -> RotationStatus:
     tz = get_settings().timezone
-    today = today or datetime.now(tz).date()
+    today = today or server_time.today()
     days = rules(user).days
     since = datetime.combine(today - timedelta(days=LOOKBACK_DAYS), time(), tz)
     until = datetime.combine(today + timedelta(days=1), time(), tz)

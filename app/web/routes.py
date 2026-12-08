@@ -33,6 +33,7 @@ from app.api.deps import QueueDep, RedisDep, SessionDep, client_ip
 from app.api.routes.auth import check_login
 from app.api.routes.strava import RETURN_COOKIE, RETURN_COOKIE_MAX_AGE_S
 from app.core import auth_events
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, hash_password, verify_password
@@ -316,7 +317,7 @@ def render(
             "gear_columns": gear_columns(user.gear_columns if user else None),
             "gear_names": {},
             # In TIMEZONE; activity lists mark the rows whose local start date is today.
-            "today": datetime.now(settings.timezone).date(),
+            "today": server_time.today(),
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -378,7 +379,7 @@ async def home(
     if user is None:
         return redirect("/login")
     first_day = WeekStart(user.week_start).weekday
-    today = datetime.now(get_settings().timezone).date()
+    today = server_time.today()
     this_week = charts.period_start(today, "week", first_day)
     start = this_week
     if week:
@@ -884,7 +885,7 @@ async def totals_page(
 ) -> Response:
     if metric not in METRICS:
         metric = "distance"
-    today = datetime.now(get_settings().timezone).date()
+    today = server_time.today()
     window = DEFAULT_SPAN.get(period) if span == "default" else None
     after = datetime.combine(today - window, datetime.min.time()) if window else None
     filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after)

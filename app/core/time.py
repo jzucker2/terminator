@@ -1,6 +1,17 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from app.core.config import get_settings
+
+
+def now() -> datetime:
+    """The current time in the server's TIMEZONE. The one clock for calendar questions
+    ("today", "this week"); tests replace it to run on chosen days."""
+    return datetime.now(get_settings().timezone)
+
+
+def today() -> date:
+    """Today's date in the server's TIMEZONE (see `now`)."""
+    return now().date()
 
 
 def with_server_tz(value: datetime | None) -> datetime | None:
