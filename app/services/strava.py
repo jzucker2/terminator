@@ -142,6 +142,10 @@ def _str(value: Any) -> str | None:
     return str(getattr(value, "root", value))
 
 
+def _float(value: Any) -> float | None:
+    return float(value) if value is not None else None
+
+
 def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any]:
     """Map a stravalib activity onto our columns. Units: metres, seconds, m/s."""
     return {
@@ -163,6 +167,15 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
         "max_speed_mps": float(a.max_speed) if a.max_speed is not None else None,
         "average_heartrate": a.average_heartrate,
         "max_heartrate": a.max_heartrate,
+        "elev_high_m": _float(a.elev_high),
+        "elev_low_m": _float(a.elev_low),
+        "start_lat": a.start_latlng.lat if a.start_latlng else None,
+        "start_lng": a.start_latlng.lon if a.start_latlng else None,
+        "end_lat": a.end_latlng.lat if a.end_latlng else None,
+        "end_lng": a.end_latlng.lon if a.end_latlng else None,
+        "achievement_count": a.achievement_count,
+        "kudos_count": a.kudos_count,
+        "workout_type": a.workout_type,
         "average_watts": a.average_watts,
         "kilojoules": a.kilojoules,
         "trainer": a.trainer,
@@ -172,11 +185,9 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
         "summary_polyline": a.map.summary_polyline if a.map else None,
         "gear_id": a.gear_id or None,
         "raw": a.model_dump(mode="json", exclude_none=True),
+        # Only when the summary has it, so a sync never clears what full details stored.
+        **({"device_name": a.device_name} if a.device_name else {}),
     }
-
-
-def _float(value: Any) -> float | None:
-    return float(value) if value is not None else None
 
 
 def detail_values(a: SummaryActivity) -> dict[str, Any]:
@@ -186,6 +197,8 @@ def detail_values(a: SummaryActivity) -> dict[str, Any]:
     if not isinstance(a, DetailedActivity):
         return {}
     return {
+        "device_name": a.device_name,
+        "description": a.description,
         "calories_kcal": _float(a.calories),
         "average_temp_c": _float(a.average_temp),
         "perceived_exertion": _float(a.perceived_exertion),

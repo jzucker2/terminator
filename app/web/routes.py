@@ -38,7 +38,13 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
 from app.models.rotation import RotationRules
-from app.models.strava import ActivitySums, GearKind, Period, is_generic_name
+from app.models.strava import (
+    WORKOUT_TYPES,
+    ActivitySums,
+    GearKind,
+    Period,
+    is_generic_name,
+)
 from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
 from app.services import (
     activities,
@@ -201,6 +207,7 @@ templates.env.filters.update(
 )
 templates.env.globals.update(
     is_generic_name=is_generic_name,
+    workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
