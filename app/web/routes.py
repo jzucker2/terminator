@@ -935,16 +935,27 @@ async def totals_page(
     session: SessionDep,
     user: WebUser,
     period: Period = Period.month,
-    metric: str = "distance",
+    metric: str | None = None,
     sport: str | None = None,
+    split: Annotated[str, Query(pattern="^(sport|preset)$")] = "sport",
+    preset: str | None = None,
     span: Annotated[str, Query(pattern="^(default|all)$")] = "default",
 ) -> Response:
     if metric not in METRICS:
-        metric = "distance"
+        # Preset workouts mostly have no distance: time says more about them.
+        metric = "time" if split == "preset" else "distance"
     today = server_time.today()
     window = DEFAULT_SPAN.get(period) if span == "default" else None
     after = datetime.combine(today - window, datetime.min.time()) if window else None
-    filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after)
+    all_presets = presets.ordered(user)
+    # By preset, only activities that are one count, in the chart and in the sums alike.
+    if preset:
+        chosen: tuple[str, ...] | None = (preset,)
+    elif split == "preset":
+        chosen = tuple(all_presets)  # none at all: nothing counts
+    else:
+        chosen = None
+    filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after, presets=chosen)
     totals = await activities.activity_totals(
         session, user.id, period, filters=filters, week_start=user.week_start
     )
@@ -952,7 +963,7 @@ async def totals_page(
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
     sports = await activities.count_activities(session, user.id)
     chart = stacked = None
-    legend: list[tuple[str, str, str | None]] = []  # CSS class, name, sport type (None: Other)
+    legend: list[tuple[str, str, Markup]] = []  # CSS class, name, icon
     by_sport_rows: list[tuple[date, list[float], float]] = []
     if values:
         first = after.date() if after else min(values)
@@ -962,34 +973,42 @@ async def totals_page(
         def fmt(v: float) -> str:
             return _metric_fmt(metric, v, user.units)
 
-        if sport:
+        if preset or (sport and split == "sport"):
             chart = charts.bar_chart(points, period.value, fmt, bar_width=_bar_width(period))
         else:
-            # All sports: each bar split by sport. Colours follow each sport's all-time
-            # activity count, so a sport keeps its colour whatever the period or metric.
-            ranked = [s for s in sports.by_sport_type if s != activities.UNKNOWN_SPORT]
-            ranked = ranked[: charts.SERIES_SLOTS]
-            names = [charts.sport_label(s) for s in ranked] + [charts.OTHER]
-            split = await activities.activity_totals(
+            # Each bar split by sport or by preset. A sport's colour follows its all-time
+            # activity count, a preset's its place among your presets, so either keeps its
+            # colour whatever the period or metric. The rest share "Other".
+            if split == "preset":
+                ranked = all_presets[: charts.SERIES_SLOTS]
+                names = [*ranked, charts.OTHER]
+                icons_shown = [_preset_icon(name) for name in ranked] + [Markup("")]
+            else:
+                ranked = [s for s in sports.by_sport_type if s != activities.UNKNOWN_SPORT]
+                ranked = ranked[: charts.SERIES_SLOTS]
+                names = [charts.sport_label(s) for s in ranked] + [charts.OTHER]
+                icons_shown = [_sport_icon(s) for s in ranked] + [_sport_icon(None)]
+            split_totals = await activities.activity_totals(
                 session,
                 user.id,
                 period,
-                by_sport=True,
+                by_sport=split == "sport",
+                by_preset=all_presets if split == "preset" else None,
                 filters=filters,
                 week_start=user.week_start,
             )
             per: dict[date, list[float]] = {}
-            for b in split.buckets:
-                n = ranked.index(b.sport_type) if b.sport_type in ranked else len(ranked)
+            for b in split_totals.buckets:
+                group = b.preset if split == "preset" else b.sport_type
+                n = ranked.index(group) if group in ranked else len(ranked)
                 per.setdefault(b.start, [0.0] * len(names))[n] += float(getattr(b, field))
             series_points = [(d, per.get(d, [0.0] * len(names))) for d, _ in points]
             stacked = charts.stacked_bar_chart(
                 series_points, names, period.value, fmt, bar_width=_bar_width(period)
             )
             present = [any(v[n] for v in per.values()) for n in range(len(names))]
-            types: list[str | None] = [*ranked, None]
             legend = [
-                (charts.series_class(n, name), name, types[n])
+                (charts.series_class(n, name), name, icons_shown[n])
                 for n, name in enumerate(names)
                 if present[n]
             ]
@@ -1013,6 +1032,9 @@ async def totals_page(
         "periods": [p.value for p in Period],
         "sport": sport,
         "sports": sports.by_sport_type,
+        "split": split,
+        "preset": preset,
+        "all_presets": all_presets,
         "span": span,
         "rows": list(reversed(totals.buckets)),
     }

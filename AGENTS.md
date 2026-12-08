@@ -172,6 +172,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   fields they don't declare (such as `retired`). Effective values (`active`, `running`,
   `default`) are computed in `GearPublic` and, for filters, as SQL in `services/gear.py`; keep
   the two in step.
+- **Presets**: whether two names are the same preset is `presets.key` (spacing and case don't
+  count); in SQL, `activities.workout_key()` applies the same rule to an activity (its
+  `preset_name`, else its name). The rotation and preset totals both rely on it: change the two
+  together.
 - **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
   migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
   `activity_values`, rather than re-syncing from Strava.
