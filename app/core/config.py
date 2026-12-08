@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     environment: Literal["local", "test", "production"] = "local"
-    project_name: str = "Strava Sync"
+    project_name: str = "terminator"
     api_v1_prefix: str = "/api/v1"
     log_level: str = "INFO"
     cors_origins: list[str] = []

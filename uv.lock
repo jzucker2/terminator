@@ -2288,7 +2288,31 @@ wheels = [
 ]
 
 [[package]]
-name = "strava-app"
+name = "stravalib"
+version = "2.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "arrow" },
+    { name = "pint" },
+    { name = "pydantic" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b4/12/13845a2c5f1eb99271ea7156b23d200a5e7fa55659aa18e8c020d3638944/stravalib-2.6.0.tar.gz", hash = "sha256:6aef4055ea3e7cae4977b2d1a30cc8a054c487658e07d3d06bb3b90074025790", size = 4137141, upload-time = "2026-08-27T07:01:17.626Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fb/b7/dbf85ef7bff9a3cdfb8c7664d43259ac100f36bb10d17d629f70c74613a4/stravalib-2.6.0-py3-none-any.whl", hash = "sha256:5c111066e706eaf94aa908dd0308480dc541dc9e903d17058ab3b682863f5d09", size = 134519, upload-time = "2026-08-27T07:01:15.684Z" },
+]
+
+[[package]]
+name = "structlog"
+version = "26.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/89/b4a0bcfdf4f71a3dea31379f095929613d7e4528a0996bca6aa964cd0dca/structlog-26.1.0.tar.gz", hash = "sha256:f63a716cbd1b1291cf7661de7794b455acfa4c43c5bcf1630e6ad5ddc1adb3b7", size = 1459881, upload-time = "2026-06-06T07:33:39.348Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl", hash = "sha256:e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e", size = 73764, upload-time = "2026-06-06T07:33:38.046Z" },
+]
+
+[[package]]
+name = "terminator"
 version = "0.5.0"
 source = { virtual = "." }
 dependencies = [
@@ -2348,30 +2372,6 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "testcontainers", extras = ["postgres", "redis"], specifier = ">=4.15.0" },
-]
-
-[[package]]
-name = "stravalib"
-version = "2.6.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "arrow" },
-    { name = "pint" },
-    { name = "pydantic" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/12/13845a2c5f1eb99271ea7156b23d200a5e7fa55659aa18e8c020d3638944/stravalib-2.6.0.tar.gz", hash = "sha256:6aef4055ea3e7cae4977b2d1a30cc8a054c487658e07d3d06bb3b90074025790", size = 4137141, upload-time = "2026-08-27T07:01:17.626Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/fb/b7/dbf85ef7bff9a3cdfb8c7664d43259ac100f36bb10d17d629f70c74613a4/stravalib-2.6.0-py3-none-any.whl", hash = "sha256:5c111066e706eaf94aa908dd0308480dc541dc9e903d17058ab3b682863f5d09", size = 134519, upload-time = "2026-08-27T07:01:15.684Z" },
-]
-
-[[package]]
-name = "structlog"
-version = "26.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/5e/89/b4a0bcfdf4f71a3dea31379f095929613d7e4528a0996bca6aa964cd0dca/structlog-26.1.0.tar.gz", hash = "sha256:f63a716cbd1b1291cf7661de7794b455acfa4c43c5bcf1630e6ad5ddc1adb3b7", size = 1459881, upload-time = "2026-06-06T07:33:39.348Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl", hash = "sha256:e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e", size = 73764, upload-time = "2026-06-06T07:33:38.046Z" },
 ]
 
 [[package]]

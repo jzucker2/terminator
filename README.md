@@ -22,6 +22,7 @@ Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, D
   - [Metrics](#metrics)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
+  - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
 - [CI / images](#ci--images)
 - [Versioning and releases](#versioning-and-releases)
 - [Security notes](#security-notes)
@@ -479,6 +480,26 @@ make migration m="add something"   # autogenerate a migration (stack must be up)
 ```
 
 See [AGENTS.md](AGENTS.md) for layout and conventions.
+
+### Upgrading from 0.4.x: the Compose project is now `terminator`
+
+Before 0.5.0 the Compose project was called `strava-app`. Docker names volumes after the
+project, so after upgrading the stack would start with new, empty `terminator_pgdata` and
+`terminator_redisdata` volumes. Your data is still in the `strava-app_*` ones; copy it across
+once, with the stack stopped:
+
+```bash
+docker compose -p strava-app down            # stop the old stack; keeps its volumes
+docker compose up --no-start db redis        # create the new, empty volumes
+for v in pgdata redisdata; do
+  docker run --rm --entrypoint sh -v strava-app_$v:/from:ro -v terminator_$v:/to \
+    postgres:17-alpine -c 'cp -a /from/. /to/'
+done
+make up
+```
+
+Check your data is there (e.g. `GET /activities/count`), then remove the old volumes and image:
+`docker volume rm strava-app_pgdata strava-app_redisdata` and `docker image rm strava-app:local`.
 
 ## CI / images
 
