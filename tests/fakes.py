@@ -1,0 +1,105 @@
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from stravalib import exc
+from stravalib.model import DetailedActivity, DetailedAthlete, SummaryActivity, SummaryAthlete
+
+ATHLETE_ID = 987654
+
+
+def make_activity(activity_id: int, days_ago: int = 1, **extra: Any) -> dict[str, Any]:
+    start = datetime.now(UTC) - timedelta(days=days_ago)
+    return {
+        "id": activity_id,
+        "name": f"Run {activity_id}",
+        "sport_type": "Run",
+        "type": "Run",
+        "start_date": start.isoformat(),
+        "start_date_local": start.replace(tzinfo=None).isoformat(),
+        "timezone": "(GMT-08:00) America/Los_Angeles",
+        "distance": 10012.5,
+        "moving_time": 3000,
+        "elapsed_time": 3100,
+        "total_elevation_gain": 55.0,
+        "average_speed": 3.3,
+        "max_speed": 5.1,
+        "average_heartrate": 150.2,
+        "map": {"id": f"a{activity_id}", "summary_polyline": "abc"},
+        **extra,
+    }
+
+
+class FakeStrava:
+    """Stands in for stravalib.Client and records calls."""
+
+    def __init__(self, activities: list[dict[str, Any]] | None = None) -> None:
+        self.activities = activities or []
+        self.calls: list[tuple[str, Any]] = []
+        self.access_token: str | None = None
+        self.athlete_id = ATHLETE_ID
+        self.refresh_count = 0
+        # Knobs for failure scenarios
+        self.revoked = False  # Strava says our grant is gone (401)
+        self.deauthorize_error: Exception | None = None
+        self.fail_after: int | None = None  # get_activities raises after N items
+        self.missing: set[int] = set()  # get_activity 404s for these ids
+        self.on_activity: Any = None  # called once, after the first activity is yielded
+
+    def __call__(self, access_token: str | None = None) -> "FakeStrava":
+        self.access_token = access_token
+        return self
+
+    def authorization_url(self, **kwargs: Any) -> str:
+        self.calls.append(("authorization_url", kwargs))
+        return f"https://www.strava.com/oauth/authorize?state={kwargs['state']}"
+
+    def _token(self, suffix: str, expires_in: int = 21600) -> dict[str, Any]:
+        return {
+            "access_token": f"access-{suffix}",
+            "refresh_token": f"refresh-{suffix}",
+            "expires_at": int(time.time()) + expires_in,
+        }
+
+    def exchange_code_for_token(self, **kwargs: Any):
+        self.calls.append(("exchange", kwargs))
+        athlete = SummaryAthlete.model_validate(
+            {"id": self.athlete_id, "firstname": "Ada", "lastname": "Runner"}
+        )
+        return self._token("1"), athlete
+
+    def refresh_access_token(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("refresh", kwargs))
+        if self.revoked:
+            raise exc.AccessUnauthorized("Unauthorized")
+        self.refresh_count += 1
+        return self._token(str(self.refresh_count + 1))
+
+    def get_activities(self, after=None, before=None, limit=None):
+        self.calls.append(("get_activities", {"after": after, "token": self.access_token}))
+        for i, a in enumerate(self.activities):
+            if self.fail_after is not None and i >= self.fail_after:
+                raise exc.Fault("500 Server Error")
+            yield SummaryActivity.model_validate(a)
+            if self.on_activity is not None:
+                hook, self.on_activity = self.on_activity, None
+                hook()
+
+    def get_activity(self, activity_id: int, include_all_efforts: bool = False):
+        self.calls.append(("get_activity", activity_id))
+        if activity_id in self.missing:
+            raise exc.ObjectNotFound("Not Found")
+        return DetailedActivity.model_validate(
+            make_activity(activity_id, name="From webhook", athlete={"id": self.athlete_id})
+        )
+
+    def get_athlete(self):
+        self.calls.append(("get_athlete", None))
+        if self.revoked:
+            raise exc.AccessUnauthorized("Unauthorized")
+        return DetailedAthlete.model_validate({"id": self.athlete_id})
+
+    def deauthorize(self) -> None:
+        self.calls.append(("deauthorize", self.access_token))
+        if self.deauthorize_error is not None:
+            raise self.deauthorize_error

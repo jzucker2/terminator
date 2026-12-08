@@ -1,1 +1,237 @@
 # terminator
+
+FastAPI service that links users' Strava accounts and syncs their activities into
+Postgres, with background jobs on Redis.
+
+**Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
+Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, Docker Compose.
+
+## Quick start
+
+1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
+   **Authorization Callback Domain** to `localhost`. When you connect, leave the activity
+   permission checked; the callback refuses links without it.
+2. Set up and run:
+
+   ```bash
+   make env          # creates .env with generated SECRET_KEY / TOKEN_ENCRYPTION_KEY
+   # edit .env: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET
+   make up           # db, redis, migrations, api, worker
+   ```
+
+3. Open <http://localhost:8847/docs>.
+
+## Using the API
+
+```bash
+API=http://localhost:8847/api/v1
+
+# Register and log in (OAuth2 password flow; username is the email)
+curl -X POST $API/auth/register -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"a-long-password"}'
+TOKEN=$(curl -s -X POST $API/auth/login -d 'username=me@example.com&password=a-long-password' | jq -r .access_token)
+# Locally, `TOKEN=$(make token)` does the same without a password (see "Access tokens" below).
+
+# Link Strava: open the returned URL in a browser and approve.
+curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
+# Strava redirects to /strava/callback, which stores the tokens and queues a full sync.
+
+# Read what's been synced (local database only; never calls Strava)
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=20"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=2026-01-01&before=2026-02-01"
+curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
+
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
+curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
+curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" # job counts + recent
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
+| `GET /users/me` | Current user |
+| `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
+| `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
+| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
+| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
+| `GET /activities/count` | How many synced activities match the filters, total and per sport type |
+| `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
+| `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
+| `GET /jobs/{id}` | Status of your job |
+| `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+| `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
+
+### Access tokens
+
+Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30). After that every call
+returns `401 {"detail":"Could not validate credentials"}`. You can get a new one three ways:
+
+- **`make token`** (local; stack must be up) prints a fresh token without a password. With a
+  single user it needs no arguments:
+
+  ```bash
+  TOKEN=$(make token)
+  TOKEN=$(make token email=me@example.com)              # when there are several users
+  TOKEN=$(make token email=me@example.com minutes=600)  # custom lifetime
+  ```
+
+  It signs the token with `SECRET_KEY` inside the api container, so it only works for someone
+  who can already run commands there.
+- **Log in again** with `POST /auth/login`, as above.
+- **Refresh**: `POST /auth/refresh` with `{"refresh_token": "..."}` from the login response
+  returns a new pair. Refresh tokens last 14 days.
+
+For local development, set a longer lifetime in `.env`, e.g. `ACCESS_TOKEN_EXPIRE_MINUTES=1440`
+(a day), then `make up`. Keep it short in production: a leaked access token works until it
+expires.
+
+### Reading activities
+
+`/activities` only returns what's already in Postgres. It never calls Strava, so it's
+fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
+the webhook) and read again once the job finishes.
+
+`GET /activities` and `GET /activities/count` take the same filters, combined with AND:
+
+| Filter | Example | Matches |
+| --- | --- | --- |
+| `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names; `unknown` matches activities with no sport type) |
+| `after` | `after=2026-01-01` | Started at or after this time |
+| `before` | `before=2026-02-01` | Started before this time |
+| `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+
+- `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
+  the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
+- A flag filter skips activities where Strava didn't report that flag at all.
+- The count response looks like `{"count": 412, "by_sport_type": {"Run": 300, "Ride": 112}}`,
+  largest first. Activities with no sport type are counted under `unknown`. The sport type
+  names in it are the values `sport_type` accepts.
+- Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
+  `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
+- The list leaves out `raw`; `GET /activities/{id}` includes it.
+
+### Timezone
+
+Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
+times without an offset are read in that zone, with daylight saving applied, so
+`after=2026-01-01` means midnight there. A name that doesn't exist stops the app at startup.
+Storage and responses stay in UTC. Each activity also carries Strava's own `start_date_local`
+and `timezone`.
+
+### Jobs
+
+Syncs and webhook events run as background jobs. `GET /jobs` returns totals plus the latest
+jobs, newest first:
+
+```json
+{"total": 3, "by_status": {"finished": 2, "failed": 1}, "by_source": {"strava": 3},
+ "by_kind": {"strava_sync": 2, "strava_webhook": 1}, "retention_s": 604800, "items": [...]}
+```
+
+- `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
+  `strava_webhook`). Filter on either, on `status` (`queued`, `started`, `finished`, `failed`, ...)
+  and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
+- Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
+  failed jobs for a year.
+- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
+  (see [Superusers](#superusers)).
+
+### Superusers
+
+A superuser is an ordinary user with the `is_superuser` flag set. Today the flag allows exactly
+one thing: `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs
+such as Strava webhook events. Everyone else gets `403` for `all_users=true`. Superusers have no
+other extra access.
+
+There's no API for this, on purpose: only someone who can run commands on the server can grant
+it. With the stack up:
+
+```bash
+make superuser email=me@example.com            # grant
+make superuser email=me@example.com remove=1   # take it away
+```
+
+- The email must belong to an existing user; register first. It's case-insensitive.
+- Inactive users can't be made superusers, but the flag can be removed from them.
+- It takes effect on the next request; no new token is needed, because the flag is read from the
+  database each time.
+- To see who has it: `make psql`, then `SELECT email FROM users WHERE is_superuser;`.
+
+## Strava webhook (optional, off by default)
+
+Polling with `/strava/sync` works without it. To get pushes from Strava when
+activities are created, edited or deleted, or when a user revokes access:
+
+1. Expose the API on public HTTPS (e.g. a tunnel in dev).
+2. In `.env`: `STRAVA_WEBHOOK_ENABLED=true` and `STRAVA_WEBHOOK_VERIFY_TOKEN=<random>`, then `make up`.
+3. `make strava-subscribe url=https://<host>/api/v1/strava/webhook`
+4. Put the printed id in `.env` as `STRAVA_WEBHOOK_SUBSCRIPTION_ID` and restart, so events
+   for any other subscription are refused.
+
+Events are queued and handled by the worker, so the endpoint answers Strava fast.
+Strava doesn't sign webhook events, so the worker never trusts one on its own: it
+re-fetches created or updated activities with the athlete's token, and only deletes an
+activity or unlinks an athlete after the Strava API confirms it.
+
+## Development
+
+```bash
+make install   # uv sync
+make check     # lint + tests (tests need Docker for testcontainers)
+make watch     # stack with live code sync into containers
+make migration m="add something"   # autogenerate a migration (stack must be up)
+```
+
+See [AGENTS.md](AGENTS.md) for layout and conventions.
+
+## CI / images
+
+- `.github/workflows/ci.yml`: `make lint`, `make test-cov`, and an `alembic check` that
+  fails if models changed without a migration.
+- `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
+  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver) with provenance.
+- `.github/workflows/release.yml`: when `VERSION` changes on `master`, creates the GitHub
+  release (see below) and starts the Docker build for its tag.
+- Dependabot keeps Actions, Python deps and the base image current.
+
+## Versioning and releases
+
+The version lives in [`VERSION`](VERSION), as plain `MAJOR.MINOR.PATCH` (semver without
+pre-release suffixes). `pyproject.toml` holds the same number; a test fails if they differ.
+The running app reports it at `GET /version` and in `/docs`.
+
+To release:
+
+```bash
+make bump part=patch    # 0.1.0 -> 0.1.1: fixes
+make bump part=minor    # 0.1.0 -> 0.2.0: new features, nothing breaks
+make bump part=major    # 0.1.0 -> 1.0.0: breaking API changes
+make bump version=1.4.0 # or set it exactly
+make version            # print the current version
+```
+
+`make bump` updates `VERSION`, `pyproject.toml` and `uv.lock`. Commit those three and merge to
+`master`. The Release workflow then:
+
+1. Checks `VERSION` is valid, matches `pyproject.toml`, and is higher than the last release.
+   If tag `v<VERSION>` already exists it does nothing, so merging other changes never re-releases.
+2. Creates tag `v<VERSION>` and a GitHub release. The notes start with a summary (version,
+   number of commits, Docker image) and every commit since the previous release, followed by
+   GitHub's generated list of merged pull requests and new contributors.
+3. Starts the Docker workflow for the tag, which pushes `ghcr.io/<owner>/<repo>:<version>` and
+   `:<major>.<minor>`.
+
+The first release is `v0.1.0`, created when `VERSION` first lands on `master`. To preview the
+notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, then read
+`release-notes.md` (it's gitignored).
+
+## Security notes
+
+- Strava access and refresh tokens are Fernet-encrypted at rest (`TOKEN_ENCRYPTION_KEY`).
+  Rotating that key makes stored tokens unreadable, so users would need to reconnect.
+- Change `SECRET_KEY` and the Postgres password for any non-local deployment.

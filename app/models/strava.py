@@ -1,0 +1,111 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlmodel import Field, SQLModel
+
+from app.models.base import Timestamps, UUIDPrimaryKey
+
+
+class StravaAccount(UUIDPrimaryKey, Timestamps, table=True):
+    """A user's linked Strava athlete. OAuth tokens are Fernet-encrypted at rest."""
+
+    __tablename__ = "strava_accounts"
+
+    user_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    )
+    athlete_id: int = Field(sa_type=BigInteger, unique=True, index=True)
+    firstname: str | None = None
+    lastname: str | None = None
+    scope: str | None = None
+    access_token_enc: str
+    refresh_token_enc: str
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True))
+    last_synced_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class StravaAccountPublic(SQLModel):
+    athlete_id: int
+    firstname: str | None
+    lastname: str | None
+    scope: str | None
+    last_synced_at: datetime | None
+
+
+class ActivityBase(SQLModel):
+    strava_id: int = Field(sa_type=BigInteger, unique=True, index=True)
+    name: str | None = None
+    sport_type: str | None = Field(default=None, index=True)
+    start_date: datetime | None = Field(default=None, sa_type=DateTime(timezone=True), index=True)
+    # Wall-clock time where the activity happened (no tz), as Strava reports it.
+    start_date_local: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
+    timezone: str | None = None
+    distance_m: float | None = None
+    moving_time_s: int | None = None
+    elapsed_time_s: int | None = None
+    total_elevation_gain_m: float | None = None
+    average_speed_mps: float | None = None
+    max_speed_mps: float | None = None
+    average_heartrate: float | None = None
+    max_heartrate: float | None = None
+    average_watts: float | None = None
+    kilojoules: float | None = None
+    trainer: bool | None = None
+    commute: bool | None = None
+    manual: bool | None = None
+    private: bool | None = None
+    summary_polyline: str | None = None
+
+
+class Activity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
+    __tablename__ = "activities"
+
+    user_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    # The Strava athlete this activity came from. Lets us drop a previous athlete's
+    # activities when a user links a different Strava account. Nullable only for rows
+    # synced before this column existed.
+    athlete_id: int | None = Field(default=None, sa_type=BigInteger, index=True)
+    # Full Strava payload, so new fields can be backfilled without re-fetching.
+    raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+
+
+class ActivityPublic(ActivityBase):
+    id: uuid.UUID
+
+
+class ActivityDetail(ActivityPublic):
+    """One activity, with Strava's full stored payload."""
+
+    created_at: datetime
+    updated_at: datetime
+    raw: dict[str, Any]
+
+
+class ActivityCount(SQLModel):
+    count: int
+    # Sport type -> count, largest first. Activities without one are under "unknown".
+    by_sport_type: dict[str, int]
+
+
+class ActivityPage(SQLModel):
+    items: list[ActivityPublic]
+    total: int
+    limit: int
+    offset: int
+
+
+class JobAccepted(SQLModel):
+    job_id: str
+    status: str
+
+
+class JobStatus(SQLModel):
+    job_id: str
+    status: str
+    result: Any | None = None
+    error: str | None = None

@@ -1,0 +1,400 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlmodel import select
+
+from app.core.db import sync_session
+from app.core.security import create_token, decrypt
+from app.models import Activity, StravaAccount
+from app.services import strava
+from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeStrava:
+    f = FakeStrava(activities=[make_activity(1, days_ago=3), make_activity(2, days_ago=1)])
+    monkeypatch.setattr(strava, "new_client", f)
+    return f
+
+
+async def _link(client, auth_headers, fake) -> dict:
+    r = await client.get("/api/v1/strava/connect", headers=auth_headers)
+    url = r.json()["authorization_url"]
+    state = url.split("state=")[1]
+    params = {"code": "abc", "state": state, "scope": "read,activity:read_all"}
+    r = await client.get("/api/v1/strava/callback", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_connect_and_callback_links_account_and_syncs(client, auth_headers, fake):
+    body = await _link(client, auth_headers, fake)
+    assert body["athlete_id"] == ATHLETE_ID
+
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        assert account.access_token_enc != "access-1"  # encrypted at rest
+        assert decrypt(account.access_token_enc) == "access-1"
+
+    # The callback queues a full sync; the test queue runs it inline.
+    r = await client.get(f"/api/v1/jobs/{body['sync_job_id']}", headers=auth_headers)
+    assert r.json()["status"] == "finished"
+    assert r.json()["result"]["synced"] == 2
+
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    page = r.json()
+    assert page["total"] == 2
+    assert page["items"][0]["strava_id"] == 2  # newest first
+    assert page["items"][0]["distance_m"] == pytest.approx(10012.5)
+    assert page["items"][0]["sport_type"] == "Run"
+
+
+async def test_callback_rejects_bad_state(client, fake):
+    r = await client.get("/api/v1/strava/callback", params={"code": "x", "state": "bogus"})
+    assert r.status_code == 400
+
+
+async def test_callback_rejects_missing_activity_scope(client, auth_headers, fake):
+    r = await client.get("/api/v1/strava/connect", headers=auth_headers)
+    state = r.json()["authorization_url"].split("state=")[1]
+    r = await client.get(
+        "/api/v1/strava/callback", params={"code": "abc", "state": state, "scope": "read"}
+    )
+    assert r.status_code == 400
+    assert not any(c[0] == "exchange" for c in fake.calls)  # never swapped the code
+    with sync_session() as s:
+        assert s.exec(select(StravaAccount)).first() is None
+
+
+async def test_callback_rejects_access_token_as_state(client, auth_headers, fake):
+    access = auth_headers["Authorization"].removeprefix("Bearer ")
+    r = await client.get("/api/v1/strava/callback", params={"code": "x", "state": access})
+    assert r.status_code == 400
+
+
+async def test_incremental_sync_is_idempotent(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    fake.activities.append(make_activity(1, days_ago=3, name="Renamed"))
+    r = await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert r.status_code == 202
+    last_call = [c for c in fake.calls if c[0] == "get_activities"][-1]
+    assert last_call[1]["after"] is not None  # incremental
+
+    with sync_session() as s:
+        rows = s.exec(select(Activity).order_by(Activity.strava_id)).all()
+        assert [r.strava_id for r in rows] == [1, 2]
+        assert rows[0].name == "Renamed"
+
+
+async def test_expired_token_is_refreshed(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        account.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        s.add(account)
+        s.commit()
+
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert any(c[0] == "refresh" for c in fake.calls)
+    assert fake.access_token == "access-2"
+    with sync_session() as s:
+        assert decrypt(s.exec(select(StravaAccount)).one().refresh_token_enc) == "refresh-2"
+
+
+async def test_sync_without_account_404(client, auth_headers):
+    r = await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert r.status_code == 404
+
+
+async def test_jobs_are_private(client, auth_headers, fake):
+    body = await _link(client, auth_headers, fake)
+    await client.post(
+        "/api/v1/auth/register", json={"email": "other@example.com", "password": "otherpass123"}
+    )
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "other@example.com", "password": "otherpass123"}
+    )
+    other = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = await client.get(f"/api/v1/jobs/{body['sync_job_id']}", headers=other)
+    assert r.status_code == 404
+
+
+async def test_unlink(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    r = await client.delete("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 204
+    assert ("deauthorize", "access-1") in fake.calls
+    r = await client.get("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 404
+
+
+async def test_webhook_verify_and_event(client, auth_headers, fake):
+    r = await client.get(
+        "/api/v1/strava/webhook",
+        params={"hub.mode": "subscribe", "hub.challenge": "xyz", "hub.verify_token": "verify-me"},
+    )
+    assert r.json() == {"hub.challenge": "xyz"}
+    r = await client.get(
+        "/api/v1/strava/webhook",
+        params={"hub.mode": "subscribe", "hub.challenge": "xyz", "hub.verify_token": "nope"},
+    )
+    assert r.status_code == 403
+
+    await _link(client, auth_headers, fake)
+    event = {
+        "updates": {},
+        "object_type": "activity",
+        "aspect_type": "create",
+        "object_id": 555,
+        "owner_id": ATHLETE_ID,
+        "subscription_id": 1,
+        "event_time": 1700000000,
+    }
+    r = await client.post("/api/v1/strava/webhook", json=event)
+    assert r.status_code == 200
+    with sync_session() as s:
+        assert s.exec(select(Activity).where(Activity.strava_id == 555)).one().name == (
+            "From webhook"
+        )
+
+
+def test_state_token_type_is_checked():
+    import uuid
+
+    from app.core.security import InvalidTokenError, decode_token
+
+    token = create_token(uuid.uuid4(), "strava_state", timedelta(minutes=1))
+    with pytest.raises(InvalidTokenError):
+        decode_token(token, "access")
+
+
+# --- Regression tests for review findings ---------------------------------------------
+
+
+async def _register(client, email: str) -> dict[str, str]:
+    await client.post("/api/v1/auth/register", json={"email": email, "password": "password-123"})
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": email, "password": "password-123"}
+    )
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _expire_token() -> None:
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        account.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        s.add(account)
+        s.commit()
+
+
+async def test_refresh_uses_token_another_worker_already_refreshed(client, auth_headers, fake):
+    """Strava kills the old refresh token on refresh, so a worker holding a stale copy
+    must pick up the fresh token rather than refreshing again."""
+    await _link(client, auth_headers, fake)
+    _expire_token()
+    with sync_session() as stale_session, sync_session() as other_worker:
+        stale = stale_session.exec(select(StravaAccount)).one()  # loaded while expired
+        strava.authed_client(other_worker, other_worker.exec(select(StravaAccount)).one())
+        assert fake.refresh_count == 1
+        strava.authed_client(stale_session, stale)
+        assert fake.refresh_count == 1  # did not refresh again with the dead token
+        assert fake.access_token == "access-2"
+
+
+async def test_relinked_athlete_moves_activities_to_new_user(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    r = await client.delete("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 204
+
+    other = await _register(client, "second@example.com")
+    await _link(client, other, fake)
+    r = await client.get("/api/v1/strava/activities", headers=other)
+    assert r.json()["total"] == 2
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    assert r.json()["total"] == 0
+
+
+async def test_linking_a_different_athlete_drops_old_activities(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    fake.athlete_id = 111
+    fake.activities = [make_activity(9, days_ago=1)]
+    await _link(client, auth_headers, fake)
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    assert [a["strava_id"] for a in r.json()["items"]] == [9]
+
+
+async def test_failed_backfill_is_finished_by_next_sync(client, auth_headers, fake):
+    fake.fail_after = 1  # first full sync dies after storing one activity
+    body = await _link(client, auth_headers, fake)
+    r = await client.get(f"/api/v1/jobs/{body['sync_job_id']}", headers=auth_headers)
+    assert r.json()["status"] == "failed"
+
+    fake.fail_after = None
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    last_call = [c for c in fake.calls if c[0] == "get_activities"][-1]
+    assert last_call[1]["after"] is None  # still a full sync, not "since newest row"
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    assert r.json()["total"] == 2
+
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    last_call = [c for c in fake.calls if c[0] == "get_activities"][-1]
+    assert last_call[1]["after"] is not None  # incremental once a sync completed
+
+
+async def test_unlink_refreshes_expired_token_before_revoking(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    _expire_token()
+    r = await client.delete("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 204
+    assert ("deauthorize", "access-2") in fake.calls
+
+
+async def test_unlink_keeps_account_when_strava_fails(client, auth_headers, fake):
+    from stravalib import exc
+
+    await _link(client, auth_headers, fake)
+    fake.deauthorize_error = exc.Fault("503 Service Unavailable")
+    r = await client.delete("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 502
+    r = await client.get("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 200
+
+
+async def test_unlink_succeeds_when_grant_already_revoked(client, auth_headers, fake):
+    from stravalib import exc
+
+    await _link(client, auth_headers, fake)
+    fake.deauthorize_error = exc.AccessUnauthorized("Unauthorized")
+    r = await client.delete("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 204
+
+
+def _event(**overrides):
+    return {
+        "object_type": "activity",
+        "aspect_type": "delete",
+        "object_id": 1,
+        "owner_id": ATHLETE_ID,
+        "subscription_id": 1,
+        "event_time": 1700000000,
+        "updates": {},
+        **overrides,
+    }
+
+
+async def test_webhook_delete_needs_strava_confirmation(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    await client.post("/api/v1/strava/webhook", json=_event(object_id=1))
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    assert r.json()["total"] == 2  # forged: Strava still has activity 1
+
+    fake.missing.add(1)
+    await client.post("/api/v1/strava/webhook", json=_event(object_id=1))
+    r = await client.get("/api/v1/strava/activities", headers=auth_headers)
+    assert r.json()["total"] == 1
+
+
+async def test_webhook_deauth_needs_strava_confirmation(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    deauth = _event(
+        object_type="athlete",
+        aspect_type="update",
+        object_id=ATHLETE_ID,
+        updates={"authorized": "false"},
+    )
+    await client.post("/api/v1/strava/webhook", json=deauth)
+    r = await client.get("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 200  # forged: our token still works
+
+    fake.revoked = True
+    _expire_token()
+    await client.post("/api/v1/strava/webhook", json=deauth)
+    r = await client.get("/api/v1/strava/account", headers=auth_headers)
+    assert r.status_code == 404
+
+
+async def test_webhook_rejects_other_subscriptions(client, fake, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "strava_webhook_subscription_id", 42)
+    r = await client.post("/api/v1/strava/webhook", json=_event(subscription_id=7))
+    assert r.status_code == 403
+    r = await client.post("/api/v1/strava/webhook", json=_event(subscription_id=42))
+    assert r.status_code == 200
+
+
+async def test_sync_stops_if_account_is_relinked_midway(client, auth_headers, fake):
+    """A sync that started for the old athlete must not write its rows back after the
+    user switched athletes (which deletes the old athlete's activities)."""
+    fake.activities = []
+    await _link(client, auth_headers, fake)  # linked, nothing synced yet
+
+    with sync_session() as s:
+        before = s.exec(select(StravaAccount)).one()
+        user_id, synced_before = before.user_id, before.last_synced_at
+
+    def relink_during_sync():
+        # Runs in the middle of get_activities, like a callback request would.
+        with sync_session() as other:
+            account = other.exec(select(StravaAccount)).one()
+            account.athlete_id = 111
+            other.add(account)
+            other.commit()
+
+    fake.activities = [make_activity(1), make_activity(2)]
+    fake.on_activity = relink_during_sync
+    with sync_session() as s:
+        result = strava.sync_activities(s, user_id, full=True)
+
+    assert "aborted" in result
+    with sync_session() as s:
+        assert s.exec(select(Activity)).all() == []
+        assert s.exec(select(StravaAccount)).one().last_synced_at == synced_before
+
+
+async def test_sync_batch_takes_account_lock_before_activity_rows(client, auth_headers, fake):
+    """Same lock order as relink (account row, then activities), so the two can't deadlock:
+    while relink holds the account lock, a sync batch must wait without having locked any
+    activity rows, and must then see the relink and write nothing."""
+    import threading
+
+    from sqlalchemy import text
+    from stravalib.model import SummaryActivity
+
+    await _link(client, auth_headers, fake)  # stores activities 1 and 2
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        link = (account.user_id, account.athlete_id)
+        account_id = account.id
+
+    outcome: list[str] = []
+
+    def sync_batch():
+        with sync_session() as s:
+            acct = s.get(StravaAccount, account_id)
+            try:
+                strava.write_if_still_linked(
+                    s, acct, link, [SummaryActivity.model_validate(make_activity(1))]
+                )
+                outcome.append("written")
+            except strava.LinkChangedError:
+                outcome.append("aborted")
+
+    with sync_session() as relink:
+        acct = relink.exec(
+            select(StravaAccount).where(StravaAccount.id == account_id).with_for_update()
+        ).one()
+        worker = threading.Thread(target=sync_batch)
+        worker.start()
+        worker.join(timeout=1)
+        assert worker.is_alive()  # blocked on the account lock
+        relink.exec(text("SET LOCAL lock_timeout = '3s'"))
+        # Would time out (a deadlock in production) if the batch had locked row 1 first.
+        relink.exec(text("DELETE FROM activities WHERE strava_id = 1"))
+        acct.athlete_id = 111
+        relink.add(acct)
+        relink.commit()
+    worker.join(timeout=5)
+    assert outcome == ["aborted"]
+    with sync_session() as s:
+        assert s.exec(select(Activity).where(Activity.strava_id == 1)).first() is None

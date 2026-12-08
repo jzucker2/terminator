@@ -1,0 +1,53 @@
+"""RQ job functions. Each job opens its own sync DB session.
+
+Jobs take only primitive arguments so payloads stay small and stable.
+"""
+
+import uuid
+from typing import Any
+
+import structlog
+
+from app.core.db import sync_session
+from app.services import strava
+
+log = structlog.get_logger(__name__)
+
+
+def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
+    with sync_session() as session:
+        return strava.sync_activities(session, uuid.UUID(user_id), full=full)
+
+
+def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Process one Strava webhook event (only used when the webhook is enabled)."""
+    object_type = event.get("object_type")
+    aspect = event.get("aspect_type")
+    owner_id = int(event["owner_id"])
+    object_id = int(event["object_id"])
+    with sync_session() as session:
+        if object_type == "activity" and aspect in ("create", "update"):
+            strava.sync_one_activity(session, owner_id, object_id)
+        elif object_type == "activity" and aspect == "delete":
+            strava.delete_activity(session, owner_id, object_id)
+        elif object_type == "athlete" and (event.get("updates") or {}).get("authorized") == "false":
+            strava.unlink_if_revoked(session, owner_id)
+    log.info("strava.webhook_handled", object_type=object_type, aspect=aspect)
+    return {"object_type": object_type, "aspect_type": aspect, "object_id": object_id}
+
+
+# (source, kind) for each job function, as reported by GET /jobs. Register new jobs here;
+# anything missing shows up as source "other" with the function name as its kind.
+JOB_KINDS: dict[str, tuple[str, str]] = {
+    f"{func.__module__}.{func.__qualname__}": kind
+    for func, kind in (
+        (sync_strava_activities, ("strava", "strava_sync")),
+        (handle_strava_event, ("strava", "strava_webhook")),
+    )
+}
+
+
+def describe(func_name: str | None) -> tuple[str, str]:
+    """Return (source, kind) for an RQ job's `func_name`."""
+    name = func_name or "unknown"
+    return JOB_KINDS.get(name, ("other", name.rsplit(".", 1)[-1]))
