@@ -263,10 +263,17 @@ def _gear_icon(kind: str | None) -> Markup:
     return icons.icon_svg(static_url("icons.svg"), icons.gear_icon(kind))
 
 
+def _preset_icon(name: str | None) -> Markup:
+    """The icon for a name preset, or nothing: only the default presets have one."""
+    symbol = icons.preset_icon(name)
+    return icons.icon_svg(static_url("icons.svg"), symbol) if symbol else Markup("")
+
+
 templates.env.globals.update(
     static_url=static_url,
     sport_icon=_sport_icon,
     gear_icon=_gear_icon,
+    preset_icon=_preset_icon,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,

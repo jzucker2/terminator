@@ -19,7 +19,12 @@ def _shown(html: str) -> list[str]:
 
 
 def test_every_icon_is_in_the_sprite_and_every_symbol_is_used():
-    used = {*icons.SPORT_ICONS.values(), *icons.GEAR_ICONS.values(), icons.GENERIC}
+    used = {
+        *icons.SPORT_ICONS.values(),
+        *icons.GEAR_ICONS.values(),
+        *icons.PRESET_ICONS.values(),
+        icons.GENERIC,
+    }
     assert used == _symbols()
 
 
@@ -63,3 +68,28 @@ async def test_activity_lists_show_the_sport_s_icon(client, clock):
     page = (await client.get(f"/activities/{activity_id.group(1)}")).text
     subtitle = page.split('<p class="muted">', 1)[1].split("</p>", 1)[0]
     assert _shown(subtitle) == ["weights"]
+
+
+def test_the_default_presets_have_icons_and_others_none():
+    from app.services.presets import DEFAULT_PRESETS
+
+    assert set(icons.PRESET_ICONS) == {n for names in DEFAULT_PRESETS.values() for n in names}
+    assert icons.preset_icon("Leg Day") == "squat"
+    assert icons.preset_icon("Tempo run") is None and icons.preset_icon(None) is None
+
+
+async def test_rename_dialog_shows_the_presets_icons(client):
+    await signup(client)
+    _add_activity(1, "2026-12-08T12:00:00+00:00", "Workout", 40)
+    page = (await client.get("/activities")).text
+    activity_id = re.search(r'href="/activities/([0-9a-f-]{36})"', page)
+    assert activity_id
+    dialog = (await client.get(f"/activities/{activity_id.group(1)}/rename")).text
+    chips = re.findall(r'<button type="submit" name="preset"[^>]*>(.*?)</button>', dialog)
+    assert [(_shown(c), c.rsplit(">", 1)[-1]) for c in chips] == [
+        (["plank"], "Planks &amp; Abs"),
+        (["curl"], "Back &amp; Bis"),
+        (["bench"], "Chest &amp; Tris"),
+        (["squat"], "Leg Day"),
+        (["stretch"], "Post Run Stretch"),
+    ]

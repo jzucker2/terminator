@@ -7,8 +7,8 @@
     {% if d.workouts %}
     <ul class="workouts">
       {% for w in d.workouts %}
-      {% if w in d.done %}<li class="done"><span aria-hidden="true">✓</span> {{ w }}<span class="visually-hidden"> (done)</span></li>
-      {% else %}<li>{{ w }}</li>{% endif %}
+      {% if w in d.done %}<li class="done"><span aria-hidden="true">✓</span> {{ preset_icon(w) }}{{ w }}<span class="visually-hidden"> (done)</span></li>
+      {% else %}<li>{{ preset_icon(w) }}{{ w }}</li>{% endif %}
       {% endfor %}
     </ul>
     {% elif label == "Yesterday" %}
