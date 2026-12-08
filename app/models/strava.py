@@ -61,6 +61,9 @@ class ActivityBase(SQLModel):
     summary_polyline: str | None = None
     # Strava gear id (e.g. "g123" for shoes, "b123" for bikes); details in strava_gear.
     gear_id: str | None = Field(default=None, index=True)
+    # A name given here only (a local rename), shown instead of `name`. Syncs never change
+    # it; renaming on Strava clears it.
+    local_name: str | None = Field(default=None, max_length=255)
 
 
 class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
@@ -140,6 +143,13 @@ class ActivityDetail(ActivityPublic):
     created_at: datetime
     updated_at: datetime
     raw: dict[str, Any]
+
+
+class ActivityRename(SQLModel):
+    name: str = Field(min_length=1, max_length=255)
+    # True: rename on Strava too (needs the activity:write permission) and add a note to its
+    # description. False: rename here only; Strava keeps its name and syncs won't undo it.
+    strava: bool = True
 
 
 class ActivityCount(SQLModel):

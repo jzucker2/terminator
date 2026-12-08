@@ -35,7 +35,7 @@ from app.models import StravaAccount, User
 from app.models.api_key import ApiKeyScope
 from app.models.strava import GearKind, Period
 from app.models.user import UserCreate
-from app.services import activities, api_keys, gear, strava
+from app.services import activities, api_keys, gear, presets, strava
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.jobs import JobFilters
@@ -72,6 +72,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "welcome": ("ok", "Welcome! Link your Strava account to start syncing."),
     "logged_out": ("ok", "You're logged out."),
     "strava_linked": ("ok", "Strava is linked. Your first sync is queued."),
+    "strava_relinked": ("ok", "Strava access is updated, and a sync is catching up."),
     "strava_denied": ("error", "Strava access was declined, so nothing was linked."),
     "strava_scope": (
         "error",
@@ -89,6 +90,21 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "profile_saved": ("ok", "Profile saved."),
     "password_changed": ("ok", "Password changed."),
     "key_revoked": ("ok", "API key revoked."),
+    "renamed": ("ok", "Renamed on Strava and here."),
+    "presets_saved": ("ok", "Name presets saved."),
+    "presets_reset": ("ok", "Name presets are back to the defaults."),
+    "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
+    "edit_scope": (
+        "error",
+        "Strava hasn't allowed edits yet. Allow editing on the Account page, then try again.",
+    ),
+    "edit_refused": (
+        "error",
+        "Strava refused the change. Allow editing on the Account page again, then retry.",
+    ),
+    "edit_not_found": ("error", "Strava doesn't have that activity any more."),
+    "edit_rate_limited": ("error", "Strava's rate limit is used up. Try again in a while."),
+    "edit_failed": ("error", "Renaming on Strava failed. Nothing changed; please try again."),
 }
 
 # Totals chart: metric -> (label, totals bucket field).
@@ -189,9 +205,13 @@ def render(
     return response
 
 
-def redirect(path: str, msg: str | None = None, **params: str) -> RedirectResponse:
+def redirect(
+    path: str, msg: str | None = None, _anchor: str | None = None, **params: str
+) -> RedirectResponse:
     query = {**params, **({"msg": msg} if msg else {})}
     target = f"{path}?{urlencode(query)}" if query else path
+    if _anchor:
+        target += f"#{_anchor}"
     return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -388,9 +408,77 @@ async def activity_page(
         "activity.html",
         user,
         activity=activity,
+        description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
     )
+
+
+NAME_MAX = presets.NAME_MAX
+
+
+@router.get("/activities/{activity_id}/rename")
+async def rename_page(
+    request: Request, session: SessionDep, user: WebUser, activity_id: uuid.UUID
+) -> Response:
+    """The rename form: a dialog for HTMX, or a page of its own without JavaScript."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    account = await _account(session, user)
+    template = "_rename_dialog.html" if _is_htmx(request) else "rename.html"
+    return render(
+        request,
+        template,
+        user,
+        activity=activity,
+        linked=account is not None,
+        can_write=account is not None and strava.can_write(account),
+        name_max=NAME_MAX,
+        quick_names=presets.for_sport(user, activity.sport_type),
+    )
+
+
+@router.post("/activities/{activity_id}/rename", dependencies=[CSRFChecked])
+async def rename(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    activity_id: uuid.UUID,
+    name: Annotated[str, Form()] = "",
+    preset: Annotated[str | None, Form()] = None,
+    where: Annotated[str, Form(pattern="^(strava|local)$")] = "strava",
+) -> Response:
+    """Rename on Strava and here (the default), or here only. A `preset` button's name wins
+    over the text field."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    name = strava.tidy_name(preset or name)
+    page = f"/activities/{activity.id}"
+    if not name or len(name) > NAME_MAX:
+        account = await _account(session, user)
+        return render(
+            request,
+            "rename.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            activity=activity,
+            linked=account is not None,
+            can_write=account is not None and strava.can_write(account),
+            name_max=NAME_MAX,
+            quick_names=presets.for_sport(user, activity.sport_type),
+            error=f"The name must be 1 to {NAME_MAX} characters.",
+        )
+    if where == "local":
+        await activities.rename_locally(session, activity, name)
+        return redirect(page, "renamed_here")
+
+    try:
+        await run_in_threadpool(strava.rename_activity_now, user.id, activity.strava_id, name)
+    except strava.EditError as error:
+        return redirect(page, error.code)
+    return redirect(page, "renamed")
 
 
 # --- Totals -------------------------------------------------------------------------
@@ -498,21 +586,24 @@ async def account_page(
         "account.html",
         user,
         account=account,
+        can_write=account is not None and strava.can_write(account),
         summary=summary,
         job=_own_job(queue, job, user) if job else None,
     )
 
 
 @router.get("/account/strava/connect")
-async def strava_connect(user: WebUser) -> Response:
+async def strava_connect(user: WebUser, write: bool = False, next: str | None = None) -> Response:
+    """Send the browser to Strava's consent page. `write` also asks to edit activities.
+    Afterwards the browser returns to `next` (a path here), or Account."""
     state = create_token(user.id, "strava_state", timedelta(seconds=RETURN_COOKIE_MAX_AGE_S))
     response = RedirectResponse(
-        strava.authorization_url(state), status_code=status.HTTP_303_SEE_OTHER
+        strava.authorization_url(state, write=write), status_code=status.HTTP_303_SEE_OTHER
     )
     # The callback (an API route) sends the browser back here when it's done.
     response.set_cookie(
         RETURN_COOKIE,
-        "/account",
+        safe_next(next, "/account"),
         max_age=RETURN_COOKIE_MAX_AGE_S,
         httponly=True,
         secure=get_settings().secure_cookies,
@@ -621,6 +712,9 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "repo_url": settings.repo_url,
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
+        "presets": presets.presets(user),
+        "preset_defaults": user.name_presets is None,
+        "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
     }
 
@@ -684,6 +778,35 @@ async def change_password(
     log.info("web.password_changed", user_id=str(user.id))
     # Other browsers stay logged in until their cookie expires; sessions aren't stored.
     return redirect("/settings", "password_changed")
+
+
+@router.post("/settings/presets", dependencies=[CSRFChecked])
+async def save_presets(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    sport: Annotated[str, Form()] = "",
+    names: Annotated[str, Form()] = "",
+) -> Response:
+    """Replace one sport type's presets (one name per line). Empty removes them."""
+    try:
+        await presets.set_for_sport(session, user, sport, names.splitlines())
+    except presets.PresetError as error:
+        return render(
+            request,
+            "settings.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            presets_error=str(error),
+            **await _settings_context(session, user),
+        )
+    return redirect("/settings", "presets_saved", _anchor="presets")
+
+
+@router.post("/settings/presets/reset", dependencies=[CSRFChecked])
+async def reset_presets(session: SessionDep, user: WebUser) -> Response:
+    await presets.reset(session, user)
+    return redirect("/settings", "presets_reset", _anchor="presets")
 
 
 @router.post("/settings/api-keys", dependencies=[CSRFChecked])

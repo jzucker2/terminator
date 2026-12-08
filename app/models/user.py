@@ -1,6 +1,9 @@
 import uuid
+from typing import Any
 
 from pydantic import EmailStr
+from sqlalchemy import Column
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
@@ -17,6 +20,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     hashed_password: str
     is_active: bool = True
     is_superuser: bool = False
+    # Quick names for renaming activities, by Strava sport type (see services/presets.py).
+    # None until the user edits them: until then they get DEFAULT_PRESETS.
+    name_presets: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSONB, nullable=True)
+    )
 
 
 class UserCreate(UserBase):

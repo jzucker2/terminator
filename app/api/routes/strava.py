@@ -36,10 +36,14 @@ async def _account(session: SessionDep, user: CurrentUser) -> StravaAccount:
 
 
 @router.get("/connect")
-async def connect(user: CurrentUser) -> dict[str, str]:
-    """Return the Strava consent URL. `state` is a short-lived signed JWT naming the user."""
+async def connect(user: CurrentUser, write: bool = False) -> dict[str, str]:
+    """Return the Strava consent URL. `state` is a short-lived signed JWT naming the user.
+
+    `write=true` also asks for `activity:write`, needed to rename activities on Strava.
+    Linking again for it only catches up with an incremental sync.
+    """
     state = create_token(user.id, "strava_state", timedelta(minutes=10))
-    return {"authorization_url": strava.authorization_url(state)}
+    return {"authorization_url": strava.authorization_url(state, write=write)}
 
 
 # Set by the web GUI before it sends the browser to Strava: the GUI path to return to.
@@ -95,8 +99,9 @@ async def callback(
         response.delete_cookie(RETURN_COOKIE)
         return response
     if gui_return is not None:
+        msg = "strava_relinked" if body["relinked"] else "strava_linked"
         response = RedirectResponse(
-            _with_msg(gui_return, "strava_linked"), status_code=status.HTTP_303_SEE_OTHER
+            _with_msg(gui_return, msg), status_code=status.HTTP_303_SEE_OTHER
         )
         response.delete_cookie(RETURN_COOKIE)
         return response
@@ -171,7 +176,10 @@ async def _link(
             refresh_token_enc="",
             expires_at=datetime.now(UTC),
         )
-    if account.athlete_id != athlete.id or account.last_synced_at is None:
+    # The same athlete linked again by the same user, after a sync: new consent (such as
+    # allowing edits), not new data. Their activities are already here.
+    relinked = account.athlete_id == athlete.id and account.last_synced_at is not None
+    if not relinked:
         # A different athlete (or a fresh link): drop activities and gear this user kept
         # from any other athlete, and make the queued sync a full backfill.
         await session.exec(
@@ -197,18 +205,23 @@ async def _link(
 
     # A new link always backfills, even if an older sync is still queued for this user.
     # If the athlete changed, that older sync stops itself; if not, both run harmlessly
-    # (writes are upserts keyed on strava_id).
+    # (writes are upserts keyed on strava_id). A relink only catches up, like POST /sync.
     job = enqueue_once(
         queue,
         jobs.strava_sync_key(user_id),
         jobs.sync_strava_activities,
         str(user_id),
-        True,
+        not relinked,
         user_id=user_id,
-        replace=True,
+        replace=not relinked,
         rate_limit=jobs.strava_sync_limit(),
     )
-    return {"linked": True, "athlete_id": athlete.id, "sync_job_id": job.job_id}
+    return {
+        "linked": True,
+        "relinked": relinked,
+        "athlete_id": athlete.id,
+        "sync_job_id": job.job_id,
+    }
 
 
 @router.get("/account", response_model=StravaAccountPublic)

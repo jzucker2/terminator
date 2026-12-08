@@ -206,3 +206,10 @@ async def get_activity(
     if activity is None or activity.user_id != user_id:
         return None
     return activity
+
+
+async def rename_locally(session: AsyncSession, activity: StravaActivity, name: str) -> None:
+    """Show `name` here without changing Strava. Giving Strava's own name back clears it."""
+    activity.local_name = None if name == activity.name else name
+    session.add(activity)
+    await session.commit()

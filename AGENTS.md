@@ -44,6 +44,7 @@ app/
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
   services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
   services/api_keys.py  API keys: create, list, revoke (shared by API, GUI, CLI), authenticate
+  services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
@@ -86,6 +87,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   refresh token (Strava issues a new one on every refresh and the old one stops working). Get
   every client from `new_client`, which turns off stravalib's own auto-refresh, and never give
   stravalib the refresh token: it would refresh without storing the new one.
+- **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
+  request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
+  change Strava, then store what Strava returns (as `rename_activity` does), so a refused
+  change leaves our copy untouched. Local-only overrides (`local_name`) live in columns that
+  `activity_values` never sets, so syncs can't overwrite them.
 - **API keys** (`services/api_keys.py`): for machines only. Protect a route with
   `Depends(require_api_key(ApiKeyScope.<scope>))`; routes for users keep `CurrentUser`. A new
   scope goes in `ApiKeyScope`, and in `SUPERUSER_SCOPES` if only superusers may hold it.

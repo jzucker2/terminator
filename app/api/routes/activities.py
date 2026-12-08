@@ -5,11 +5,19 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import StravaActivity
-from app.models.strava import ActivityCount, ActivityDetail, ActivityPage, ActivityTotals, Period
-from app.services import activities
+from app.models.strava import (
+    ActivityCount,
+    ActivityDetail,
+    ActivityPage,
+    ActivityRename,
+    ActivityTotals,
+    Period,
+)
+from app.services import activities, strava
 from app.services.activities import ActivityFilters
 
 router = APIRouter(prefix="/activities", tags=["activities"])
@@ -107,4 +115,35 @@ async def get_activity(
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    return activity
+
+
+@router.post("/{activity_id}/rename", response_model=ActivityDetail)
+async def rename_activity(
+    activity_id: uuid.UUID, body: ActivityRename, session: SessionDep, user: CurrentUser
+) -> StravaActivity:
+    """Rename an activity, on Strava and here (`strava: true`, the default) or here only.
+
+    On Strava it also adds `Updated by terminator v<version>` to the end of the description
+    (replacing an earlier such line), and needs the `activity:write` permission: link again
+    with it (`GET /strava/connect?write=true`), or you get 403. If Strava refuses, nothing
+    changes here. A rename here only is kept in `local_name`, which syncs never change;
+    renaming on Strava (or giving Strava's own name back) clears it.
+    """
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    name = strava.tidy_name(body.name)
+    if not name:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The name is blank")
+    if not body.strava:
+        await activities.rename_locally(session, activity, name)
+    else:
+        strava_id = activity.strava_id
+        try:
+            await run_in_threadpool(strava.rename_activity_now, user.id, strava_id, name)
+        except strava.EditError as error:
+            code, detail = strava.EDIT_ERROR_STATUS[error.code]
+            raise HTTPException(code, detail) from None
+    await session.refresh(activity)
     return activity

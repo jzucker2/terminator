@@ -7,7 +7,7 @@
   {% for a in result.items %}
   <tr>
     <td class="nowrap">{{ a.start_date_local | when }}</td>
-    <td><a href="/activities/{{ a.id }}">{{ a.name or "Untitled" }}</a></td>
+    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a></td>
     <td>{{ a.sport_type or "–" }}</td>
     <td class="num">{{ a.distance_m | km }}</td>
     <td class="num">{{ a.moving_time_s | duration }}</td>

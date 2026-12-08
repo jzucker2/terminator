@@ -1,9 +1,15 @@
 {% extends "base.html" %}
-{% block title %}{{ activity.name or "Activity" }}{% endblock %}
+{% block title %}{{ activity.local_name or activity.name or "Activity" }}{% endblock %}
 {% block content %}
 <p><a href="/activities">← Activities</a></p>
-<h1>{{ activity.name or "Untitled" }}</h1>
+<div class="title-row">
+  <h1>{{ activity.local_name or activity.name or "Untitled" }}</h1>
+  <a class="button secondary" href="/activities/{{ activity.id }}/rename"
+     hx-get="/activities/{{ activity.id }}/rename" hx-target="#modal">Rename</a>
+</div>
+{% if activity.local_name %}<p class="muted">Renamed here only. On Strava it's “{{ activity.name or "Untitled" }}”.</p>{% endif %}
 <p class="muted">{{ activity.sport_type or "Unknown sport" }} · {{ activity.start_date_local | when }}{% if activity.timezone %} ({{ activity.timezone }}){% endif %}</p>
+{% if description %}<p class="description">{{ description }}</p>{% endif %}
 <div class="detail">
   <dl class="stats">
     <div><dt>Distance</dt><dd>{{ activity.distance_m | km }}</dd></div>

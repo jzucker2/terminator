@@ -1,0 +1,39 @@
+<form method="post" action="/activities/{{ activity.id }}/rename" class="stack">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% if quick_names %}
+  <div class="presets">
+    <span class="muted">Quick names</span>
+    {% for q in quick_names %}<button type="submit" name="preset" value="{{ q }}" class="chip" formnovalidate>{{ q }}</button>{% endfor %}
+  </div>
+  {% endif %}
+  <label>{% if quick_names %}Or a custom name{% else %}Name{% endif %}
+    <input type="text" name="name" value="{{ activity.local_name or activity.name or '' }}" maxlength="{{ name_max }}" required autofocus>
+  </label>
+  <fieldset>
+    <legend>Rename</legend>
+    <label class="check">
+      <input type="radio" name="where" value="strava" {% if can_write %}checked{% else %}disabled{% endif %}>
+      On Strava and here
+    </label>
+    <p class="hint muted">Also adds “Updated by terminator v{{ version }}” to the end of its Strava description.</p>
+    {% if not linked %}
+    <p class="hint muted">Link Strava on the <a href="/account">Account</a> page to rename there too.</p>
+    {% elif not can_write %}
+    <p class="hint muted">Strava hasn't allowed edits yet. <a href="/account/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).</p>
+    {% endif %}
+    <label class="check">
+      <input type="radio" name="where" value="local" {% if not can_write %}checked{% endif %}>
+      Only here
+    </label>
+    <p class="hint muted">Strava keeps its name. Syncs don't undo this.</p>
+  </fieldset>
+  <div class="row">
+    <button type="submit">Rename</button>
+    {% if in_dialog %}
+    <button type="submit" class="link" formmethod="dialog" formnovalidate>Cancel</button>
+    {% else %}
+    <a href="/activities/{{ activity.id }}">Cancel</a>
+    {% endif %}
+  </div>
+</form>

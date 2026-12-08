@@ -15,6 +15,10 @@
     <button type="submit">Sync now</button>
     <label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities)</label>
   </form>
+  {% if not can_write %}
+  <p class="muted">To rename activities on Strava from here, allow editing. Strava asks you to approve it.</p>
+  <p><a class="button secondary" href="/account/strava/connect?write=true">Allow editing activities</a></p>
+  {% endif %}
   <details class="danger">
     <summary>Unlink Strava…</summary>
     <p>This revokes our access at Strava. Your synced activities and gear stay here.</p>

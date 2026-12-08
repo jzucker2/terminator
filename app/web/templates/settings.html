@@ -27,6 +27,38 @@
   </form>
 </section>
 
+<section class="card" id="presets">
+  <h2>Name presets</h2>
+  <p class="muted">Quick names offered when you rename an activity of that sport type, one per line. Other sport types just take a custom name.{% if preset_defaults %} These are the defaults until you change them.{% endif %}</p>
+  {% if presets_error %}<p class="flash error">{{ presets_error }}</p>{% endif %}
+  {% for sport, names in presets.items() %}
+  <form method="post" action="/settings/presets" class="preset-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="sport" value="{{ sport }}">
+    <label>{{ sport }}
+      <textarea name="names" rows="{{ [names | length + 1, 8] | min }}">{{ names | join("\n") }}</textarea>
+    </label>
+    <button type="submit">Save {{ sport }}</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="/settings/presets" class="preset-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Add presets for
+      <input type="text" name="sport" list="sport-types" placeholder="e.g. Ride" maxlength="100" required>
+      <datalist id="sport-types">{% for s in sport_types if s not in presets %}<option value="{{ s }}">{% endfor %}</datalist>
+    </label>
+    <label>Names, one per line <textarea name="names" rows="3" required></textarea></label>
+    <button type="submit">Add</button>
+  </form>
+  {% if not preset_defaults %}
+  <form method="post" action="/settings/presets/reset">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="link">Reset to the defaults</button>
+  </form>
+  {% endif %}
+  <p class="muted">Clear a sport type's names and save to remove it. Sport types are Strava's, such as Workout, WeightTraining, Run or Ride.</p>
+</section>
+
 {% if user.is_superuser %}
 <section class="card" id="api-keys">
   <h2>API keys</h2>

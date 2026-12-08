@@ -139,3 +139,29 @@ svg.chart .grid { stroke: var(--border); stroke-dasharray: 3 3; }
 .status { font-size: 0.8rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--border); white-space: nowrap; }
 .status.finished { background: var(--ok-bg); color: var(--ok-text); }
 .status.failed, .status.stopped, .status.canceled { background: var(--error-bg); color: var(--error-text); }
+
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.title-row h1 { margin-right: auto; }
+.button.secondary { background: var(--card); color: var(--accent); border-color: var(--border); }
+.description { white-space: pre-line; }
+fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.9rem 0.8rem; margin: 0; }
+legend { color: var(--muted); font-size: 0.9rem; padding: 0 0.3rem; }
+.hint { margin: 0 0 0.5rem 1.6rem; font-size: 0.85rem; }
+form.stack .row { display: flex; align-items: center; gap: 1rem; }
+dialog.modal {
+  width: min(480px, calc(100vw - 2rem)); border: 1px solid var(--border); border-radius: 12px;
+  background: var(--card); color: var(--text); padding: 1.25rem; position: relative;
+}
+dialog.modal::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog.modal form.close { position: absolute; top: 0.6rem; right: 0.8rem; margin: 0; }
+.presets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.presets .muted { width: 100%; font-size: 0.9rem; }
+button.chip {
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.3rem 0.8rem; font-weight: 500;
+}
+button.chip:hover { border-color: var(--accent); color: var(--accent); }
+.preset-form { display: grid; gap: 0.5rem; margin-bottom: 1rem; max-width: 480px; }
+.preset-form label { display: grid; gap: 0.25rem; }
+textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 0.45rem 0.6rem; }
+.preset-form button { justify-self: start; }

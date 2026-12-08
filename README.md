@@ -53,11 +53,11 @@ works either way). Anyone who can reach it can sign up.
 
 | Page | What's there |
 | --- | --- |
-| Activities | Your synced activities, filtered by sport, gear and dates; each one with its stats, route shape and a link to Strava |
+| Activities | Your synced activities, filtered by sport, gear and dates; each one with its stats, route shape, a link to Strava, and Rename |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
-| Settings | Name, password, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 
@@ -67,6 +67,19 @@ How it works:
 - Login is a cookie (`terminator_session`, httpOnly, SameSite=Lax, lasting
   `REFRESH_TOKEN_EXPIRE_DAYS`). HTTPS is optional: once you serve the GUI over HTTPS, set
   `SECURE_COOKIES=true` so browsers never send the cookie over plain http. Every form carries a CSRF token. Pages send a strict Content-Security-Policy.
+- **Renaming** an activity (the Rename button opens a dialog) changes it on Strava and here by
+  default, and adds `Updated by terminator v<version>` to the end of its Strava description
+  (replacing an earlier such line). Or pick "Only here": Strava keeps its name and syncs never
+  undo it (it's stored as `local_name`, which the API returns too). Renaming on Strava needs
+  the `activity:write` permission, which isn't asked for when linking: "Allow editing
+  activities" on the Account page asks Strava for it. That re-link only catches up with an
+  incremental sync, not a full backfill.
+  The API does the same: `POST /api/v1/activities/{id}/rename` with
+  `{"name": "...", "strava": true}` (`false` for here only), and
+  `GET /api/v1/strava/connect?write=true` for the permission.
+- **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
+  edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
+  Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.
 - Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
   the browser back to Account with a message (instead of answering with JSON).
 - The commit and build date on the settings page come from the image: CI and `make up` pass
