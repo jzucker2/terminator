@@ -5,6 +5,7 @@ and loads no map tiles from other sites.
 """
 
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -49,6 +50,13 @@ def pace_or_speed(sport: str | None, distance_m: float | None, moving_s: int | N
 
 def when(value: datetime | None) -> str:
     return DASH if value is None else value.strftime("%Y-%m-%d %H:%M")
+
+
+def sport_label(sport: str | None) -> str:
+    """Strava's sport types, spaced: "WeightTraining" -> "Weight Training"."""
+    if not sport:
+        return "Other"
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", sport)
 
 
 # --- Bar charts ---------------------------------------------------------------------

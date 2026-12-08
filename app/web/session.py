@@ -127,7 +127,7 @@ WebUser = Annotated[User, Depends(required_user)]
 WebSuperuser = Annotated[User, Depends(required_superuser)]
 
 
-def safe_next(value: str | None, default: str = "/activities") -> str:
+def safe_next(value: str | None, default: str = "/") -> str:
     """Only follow `next` to a path on this site: never another host (open redirect)."""
     if not value or not value.startswith("/") or value.startswith(("//", "/\\")):
         return default

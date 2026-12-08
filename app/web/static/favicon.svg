@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- An original robot motif: a steel face plate, one dark sunglasses lens, and a glowing
+       red eye where the other lens is gone. -->
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef1f5"/>
+      <stop offset="0.45" stop-color="#9aa4b0"/>
+      <stop offset="1" stop-color="#3f4650"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe9e6"/>
+      <stop offset="0.22" stop-color="#ff3b2f"/>
+      <stop offset="0.55" stop-color="#d40000" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#d40000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#14171c"/>
+  <path d="M6 23 Q32 13 58 23 L55 42 Q32 51 9 42 Z" fill="url(#steel)"/>
+  <path d="M9 25 Q19 23 30 25 L28.5 36 Q19 40 11 36 Z" fill="#090b0e"/>
+  <path d="M12 27 L22 26.2 L21.4 28.2 L12.2 29 Z" fill="#ffffff" opacity="0.22"/>
+  <path d="M30 25.5 L36 25.5 L35.5 28.5 L30.5 28.5 Z" fill="#090b0e"/>
+  <path d="M36.5 25 Q46 22.5 55 25.5" fill="none" stroke="#2a3038" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="45" cy="31.5" r="10" fill="url(#glow)"/>
+  <circle cx="45" cy="31.5" r="3.4" fill="#ff2a1f"/>
+  <circle cx="44" cy="30.5" r="1" fill="#fff4f2"/>
+</svg>

@@ -184,3 +184,15 @@ textarea { font: inherit; color: inherit; background: var(--card); border: 1px s
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
+
+.week-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; margin-bottom: 1rem; }
+.week-head h1 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.7rem; }
+.week-head h1 .muted { font-size: 0.95rem; font-weight: 400; }
+.button.disabled { opacity: 0.4; cursor: default; }
+.sport-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.sport-card { display: block; text-decoration: none; color: inherit; margin: 0; }
+.sport-card:hover { border-color: var(--accent); }
+.sport-card h2 { font-size: 1.05rem; margin-bottom: 0.5rem; }
+.sport-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 1rem; margin: 0; }
+.sport-card dt { font-size: 0.75rem; color: var(--muted); }
+.sport-card dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }

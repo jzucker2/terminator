@@ -53,6 +53,7 @@ works either way). Anyone who can reach it can sign up.
 
 | Page | What's there |
 | --- | --- |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks |
 | Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, and Rename |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |

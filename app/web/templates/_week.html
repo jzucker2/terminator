@@ -1,0 +1,41 @@
+<div class="week-head">
+  <a class="button secondary" href="/?week={{ prev_week }}" hx-get="/?week={{ prev_week }}" hx-target="#week" hx-push-url="true" aria-label="Previous week">←</a>
+  <h1>
+    {% if is_current %}This week{% else %}Week of {{ start.strftime("%-d %b %Y") }}{% endif %}
+    <span class="muted">{{ start.strftime("%a %-d %b") }} – {{ last_day.strftime("%a %-d %b") }}</span>
+  </h1>
+  {% if next_week %}
+  <a class="button secondary" href="/?week={{ next_week }}" hx-get="/?week={{ next_week }}" hx-target="#week" hx-push-url="true" aria-label="Next week">→</a>
+  {% if not is_current %}<a href="/" hx-get="/" hx-target="#week" hx-push-url="true">This week</a>{% endif %}
+  {% else %}
+  <span class="button secondary disabled" aria-hidden="true">→</span>
+  {% endif %}
+</div>
+
+{% if sports %}
+<dl class="stats week-total">
+  <div><dt>Activities</dt><dd>{{ total.count }}</dd></div>
+  <div><dt>Moving time</dt><dd>{{ total.moving_time_s | duration }}</dd></div>
+  {% if total.distance_m %}<div><dt>Distance</dt><dd>{{ total.distance_m | km(1) }}</dd></div>{% endif %}
+  {% if total.total_elevation_gain_m %}<div><dt>Elevation gain</dt><dd>{{ total.total_elevation_gain_m | metres }}</dd></div>{% endif %}
+</dl>
+
+<div class="sport-cards">
+  {% for b in sports %}
+  <a class="card sport-card" href="/activities?{{ {'sport': b.sport_type, 'after': start.isoformat(), 'before': last_day.isoformat()} | urlencode }}">
+    <h2>{{ sport_label(b.sport_type if b.sport_type != "unknown" else None) }}</h2>
+    <dl>
+      <div><dt>Activities</dt><dd>{{ b.count }}</dd></div>
+      <div><dt>Time</dt><dd>{{ b.moving_time_s | duration }}</dd></div>
+      {% if b.distance_m %}<div><dt>Distance</dt><dd>{{ b.distance_m | km(1) }}</dd></div>{% endif %}
+      {% if b.total_elevation_gain_m %}<div><dt>Elevation</dt><dd>{{ b.total_elevation_gain_m | metres }}</dd></div>{% endif %}
+    </dl>
+  </a>
+  {% endfor %}
+</div>
+
+<h2>Activities this week</h2>
+{% include "_activity_rows.html" %}
+{% else %}
+<p class="card">No activities this week.</p>
+{% endif %}

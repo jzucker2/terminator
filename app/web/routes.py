@@ -145,6 +145,7 @@ templates.env.filters.update(
 )
 templates.env.globals.update(
     pace_or_speed=charts.pace_or_speed,
+    sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
     strava_activity_url=STRAVA_ACTIVITY_URL.format,
@@ -225,9 +226,63 @@ def redirect(
 # --- Login, registration ------------------------------------------------------------
 
 
+@router.get("/favicon.ico")
+async def favicon() -> RedirectResponse:
+    """Browsers ask for this even when pages name another icon."""
+    return RedirectResponse("/static/favicon.svg", status_code=status.HTTP_301_MOVED_PERMANENTLY)
+
+
 @router.get("/")
-async def home(user: OptionalUser) -> RedirectResponse:
-    return redirect("/activities" if user else "/login")
+async def home(
+    request: Request,
+    session: SessionDep,
+    user: OptionalUser,
+    week: str | None = None,
+) -> Response:
+    """The main page: one week's totals per sport type, and its activities. `week` is any
+    day of the week to show (yyyy-mm-dd); weeks start Monday, in TIMEZONE."""
+    if user is None:
+        return redirect("/login")
+    this_week = charts.period_start(datetime.now(get_settings().timezone).date(), "week")
+    start = this_week
+    if week:
+        try:
+            start = min(charts.period_start(date.fromisoformat(week), "week"), this_week)
+        except ValueError:
+            start = this_week
+    end = start + timedelta(weeks=1)
+    filters = ActivityFilters(
+        after=datetime.combine(start, datetime.min.time()),
+        before=datetime.combine(end, datetime.min.time()),
+    )
+    totals = await activities.activity_totals(
+        session, user.id, Period.week, by_sport=True, filters=filters
+    )
+    # Most activities first, then most time.
+    sports = sorted(totals.buckets, key=lambda b: (-b.count, -b.moving_time_s))
+    listed = await activities.list_activities(
+        session, user.id, limit=100, offset=0, filters=filters
+    )
+    week_url = f"/?week={start.isoformat()}"
+    context: dict[str, Any] = {
+        "start": start,
+        "last_day": end - timedelta(days=1),
+        "is_current": start == this_week,
+        "prev_week": (start - timedelta(weeks=1)).isoformat(),
+        "next_week": end.isoformat() if start < this_week else None,
+        "sports": sports,
+        "total": totals.total,
+        # For _activity_rows.html: one page, and Rename returns to this week.
+        "result": listed,
+        "page": 1,
+        "pages": 1,
+        "page_url": lambda _n: week_url,
+    }
+    if _is_htmx(request):
+        return render(request, "_week.html", user, **context)
+    return render(
+        request, "home.html", user, linked=await _account(session, user) is not None, **context
+    )
 
 
 @router.get("/login")

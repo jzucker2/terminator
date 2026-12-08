@@ -152,7 +152,7 @@ async def test_login_and_next(client):
         c.cookies.delete(SESSION_COOKIE)
         for evil in ("https://evil.example", "//evil.example", "/\\evil.example"):
             r = await c.post("/login", data={**good, "next": evil, "csrf": csrf(c)})
-            assert r.headers["location"] == "/activities", evil
+            assert r.headers["location"] == "/", evil
             c.cookies.delete(SESSION_COOKIE)
 
 
@@ -496,3 +496,66 @@ async def test_return_cookie_is_cleared_with_the_secure_flag(client, monkeypatch
     r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
     cleared = next(v for k, v in r.headers.multi_items() if "terminator_after_connect=" in v)
     assert "Secure" in cleared and "Max-Age=0" in cleared
+
+
+# --- Home -----------------------------------------------------------------------------------
+
+
+def _week_of(strava_id: int) -> date:
+    with sync_session() as s:
+        row = s.exec(select(StravaActivity).where(StravaActivity.strava_id == strava_id)).one()
+    assert row.start_date is not None
+    return charts.period_start(row.start_date.date(), "week")  # tests run in UTC
+
+
+async def test_home_is_the_main_page(client, fake):
+    await signup(client)
+    r = await client.get("/")
+    assert r.status_code == 200 and 'href="/" aria-current="page">Home' in r.text
+    await client.post("/logout", data={"csrf": csrf(client)})
+    await client.get("/login")
+    r = await client.post(
+        "/login", data={"email": "runner@example.com", "password": PASSWORD, "csrf": csrf(client)}
+    )
+    assert r.headers["location"] == "/"
+
+
+async def test_home_shows_a_weeks_totals_by_sport(client, fake):
+    await signup(client)
+    await link_strava(client)
+    week = _week_of(3)  # the ride
+    r = await client.get(f"/?week={(week + timedelta(days=3)).isoformat()}")  # any day works
+    assert r.status_code == 200
+    assert "Ride" in r.text and "Evening ride" in r.text
+    assert "Run 1" not in r.text  # 40 days ago: another week
+    link = f"sport=Ride&after={week.isoformat()}&before={(week + timedelta(days=6)).isoformat()}"
+    assert link in r.text.replace("&amp;", "&")
+
+    r = await client.get(f"/?week={_week_of(1).isoformat()}", headers={"HX-Request": "true"})
+    assert "Run 1" in r.text and "<html" not in r.text  # paged in place
+    assert f'hx-get="/?week={(_week_of(1) - timedelta(weeks=1)).isoformat()}"' in r.text
+
+
+async def test_home_never_shows_future_weeks(client):
+    await signup(client)
+    this_week = charts.period_start(date.today(), "week")
+    for week in ("2999-01-01", "not-a-date", None):
+        r = await client.get("/" + (f"?week={week}" if week else ""))
+        assert r.status_code == 200
+        assert "This week" in r.text and "No activities this week" in r.text
+        assert f"/?week={(this_week + timedelta(weeks=1)).isoformat()}" not in r.text
+
+
+def test_sport_label():
+    assert charts.sport_label("WeightTraining") == "Weight Training"
+    assert charts.sport_label("Run") == "Run"
+    assert charts.sport_label("EBikeRide") == "E Bike Ride"
+    assert charts.sport_label(None) == "Other"
+
+
+async def test_favicon(client):
+    r = await client.get("/static/favicon.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    r = await client.get("/favicon.ico")
+    assert r.status_code == 301 and r.headers["location"] == "/static/favicon.svg"
+    assert 'rel="icon" href="/static/favicon.svg' in (await client.get("/login")).text
