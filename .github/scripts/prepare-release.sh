@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Decide whether VERSION needs a release, and write its notes.
+# Check VERSION and write the release notes for it.
 #
 # Run from the repo root with full history and tags. Writes to $GITHUB_OUTPUT:
-#   skip=true                     when tag v<VERSION> already exists (nothing to do)
-#   version, tag, previous       otherwise
+#   version, tag     e.g. 1.2.0, v1.2.0
+#   tag_exists       true if tag v<VERSION> already exists (the workflow then decides
+#                    whether anything is left to do, e.g. a missing release or image)
+#   previous         the release before this one, or empty for the first
 # and writes the release summary to release-notes.md.
 #
 # Fails if VERSION isn't semver, doesn't match pyproject.toml, or is lower than the latest
@@ -28,24 +30,26 @@ if [[ "$pyproject" != "$version" ]]; then
 fi
 
 tag="v$version"
+tag_exists=false
+end="HEAD"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-  echo "$tag already exists; nothing to release."
-  echo "skip=true" >> "$out"
-  exit 0
+  tag_exists=true
+  end="$tag"  # notes cover what the existing tag contains, not later commits
 fi
 
-previous="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+# The newest release other than this one. It must be lower than this version.
+previous="$(git tag --list 'v*' --sort=-v:refname | grep -vxF "$tag" | head -n1 || true)"
 if [[ -n "$previous" ]]; then
   highest="$(printf '%s\n%s\n' "${previous#v}" "$version" | sort -V | tail -n1)"
   if [[ "$highest" != "$version" ]]; then
-    echo "::error file=VERSION::$version is lower than the latest release $previous"
+    echo "::error file=VERSION::$version is lower than the release $previous"
     exit 1
   fi
 fi
 
 # Summary: every commit since the previous release (or all of them, for the first).
-range="HEAD"
-[[ -n "$previous" ]] && range="$previous..HEAD"
+range="$end"
+[[ -n "$previous" ]] && range="$previous..$end"
 commits="$(git log "$range" --no-merges --format='- %s (%h)')"
 count="$(git rev-list --count --no-merges "$range")"
 
@@ -67,8 +71,8 @@ count="$(git rev-list --count --no-merges "$range")"
 } > release-notes.md
 
 {
-  echo "skip=false"
   echo "version=$version"
   echo "tag=$tag"
+  echo "tag_exists=$tag_exists"
   echo "previous=$previous"
 } >> "$out"

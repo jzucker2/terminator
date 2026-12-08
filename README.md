@@ -258,14 +258,20 @@ make version            # print the current version
 `master`. The Release workflow then:
 
 1. Checks `VERSION` is valid, matches `pyproject.toml`, and is higher than the last release.
-   If tag `v<VERSION>` already exists it does nothing, so merging other changes never re-releases.
+   If that version is already released it stops there, so merging other changes never
+   re-releases.
 2. Creates tag `v<VERSION>` and a GitHub release. The notes start with a summary (version,
    number of commits, Docker image) and every commit since the previous release, followed by
    GitHub's generated list of merged pull requests and new contributors.
 3. Starts the Docker workflow for the tag, which pushes `ghcr.io/<owner>/<repo>:<version>` and
    `:<major>.<minor>`.
 
-The first release is `v0.1.0`, created when `VERSION` first lands on `master`. To preview the
+**If something failed** (for example the release exists but its Docker image never built),
+run it by hand: Actions → Release → Run workflow, on `master`. For the current version it
+creates the release if it's missing, and always rebuilds the Docker image for its tag. An
+existing tag isn't moved, and its notes cover only the commits in that tag.
+
+The first release was `v0.1.0`, created when `VERSION` first landed on `master`. To preview the
 notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, then read
 `release-notes.md` (it's gitignored).
 

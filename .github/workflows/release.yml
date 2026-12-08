@@ -6,12 +6,16 @@ name: Release
 # other workflows; a workflow_dispatch does).
 #
 # To release: `make bump part=patch|minor|major`, commit, merge to master.
+#
+# Running this by hand (Actions > Release > Run workflow) on master repairs the current
+# version: it creates the release if it's missing, and always rebuilds its Docker image.
+# A push whose version is already released does nothing.
 
 on:
   push:
     branches: [master]
     paths: [VERSION]
-  workflow_dispatch: # re-run by hand, e.g. if a release step failed
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,31 +39,48 @@ jobs:
         name: Check VERSION and write notes
         run: .github/scripts/prepare-release.sh
 
-      - name: Create release
-        if: steps.prep.outputs.skip != 'true'
+      - id: existing
+        name: Look for an existing release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG is already released."
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create release
+        if: steps.existing.outputs.release != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          TAG_EXISTS: ${{ steps.prep.outputs.tag_exists }}
           PREVIOUS: ${{ steps.prep.outputs.previous }}
         run: |
-          args=(--target "$GITHUB_SHA" --title "$TAG" --notes-file release-notes.md --generate-notes)
+          args=(--title "$TAG" --notes-file release-notes.md --generate-notes)
+          # A new tag points at this commit; an existing one stays where it is.
+          [[ "$TAG_EXISTS" != "true" ]] && args+=(--target "$GITHUB_SHA")
           [[ -n "$PREVIOUS" ]] && args+=(--notes-start-tag "$PREVIOUS")
           gh release create "$TAG" "${args[@]}"
 
       - name: Build the Docker image for the tag
-        if: steps.prep.outputs.skip != 'true'
+        if: steps.existing.outputs.release != 'true' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.prep.outputs.tag }}
         run: gh workflow run docker.yml --ref "$TAG"
 
       - name: Job summary
-        if: steps.prep.outputs.skip != 'true'
+        if: steps.existing.outputs.release != 'true' || github.event_name == 'workflow_dispatch'
         env:
           TAG: ${{ steps.prep.outputs.tag }}
+          CREATED: ${{ steps.existing.outputs.release != 'true' }}
         run: |
           {
-            echo "# Released $TAG"
+            if [[ "$CREATED" == "true" ]]; then echo "# Released $TAG"; else echo "# Rebuilt $TAG"; fi
             echo
             cat release-notes.md
           } >> "$GITHUB_STEP_SUMMARY"
