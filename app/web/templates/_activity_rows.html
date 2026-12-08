@@ -3,7 +3,7 @@
     Rename button are always there. #}
 {% macro cell(column, a) -%}
   {%- if column == "date" %}{{ a.start_date_local | when }}
-  {%- elif column == "sport" %}{{ a.sport_type or "–" }}
+  {%- elif column == "sport" %}{% if a.sport_type %}<span class="nowrap">{{ sport_icon(a.sport_type) }}{{ sport_label(a.sport_type) }}</span>{% else %}–{% endif %}
   {%- elif column == "distance" %}{{ a.distance_m | distance }}
   {%- elif column == "moving_time" %}{{ a.moving_time_s | duration }}
   {%- elif column == "elapsed_time" %}{{ a.elapsed_time_s | duration }}

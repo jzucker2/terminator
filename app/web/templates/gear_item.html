@@ -4,7 +4,7 @@
 {% block content %}
 <p><a href="/gear">← Gear</a></p>
 <h1>{{ item.name or item.strava_id }}</h1>
-<p class="muted">{{ item.kind }}{% if item.brand_name or item.model_name %} · {{ [item.brand_name, item.model_name] | select | join(" ") }}{% endif %} {{ gear_tags(item) }}</p>
+<p class="muted">{{ gear_icon(item.kind) }}{{ item.kind }}{% if item.brand_name or item.model_name %} · {{ [item.brand_name, item.model_name] | select | join(" ") }}{% endif %} {{ gear_tags(item) }}</p>
 {% if item.description %}<p>{{ item.description }}</p>{% endif %}
 <dl class="stats">
   <div><dt>Strava distance</dt><dd>{{ item.distance_m | distance(0) }}</dd></div>

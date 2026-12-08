@@ -29,7 +29,7 @@
 <div class="sport-cards">
   {% for b in sports %}
   <a class="card sport-card" href="/activities?{{ {'sport': b.sport_type, 'after': start.isoformat(), 'before': last_day.isoformat()} | urlencode }}">
-    <h2>{{ sport_label(b.sport_type if b.sport_type != "unknown" else None) }}</h2>
+    <h2>{{ sport_icon(b.sport_type) }}{{ sport_label(b.sport_type if b.sport_type != "unknown" else None) }}</h2>
     <dl>
       <div><dt>Activities</dt><dd>{{ b.count }}</dd></div>
       <div><dt>Time</dt><dd>{{ b.moving_time_s | duration }}</dd></div>

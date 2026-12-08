@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- Our own line icons for sport types and gear kinds, used as
+       <svg><use href="/static/icons.svg?v=...#run"/></svg> (the `icon` template global; which
+       icon a sport type or gear kind gets is in app/web/icons.py). Drawn on a 24 grid in
+       currentColor, so they follow the text around them in light and dark. -->
+  <defs>
+    <style>
+      symbol { overflow: visible; }
+    </style>
+  </defs>
+  <symbol id="run" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="15" cy="4" r="2"/>
+    <path d="M13.5 8 11 14"/>
+    <path d="M7 10.5 10 8l3.5 0 2.5 3.5 3 0.5"/>
+    <path d="M11 14l3.5 2.5-1 5"/>
+    <path d="M11 14l-3 4.5H4"/>
+  </symbol>
+  <symbol id="walk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="13" cy="4" r="2"/>
+    <path d="M12.5 8l-1 6"/>
+    <path d="M8.5 12.5 12.5 8l3.5 3.5"/>
+    <path d="M11.5 14 8.5 21.5"/>
+    <path d="M11.5 14l3.5 3.5.5 4"/>
+  </symbol>
+  <symbol id="ride" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="5.5" cy="16.5" r="4"/>
+    <circle cx="18.5" cy="16.5" r="4"/>
+    <path d="M5.5 16.5 9 9h7l-5 7.5H5.5"/>
+    <path d="M16 9l2.5 7.5"/>
+    <path d="M7.5 6.5h3"/>
+    <path d="M9 9 8.5 6.5"/>
+    <path d="M16 9l-1-3h2.5"/>
+  </symbol>
+  <symbol id="hike" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 20 9 7l4 7"/>
+    <path d="M11 11l3-4 8 13H2"/>
+    <path d="M6.5 11.5 9 13l2-1.5"/>
+  </symbol>
+  <symbol id="swim" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="17" cy="7.5" r="2"/>
+    <path d="M4 12.5 9.5 9l3 3.5 2.5-1.5"/>
+    <path d="M2 17c1.5 0 2.5-1.5 4-1.5s2.5 1.5 4 1.5 2.5-1.5 4-1.5 2.5 1.5 4 1.5 2.5-1.5 4-1.5"/>
+    <path d="M2 21.5c1.5 0 2.5-1.5 4-1.5s2.5 1.5 4 1.5 2.5-1.5 4-1.5 2.5 1.5 4 1.5 2.5-1.5 4-1.5"/>
+  </symbol>
+  <symbol id="weights" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.5 12h11"/>
+    <rect x="4" y="6.5" width="3" height="11" rx="1"/>
+    <rect x="17" y="6.5" width="3" height="11" rx="1"/>
+    <path d="M2 10v4"/>
+    <path d="M22 10v4"/>
+  </symbol>
+  <symbol id="workout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="13.5" r="8"/>
+    <path d="M12 13.5 15 10"/>
+    <path d="M10 2.5h4"/>
+    <path d="M12 2.5v3"/>
+    <path d="M19 6l1.5-1.5"/>
+  </symbol>
+  <symbol id="yoga" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="4" r="2"/>
+    <path d="M12 8v6"/>
+    <path d="M4.5 7.5c2.5 2 5 3 7.5 3s5-1 7.5-3"/>
+    <path d="M4.5 18.5c3-.5 5.5-2 7.5-4.5 2 2.5 4.5 4 7.5 4.5"/>
+    <path d="M4 21h16"/>
+  </symbol>
+  <symbol id="paddle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 15.5c4.5 3 15.5 3 20 0-4.5-2.5-15.5-2.5-20 0z"/>
+    <path d="M6 5l12 15"/>
+    <ellipse cx="5" cy="3.7" rx="1.4" ry="2.4" transform="rotate(-39 5 3.7)"/>
+    <ellipse cx="19" cy="21.3" rx="1.4" ry="2.4" transform="rotate(-39 19 21.3)"/>
+  </symbol>
+  <symbol id="snow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2v20"/>
+    <path d="M3.3 7l17.4 10"/>
+    <path d="M3.3 17 20.7 7"/>
+    <path d="M9.5 3.5 12 6l2.5-2.5"/>
+    <path d="M9.5 20.5 12 18l2.5 2.5"/>
+  </symbol>
+  <symbol id="activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 12h4l3-7 6 14 3-7h4"/>
+  </symbol>
+  <symbol id="shoe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 18v-6.5L6.5 10 9 6.5l3.5 2.5c2.5 1.8 5.5 2.5 8 3 .9.2 1.5 1 1.5 2V18z"/>
+    <path d="M2 15h20"/>
+    <path d="M10 9.5l-1.5 2"/>
+    <path d="M12.5 11l-1.5 2"/>
+  </symbol>
+  <symbol id="gear-other" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2.5 21 7v10l-9 4.5L3 17V7z"/>
+    <path d="M3 7l9 4.5L21 7"/>
+    <path d="M12 11.5v10"/>
+  </symbol>
+</svg>

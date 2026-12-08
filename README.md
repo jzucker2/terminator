@@ -710,13 +710,10 @@ Bigger features, roughly in order:
   filters on the Gear page and `GET /gear`; `GET /gear/default`; the edit dialog lists only
   active gear, defaults first; every bike and pair of shoes from the athlete profile, and
   Strava's `retired` flag if it sends one. The Gear page's columns are customizable too.
-- [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
-  swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
-  activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
-  Our own simple line icons, not Strava's, as one SVG sprite in `app/web/static` (no icon
-  font or CDN; fine under the CSP), drawn in `currentColor` so they follow light and dark.
-  One shared lookup from sport type to icon, with a generic fallback for the many types
-  without one; decorative (`aria-hidden`), since the type's name is always shown too.
+- [x] **Icons by type** (0.13.0): our own line icons (`app/web/static/icons.svg`) beside each
+  activity's sport type and each gear's kind, in the activity lists, the activity page, the
+  home page's sport cards, the Totals legend, the rotation cards and the Gear pages. Sport
+  types without their own icon get a generic one.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and

@@ -283,6 +283,14 @@ button.chip:hover { border-color: var(--accent); color: var(--accent); }
 textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 0.45rem 0.6rem; }
 .preset-form button { justify-self: start; }
 .button.small { padding: 0.15rem 0.55rem; font-size: 0.8rem; font-weight: 500; }
+/* Sport and gear icons (static/icons.svg, via the sport_icon and gear_icon template globals):
+   text-sized, in the colour of the text beside them, a small gap before that text. */
+.icon {
+  display: inline-block; width: 1.15em; height: 1.15em; flex: none;
+  vertical-align: -0.2em; margin-right: 0.35em;
+}
+h2 > .icon { width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
+.legend .icon { margin-right: 0; }  /* the item's gap spaces it */
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;

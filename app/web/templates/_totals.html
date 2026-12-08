@@ -16,13 +16,13 @@
   </svg>
 </div>
 <ul class="legend" aria-label="Sports">
-  {% for css, name in legend %}<li><span class="swatch {{ css }}" aria-hidden="true"></span>{{ name }}</li>{% endfor %}
+  {% for css, name, sport in legend %}<li><span class="swatch {{ css }}" aria-hidden="true"></span>{{ sport_icon(sport) }}{{ name }}</li>{% endfor %}
 </ul>
 <details class="by-sport">
   <summary>{{ metric_label }} by sport, as a table</summary>
   <div class="scroll">
   <table>
-    <thead><tr><th>{{ period | capitalize }}</th>{% for css, name in legend %}<th class="num">{{ name }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
+    <thead><tr><th>{{ period | capitalize }}</th>{% for css, name, sport in legend %}<th class="num">{{ name }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
     <tbody>
     {% for start, values, total in by_sport_rows %}
     <tr><td class="nowrap">{{ period_name(start) }}</td>{% for v in values %}<td class="num">{{ metric_fmt(v) if v else "–" }}</td>{% endfor %}<td class="num">{{ metric_fmt(total) }}</td></tr>

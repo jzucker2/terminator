@@ -1,5 +1,6 @@
 """The web GUI: cookie login, CSRF, pages, Strava linking from the browser, settings."""
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from urllib.parse import parse_qs, urlparse
@@ -860,14 +861,20 @@ async def test_totals_split_by_sport(client):
     assert r.status_code == 200
     assert "Moving time per month, by sport" in r.text
     legend = r.text.split('<ul class="legend"')[1].split("</ul>")[0]
-    names = [part.split("</li>")[0] for part in legend.split("</span>")[1:]]
+    items = re.findall(
+        r'<li><span class="swatch ([\w-]+)".*?#([\w-]+)"/></svg>([^<]+)</li>', legend
+    )
+    names = [name for _, _, name in items]
     assert names == ["Run", "Workout", "Ride", "Hike", "Swim", "Other"]  # ties by name
-    assert '<span class="swatch s1" aria-hidden="true"></span>Run' in legend
+    # Each with its colour and its sport's icon ("Other" mixes sports: the generic one).
+    assert items[0] == ("s1", "run", "Run")
+    assert [icon for _, icon, _ in items] == ["run", "workout", "ride", "hike", "swim", "activity"]
     assert 'class="s-other"' in r.text and "<title>Feb 2026, Run: " in r.text
     assert "Moving time by sport, as a table" in r.text
     # A sport keeps its colour whatever the metric.
     r = await client.get("/totals?period=year&metric=count&span=all")
-    assert '<span class="swatch s1" aria-hidden="true"></span>Run' in r.text
+    swatch = r'<span class="swatch s1" aria-hidden="true"></span>'
+    assert re.search(swatch + r'<svg[^>]*><use [^>]*#run"/></svg>Run', r.text)
     # One sport: plain bars, no legend.
     r = await client.get("/totals?period=month&metric=time&span=all&sport=Yoga")
     assert "Yoga only" in r.text and 'class="legend"' not in r.text and "<rect" in r.text
