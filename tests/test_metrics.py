@@ -1,0 +1,315 @@
+"""Prometheus metrics: on in the API, never loaded by the worker or migrations."""
+
+import asyncio
+import os
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from httpx import ASGITransport, AsyncClient
+
+from app.core.config import Settings
+from app.core.metrics import MetricsMiddleware
+from app.core.version import get_version
+from app.main import create_app
+from tests.test_api_keys import make_key
+
+ROOT = Path(__file__).resolve().parent.parent
+# Modules that only the API should ever load.
+API_ONLY = ("prometheus_client", "app.core.metrics", "app.main")
+
+
+def _app(**settings) -> FastAPI:
+    return create_app(Settings(**settings))  # type: ignore[call-arg]
+
+
+async def _client(app: FastAPI, *, raise_app_exceptions: bool = True) -> AsyncClient:
+    transport = ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)
+    return AsyncClient(transport=transport, base_url="http://test")
+
+
+@pytest.fixture
+def metrics_app(_migrated_db) -> FastAPI:
+    """A fresh app per test, so counts start at zero."""
+    return _app(metrics_enabled=True)
+
+
+@pytest.fixture
+async def mclient(metrics_app) -> AsyncIterator[AsyncClient]:
+    async with await _client(metrics_app) as c:
+        yield c
+
+
+@pytest.fixture
+def scrape_headers(_migrated_db) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_key()}"}
+
+
+def _sample(app: FastAPI, name: str, **labels: str) -> float | None:
+    return app.state.metrics.registry.get_sample_value(name, labels)
+
+
+def _requests(app: FastAPI, route: str, status: str, method: str = "GET") -> float | None:
+    return _sample(app, "http_requests_total", method=method, route=route, status=status)
+
+
+# --- The endpoint ---------------------------------------------------------------------
+
+
+async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, scrape_headers):
+    await mclient.get("/health/live")
+    await mclient.get("/health/live")
+    await mclient.get(f"/api/v1/activities/{uuid.uuid4()}")  # 401: no token
+    await mclient.get("/no/such/path")
+
+    assert (await mclient.get("/metrics")).status_code == 401  # needs an API key
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    body = r.text
+    assert f'app_info{{version="{get_version()}"}} 1.0' in body
+    assert "http_request_duration_seconds_bucket" in body
+
+    assert _requests(metrics_app, "/health/live", "200") == 2
+    # The template, not the id, so each activity doesn't make a new time series.
+    assert _requests(metrics_app, "/api/v1/activities/{activity_id}", "401") == 1
+    assert _requests(metrics_app, "unmatched", "404") == 1
+    timed = _sample(
+        metrics_app, "http_request_duration_seconds_count", method="GET", route="/health/live"
+    )
+    assert timed == 2
+    # Scrapes aren't counted.
+    assert "/metrics" not in {
+        s.labels.get("route")
+        for m in metrics_app.state.metrics.registry.collect()
+        for s in m.samples
+    }
+
+
+async def test_unknown_methods_share_one_label(metrics_app, mclient):
+    await mclient.request("BREW", "/health/live")
+    assert _requests(metrics_app, "/health/live", "405", method="other") == 1
+
+
+async def test_metrics_not_in_openapi(mclient):
+    r = await mclient.get("/api/v1/openapi.json")
+    assert "/metrics" not in r.json()["paths"]
+
+
+async def test_disabled_means_no_endpoint_and_no_middleware(_migrated_db):
+    app = _app(metrics_enabled=False)
+    assert not hasattr(app.state, "metrics")
+    assert all(m.cls is not MetricsMiddleware for m in app.user_middleware)
+    async with await _client(app) as c:
+        assert (await c.get("/metrics")).status_code == 404
+        assert (await c.get("/health/live")).status_code == 200
+
+
+async def test_apps_have_separate_registries(_migrated_db):
+    # Building the app twice must not fail with "Duplicated timeseries".
+    a, b = _app(metrics_enabled=True), _app(metrics_enabled=True)
+    assert a.state.metrics.registry is not b.state.metrics.registry
+    async with await _client(a) as c:
+        await c.get("/health/live")
+    assert _requests(a, "/health/live", "200") == 1
+    assert _requests(b, "/health/live", "200") is None
+
+
+# --- Async, threads and failures ------------------------------------------------------
+
+
+@pytest.fixture
+def busy_app(metrics_app) -> Iterator[tuple[FastAPI, list[float], set[int]]]:
+    """Test routes: one async, one sync (FastAPI runs it in its threadpool)."""
+    peak: list[float] = []
+    threads: set[int] = set()
+    lock = threading.Lock()
+
+    @metrics_app.get("/t/async")
+    async def slow_async() -> dict[str, bool]:
+        await asyncio.sleep(0.02)
+        return {"ok": True}
+
+    @metrics_app.get("/t/sync")
+    def slow_sync() -> dict[str, bool]:
+        time.sleep(0.02)
+        with lock:
+            threads.add(threading.get_ident())
+            peak.append(_sample(metrics_app, "http_requests_in_progress", method="GET") or 0)
+        return {"ok": True}
+
+    yield metrics_app, peak, threads
+
+
+async def test_concurrent_async_and_threadpool_requests(busy_app, mclient):
+    app, peak, threads = busy_app
+    n = 25
+    responses = await asyncio.gather(
+        *(mclient.get("/t/async") for _ in range(n)),
+        *(mclient.get("/t/sync") for _ in range(n)),
+    )
+    assert all(r.status_code == 200 and r.json() == {"ok": True} for r in responses)
+    # Every request counted exactly once, from the event loop and from threads alike.
+    assert _requests(app, "/t/async", "200") == n
+    assert _requests(app, "/t/sync", "200") == n
+    # They really overlapped, and sync routes really ran on several threads...
+    assert max(peak) > 1
+    assert len(threads) > 1
+    assert threading.get_ident() not in threads  # ...not on the event loop's thread
+    # ...and the in-progress gauge went back to zero.
+    assert _sample(app, "http_requests_in_progress", method="GET") == 0
+
+
+async def test_unhandled_error_is_counted_as_500_and_still_raised(metrics_app):
+    @metrics_app.get("/t/boom")
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    # The middleware doesn't swallow the exception...
+    async with await _client(metrics_app) as c:
+        with pytest.raises(RuntimeError, match="boom"):
+            await c.get("/t/boom")
+    # ...and the server still answers 500.
+    async with await _client(metrics_app, raise_app_exceptions=False) as c:
+        assert (await c.get("/t/boom")).status_code == 500
+    assert _requests(metrics_app, "/t/boom", "500") == 2
+    assert _sample(metrics_app, "http_requests_in_progress", method="GET") == 0
+
+
+async def test_streaming_responses_pass_through(metrics_app, mclient):
+    async def chunks() -> AsyncIterator[bytes]:
+        for i in range(3):
+            await asyncio.sleep(0.01)
+            yield f"chunk{i};".encode()
+
+    @metrics_app.get("/t/stream")
+    async def stream() -> StreamingResponse:
+        return StreamingResponse(chunks(), media_type="text/plain")
+
+    r = await mclient.get("/t/stream")
+    assert r.text == "chunk0;chunk1;chunk2;"
+    assert _requests(metrics_app, "/t/stream", "200") == 1
+    # Timed until the last chunk was sent, not just until the response started.
+    total = _sample(
+        metrics_app, "http_request_duration_seconds_sum", method="GET", route="/t/stream"
+    )
+    assert total is not None and total >= 0.03
+
+
+# --- Other processes never load metrics -----------------------------------------------
+# Each runs in a fresh interpreter (this one has already imported the API), with
+# METRICS_ENABLED=true to show the setting can't switch metrics on outside the API.
+
+
+def _run(code: str, **env: str) -> str:
+    result = subprocess.run(  # noqa: S603  (our own test scripts, run with this interpreter)
+        [sys.executable, "-c", textwrap.dedent(code)],
+        cwd=ROOT,
+        env={**os.environ, "METRICS_ENABLED": "true", **env},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def _check_not_loaded(code: str) -> str:
+    """Run `code`, then fail if it loaded any API-only module."""
+    check = f"""
+loaded = [m for m in {API_ONLY!r} if m in sys.modules]
+assert not loaded, f"loaded: {{loaded}}"
+print("ok")
+"""
+    return _run(textwrap.dedent(code) + check)
+
+
+def test_worker_runs_jobs_without_loading_metrics(_migrated_db):
+    # The real `python -m app.worker` entrypoint, on fakeredis, in burst mode so it exits.
+    out = _check_not_loaded(
+        """
+        import sys
+
+        import fakeredis
+        from rq import Queue, SimpleWorker
+
+        import app.worker.__main__ as entry
+        from app.worker import jobs
+
+        redis = fakeredis.FakeRedis()
+        queue = Queue("default", connection=redis)
+        # A real app job that uses the database (no such athlete, so no Strava call).
+        event = {"object_type": "athlete", "aspect_type": "update", "owner_id": 1,
+                 "object_id": 1, "updates": {"authorized": "false"}}
+        job = queue.enqueue(jobs.handle_strava_event, event)
+
+        class BurstWorker(SimpleWorker):
+            def work(self, **kwargs):
+                return super().work(**{**kwargs, "burst": True, "with_scheduler": False})
+
+        entry.Worker = BurstWorker
+        entry.get_redis = lambda: redis
+        entry.get_queue = lambda: queue
+        entry.main()
+
+        job.refresh()
+        assert job.is_finished, job.get_status()
+        assert job.return_value()["object_type"] == "athlete"
+        """
+    )
+    assert out.strip().endswith("ok")
+
+
+def test_migrations_run_without_loading_metrics(_migrated_db):
+    # What the migrate container runs (`alembic upgrade head`), plus `alembic check`.
+    out = _check_not_loaded(
+        """
+        import sys
+
+        from alembic import command
+        from alembic.config import Config
+
+        command.upgrade(Config("alembic.ini"), "head")
+        command.check(Config("alembic.ini"))
+        """
+    )
+    assert out.strip().endswith("ok")
+
+
+def test_api_with_metrics_disabled_never_imports_prometheus(_migrated_db):
+    out = _run(
+        """
+        import sys
+
+        import app.main
+        assert not hasattr(app.main.app.state, "metrics")
+        loaded = [m for m in ("prometheus_client", "app.core.metrics") if m in sys.modules]
+        assert not loaded, loaded
+        print("ok")
+        """,
+        METRICS_ENABLED="false",
+    )
+    assert out.strip().endswith("ok")
+
+
+def test_api_with_metrics_enabled_loads_them(_migrated_db):
+    # The other side of the checks above: they'd pass trivially if metrics never loaded.
+    out = _run(
+        """
+        import sys
+
+        import app.main
+        assert app.main.app.state.metrics is not None
+        assert "prometheus_client" in sys.modules
+        print("ok")
+        """
+    )
+    assert out.strip().endswith("ok")

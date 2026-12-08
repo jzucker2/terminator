@@ -79,6 +79,20 @@ superuser: ## Grant superuser (stack up): make superuser email=me@x.com [remove=
 	@test -n "$(email)" || (echo 'usage: make superuser email=me@example.com [remove=1]' && exit 1)
 	@$(COMPOSE) exec -T api python -m app.cli superuser "$(email)" $(if $(remove),--remove)
 
+.PHONY: api-key
+api-key: ## Create an API key, printed once (stack up): make api-key email=me@x.com name=prometheus [days=N]
+	@test -n "$(email)" -a -n "$(name)" || (echo 'usage: make api-key email=me@example.com name=prometheus [scope=metrics] [days=N]' && exit 1)
+	@$(COMPOSE) exec -T api python -m app.cli api-key "$(email)" --name "$(name)" $(if $(scope),--scope "$(scope)") $(if $(days),--days $(days))
+
+.PHONY: api-keys
+api-keys: ## List API keys, not the keys themselves (stack up) [all=1 to include revoked]
+	@$(COMPOSE) exec -T api python -m app.cli api-keys $(if $(all),--all)
+
+.PHONY: revoke-api-key
+revoke-api-key: ## Revoke an API key (stack up): make revoke-api-key prefix=<prefix from api-keys>
+	@test -n "$(prefix)" || (echo 'usage: make revoke-api-key prefix=<prefix>' && exit 1)
+	@$(COMPOSE) exec -T api python -m app.cli revoke-api-key "$(prefix)"
+
 ##@ Database
 .PHONY: migrate
 migrate: ## Apply migrations (in Docker)

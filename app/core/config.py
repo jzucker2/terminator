@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
     job_result_ttl_s: int = 7 * 24 * 3600
 
+    # Prometheus metrics at GET /metrics (API only; the worker and migrations never load
+    # them). Scrapes need an API key with the metrics scope: `make api-key`.
+    metrics_enabled: bool = True
+
     # Strava
     strava_client_id: int
     strava_client_secret: SecretStr

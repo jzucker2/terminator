@@ -1,7 +1,8 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from rq import Queue
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -9,7 +10,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import get_settings
 from app.core.db import get_async_session
 from app.core.security import InvalidTokenError, decode_token
-from app.models import User
+from app.models import ApiKey, User
+from app.models.api_key import ApiKeyScope
+from app.services import api_keys
 from app.worker.queue import get_queue
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{get_settings().api_v1_prefix}/auth/login")
@@ -37,3 +40,28 @@ async def get_current_user(session: SessionDep, token: TokenDep) -> User:
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_current_superuser(user: CurrentUser) -> User:
+    if not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Requires a superuser")
+    return user
+
+
+SuperUser = Annotated[User, Depends(get_current_superuser)]
+
+
+def require_api_key(scope: ApiKeyScope) -> Callable[..., Awaitable[ApiKey]]:
+    """A dependency that accepts only an API key with `scope` (as `Authorization: Bearer`).
+    Login tokens aren't accepted, even a superuser's."""
+
+    async def dependency(request: Request, session: SessionDep) -> ApiKey:
+        scheme, _, key = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not key:
+            raise CREDENTIALS_ERROR
+        row = await api_keys.authenticate(session, key.strip(), scope)
+        if row is None:
+            raise CREDENTIALS_ERROR
+        return row
+
+    return dependency
