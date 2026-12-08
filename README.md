@@ -668,6 +668,12 @@ Bigger features, roughly in order:
     endpoint for the default gear. Strava's API can't change which gear is primary, so a
     default set in the GUI would be a local override: decide whether that's wanted.
   - Check whether Strava's gear payload (`raw`) says retired, to fill in `is_active`.
+  - Know all the gear, not just what activities use. Today a gear item is fetched only once a
+    synced activity uses it, so unworn new shoes, and old gear with no synced activities,
+    are missing (and couldn't be offered in the edit dialog). The athlete profile
+    (`get_athlete`, already called when linking) lists every bike and pair of shoes as
+    summaries: store those ids at each sync and fetch each in full like the rest. Check
+    whether those summaries say which gear is retired.
 - [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
   swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
   activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
