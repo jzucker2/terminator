@@ -28,6 +28,9 @@
   --today-stripe: #fcefcb;
   --default-row: #eaf1fe;
   --default-stripe: #dde8fd;
+  /* The name in the top bar: steel lettering with a hard horizon at the middle, like chrome
+     reflecting a dark ground. Gunmetal here, readable on the white bar. */
+  --chrome: linear-gradient(180deg, #6a7c92 0%, #3a4757 46%, #10151c 52%, #2f3b4b 76%, #5d6f86 100%);
   --head-bg: #e6eaf0;
   --head-text: #2b3440;
   --admin: #a16207;
@@ -61,6 +64,7 @@
     --today-stripe: #363020;
     --default-row: #1a2438;
     --default-stripe: #1f2b42;
+    --chrome: linear-gradient(180deg, #ffffff 0%, #c3cedb 44%, #55657a 51%, #93a3b6 74%, #e3eaf2 100%);
     --head-bg: #2a313b;
     --head-text: #d5dbe3;
     --admin: #fbbf24;
@@ -85,7 +89,32 @@ footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem;
   padding: 0.75rem 1.25rem; background: var(--card); border-bottom: 1px solid var(--border);
 }
-.brand { font-weight: 700; text-decoration: none; color: var(--text); letter-spacing: 0.02em; }
+/* The icon with the name under it. */
+.brand {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 0.3rem;
+  text-decoration: none; color: var(--text);
+}
+.brand-icon { display: block; width: 34px; height: 34px; border-radius: 8px; }
+/* Heavy, wide-set capitals in steel (--chrome). The trailing letter-spacing is taken back so
+   the name sits centred under the icon. */
+.brand-name {
+  font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 900; font-size: 0.62rem; line-height: 1;
+  text-transform: uppercase; letter-spacing: 0.28em; margin-right: -0.28em;
+}
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .brand-name {
+    background: var(--chrome); -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  /* A faint red glow under the chrome, from the icon's eye. */
+  .brand-name { filter: drop-shadow(0 0 5px rgba(255, 48, 36, 0.35)); }
+}
+@media (forced-colors: active) {
+  .brand-name { background: none; color: LinkText; filter: none; }
+}
 .top nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; flex: 1; }
 .top nav a { text-decoration: none; color: var(--muted); padding: 0.2rem 0; }
 .top nav a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--accent); }
@@ -309,6 +338,12 @@ td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   h1 { font-size: 1.35rem; }
   .top { padding: 0.6rem 0.9rem 0; gap: 0.3rem 1rem; }
   .brand { order: 1; }
+  /* Just the icon on phones; screen readers still hear the name. */
+  .brand-icon { width: 32px; height: 32px; }
+  .brand-name {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; margin: 0;
+  }
   .logout { order: 2; margin-left: auto; }
   .top nav {
     order: 3; flex: 1 0 100%; flex-wrap: nowrap; gap: 1.1rem;

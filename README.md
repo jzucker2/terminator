@@ -11,6 +11,7 @@ the GUI, uv, Docker Compose.
 
 - [Quick start](#quick-start)
 - [Web GUI](#web-gui)
+  - [Installing it as an app](#installing-it-as-an-app)
 - [Deploying on another machine](#deploying-on-another-machine)
 - [Using the API](#using-the-api)
   - [Access tokens](#access-tokens)
@@ -61,7 +62,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
-| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not, running or not, and can make it your local default (this app only; Strava keeps its own) |
+| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
@@ -115,6 +116,26 @@ How it works:
   the browser back to Account with a message (instead of answering with JSON).
 - The commit and build date on the settings page come from the image: CI and `make up` pass
   them as build args (`BUILD_SHA`, `BUILD_DATE`). Elsewhere they show "unknown".
+
+### Installing it as an app
+
+The GUI is a progressive web app: add it to your home screen (iOS: Share › Add to Home Screen
+in Safari; Android: Chrome's "Install app" or "Add to Home screen") and it opens full screen,
+with its own icon. Browsers allow that, and the service worker, only over HTTPS or on
+`localhost`.
+
+- **Icons** (`app/web/static`): `favicon.svg` is the source; `apple-touch-icon.png` (180, iOS),
+  `icon-192.png` and `icon-512.png` are it full-bleed, and `icon-maskable-512.png` (Android,
+  which crops icons to its own shape) has the face at 80% so no crop cuts into it.
+  `manifest.webmanifest` lists them.
+- **Service worker** (`/sw.js`, from `app/web/templates/sw.js`): served from `/` so it controls
+  every page. It never stores pages (they hold your data and a CSRF token): pages always come
+  from the network, and when that fails it shows `/offline`, a page without anyone's data.
+  The scripts, styles, icon and manifest pages use have content-hashed addresses (`static_url`), so it
+  caches them by full URL. The script lists those addresses, so it changes whenever one of
+  the files does: the browser then installs the new worker, which takes over at once
+  (`skipWaiting`, `clients.claim`) and deletes the old cache. Bump `REVISION` in it when
+  its caching changes in a way that needs a fresh cache.
 
 ## Deploying on another machine
 
@@ -698,17 +719,11 @@ Bigger features, roughly in order:
   without one; decorative (`aria-hidden`), since the type's name is always shown too.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
-- [ ] **Service worker (PWA)**: for offline pages or web push. Scripts and styles already have
-  content-hashed addresses (`static_url`), so a worker caching them by full URL fetches new
-  ones on change. But it must not serve stale HTML (which names the old addresses): pages
-  network first, falling back to the cache only offline. The worker's own script lives at a
-  fixed URL (a new one would register a second worker); the browser checks it for changes
-  itself, at most about daily, bypassing the HTTP cache, and a new worker waits until every
-  tab using the old one closes unless it calls `skipWaiting()` and `clients.claim()`. Keep a
-  version string in it, bumped whenever its cache list changes, and delete old caches on
-  `activate`. The CSP allows it (`script-src 'self'`). To control every page, serve it from
-  `/` (a worker under `/static` controls only `/static`, unless it's sent with
-  `Service-Worker-Allowed: /`).
+- [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and
+  a service worker that shows an offline page and caches scripts and styles. See
+  [Installing it as an app](#installing-it-as-an-app).
+- [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
+  the same events as the phone app's. iOS allows it only for an app added to the home screen.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,

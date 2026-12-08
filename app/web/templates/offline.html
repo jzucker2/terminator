@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{#- Shown by the service worker (sw.js) in place of a page that couldn't load. It's cached when
+    the worker installs, so it must not show anyone's data. #}
+{% block title %}Offline{% endblock %}
+{% block content %}
+<section class="narrow card">
+  <h1>You're offline</h1>
+  <p>This page couldn't be loaded: {{ project_name }} needs a connection to show your activities. Nothing you saved before is lost.</p>
+  {#- An empty href is the address that failed, so this tries it again. #}
+  <p><a href="">Try again</a></p>
+</section>
+{% endblock %}
