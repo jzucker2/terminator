@@ -209,13 +209,16 @@ async def test_local_default_is_explained_everywhere(linked):
     assert "Make this the local default" in page
     assert "used only in this app" in page and "Strava keeps its own" in page
     assert "Daily trainers</a> (Strava&#39;s default)" in page
+    assert 'data-confirm="Make Racers the local default?" data-confirm-plain' in page
 
     r = await linked.post("/gear/g2/default", data={"csrf": csrf(linked), "make": "true"})
     assert r.headers["location"] == "/gear/g2?msg=local_default_set"
     page = (await linked.get(r.headers["location"])).text
     assert "Strava&#39;s own default hasn&#39;t changed" in page  # the banner
     assert "This is your <strong>local default</strong> for shoes" in page
-    assert "Default (local)</span>" in page and "Stop using as local default" in page
+    assert "Local default</span>" in page and "Stop using as local default" in page
+    assert 'data-confirm="Stop using Racers as the local default?"' in page
+    assert "Daily trainers, your default on Strava, becomes the default shoe here again." in page
 
     gear_page = (await linked.get("/gear")).text
     assert "Local defaults in use" in gear_page
@@ -270,7 +273,7 @@ async def test_gear_columns(linked, auth_headers):
     head = page.split("<thead>", 1)[1].split("</thead>", 1)[0]
     assert re.sub(r"<[^>]+>", " ", head).split() == [
         "Select", "Name", "Make", "and", "model", "Strava", "distance", "Activities",
-        "Last", "used", "Status",
+        "Last", "used", "Status", "Default",
     ]  # fmt: skip
     r = await linked.post(
         "/gear/columns",
@@ -280,7 +283,7 @@ async def test_gear_columns(linked, auth_headers):
     page = (await linked.get("/gear")).text
     head = page.split("<thead>", 1)[1].split("</thead>", 1)[0]
     assert re.sub(r"<[^>]+>", " ", head).split() == [
-        "Select", "Name", "Running", "Activities", "Status",
+        "Select", "Name", "Running", "Activities", "Status", "Default",
     ]  # fmt: skip
     assert 'Yes <span class="muted">(auto)</span>' in page
     await linked.post("/gear/columns", data={"csrf": csrf(linked), "reset": "true"})
@@ -297,3 +300,47 @@ async def test_gear_columns_through_the_api(client, auth_headers):
     )
     assert r.json()["gear_columns"] == ["description"]
     assert r.json()["activity_columns"][0] == "date"  # untouched
+
+
+def _tinted(page: str) -> list[str]:
+    """The ids of the gear rows tinted as the default of their kind."""
+    return re.findall(r'<tr class="default-row">\s*<td><input [^>]*value="([^"]+)"', page)
+
+
+async def test_local_default_from_the_gear_list(linked):
+    page = (await linked.get("/gear")).text
+    assert _tinted(page) == ["b1", "g1"]  # Strava's default bike and shoe
+    row = page.split('<td><a href="/gear/g2">Racers</a></td>', 1)[1].split("</tr>", 1)[0]
+    assert 'formaction="/gear/g2/default" name="make" value="true"' in row
+    assert "Make default" in row
+    # Changing the default asks first, saying what it replaces (and that Strava keeps its own).
+    assert 'data-confirm="Make Racers the local default?" data-confirm-plain' in row
+    assert "It replaces Daily trainers (your default on Strava) in this app." in row
+    # Strava's default, in effect: nothing to make.
+    trainers = page.split('<td><a href="/gear/g1">Daily trainers</a></td>', 1)[1].split("</tr>", 1)[
+        0
+    ]
+    assert "formaction" not in trainers
+
+    # The row buttons post the whole bulk form (checkboxes too) and come back to the list.
+    r = await linked.post(
+        "/gear/g2/default",
+        data={
+            "csrf": csrf(linked),
+            "make": "true",
+            "next": "/gear?show=all",
+            "gear_id": ["g3"],
+        },
+    )
+    assert r.headers["location"] == "/gear?show=all&msg=local_default_set"
+    assert (_gear("g2").local_default, _gear("g3").is_active) == (True, None)
+    page = (await linked.get("/gear")).text
+    row = page.split('<td><a href="/gear/g2">Racers</a></td>', 1)[1].split("</tr>", 1)[0]
+    assert "Local default</span>" in row and 'name="make" value="false"' in row
+    assert 'data-confirm="Stop using Racers as the local default?"' in row
+    assert _tinted(page) == ["b1", "g2"]  # the local default shoe replaces Strava's
+    assert "Daily trainers, your default on Strava, becomes the default shoe here again." in row
+    trainers = page.split('<td><a href="/gear/g1">Daily trainers</a></td>', 1)[1].split("</tr>", 1)[
+        0
+    ]
+    assert ">Strava default</span>" in trainers and "Make default" in trainers

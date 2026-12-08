@@ -15,6 +15,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
 // A submit button with data-confirm asks first, in the #confirm dialog (base.html):
 // data-confirm is the question, data-confirm-detail an optional line under it, and
 // data-confirm-button the label of the button that goes ahead (default: the button's own).
+// That button is red, for undoing or removing things; data-confirm-plain makes it an ordinary one.
 const confirmed = new WeakSet();
 document.addEventListener("submit", (event) => {
   const button = event.submitter;
@@ -29,6 +30,7 @@ document.addEventListener("submit", (event) => {
   dialog.querySelector(".confirm-detail").textContent = button.dataset.confirmDetail || "";
   const ok = dialog.querySelector(".confirm-ok");
   ok.textContent = button.dataset.confirmButton || button.textContent.trim();
+  ok.classList.toggle("danger", !("confirmPlain" in button.dataset));
   dialog.returnValue = "";
   dialog.addEventListener(
     "close",

@@ -1077,6 +1077,9 @@ async def gear_page(
         total=len(every),
         hidden=sum(not g.active for g in every) if show == "active" else 0,
         local_defaults=[g for g in every if g.local_default],
+        # Per kind, for the confirmations of the rows' Make and Clear default buttons.
+        current_defaults={g.kind: g for g in every if g.default},
+        strava_defaults={g.kind: g for g in every if g.primary},
         filters={"show": show, "running": running, "default": default},
         here="/gear?" + urlencode(query) if query else "/gear",
     )
@@ -1133,13 +1136,15 @@ async def gear_local_default(
     user: WebUser,
     gear_id: str,
     make: Annotated[bool, Form()] = True,
+    next: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Make this the local default of its kind (or stop it being one). Here only: Strava's
-    API can't change Strava's default."""
+    API can't change Strava's default. From the item's page, or a Gear page row (`next`)."""
     item = await gear.update_gear(session, user.id, gear_id, GearUpdate(local_default=make))
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
-    return redirect(f"/gear/{gear_id}", "local_default_set" if make else "local_default_cleared")
+    msg = "local_default_set" if make else "local_default_cleared"
+    return redirect(safe_next(next, f"/gear/{gear_id}"), msg)
 
 
 @router.get("/gear/{gear_id}")
@@ -1152,13 +1157,13 @@ async def gear_item_page(
     recent = await activities.list_activities(
         session, user.id, limit=20, offset=0, filters=ActivityFilters(gear_ids=(gear_id,))
     )
-    # The other gear of its kind that's the default here, if this one isn't.
+    same_kind = await gear.list_gear(session, user.id, GearFilters(kind=GearKind(item.kind)))
+    # The other gear of its kind that's the default here, if this one isn't, and Strava's
+    # default (the default here again once a local default is cleared).
     current_default = next(
-        (g for g in await gear.list_gear(session, user.id, GearFilters(kind=GearKind(item.kind),
-                                                                        default=True))
-         if g.strava_id != item.strava_id),
-        None,
-    )  # fmt: skip
+        (g for g in same_kind if g.default and g.strava_id != item.strava_id), None
+    )
+    strava_default = next((g for g in same_kind if g.primary), None)
     return render(
         request,
         "gear_item.html",
@@ -1166,6 +1171,7 @@ async def gear_item_page(
         item=item,
         recent=recent,
         current_default=current_default,
+        strava_default=strava_default,
     )
 
 

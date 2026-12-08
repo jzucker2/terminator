@@ -26,6 +26,8 @@
   --row-hover: #e8eef9;
   --today: #fff7e0;
   --today-stripe: #fcefcb;
+  --default-row: #eaf1fe;
+  --default-stripe: #dde8fd;
   --head-bg: #e6eaf0;
   --head-text: #2b3440;
   --admin: #a16207;
@@ -57,6 +59,8 @@
     --row-hover: #26303d;
     --today: #2e2a1c;
     --today-stripe: #363020;
+    --default-row: #1a2438;
+    --default-stripe: #1f2b42;
     --head-bg: #2a313b;
     --head-text: #d5dbe3;
     --admin: #fbbf24;
@@ -161,10 +165,16 @@ tbody tr.today { background: var(--today); }
 tbody tr.today:nth-child(even) { background: var(--today-stripe); }  /* keeps the striping */
 tbody tr.today:hover, tbody tr.today:nth-child(even):hover { background: var(--row-hover); }
 tbody tr.today > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+/* The default gear of each kind (Gear page): a blue tint, like its tag, and the accent edge. */
+tbody tr.default-row { background: var(--default-row); }
+tbody tr.default-row:nth-child(even) { background: var(--default-stripe); }
+tbody tr.default-row:hover, tbody tr.default-row:nth-child(even):hover { background: var(--row-hover); }
+tbody tr.default-row > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 td form { margin: 0; }
 .tag {
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;
   border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
+  white-space: nowrap; vertical-align: middle;
 }
 .fetch-details { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 1.25rem; font-size: 0.9rem; }
 .tag.preset-tag { border-color: var(--accent); color: var(--accent); }
