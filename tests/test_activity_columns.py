@@ -1,6 +1,7 @@
 """Choosing the activity lists' columns: GUI picker, API preference, rendering."""
 
 import re
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
@@ -12,12 +13,35 @@ from tests.test_web import csrf, link_strava, signup
 API = "/api/v1"
 
 
+# Wednesday: "Tempo" (Tuesday) is in the same week whether weeks start on Monday or Sunday.
+NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+
+
+def at(day: date, hour: int = 9) -> dict[str, str]:
+    """An activity's start fields for a fixed day (tests run in UTC)."""
+    start = datetime.combine(day, time(hour), UTC)
+    return {
+        "start_date": start.isoformat(),
+        "start_date_local": start.replace(tzinfo=None).isoformat(),
+    }
+
+
+@pytest.fixture(autouse=True)
+def _wednesday(clock) -> None:
+    clock(NOW)
+
+
 @pytest.fixture
 def fake(monkeypatch) -> FakeStrava:
     f = FakeStrava(
         activities=[
             make_activity(
-                2, days_ago=1, name="Tempo", gear_id="g1", kudos_count=4, device_name="Watch"
+                2,
+                name="Tempo",
+                gear_id="g1",
+                kudos_count=4,
+                device_name="Watch",
+                **at(date(2026, 12, 8)),
             )
         ]
     )
@@ -108,3 +132,48 @@ async def test_columns_through_the_api(client, auth_headers):
         f"{API}/users/me/preferences", json={"activity_columns": ["nope"]}, headers=auth_headers
     )
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("today", "week_start", "yesterday_on_home"),
+    [
+        (date(2026, 12, 9), "monday", True),  # Wednesday: mid-week
+        (date(2026, 12, 7), "monday", False),  # Monday, the first day: Sunday was last week
+        (date(2026, 12, 7), "sunday", True),  # Monday, the second day
+        (date(2026, 12, 6), "sunday", False),  # Sunday, the first day: Saturday was last week
+        (date(2026, 12, 6), "monday", True),  # Sunday, the last day
+    ],
+)
+async def test_todays_activities_are_marked(
+    client, fake, clock, today, week_start, yesterday_on_home
+):
+    clock(datetime.combine(today, time(20), UTC))
+    fake.activities = [
+        make_activity(5, name="Today's run", **at(today, hour=7)),
+        make_activity(6, name="Yesterday's run", **at(today - timedelta(days=1), hour=18)),
+    ]
+    await signup(client)
+    await link_strava(client)
+    await client.post(
+        "/settings/preferences", data={"week_start": week_start, "csrf": csrf(client)}
+    )
+
+    def rows(page: str) -> dict[str, str]:
+        body = page.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        return {
+            name: row
+            for row in body.split("<tr")[1:]
+            for name in ("Today&#39;s run", "Yesterday&#39;s run")
+            if name in row
+        }
+
+    listed = rows((await client.get("/activities")).text)
+    home = rows((await client.get("/")).text)
+    for page in (listed, home):
+        assert page["Today&#39;s run"].startswith(' class="today">')
+        assert '<span class="visually-hidden"> (today)</span>' in page["Today&#39;s run"]
+    assert ("Yesterday&#39;s run" in home) is yesterday_on_home
+    for page in (listed, home):
+        if "Yesterday&#39;s run" in page:
+            assert not page["Yesterday&#39;s run"].startswith(' class="today"')
+            assert "(today)" not in page["Yesterday&#39;s run"]

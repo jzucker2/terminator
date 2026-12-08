@@ -60,6 +60,11 @@ class FakeStrava:
         self.missing: set[int] = set()  # get_activity 404s for these ids
         self.on_activity: Any = None  # called once, after the first activity is yielded
         self.gear: dict[str, dict[str, Any]] = {}  # get_gear 404s for ids not in here
+        # The athlete profile's bikes and shoes (summaries), for GET /athlete.
+        self.athlete_bikes: list[dict[str, Any]] = []
+        self.athlete_shoes: list[dict[str, Any]] = []
+        self.athlete_error: Exception | None = None  # GET /athlete raises this, if set
+        self.protocol = FakeProtocol(self)
         self.gear_error: Exception | None = None  # get_gear raises this, if set
         self.detail_extra: dict[str, Any] = {}  # extra fields for get_activity
         self.update_error: Exception | None = None  # update_activity raises this, if set
@@ -129,12 +134,7 @@ class FakeStrava:
         return DetailedActivity.model_validate(make_activity(activity_id, **current))
 
     def get_gear(self, gear_id: str) -> DetailedGear:
-        self.calls.append(("get_gear", gear_id))
-        if self.gear_error is not None:
-            raise self.gear_error
-        if gear_id not in self.gear:
-            raise exc.ObjectNotFound("Not Found")
-        return DetailedGear.model_validate(self.gear[gear_id])
+        return DetailedGear.model_validate(self.protocol.get("/gear/{id}", id=gear_id))
 
     def get_athlete(self):
         self.calls.append(("get_athlete", None))
@@ -146,3 +146,27 @@ class FakeStrava:
         self.calls.append(("deauthorize", self.access_token))
         if self.deauthorize_error is not None:
             raise self.deauthorize_error
+
+
+class FakeProtocol:
+    """Stands in for stravalib's ApiV3 (`client.protocol`): raw JSON, as Strava sends it."""
+
+    def __init__(self, fake: FakeStrava) -> None:
+        self.fake = fake
+
+    def get(self, url: str, **kwargs: Any) -> dict[str, Any]:
+        f = self.fake
+        if url == "/gear/{id}":
+            gear_id = kwargs["id"]
+            f.calls.append(("get_gear", gear_id))
+            if f.gear_error is not None:
+                raise f.gear_error
+            if gear_id not in f.gear:
+                raise exc.ObjectNotFound("Not Found")
+            return dict(f.gear[gear_id])
+        if url == "/athlete":
+            f.calls.append(("get_athlete_json", None))
+            if f.athlete_error is not None:
+                raise f.athlete_error
+            return {"id": f.athlete_id, "bikes": f.athlete_bikes, "shoes": f.athlete_shoes}
+        raise NotImplementedError(url)

@@ -8,6 +8,8 @@ Every POST checks the CSRF token (see `session.py`) and answers with a redirect
 never free text, so a link can't make the page say something we didn't write.
 """
 
+import functools
+import hashlib
 import platform
 import uuid
 from datetime import date, datetime, timedelta
@@ -31,6 +33,7 @@ from app.api.deps import QueueDep, RedisDep, SessionDep, client_ip
 from app.api.routes.auth import check_login
 from app.api.routes.strava import RETURN_COOKIE, RETURN_COOKIE_MAX_AGE_S
 from app.core import auth_events
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, hash_password, verify_password
@@ -41,18 +44,22 @@ from app.models.rotation import RotationRules
 from app.models.strava import (
     WORKOUT_TYPES,
     ActivitySums,
+    GearBulkUpdate,
     GearKind,
+    GearUpdate,
     Period,
     is_generic_name,
 )
 from app.models.user import (
     ActivityColumn,
+    GearColumn,
     Preferences,
     TimeFormat,
     Units,
     UserCreate,
     WeekStart,
     activity_columns,
+    gear_columns,
 )
 from app.services import (
     activities,
@@ -67,6 +74,7 @@ from app.services import (
 )
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
+from app.services.gear import GearFilters
 from app.services.jobs import JobFilters
 from app.web import charts, columns
 from app.web.session import (
@@ -129,6 +137,17 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "columns_saved": ("ok", "Columns saved."),
+    "gear_updated": ("ok", "Gear updated."),
+    "gear_none_selected": ("error", "Check some gear first, then pick what to do with it."),
+    "local_default_set": (
+        "ok",
+        "Local default set: this app now uses it as the default of its kind. Strava's own "
+        "default hasn't changed.",
+    ),
+    "local_default_cleared": (
+        "ok",
+        "Local default cleared: Strava's default is the default here again.",
+    ),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
@@ -214,7 +233,27 @@ templates.env.filters.update(
     when=_when,
     local=_local,
 )
+
+
+@functools.lru_cache(maxsize=64)
+def _fingerprint(path: Path, mtime_ns: int) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+def static_url(name: str) -> str:
+    """/static/<name> with a short hash of the file's contents, so browsers fetch it again
+    whenever it changes (even within a version) and may cache it otherwise. Rehashed only
+    when the file's modification time changes."""
+    path = STATIC_DIR / name
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        return f"/static/{name}"
+    return f"/static/{name}?v={_fingerprint(path, mtime_ns)}"
+
+
 templates.env.globals.update(
+    static_url=static_url,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
@@ -224,6 +263,8 @@ templates.env.globals.update(
     strava_activity_url=STRAVA_ACTIVITY_URL.format,
     column_info=columns.COLUMNS,
     column_hints=columns.HINTS,
+    gear_column_info=columns.GEAR_COLUMNS,
+    gear_column_hints=columns.GEAR_HINTS,
 )
 
 # Pages only load what we serve: no inline scripts, no other sites. htmx is configured (in
@@ -273,7 +314,10 @@ def render(
             "time_format": TimeFormat(user.time_format) if user else TimeFormat.h24,
             # For _activity_rows.html.
             "activity_columns": activity_columns(user.activity_columns if user else None),
+            "gear_columns": gear_columns(user.gear_columns if user else None),
             "gear_names": {},
+            # In TIMEZONE; activity lists mark the rows whose local start date is today.
+            "today": server_time.today(),
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -335,7 +379,7 @@ async def home(
     if user is None:
         return redirect("/login")
     first_day = WeekStart(user.week_start).weekday
-    today = datetime.now(get_settings().timezone).date()
+    today = server_time.today()
     this_week = charts.period_start(today, "week", first_day)
     start = this_week
     if week:
@@ -758,7 +802,7 @@ async def _edit_context(
         "linked": account is not None,
         "can_write": can_write,
         "sport_types": strava.SPORT_TYPES,
-        "gear_list": await gear.list_gear(session, user.id),
+        "gear_list": await gear.for_edit(session, user.id, activity),
         "no_gear": strava.NO_GEAR,
         "description": strava.without_note(description),
         "description_known": description_known,
@@ -841,7 +885,7 @@ async def totals_page(
 ) -> Response:
     if metric not in METRICS:
         metric = "distance"
-    today = datetime.now(get_settings().timezone).date()
+    today = server_time.today()
     window = DEFAULT_SPAN.get(period) if span == "default" else None
     after = datetime.combine(today - window, datetime.min.time()) if window else None
     filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after)
@@ -986,9 +1030,43 @@ async def clear_rotation(session: SessionDep, user: WebUser) -> Response:
     return redirect("/rotation", "rotation_removed")
 
 
+GEAR_SHOW = {"active": True, "inactive": False, "all": None}
+YES_NO = {"yes": True, "no": False}
+# The bulk buttons on the Gear page.
+GEAR_BULK = {
+    "inactive": {"is_active": False},
+    "active": {"is_active": True},
+    "running": {"is_running": True},
+    "not_running": {"is_running": False},
+}
+
+
 @router.get("/gear")
-async def gear_page(request: Request, session: SessionDep, user: WebUser) -> Response:
-    items = await gear.list_gear(session, user.id)
+async def gear_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    show: Annotated[str, Query(pattern="^(active|inactive|all)$")] = "active",
+    running: Annotated[str | None, Query(pattern="^(yes|no)?$")] = None,
+    default: Annotated[str | None, Query(pattern="^(yes)?$")] = None,
+) -> Response:
+    """Gear by kind, active gear only unless asked (old shoes pile up)."""
+    filters = GearFilters(
+        active=GEAR_SHOW[show],
+        running=YES_NO.get(running or ""),
+        default=True if default else None,
+    )
+    items = await gear.list_gear(session, user.id, filters)
+    every = await gear.list_gear(session, user.id)
+    query = {
+        k: v
+        for k, v in {
+            "show": None if show == "active" else show,
+            "running": running,
+            "default": default,
+        }.items()
+        if v
+    }
     return render(
         request,
         "gear.html",
@@ -996,7 +1074,77 @@ async def gear_page(request: Request, session: SessionDep, user: WebUser) -> Res
         bikes=[g for g in items if g.kind == GearKind.bike],
         shoes=[g for g in items if g.kind == GearKind.shoe],
         other=[g for g in items if g.kind == GearKind.other],
+        total=len(every),
+        hidden=sum(not g.active for g in every) if show == "active" else 0,
+        local_defaults=[g for g in every if g.local_default],
+        # Per kind, for the confirmations of the rows' Make and Clear default buttons.
+        current_defaults={g.kind: g for g in every if g.default},
+        strava_defaults={g.kind: g for g in every if g.primary},
+        filters={"show": show, "running": running, "default": default},
+        here="/gear?" + urlencode(query) if query else "/gear",
     )
+
+
+@router.post("/gear/columns", dependencies=[CSRFChecked])
+async def save_gear_columns(
+    session: SessionDep,
+    user: WebUser,
+    column: Annotated[list[GearColumn] | None, Form()] = None,
+    reset: Annotated[bool, Form()] = False,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """The gear tables' columns, as for the activity lists."""
+    chosen = [] if reset else column or []
+    await users.set_preferences(session, user, Preferences(gear_columns=chosen))
+    return redirect(safe_next(next, "/gear"), "columns_saved")
+
+
+@router.post("/gear/bulk", dependencies=[CSRFChecked])
+async def gear_bulk(
+    session: SessionDep,
+    user: WebUser,
+    action: Annotated[str, Form(pattern="^(inactive|active|running|not_running)$")],
+    gear_id: Annotated[list[str] | None, Form()] = None,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """One change to the gear checked on the Gear page."""
+    back = safe_next(next, "/gear")
+    if not gear_id:
+        return redirect(back, "gear_none_selected")
+    changes = GearBulkUpdate.model_validate({"gear_ids": gear_id, **GEAR_BULK[action]})
+    await gear.update_many(session, user.id, changes)
+    return redirect(back, "gear_updated")
+
+
+@router.post("/gear/{gear_id}/settings", dependencies=[CSRFChecked])
+async def gear_settings(
+    session: SessionDep,
+    user: WebUser,
+    gear_id: str,
+    is_active: Annotated[str, Form(pattern="^(follow|yes|no)$")] = "follow",
+    is_running: Annotated[str, Form(pattern="^(auto|yes|no)$")] = "auto",
+) -> Response:
+    changes = GearUpdate(is_active=YES_NO.get(is_active), is_running=YES_NO.get(is_running))
+    if await gear.update_gear(session, user.id, gear_id, changes) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
+    return redirect(f"/gear/{gear_id}", "gear_updated")
+
+
+@router.post("/gear/{gear_id}/default", dependencies=[CSRFChecked])
+async def gear_local_default(
+    session: SessionDep,
+    user: WebUser,
+    gear_id: str,
+    make: Annotated[bool, Form()] = True,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Make this the local default of its kind (or stop it being one). Here only: Strava's
+    API can't change Strava's default. From the item's page, or a Gear page row (`next`)."""
+    item = await gear.update_gear(session, user.id, gear_id, GearUpdate(local_default=make))
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
+    msg = "local_default_set" if make else "local_default_cleared"
+    return redirect(safe_next(next, f"/gear/{gear_id}"), msg)
 
 
 @router.get("/gear/{gear_id}")
@@ -1009,7 +1157,22 @@ async def gear_item_page(
     recent = await activities.list_activities(
         session, user.id, limit=20, offset=0, filters=ActivityFilters(gear_ids=(gear_id,))
     )
-    return render(request, "gear_item.html", user, item=item, recent=recent)
+    same_kind = await gear.list_gear(session, user.id, GearFilters(kind=GearKind(item.kind)))
+    # The other gear of its kind that's the default here, if this one isn't, and Strava's
+    # default (the default here again once a local default is cleared).
+    current_default = next(
+        (g for g in same_kind if g.default and g.strava_id != item.strava_id), None
+    )
+    strava_default = next((g for g in same_kind if g.primary), None)
+    return render(
+        request,
+        "gear_item.html",
+        user,
+        item=item,
+        recent=recent,
+        current_default=current_default,
+        strava_default=strava_default,
+    )
 
 
 # --- Account and sync ---------------------------------------------------------------

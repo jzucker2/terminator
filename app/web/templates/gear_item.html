@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_gear_tags.html" import gear_tags %}
 {% block title %}{{ item.name or item.strava_id }}{% endblock %}
 {% block content %}
 <p><a href="/gear">← Gear</a></p>
 <h1>{{ item.name or item.strava_id }}</h1>
-<p class="muted">{{ item.kind }}{% if item.brand_name or item.model_name %} · {{ [item.brand_name, item.model_name] | select | join(" ") }}{% endif %}{% if item.primary %} · default{% endif %}{% if item.deleted_in_strava %} · removed from Strava{% endif %}</p>
+<p class="muted">{{ item.kind }}{% if item.brand_name or item.model_name %} · {{ [item.brand_name, item.model_name] | select | join(" ") }}{% endif %} {{ gear_tags(item) }}</p>
 {% if item.description %}<p>{{ item.description }}</p>{% endif %}
 <dl class="stats">
   <div><dt>Strava distance</dt><dd>{{ item.distance_m | distance(0) }}</dd></div>
@@ -13,6 +14,59 @@
   <div><dt>Last used</dt><dd>{{ item.last_used_at | local }}</dd></div>
 </dl>
 <p class="muted">Strava's distance includes activities logged before they were synced here, and any it was adjusted by.</p>
+
+{%- set kind_name = "shoes" if item.kind == "shoe" else item.kind %}
+<section class="card" id="default">
+  <h2>Default {{ kind_name }}</h2>
+  {#- Strava's API can't change Strava's default, so a default chosen here is local: say so
+      plainly, and always say what Strava's default is. #}
+  {% if item.local_default %}
+  <p>This is your <strong>local default</strong> for {{ kind_name }}: this app treats it as the default (the activity edit dialog lists it first, and <code>GET /gear/default</code> returns it).</p>
+  <p class="muted">Local only: {% if item.primary %}it's also Strava's default.{% else %}Strava's own default is unchanged, and still applies on Strava and in its apps.{% endif %}</p>
+  <form method="post" action="/gear/{{ item.strava_id }}/default">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="make" value="false">
+    <button type="submit" class="secondary-btn" data-confirm="Stop using {{ item.name or item.strava_id }} as the local default?" data-confirm-plain
+            data-confirm-detail="{% if strava_default and strava_default.strava_id != item.strava_id %}{{ strava_default.name or strava_default.strava_id }}, your default on Strava, becomes the default {{ "gear" if item.kind == "other" else item.kind }} here again.{% elif strava_default %}It stays the default here, as your default on Strava.{% else %}There's no default {{ "gear" if item.kind == "other" else item.kind }} on Strava, so there'll be none here.{% endif %} Nothing changes on Strava."
+            data-confirm-button="Stop using">Stop using as local default</button>
+  </form>
+  {% else %}
+  {% if item.default %}
+  <p>This is your default {{ kind_name }}, set on Strava. To change it, choose another default on Strava (the next sync picks it up), or make other gear the local default here.</p>
+  {% else %}
+  <p>{% if current_default %}The default {{ kind_name }} here is <a href="/gear/{{ current_default.strava_id }}">{{ current_default.name or current_default.strava_id }}</a>{{ " (your local default)" if current_default.local_default else " (Strava's default)" }}.{% else %}There's no default {{ kind_name }} yet.{% endif %}</p>
+  <p class="muted">Strava doesn't let apps change your default there, so this sets a <strong>local default</strong>: used only in this app (listed first when editing activities), while Strava keeps its own. It replaces any other local default for {{ kind_name }}.</p>
+  <form method="post" action="/gear/{{ item.strava_id }}/default">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="make" value="true">
+    <button type="submit" data-confirm="Make {{ item.name or item.strava_id }} the local default?" data-confirm-plain
+            data-confirm-detail="{% if current_default %}It replaces {{ current_default.name or current_default.strava_id }} ({{ 'your local default' if current_default.local_default else 'your default on Strava' }}) in this app.{% else %}It becomes the default {{ "gear" if item.kind == "other" else item.kind }} in this app.{% endif %} Strava's own default doesn't change."
+            data-confirm-button="Make default">Make this the local default</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>
+
+<section class="card" id="settings">
+  <h2>In this app</h2>
+  <p class="muted">Kept here only; syncs never change these.</p>
+  <form method="post" action="/gear/{{ item.strava_id }}/settings" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <fieldset>
+      <legend>Active <span class="muted">(gear that isn't is hidden from the edit dialog and, by default, the Gear page)</span></legend>
+      <label class="check"><input type="radio" name="is_active" value="follow" {% if item.is_active is none %}checked{% endif %}> Follow Strava <span class="muted">({{ "retired there" if item.retired else "active unless retired there" }})</span></label>
+      <label class="check"><input type="radio" name="is_active" value="yes" {% if item.is_active == true %}checked{% endif %}> Active</label>
+      <label class="check"><input type="radio" name="is_active" value="no" {% if item.is_active == false %}checked{% endif %}> Not active</label>
+    </fieldset>
+    <fieldset>
+      <legend>Running gear <span class="muted">(listed first when editing runs)</span></legend>
+      <label class="check"><input type="radio" name="is_running" value="auto" {% if item.is_running is none %}checked{% endif %}> Automatic <span class="muted">(shoes are, the rest aren't)</span></label>
+      <label class="check"><input type="radio" name="is_running" value="yes" {% if item.is_running == true %}checked{% endif %}> Yes</label>
+      <label class="check"><input type="radio" name="is_running" value="no" {% if item.is_running == false %}checked{% endif %}> No</label>
+    </fieldset>
+    <div class="row"><button type="submit">Save</button></div>
+  </form>
+</section>
 {% if recent.items %}
 <h2>Recent activities</h2>
 <table>

@@ -102,3 +102,18 @@ async def auth_headers(client) -> dict[str, str]:
         "/api/v1/auth/login", data={"username": "runner@example.com", "password": "hunter2hunter2"}
     )
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Runs the app on a chosen day: `clock(datetime(2026, 12, 7, 12, tzinfo=UTC))` sets what
+    `app.core.time.now` (and so "today" and "this week") returns. Tests that depend on the
+    day should use it, so they pass whatever day they run."""
+    from datetime import datetime
+
+    from app.core import time as server_time
+
+    def set_now(when: datetime) -> None:
+        monkeypatch.setattr(server_time, "now", lambda: when)
+
+    return set_now

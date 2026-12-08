@@ -61,7 +61,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
-| Gear | Bikes and shoes with Strava's distance and their synced activities |
+| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not, running or not, and can make it your local default (this app only; Strava keeps its own) |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
@@ -301,36 +301,61 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
 ### Gear
 
 Each activity carries Strava's `gear_id`: `g…` for shoes, `b…` for bikes, `null` for none.
-The sync job also fetches each item's details from Strava into `strava_gear`, and `GET /gear`
-reads them from there:
+The sync job fetches each item's details from Strava into `strava_gear`: every bike and pair
+of shoes on your Strava profile, used on a synced activity or not. `GET /gear` reads them
+from there:
 
 ```json
 [{"strava_id": "g28416614", "kind": "shoe", "name": "Altra Escalante 3 White Green 2nd",
   "brand_name": "Altra", "model_name": "Escalante 3", "description": null, "primary": false,
-  "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z", "deleted_in_strava": false,
+  "retired": null, "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z",
+  "deleted_in_strava": false, "is_active": null, "is_running": null, "local_default": false,
   "activity_count": 96, "activity_distance_m": 702113.4,
-  "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z"}]
+  "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z",
+  "default": false, "active": true, "running": true}]
 ```
 
 - `distance_m` is Strava's own total for the gear. It includes distance added by hand in
   Strava, so it can differ from `activity_distance_m`, the sum of your synced activities
   that use the gear. The `activity_*` and `*_used_at` fields are computed from your activities.
 - The list is most recently used first; gear never used on a synced activity comes last.
-  `kind` filters it to `shoe`, `bike` or `other`.
+  `kind` filters it to `shoe`, `bike` or `other`; `active`, `running` and `default` (true or
+  false) filter on the fields below.
 - Filter activities, counts and totals by gear with `gear_id` (see the filter table above).
 - `deleted_in_strava` is `true` when Strava last said the gear doesn't exist (you deleted it
   there). It stays listed, with whatever details were fetched before (`null` if none), because
   activities still reference it.
-- Strava doesn't report whether gear is retired, so there's no such field.
+- `retired` is Strava's flag when its gear JSON has one (its API docs don't list it, so it may
+  stay `null`).
+
+**Your own fields.** These live here only, set in the GUI or with the API, and syncs never
+change them:
+
+| Field | Meaning | Effective value |
+| --- | --- | --- |
+| `is_active` | `false` for gear you no longer use | `active`: `is_active` if set, otherwise active unless Strava says `retired` |
+| `is_running` | gear for runs | `running`: `is_running` if set, otherwise true for shoes |
+| `local_default` | your default of its kind, here only | `default`: the local default if one of that kind is set, otherwise Strava's `primary` |
+
+- `PATCH /gear/{gear_id}` sets them (`null` resets `is_active` or `is_running` to the
+  effective value's rule); `PATCH /gear` with `{"gear_ids": [...], "is_active": false}`
+  changes several at once, such as a pile of old shoes.
+- **Local default**: Strava's API can't change your default gear on Strava, so
+  `local_default: true` sets one for this app only, replacing any other local default of the
+  same kind; Strava's `primary` stays as it is. `GET /gear/default` returns the default bike
+  and shoes (`{"bike": {...}, "shoe": {...}}`, `null` for none).
+- The GUI's activity edit dialog lists only active gear (plus the activity's current gear),
+  defaults first, and running gear first for runs.
 
 **When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
 them. So after each sync, the job fetches any gear an activity was written for since that
 gear was last fetched, plus gear your activities reference that hasn't been fetched yet. An
 incremental sync rewrites the last 7 days of activities (see [Syncing](#syncing)), so it
 refreshes the gear you've used lately; a webhook update refreshes that activity's gear; a full
-sync (`POST /strava/sync?full=true`) rewrites every activity, so it refreshes all gear. Use a
-full sync to pick up changes to gear you haven't used since, e.g. renaming it in Strava.
-`fetched_at` says when each item was last fetched.
+sync (`POST /strava/sync?full=true`) rewrites every activity, so it refreshes all gear.
+Every sync also reads your Strava profile (one request), which lists all your gear briefly: it
+updates each item's name, Strava default, distance and `retired`, and fetches any gear not
+stored yet in full. `fetched_at` says when each item was last fetched in full.
 
 Gear fetches never fail a sync. If a fetch fails, the error is logged and the gear keeps its
 old details, and since it's still behind its activities, the next sync tries again. A webhook
@@ -659,24 +684,11 @@ Bigger features, roughly in order:
   replaced whole whenever full details are stored, filled from `raw` in the migration; then
   tables on the activity page, and best efforts across activities (fastest 5k this year).
   Segment efforts could follow the same way.
-- [ ] **Local gear fields**: columns of ours on `strava_gear` that syncs never change (like an
-  activity's `local_name`), set in the GUI:
-  - `is_running` and `is_active`, shown on the Gear page, filterable there and in
-    `GET /gear`, and editable in the GUI, including selecting several at once to mark them
-    not active (for a big backfill of old shoes).
-  - The activity edit dialog offers only active gear, so the list stays short (the
-    activity's current gear stays selectable even if it isn't active). `is_running` could
-    narrow it further by sport (running shoes for runs).
-  - Show Strava's default gear (`primary`, already stored per kind), filter on it, and an
-    endpoint for the default gear. Strava's API can't change which gear is primary, so a
-    default set in the GUI would be a local override: decide whether that's wanted.
-  - Check whether Strava's gear payload (`raw`) says retired, to fill in `is_active`.
-  - Know all the gear, not just what activities use. Today a gear item is fetched only once a
-    synced activity uses it, so unworn new shoes, and old gear with no synced activities,
-    are missing (and couldn't be offered in the edit dialog). The athlete profile
-    (`get_athlete`, already called when linking) lists every bike and pair of shoes as
-    summaries: store those ids at each sync and fetch each in full like the rest. Check
-    whether those summaries say which gear is retired.
+- [x] **Local gear fields** (0.11.0): `is_active`, `is_running` and a local default on
+  `strava_gear`, set in the GUI (one at a time or several at once) or with `PATCH /gear`;
+  filters on the Gear page and `GET /gear`; `GET /gear/default`; the edit dialog lists only
+  active gear, defaults first; every bike and pair of shoes from the athlete profile, and
+  Strava's `retired` flag if it sends one. The Gear page's columns are customizable too.
 - [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
   swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
   activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
@@ -686,6 +698,17 @@ Bigger features, roughly in order:
   without one; decorative (`aria-hidden`), since the type's name is always shown too.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
+- [ ] **Service worker (PWA)**: for offline pages or web push. Scripts and styles already have
+  content-hashed addresses (`static_url`), so a worker caching them by full URL fetches new
+  ones on change. But it must not serve stale HTML (which names the old addresses): pages
+  network first, falling back to the cache only offline. The worker's own script lives at a
+  fixed URL (a new one would register a second worker); the browser checks it for changes
+  itself, at most about daily, bypassing the HTTP cache, and a new worker waits until every
+  tab using the old one closes unless it calls `skipWaiting()` and `clients.claim()`. Keep a
+  version string in it, bumped whenever its cache list changes, and delete old caches on
+  `activate`. The CSP allows it (`script-src 'self'`). To control every page, serve it from
+  `/` (a worker under `/static` controls only `/static`, unless it's sent with
+  `Service-Worker-Allowed: /`).
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
