@@ -164,8 +164,34 @@ Linking (or relinking) Strava always queues its full backfill. If the new link i
 athlete, an older sync still running stops by itself; for the same athlete both finish, which
 is harmless because writes update activities in place.
 
- `GET /jobs` returns totals plus the latest
-jobs, newest first:
+For API clients:
+
+- A `202` from `POST /strava/sync` doesn't mean a new job was created. With
+  `"already_queued": true` you get whichever sync is already in progress for the user, which
+  may have come from another device, an earlier request or the link backfill. Two calls can
+  return the same `job_id`, so treat it as one sync, not two.
+- The returned `status` can already be `started`, not just `queued`.
+- The job may not be the kind you asked for. Asking for `full=true` while an incremental
+  sync runs gets the incremental job, and no full sync happens. (The reverse is harmless:
+  you get a full sync, which covers more.) The response doesn't say which kind the existing
+  job is. Once it finishes, its result (`GET /jobs/{job_id}`) does: `"full": true` or
+  `false`. A sync stopped by a relink or unlink reports `"aborted"` instead.
+- To make sure a full resync happens:
+
+  ```text
+  r = POST /strava/sync?full=true
+  if r.already_queued:
+      poll GET /jobs/{r.job_id} until status is "finished" or "failed"
+      if its result isn't {"full": true, ...}: POST /strava/sync?full=true again
+  ```
+
+- If two requests arrive within a split second, the second can get a `job_id` that the first
+  is still queueing, and `GET /jobs/{job_id}` may return `404` for a moment. Retry the poll
+  after a second.
+- Webhook events aren't limited this way, and clients that ignore `already_queued` keep
+  working. Their only risk is assuming a `full=true` request ran when it didn't.
+
+`GET /jobs` returns totals plus the latest jobs, newest first:
 
 ```json
 {"total": 3, "by_status": {"finished": 2, "failed": 1}, "by_source": {"strava": 3},
