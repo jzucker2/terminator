@@ -67,8 +67,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # GitHub only stores attestations for public repos (or Enterprise Cloud orgs). On a
+      # user-owned private repo the step fails after the image is already pushed, so skip it
+      # there; it turns itself on if the repo is made public.
       - name: Attest build provenance
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !github.event.repository.private
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

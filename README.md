@@ -259,7 +259,9 @@ See [AGENTS.md](AGENTS.md) for layout and conventions.
 - `.github/workflows/ci.yml`: `make lint`, `make test-cov`, and an `alembic check` that
   fails if models changed without a migration.
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
-  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver) with provenance.
+  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver). It also attaches a
+  build provenance attestation, but only when the repo is public: GitHub doesn't offer them for
+  private repos on personal accounts.
 - `.github/workflows/release.yml`: when `VERSION` changes on `master`, creates the GitHub
   release (see below) and starts the Docker build for its tag.
 - Dependabot keeps Actions, Python deps and the base image current.
