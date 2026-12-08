@@ -706,8 +706,9 @@ Bigger features, roughly in order:
   itself, at most about daily, bypassing the HTTP cache, and a new worker waits until every
   tab using the old one closes unless it calls `skipWaiting()` and `clients.claim()`. Keep a
   version string in it, bumped whenever its cache list changes, and delete old caches on
-  `activate`. The CSP allows it (`script-src 'self'`); serve it from `/` with
-  `Service-Worker-Allowed` if it should control pages outside `/static`.
+  `activate`. The CSP allows it (`script-src 'self'`). To control every page, serve it from
+  `/` (a worker under `/static` controls only `/static`, unless it's sent with
+  `Service-Worker-Allowed: /`).
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
