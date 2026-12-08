@@ -698,6 +698,16 @@ Bigger features, roughly in order:
   without one; decorative (`aria-hidden`), since the type's name is always shown too.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
+- [ ] **Service worker (PWA)**: for offline pages or web push. Scripts and styles already have
+  content-hashed addresses (`static_url`), so a worker caching them by full URL fetches new
+  ones on change. But it must not serve stale HTML (which names the old addresses): pages
+  network first, falling back to the cache only offline. The worker's own script lives at a
+  fixed URL (a new one would register a second worker); the browser checks it for changes
+  itself, at most about daily, bypassing the HTTP cache, and a new worker waits until every
+  tab using the old one closes unless it calls `skipWaiting()` and `clients.claim()`. Keep a
+  version string in it, bumped whenever its cache list changes, and delete old caches on
+  `activate`. The CSP allows it (`script-src 'self'`); serve it from `/` with
+  `Service-Worker-Allowed` if it should control pages outside `/static`.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,

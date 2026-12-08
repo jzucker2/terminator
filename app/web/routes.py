@@ -8,6 +8,8 @@ Every POST checks the CSRF token (see `session.py`) and answers with a redirect
 never free text, so a link can't make the page say something we didn't write.
 """
 
+import functools
+import hashlib
 import platform
 import uuid
 from datetime import date, datetime, timedelta
@@ -230,7 +232,27 @@ templates.env.filters.update(
     when=_when,
     local=_local,
 )
+
+
+@functools.lru_cache(maxsize=64)
+def _fingerprint(path: Path, mtime_ns: int) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+def static_url(name: str) -> str:
+    """/static/<name> with a short hash of the file's contents, so browsers fetch it again
+    whenever it changes (even within a version) and may cache it otherwise. Rehashed only
+    when the file's modification time changes."""
+    path = STATIC_DIR / name
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        return f"/static/{name}"
+    return f"/static/{name}?v={_fingerprint(path, mtime_ns)}"
+
+
 templates.env.globals.update(
+    static_url=static_url,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,

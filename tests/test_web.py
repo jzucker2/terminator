@@ -883,3 +883,23 @@ async def test_page_banner_can_go_away(client):
         'class="flash error page-flash" role="alert"'
         in (await client.get("/activities?msg=strava_denied")).text
     )
+
+
+async def test_static_urls_carry_a_content_hash(client, tmp_path, monkeypatch):
+    """Scripts and styles are addressed by their contents, so a changed file is fetched again
+    even within a version (browsers may otherwise keep using a cached copy)."""
+    import hashlib
+
+    from app.web import routes
+
+    page = (await client.get("/login")).text
+    for name in ("app.js", "app.css", "htmx.min.js", "manifest.webmanifest"):
+        digest = hashlib.sha256((routes.STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+        assert f'/static/{name}?v={digest}"' in page
+
+    monkeypatch.setattr(routes, "STATIC_DIR", tmp_path)
+    (tmp_path / "x.js").write_text("one")
+    first = routes.static_url("x.js")
+    (tmp_path / "x.js").write_text("two, longer")  # a new mtime and contents
+    assert routes.static_url("x.js") != first
+    assert routes.static_url("missing.js") == "/static/missing.js"
