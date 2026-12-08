@@ -93,3 +93,45 @@ async def test_rename_dialog_shows_the_presets_icons(client):
         (["squat"], "Leg Day"),
         (["stretch"], "Post Run Stretch"),
     ]
+
+
+async def test_activities_named_like_a_preset_show_its_icon(client, clock):
+    """Named on Strava or here, renamed with the preset or not: the name is enough."""
+    from datetime import UTC, datetime
+
+    from sqlmodel import select
+
+    from app.core.db import sync_session
+    from app.models import StravaActivity
+
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))
+    await signup(client)
+    _add_activity(1, "2026-12-08T12:00:00+00:00", "Workout", 40)
+    _add_activity(2, "2026-12-08T13:00:00+00:00", "Workout", 20)
+    with sync_session() as s:
+        for a in s.exec(select(StravaActivity)).all():
+            a.name = "Leg Day" if a.strava_id == 1 else "Tempo"
+            s.add(a)
+        s.commit()
+
+    for path in ("/activities", "/"):
+        page = (await client.get(path)).text
+        rows = page.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        cell = r'<td>((?:<svg.*?</svg>)?)<a href="/activities/[^"]+">([^<]+)</a>'
+        names = re.findall(cell, rows)
+        assert [(_shown(icon), name) for icon, name in names] == [
+            ([], "Tempo"),
+            (["squat"], "Leg Day"),
+        ], path
+        activity = re.search(r'<a href="/activities/([0-9a-f-]{36})">Leg Day</a>', rows)
+    assert activity
+    page = (await client.get(f"/activities/{activity.group(1)}")).text
+    assert _shown(page.split("<h1>", 1)[1].split("</h1>", 1)[0]) == ["squat"]
+
+
+async def test_preset_settings_show_the_sport_s_icon(client):
+    await signup(client)
+    page = (await client.get("/settings")).text
+    form = page.split('<input type="hidden" name="sport" value="Workout">', 1)[1]
+    label = form.split("<textarea", 1)[0]
+    assert _shown(label) == ["workout"] and "</svg>Workout</span>" in label

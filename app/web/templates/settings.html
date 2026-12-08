@@ -107,7 +107,7 @@
   <form method="post" action="/settings/presets" class="preset-form">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="sport" value="{{ sport }}">
-    <label>{{ sport }}
+    <label><span>{{ sport_icon(sport) }}{{ sport_label(sport) }}</span>
       <textarea name="names" rows="{{ [names | length + 1, 8] | min }}">{{ names | join("\n") }}</textarea>
     </label>
     <button type="submit">Save {{ sport }}</button>

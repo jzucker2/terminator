@@ -43,7 +43,9 @@
     {%- for column in lead %}
     <td class="nowrap">{{ cell(column, a) }}</td>
     {%- endfor %}
-    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a>
+    {%- set shown_name = a.local_name or a.name %}
+    {#- The preset's icon: the one it was renamed with, or the one it's named like. #}
+    <td>{{ preset_icon(a.preset_name or shown_name) }}<a href="/activities/{{ a.id }}">{{ shown_name or "Untitled" }}</a>
       {%- if is_today %}<span class="visually-hidden"> (today)</span>{% endif %}
       {%- if a.preset_name %} <span class="tag preset-tag" title="Renamed with this name preset">Preset</span>
       {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}</td>

@@ -714,7 +714,8 @@ Bigger features, roughly in order:
   activity's sport type and each gear's kind, in the activity lists, the activity page, the
   home page's sport cards, the Totals legend, the rotation cards and the Gear pages. Sport
   types without their own icon get a generic one. The default name presets have icons too
-  (in the rename dialog, the rotation and an activity's page); presets you add don't.
+  (beside activities renamed with one or named like one, in the rename dialog and the
+  rotation); presets you add don't.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and

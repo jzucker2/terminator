@@ -3,7 +3,7 @@
 {% block content %}
 <p><a href="/activities">← Activities</a></p>
 <div class="title-row">
-  <h1>{{ activity.local_name or activity.name or "Untitled" }}</h1>
+  <h1>{{ preset_icon(activity.preset_name or activity.local_name or activity.name) }}{{ activity.local_name or activity.name or "Untitled" }}</h1>
   <a class="button secondary" href="/activities/{{ activity.id }}/rename"
      hx-get="/activities/{{ activity.id }}/rename" hx-target="#modal">Rename</a>
   <a class="button secondary" href="/activities/{{ activity.id }}/edit"

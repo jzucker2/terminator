@@ -289,6 +289,7 @@ textarea { font: inherit; color: inherit; background: var(--card); border: 1px s
   display: inline-block; width: 1.15em; height: 1.15em; flex: none;
   vertical-align: -0.2em; margin-right: 0.35em;
 }
+h1 > .icon { width: 0.95em; height: 0.95em; vertical-align: -0.1em; }
 h2 > .icon { width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
 .legend .icon { margin-right: 0; }  /* the item's gap spaces it */
 .visually-hidden {
