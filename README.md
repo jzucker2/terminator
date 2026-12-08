@@ -62,7 +62,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
-| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 
@@ -86,8 +86,12 @@ How it works:
   description, and commute and trainer flags on Strava, then stores what Strava returns. Only
   what you changed is sent, and the description gets the same `Updated by terminator` line as a
   rename. It needs the same `activity:write` permission; if Strava refuses, nothing changes here.
-  The API: `PATCH /api/v1/activities/{id}` with any of `sport_type`, `gear_id` (`null` removes
-  the gear), `description`, `commute` and `trainer`.
+  The API: `PATCH /api/v1/activities/{id}` with any of `sport_type`, `gear_id`, `description`,
+  `commute` and `trainer`.
+  **Removing gear is off by default**, so no edit takes an activity's shoes or bike off by
+  accident: turn on "Allow removing gear from activities" under Settings › Strava edits (only in
+  the GUI, never the API). Then the edit dialog offers "Remove gear", and the API takes
+  `"remove_gear": true` (403 while it's off). `gear_id: null` is always refused.
 - **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
   edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
   Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.

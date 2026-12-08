@@ -1,9 +1,12 @@
 """Editing activities on Strava (sport type, gear, description, flags): API and GUI."""
 
 import pytest
+from sqlmodel import select
 from stravalib import exc
 
+from app.core.db import sync_session
 from app.core.version import get_version
+from app.models import User
 from app.services import strava
 from tests.fakes import FakeStrava, make_activity, make_gear
 from tests.test_rename import _activity, _allow_edits, _updates
@@ -32,6 +35,14 @@ async def linked(client, fake):
     await signup(client)
     await link_strava(client)
     return client
+
+
+def _allow_gear_removal() -> None:
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.allow_gear_removal = True
+        s.add(user)
+        s.commit()
 
 
 async def _headers(client) -> dict[str, str]:
@@ -66,14 +77,28 @@ async def test_api_edit_sends_only_changes(linked, fake):
     assert body["raw"]["description"] == f"Felt good\n\n{NOTE}"
 
 
+async def test_removing_gear_is_off_until_allowed(linked, fake):
+    _allow_edits()
+    fake.detail_extra = {"gear_id": "g1"}
+    url, headers = f"{API}/activities/{_activity(2).id}", await _headers(linked)
+    r = await linked.patch(url, headers=headers, json={"gear_id": None})
+    assert r.status_code == 422 and "remove_gear" in r.json()["detail"]
+    r = await linked.patch(url, headers=headers, json={"remove_gear": True})
+    assert r.status_code == 403 and "turned off" in r.json()["detail"]
+    r = await linked.patch(url, headers=headers, json={"remove_gear": True, "gear_id": "g2"})
+    assert r.status_code == 422
+    assert _updates(fake) == [] and _activity(2).gear_id == "g1"
+
+
 async def test_api_edit_removes_gear_and_replaces_the_description(linked, fake):
     _allow_edits()
+    _allow_gear_removal()
     fake.detail_extra = {"description": f"Old words\n\n{NOTE}", "gear_id": "g1"}
     activity = _activity(2)
     r = await linked.patch(
         f"{API}/activities/{activity.id}",
         headers=await _headers(linked),
-        json={"gear_id": None, "description": "New words"},
+        json={"remove_gear": True, "description": "New words"},
     )
     assert r.status_code == 200, r.text
     assert _updates(fake)[-1] == {"id": 2, "gear_id": "none", "description": f"New words\n\n{NOTE}"}
@@ -129,12 +154,13 @@ async def test_gui_edit_dialog_and_save(linked, fake):
     assert ">Hilly</textarea>" in r.text  # fetched from Strava, our note taken off
     assert '<option value="g1" selected>Old pair</option>' in r.text
     assert '<option value="Run" selected>Run</option>' in r.text
+    assert "Remove gear" not in r.text and "first allow it" in r.text
 
     r = await linked.post(
         f"/activities/{activity.id}/edit",
         data={
             "sport_type": "Run",
-            "gear_id": "",
+            "gear_id": "g2",
             "has_description": "true",
             "description": "Hilly\r\nand windy",
             "trainer": "true",
@@ -144,12 +170,59 @@ async def test_gui_edit_dialog_and_save(linked, fake):
     assert r.status_code == 303 and r.headers["location"].endswith("msg=edited")
     assert _updates(fake)[-1] == {
         "id": 2,
-        "gear_id": "none",
+        "gear_id": "g2",
         "trainer": True,
         "description": f"Hilly\nand windy\n\n{NOTE}",
     }
     stored = _activity(2)
-    assert stored.gear_id is None and stored.trainer is True
+    assert stored.gear_id == "g2" and stored.trainer is True
+
+
+async def test_gui_keeps_gear_it_has_not_fetched(linked, fake):
+    """The activity's gear is the selected option even when it isn't stored here, so saving
+    other changes never sends "no gear"."""
+    _allow_edits()
+    fake.detail_extra = {"gear_id": "g777"}
+    activity = _activity(2)
+    with sync_session() as s:
+        row = s.get(type(activity), activity.id)
+        row.gear_id = "g777"
+        s.add(row)
+        s.commit()
+    r = await linked.get(f"/activities/{activity.id}/edit")
+    assert '<option value="g777" selected>g777</option>' in r.text
+    assert "No gear" not in r.text
+    r = await linked.post(
+        f"/activities/{activity.id}/edit",
+        data={"sport_type": "Run", "gear_id": "g777", "commute": "true", "csrf": csrf(linked)},
+    )
+    assert r.status_code == 303
+    assert "gear_id" not in _updates(fake)[-1]
+
+
+async def test_gui_removes_gear_only_when_allowed(linked, fake):
+    _allow_edits()
+    fake.detail_extra = {"gear_id": "g1"}
+    activity = _activity(2)
+    data = {"sport_type": "Run", "gear_id": "none", "csrf": csrf(linked)}
+    r = await linked.post(f"/activities/{activity.id}/edit", data=data)
+    assert r.status_code == 400 and "turned off" in r.text and _updates(fake) == []
+
+    r = await linked.post(
+        "/settings/strava-edits", data={"allow_gear_removal": "true", "csrf": csrf(linked)}
+    )
+    assert r.headers["location"].endswith("#strava-edits")
+    assert "Remove gear</option>" in (await linked.get(f"/activities/{activity.id}/edit")).text
+    r = await linked.post(f"/activities/{activity.id}/edit", data=data)
+    assert r.status_code == 303 and _updates(fake)[-1]["gear_id"] == "none"
+    assert _activity(2).gear_id is None
+    # The API can't turn the protection off by itself.
+    r = await linked.patch(
+        f"{API}/users/me/preferences",
+        headers=await _headers(linked),
+        json={"allow_gear_removal": False},
+    )
+    assert r.json()["allow_gear_removal"] is True
 
 
 async def test_gui_edit_without_a_description_keeps_it(linked, fake):

@@ -165,8 +165,10 @@ async def edit_activity(
     activity_id: uuid.UUID, body: ActivityEdit, session: SessionDep, user: CurrentUser
 ) -> StravaActivity:
     """Change an activity on Strava: sport type, gear, description, commute or trainer.
-    Leave out what you don't change; `gear_id: null` removes the gear. (Rename with
-    `POST /{activity_id}/rename`.)
+    Leave out what you don't change. (Rename with `POST /{activity_id}/rename`.)
+
+    Removing gear takes `remove_gear: true`, and only works while "Allow removing gear" is on
+    in Settings (403 otherwise); `gear_id: null` is refused, so nothing removes it by accident.
 
     Like renaming, it needs the `activity:write` permission (403 without it), adds
     `Updated by terminator v<version>` to the end of the description, and stores what Strava
@@ -176,11 +178,24 @@ async def edit_activity(
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     sent = body.model_dump(exclude_unset=True)
-    if "gear_id" in sent and sent["gear_id"] is None:
+    remove_gear = sent.pop("remove_gear", False)
+    if "gear_id" in sent and (sent["gear_id"] is None or remove_gear):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "To remove the gear send remove_gear: true (without gear_id).",
+        )
+    if sent.get("gear_id") == activity.gear_id:
+        del sent["gear_id"]  # its gear already: nothing to change (even if not stored here)
+    if remove_gear:
         sent["gear_id"] = strava.NO_GEAR
     changes = strava.ActivityChanges(**{k: v for k, v in sent.items() if v is not None})
-    if problem := await activities.check_changes(session, user.id, changes):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if problem := await activities.check_changes(session, user, changes):
+        code = (
+            status.HTTP_403_FORBIDDEN
+            if problem == activities.GEAR_REMOVAL_OFF
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+        raise HTTPException(code, problem)
     try:
         await run_in_threadpool(strava.edit_activity_now, user.id, activity.strava_id, changes)
     except strava.EditError as error:

@@ -664,6 +664,7 @@ async def _edit_context(
         "can_write": can_write,
         "sport_types": strava.SPORT_TYPES,
         "gear_list": await gear.list_gear(session, user.id),
+        "no_gear": strava.NO_GEAR,
         "description": strava.without_note(description),
         "description_known": description_known,
         "next": safe_next(next, f"/activities/{activity.id}"),
@@ -694,7 +695,7 @@ async def edit(
     user: WebUser,
     activity_id: uuid.UUID,
     sport_type: Annotated[str, Form()] = "",
-    gear_id: Annotated[str, Form()] = "",
+    gear_id: Annotated[str, Form()] = "",  # "" keeps the gear; only NO_GEAR removes it
     description: Annotated[str, Form()] = "",
     has_description: Annotated[bool, Form()] = False,
     commute: Annotated[bool, Form()] = False,
@@ -708,13 +709,13 @@ async def edit(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     changes = strava.ActivityChanges(
         sport_type=sport_type or None,  # none chosen: an activity with an unknown sport
-        gear_id=gear_id or strava.NO_GEAR,
+        gear_id=None if gear_id in ("", activity.gear_id) else gear_id,  # unchanged: keep
         description=description.replace("\r\n", "\n") if has_description else None,
         commute=commute,
         trainer=trainer,
     )
     page = safe_next(next, f"/activities/{activity.id}")
-    if problem := await activities.check_changes(session, user.id, changes):
+    if problem := await activities.check_changes(session, user, changes):
         context = await _edit_context(session, user, activity, next)
         return render(
             request,
@@ -1000,6 +1001,20 @@ async def save_profile(
     session.add(user)
     await session.commit()
     return redirect("/settings", "profile_saved")
+
+
+@router.post("/settings/strava-edits", dependencies=[CSRFChecked])
+async def save_strava_edits(
+    session: SessionDep,
+    user: WebUser,
+    allow_gear_removal: Annotated[bool, Form()] = False,
+) -> Response:
+    """Protections for edits on Strava. Only here, not in the API, so a program can't turn
+    one off by itself."""
+    user.allow_gear_removal = allow_gear_removal
+    session.add(user)
+    await session.commit()
+    return redirect("/settings", "preferences_saved", _anchor="strava-edits")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])

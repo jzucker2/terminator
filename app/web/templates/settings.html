@@ -14,6 +14,16 @@
   </form>
 </section>
 
+<section class="card" id="strava-edits">
+  <h2>Strava edits</h2>
+  <form method="post" action="/settings/strava-edits" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="allow_gear_removal" value="true" {% if user.allow_gear_removal %}checked{% endif %}> Allow removing gear from activities</label>
+    <p class="hint muted">Off by default, so an edit can't take an activity's shoes or bike off by accident. While it's off, the edit dialog and the API both refuse to.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="preferences">
   <h2>Preferences</h2>
   <form method="post" action="/settings/preferences" class="stack">

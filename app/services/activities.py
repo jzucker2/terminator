@@ -21,7 +21,7 @@ from app.models.strava import (
     ActivityTotalsBucket,
     Period,
 )
-from app.models.user import WeekStart
+from app.models.user import User, WeekStart
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
 
@@ -235,13 +235,18 @@ async def rename_locally(session: AsyncSession, activity: StravaActivity, name: 
     await session.commit()
 
 
-async def check_changes(
-    session: AsyncSession, user_id: uuid.UUID, changes: ActivityChanges
-) -> str | None:
+GEAR_REMOVAL_OFF = "Removing gear is turned off. Allow it in Settings, under Strava edits, first."
+
+
+async def check_changes(session: AsyncSession, user: User, changes: ActivityChanges) -> str | None:
     """Why `changes` can't be sent to Strava (a message to show), or None if they can.
-    Shared by the API and the GUI."""
+    Shared by the API and the GUI. GEAR_REMOVAL_OFF when they'd remove gear and the user
+    hasn't allowed that."""
+    user_id = user.id
     if changes == ActivityChanges():
         return "Nothing to change."
+    if changes.gear_id == strava_service.NO_GEAR and not user.allow_gear_removal:
+        return GEAR_REMOVAL_OFF
     if changes.sport_type is not None and changes.sport_type not in SPORT_TYPES:
         return "That isn't one of Strava's sport types."
     if changes.gear_id not in (None, strava_service.NO_GEAR):

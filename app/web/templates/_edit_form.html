@@ -15,12 +15,18 @@
       {% for t in sport_types %}<option value="{{ t }}" {% if t == activity.sport_type %}selected{% endif %}>{{ sport_label(t) }}</option>{% endfor %}
     </select>
   </label>
+  {#- Leaving the gear alone never removes it: the current gear is always the selected option,
+      even if it isn't stored here yet, and "Remove gear" appears only when Settings allows it. #}
+  {% set known = gear_list | map(attribute="strava_id") | list %}
   <label>Gear
     <select name="gear_id">
-      <option value="">No gear</option>
+      {% if not activity.gear_id %}<option value="" selected>No gear</option>{% endif %}
+      {% if activity.gear_id and activity.gear_id not in known %}<option value="{{ activity.gear_id }}" selected>{{ activity.gear_id }}</option>{% endif %}
       {% for g in gear_list %}<option value="{{ g.strava_id }}" {% if g.strava_id == activity.gear_id %}selected{% endif %}>{{ g.name or g.strava_id }}{% if g.deleted_in_strava %} (deleted on Strava){% endif %}</option>{% endfor %}
+      {% if activity.gear_id and user.allow_gear_removal %}<option value="{{ no_gear }}">Remove gear</option>{% endif %}
     </select>
   </label>
+  {% if activity.gear_id and not user.allow_gear_removal %}<p class="hint muted">To take the gear off, first allow it under <a href="/settings#strava-edits">Settings › Strava edits</a>.</p>{% endif %}
   {% if description_known %}
   <input type="hidden" name="has_description" value="true">
   <label>Description

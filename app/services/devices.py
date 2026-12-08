@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import update
-from sqlmodel import col, select
+from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import Device, User
@@ -13,7 +13,13 @@ from app.models.device import DeviceInfo, DevicePlatform, DevicePublic
 
 
 async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | None) -> None:
-    """Take `push_token` off any other device: it now reaches this one (see Device)."""
+    """Take `push_token` off any other device: it now reaches this one (see Device).
+
+    Takes a transaction-scoped lock on the token first, so two logins claiming it at once
+    take turns instead of one hitting the unique constraint: the later one waits for the
+    earlier to commit, then takes the token from it (the device that sent it last wins).
+    """
+    await session.exec(select(func.pg_advisory_xact_lock(func.hashtext(push_token))))
     await session.exec(
         update(Device)
         .where(col(Device.push_token) == push_token, col(Device.id) != keep)

@@ -1,5 +1,7 @@
 """Phone app devices: logins tied to a device, push tokens, and removing devices."""
 
+import asyncio
+
 from sqlmodel import select
 
 from app.core.db import sync_session
@@ -158,3 +160,18 @@ async def test_settings_lists_and_removes_devices(client):
     assert r.headers["location"] == "/settings?msg=device_removed#sessions"
     r = await client.get(f"{API}/users/me", headers=_bearer(phone["access_token"]))
     assert r.status_code == 401
+
+
+async def test_two_logins_claiming_one_push_token_at_once(client):
+    await _register(client, "a@example.com")
+    await _register(client, "b@example.com")
+    results = await asyncio.gather(
+        *(
+            _device_login(client, email, push_token="apns-shared")
+            for email in ("a@example.com", "b@example.com") * 3
+        )
+    )
+    assert [r.status_code for r in results] == [201] * 6
+    with sync_session() as s:
+        holders = s.exec(select(Device).where(Device.push_token == "apns-shared")).all()
+    assert len(holders) == 1
