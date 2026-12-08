@@ -24,7 +24,28 @@
       <label class="check"><input type="radio" name="week_start" value="sunday" {% if user.week_start == "sunday" %}checked{% endif %}> Sunday</label>
       <p class="hint muted">For the weekly totals on the home page.</p>
     </fieldset>
+    <fieldset>
+      <legend>Units</legend>
+      <label class="check"><input type="radio" name="units" value="metric" {% if units == "metric" %}checked{% endif %}> Metric (km, m, min/km)</label>
+      <label class="check"><input type="radio" name="units" value="imperial" {% if units == "imperial" %}checked{% endif %}> Imperial (mi, ft, min/mi)</label>
+      <p class="hint muted">How distances, climbing, pace and speed are shown. Your data doesn't change.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Clock</legend>
+      <label class="check"><input type="radio" name="time_format" value="24h" {% if time_format == "24h" %}checked{% endif %}> 24-hour (18:30)</label>
+      <label class="check"><input type="radio" name="time_format" value="12h" {% if time_format == "12h" %}checked{% endif %}> 12-hour (6:30 PM)</label>
+    </fieldset>
     <button type="submit">Save</button>
+  </form>
+</section>
+
+<section class="card" id="sessions">
+  <h2>Logins</h2>
+  <p class="muted">Changing your password ends your other logins. To end all of them, including this one (for a lost phone or a shared computer), log out everywhere. API keys keep working; revoke those separately.</p>
+  <form method="post" action="/settings/logout-all">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="danger" data-confirm="Log out everywhere?"
+            data-confirm-detail="Every browser and API token you're logged in with stops working, including this one. API keys keep working.">Log out everywhere</button>
   </form>
 </section>
 
@@ -108,7 +129,8 @@
       <td>
         <form method="post" action="/settings/api-keys/{{ k.id }}/revoke">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <button type="submit" class="danger small">Revoke</button>
+          <button type="submit" class="danger small" data-confirm="Revoke “{{ k.name }}”?"
+                  data-confirm-detail="Anything using this key stops working at once. This can't be undone." data-confirm-button="Revoke key">Revoke</button>
         </form>
       </td>
     </tr>

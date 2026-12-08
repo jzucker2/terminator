@@ -1,6 +1,16 @@
 from fastapi import APIRouter
 
-from app.api.routes import activities, api_keys, auth, gear, jobs, strava, strava_webhook, users
+from app.api.routes import (
+    activities,
+    admin,
+    api_keys,
+    auth,
+    gear,
+    jobs,
+    strava,
+    strava_webhook,
+    users,
+)
 from app.core.config import get_settings
 
 
@@ -13,6 +23,7 @@ def build_api_router() -> APIRouter:
     router.include_router(strava.router)
     router.include_router(jobs.router)
     router.include_router(api_keys.router)
+    router.include_router(admin.router)
     if get_settings().strava_webhook_enabled:
         router.include_router(strava_webhook.router)
     return router

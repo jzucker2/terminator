@@ -5,6 +5,10 @@
 {% if not linked and result.total == 0 and not query %}
 <p class="card">No activities yet. <a href="/account">Link your Strava account</a> to sync them.</p>
 {% endif %}
+{% set active = filters.values() | select | list | length %}
+{#- Folded away until wanted (a phone has little room); open while any filter is set. #}
+<details class="filter-box"{% if active %} open{% endif %}>
+<summary>Filters{% if active %} <span class="muted">({{ active }} set)</span>{% endif %}</summary>
 <form class="filters" method="get" action="/activities"
       hx-get="/activities" hx-target="#results" hx-push-url="true" hx-trigger="change, submit">
   <label>Sport
@@ -29,6 +33,7 @@
   <noscript><button type="submit">Filter</button></noscript>
   <a href="/activities" class="muted">Clear</a>
 </form>
+</details>
 <div id="results">
   {% include "_activity_rows.html" %}
 </div>

@@ -40,6 +40,17 @@ class Settings(BaseSettings):
     # turn with status "rate_limited". Webhook events aren't limited.
     strava_sync_concurrency: int = Field(default=1, ge=1)
 
+    # Who may create an account (GUI and POST /auth/register). open: anyone. invite: only
+    # with a one-time code from a superuser (Admin page, or POST /admin/invites). closed:
+    # no one; superusers or `python -m app.cli create-user` add accounts.
+    signups: Literal["open", "invite", "closed"] = "open"
+    # Failed logins allowed per email address, and per client IP, in each window, before
+    # logins are refused with 429 until the window ends. Sign-ups are limited per IP.
+    login_max_failures_per_email: int = Field(default=10, ge=1)
+    login_max_failures_per_ip: int = Field(default=50, ge=1)
+    login_window_s: int = Field(default=15 * 60, ge=1)
+    signups_per_ip_per_hour: int = Field(default=20, ge=1)
+
     # The web GUI at / (login, activities, totals, gear, account, settings). The JSON API
     # works either way. Its login cookie lasts refresh_token_expire_days.
     web_enabled: bool = True

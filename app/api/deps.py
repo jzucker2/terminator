@@ -1,25 +1,33 @@
-import uuid
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from redis import Redis
 from rq import Queue
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_async_session
-from app.core.security import InvalidTokenError, decode_token
+from app.core.security import InvalidTokenError, decode_claims
 from app.models import ApiKey, User
 from app.models.api_key import ApiKeyScope
 from app.services import api_keys
-from app.worker.queue import get_queue
+from app.worker.queue import get_queue, get_redis
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{get_settings().api_v1_prefix}/auth/login")
 
 SessionDep = Annotated[AsyncSession, Depends(get_async_session)]
 TokenDep = Annotated[str, Depends(oauth2_scheme)]
 QueueDep = Annotated[Queue, Depends(get_queue)]
+RedisDep = Annotated[Redis, Depends(get_redis)]
+
+
+def client_ip(request: Request) -> str:
+    """The client's address, for rate limits. Behind a reverse proxy this is the proxy's,
+    unless uvicorn trusts it: set FORWARDED_ALLOW_IPS to the proxy's address."""
+    return request.client.host if request.client else "unknown"
+
 
 CREDENTIALS_ERROR = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -30,11 +38,11 @@ CREDENTIALS_ERROR = HTTPException(
 
 async def get_current_user(session: SessionDep, token: TokenDep) -> User:
     try:
-        user_id: uuid.UUID = decode_token(token, "access")
+        claims = decode_claims(token, "access")
     except InvalidTokenError:
         raise CREDENTIALS_ERROR from None
-    user = await session.get(User, user_id)
-    if user is None or not user.is_active:
+    user = await session.get(User, claims.user_id)
+    if user is None or not user.is_active or not claims.current_for(user.session_epoch):
         raise CREDENTIALS_ERROR
     return user
 

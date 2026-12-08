@@ -9,4 +9,10 @@
 .mypy_cache
 .ruff_cache
 tests
-docs
+# All of docs/ except docs/deploy/env.example, which python -m app.envgen starts from.
+# Spelled level by level, so it holds even where a file inside an excluded folder can't be
+# brought back.
+docs/*
+!docs/deploy
+docs/deploy/*
+!docs/deploy/env.example

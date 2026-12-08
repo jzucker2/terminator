@@ -13,9 +13,9 @@
 </div>
 <dl class="stats">
   <div><dt>Activities</dt><dd>{{ "{:,}".format(totals.total.count) }}</dd></div>
-  <div><dt>Distance</dt><dd>{{ totals.total.distance_m | km(0) }}</dd></div>
+  <div><dt>Distance</dt><dd>{{ totals.total.distance_m | distance(0) }}</dd></div>
   <div><dt>Moving time</dt><dd>{{ totals.total.moving_time_s | hours }}</dd></div>
-  <div><dt>Elevation gain</dt><dd>{{ totals.total.total_elevation_gain_m | metres }}</dd></div>
+  <div><dt>Elevation gain</dt><dd>{{ totals.total.total_elevation_gain_m | elevation }}</dd></div>
 </dl>
 <div class="scroll">
 <table>
@@ -25,9 +25,9 @@
   <tr>
     <td class="nowrap">{% if period == "year" %}{{ b.start.year }}{% elif period == "month" %}{{ b.start.strftime("%b %Y") }}{% else %}Week of {{ b.start.isoformat() }}{% endif %}</td>
     <td class="num">{{ b.count }}</td>
-    <td class="num">{{ b.distance_m | km(1) }}</td>
+    <td class="num">{{ b.distance_m | distance(1) }}</td>
     <td class="num">{{ b.moving_time_s | hours }}</td>
-    <td class="num">{{ b.total_elevation_gain_m | metres }}</td>
+    <td class="num">{{ b.total_elevation_gain_m | elevation }}</td>
   </tr>
   {% endfor %}
   </tbody>

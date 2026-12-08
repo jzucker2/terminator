@@ -206,7 +206,7 @@ async def test_dialog_for_htmx_page_without(linked, fake):
     r = await linked.get(f"/activities/{activity.id}/rename", headers={"HX-Request": "true"})
     assert r.text.lstrip().startswith("<dialog")
     r = await linked.get(f"/activities/{activity.id}/rename")
-    assert "<html" in r.text and "<dialog" not in r.text
+    assert "<html" in r.text and 'aria-labelledby="rename-title"' not in r.text
 
 
 async def test_allowing_edits_relinks_without_a_backfill(linked, fake):

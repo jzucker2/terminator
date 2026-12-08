@@ -11,6 +11,6 @@
     <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
     <button type="submit">Log in</button>
   </form>
-  <p class="muted">No account? <a href="/register">Sign up</a></p>
+  {% if signups != "closed" %}<p class="muted">No account? <a href="/register">Sign up</a>{% if signups == "invite" %} with an invite code{% endif %}</p>{% endif %}
 </section>
 {% endblock %}

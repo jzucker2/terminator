@@ -14,7 +14,6 @@ so the GUI logs in with a cookie instead:
 
 import hmac
 import secrets
-import uuid
 from datetime import timedelta
 from typing import Annotated
 from urllib.parse import quote
@@ -24,7 +23,7 @@ from fastapi.responses import RedirectResponse
 
 from app.api.deps import SessionDep
 from app.core.config import get_settings
-from app.core.security import InvalidTokenError, create_token, decode_token
+from app.core.security import InvalidTokenError, create_token, decode_claims
 from app.core.urls import safe_path
 from app.models import User
 
@@ -38,9 +37,9 @@ def _secure() -> bool:
     return get_settings().secure_cookies
 
 
-def start_session(response: Response, user_id: uuid.UUID) -> None:
+def start_session(response: Response, user: User) -> None:
     days = get_settings().refresh_token_expire_days
-    token = create_token(user_id, "web_session", timedelta(days=days))
+    token = create_token(user.id, "web_session", timedelta(days=days), user.session_epoch)
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -94,11 +93,13 @@ async def optional_user(request: Request, session: SessionDep) -> User | None:
     if not token:
         return None
     try:
-        user_id = decode_token(token, "web_session")
+        claims = decode_claims(token, "web_session")
     except InvalidTokenError:
         return None
-    user = await session.get(User, user_id)
-    return user if user is not None and user.is_active else None
+    user = await session.get(User, claims.user_id)
+    if user is None or not user.is_active or not claims.current_for(user.session_epoch):
+        return None
+    return user
 
 
 class LoginRequired(Exception):  # noqa: N818  (control flow, not an error)

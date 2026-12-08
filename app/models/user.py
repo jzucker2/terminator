@@ -1,9 +1,10 @@
 import uuid
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr
-from sqlalchemy import Column, String
+from sqlalchemy import Column, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -20,6 +21,21 @@ class WeekStart(StrEnum):
         return 6 if self is WeekStart.sunday else 0
 
 
+class Units(StrEnum):
+    """How the GUI shows distances, elevation, pace and speed. Only display: everything is
+    stored, and returned by the API, in SI units."""
+
+    metric = "metric"  # km, m, min/km, km/h
+    imperial = "imperial"  # mi, ft, min/mi, mph
+
+
+class TimeFormat(StrEnum):
+    """How the GUI shows times of day. Display only."""
+
+    h24 = "24h"  # 18:14
+    h12 = "12h"  # 6:14 PM
+
+
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=320)
     full_name: str | None = Field(default=None, max_length=255)
@@ -31,10 +47,25 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     hashed_password: str
     is_active: bool = True
     is_superuser: bool = False
+    # Bumped by "log out everywhere" (and password changes): every token carries the value
+    # it was issued with, and only tokens with the current value are accepted.
+    session_epoch: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
     # First day of the week on the GUI's home page.
     week_start: WeekStart = Field(
         default=WeekStart.monday,
         sa_column=Column(String(10), nullable=False, server_default=WeekStart.monday.value),
+    )
+    # Units the GUI shows numbers in (display only; the data stays SI).
+    units: Units = Field(
+        default=Units.metric,
+        sa_column=Column(String(10), nullable=False, server_default=Units.metric.value),
+    )
+    # 24-hour or 12-hour clock in the GUI (display only).
+    time_format: TimeFormat = Field(
+        default=TimeFormat.h24,
+        sa_column=Column(String(10), nullable=False, server_default=TimeFormat.h24.value),
     )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
@@ -47,9 +78,41 @@ class UserCreate(UserBase):
     password: str = Field(min_length=8, max_length=128)
 
 
+class UserRegister(UserCreate):
+    # Needed when SIGNUPS=invite: a code from a superuser.
+    invite_code: str | None = Field(default=None, max_length=100)
+
+
+class AdminUser(UserBase):
+    """A user as superusers see them."""
+
+    id: uuid.UUID
+    is_active: bool
+    is_superuser: bool
+    created_at: datetime
+    strava_athlete: str | None  # linked athlete's name, or None if not linked
+    activity_count: int
+
+
+class AdminUserUpdate(SQLModel):
+    # Superuser rights aren't here on purpose: only the CLI grants them (make superuser).
+    is_active: bool
+
+
 class UserPublic(UserBase):
     id: uuid.UUID
     is_active: bool
+    week_start: WeekStart
+    units: Units
+    time_format: TimeFormat
+
+
+class Preferences(SQLModel):
+    """Display preferences. Omitted fields stay as they are."""
+
+    week_start: WeekStart | None = None  # first day of a week, for weekly totals
+    units: Units | None = None  # how the GUI shows distances (the API always returns SI)
+    time_format: TimeFormat | None = None  # 24h or 12h clock in the GUI (the API returns ISO)
 
 
 class TokenPair(SQLModel):

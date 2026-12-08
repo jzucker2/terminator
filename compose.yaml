@@ -1,6 +1,6 @@
 name: terminator
 
-x-app: &app
+x-terminator: &terminator
   build:
     context: .
     args:
@@ -48,12 +48,12 @@ services:
       retries: 10
 
   migrate:
-    <<: *app
+    <<: *terminator
     command: ["alembic", "upgrade", "head"]
     restart: "no"
 
   api:
-    <<: *app
+    <<: *terminator
     ports:
       - "8847:8847"
     depends_on:
@@ -68,7 +68,7 @@ services:
           path: uv.lock
 
   worker:
-    <<: *app
+    <<: *terminator
     command: ["python", "-m", "app.worker"]
     healthcheck:
       disable: true

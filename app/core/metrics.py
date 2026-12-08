@@ -25,6 +25,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     Info,
     generate_latest,
@@ -38,10 +39,14 @@ from prometheus_fastapi_instrumentator.routing import get_route_name
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from app.api.deps import require_api_key
+from app.api.deps import SessionDep, require_api_key
 from app.models.api_key import ApiKeyScope
+from app.services.users import user_counts
 
 METRICS_PATH = "/metrics"
+AUTH_VIAS = ("web", "api", "refresh")
+LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
+SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
 # Requests that match no route (404s, scanners) are all labelled handler="none" by the
 # instrumentator; the raw path would make a new time series for every URL anyone tries.
 UNMATCHED = "none"
@@ -90,6 +95,37 @@ class Metrics:
             registry=self.registry,
             buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
         )
+        # Logins aren't stored, so there's no "active sessions" figure; these count events.
+        # Recorded through app.core.auth_events, which works with metrics on or off.
+        self.logins = Counter(
+            "auth_logins",
+            "Login attempts, by how (web, api, refresh) and outcome",
+            ["via", "result"],
+            registry=self.registry,
+        )
+        self.signups = Counter(
+            "auth_signups", "Sign-up attempts, by outcome", ["result"], registry=self.registry
+        )
+        self.logouts_everywhere = Counter(
+            "auth_logouts_everywhere",
+            'Times every login of a user was ended, by who did it ("self" or "admin")',
+            ["by"],
+            registry=self.registry,
+        )
+        self.users = Gauge(
+            "users",
+            "Accounts by state (active, inactive, superuser, strava_linked), at scrape time",
+            ["state"],
+            registry=self.registry,
+        )
+        # Start every series at 0, so rates and alerts work before the first event.
+        for via in AUTH_VIAS:
+            for result in LOGIN_RESULTS:
+                self.logins.labels(via, result)
+        for result in SIGNUP_RESULTS:
+            self.signups.labels(result)
+        for by in ("self", "admin"):
+            self.logouts_everywhere.labels(by)
 
     def record(self) -> Callable[[instrumentator_metrics.Info], None]:
         """The instrumentator calls this once per finished request."""
@@ -120,7 +156,9 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     scraper = Depends(require_api_key(ApiKeyScope.metrics))
 
     @router.get(METRICS_PATH, include_in_schema=False, dependencies=[scraper])
-    async def get_metrics() -> Response:
+    async def get_metrics(session: SessionDep) -> Response:
+        for state, n in (await user_counts(session)).items():
+            metrics.users.labels(state).set(n)
         # Collecting reads /proc for the process metrics, so do it off the event loop.
         body = await run_in_threadpool(metrics.render)
         return Response(body, media_type=CONTENT_TYPE_LATEST)

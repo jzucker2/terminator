@@ -15,15 +15,19 @@ export BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 install: ## Install deps (incl. dev) into .venv
 	uv sync --locked
 
+# Same generator as env-json (app/envgen.py), keeping .env.example's comments. Written to a
+# temporary file first, so a failure doesn't leave a half-made .env that make thinks is done.
 .env:
-	cp .env.example .env
-	@sed -i.bak "s|^SECRET_KEY=.*|SECRET_KEY=$$(openssl rand -hex 32)|" .env
-	@sed -i.bak "s|^TOKEN_ENCRYPTION_KEY=.*|TOKEN_ENCRYPTION_KEY=$$($(RUN) python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')|" .env
-	@rm -f .env.bak
+	@(umask 077 && $(RUN) python -m app.envgen --from .env.example --format env > .env.tmp)
+	@mv .env.tmp .env
 	@echo "Created .env with fresh secrets. Add your STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET."
 
 .PHONY: env
 env: .env ## Create .env from .env.example with generated secrets
+
+.PHONY: env-json
+env-json: ## Print a server's settings as JSON with fresh secrets (from=FILE, format=env)
+	@$(RUN) python -m app.envgen --format $(or $(format),json) $(if $(from),--from $(from))
 
 ##@ Quality
 .PHONY: lint
@@ -91,6 +95,11 @@ api-key: ## Create an API key, printed once (stack up): make api-key email=me@x.
 .PHONY: api-keys
 api-keys: ## List API keys, not the keys themselves (stack up) [all=1 to include revoked]
 	@$(COMPOSE) exec -T api python -m app.cli api-keys $(if $(all),--all)
+
+.PHONY: create-user
+create-user: ## Add an account, prompting for its password (stack up): make create-user email=me@x.com [superuser=1]
+	@test -n "$(email)" || (echo 'usage: make create-user email=me@example.com [name="Me"] [superuser=1]' && exit 1)
+	@$(COMPOSE) exec api python -m app.cli create-user "$(email)" $(if $(name),--name "$(name)") $(if $(superuser),--superuser)
 
 .PHONY: revoke-api-key
 revoke-api-key: ## Revoke an API key (stack up): make revoke-api-key prefix=<prefix from api-keys>

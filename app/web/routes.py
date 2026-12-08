@@ -19,14 +19,18 @@ import structlog
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
+from jinja2.runtime import Context
 from pydantic import ValidationError
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
 from sqlmodel import select
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import QueueDep, SessionDep
+from app.api.deps import QueueDep, RedisDep, SessionDep, client_ip
+from app.api.routes.auth import check_login
 from app.api.routes.strava import RETURN_COOKIE, RETURN_COOKIE_MAX_AGE_S
+from app.core import auth_events
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, hash_password, verify_password
@@ -34,8 +38,8 @@ from app.core.version import get_version
 from app.models import StravaAccount, User
 from app.models.api_key import ApiKeyScope
 from app.models.strava import ActivitySums, GearKind, Period
-from app.models.user import UserCreate, WeekStart
-from app.services import activities, api_keys, gear, presets, strava
+from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
+from app.services import activities, api_keys, gear, presets, rate_limit, strava, users
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.jobs import JobFilters
@@ -71,6 +75,7 @@ STRAVA_ACTIVITY_URL = "https://www.strava.com/activities/{}"
 MESSAGES: dict[str, tuple[str, str]] = {
     "welcome": ("ok", "Welcome! Link your Strava account to start syncing."),
     "logged_out": ("ok", "You're logged out."),
+    "logged_out_everywhere": ("ok", "You're logged out everywhere: every browser and app."),
     "strava_linked": ("ok", "Strava is linked. Your first sync is queued."),
     "strava_relinked": ("ok", "Strava access is updated, and a sync is catching up."),
     "strava_denied": ("error", "Strava access was declined, so nothing was linked."),
@@ -88,8 +93,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "sync_queued": ("ok", "Sync queued."),
     "sync_running": ("ok", "A sync is already queued or running; showing that one."),
     "profile_saved": ("ok", "Profile saved."),
-    "password_changed": ("ok", "Password changed."),
+    "password_changed": ("ok", "Password changed. Your other logins have ended."),
     "key_revoked": ("ok", "API key revoked."),
+    "user_updated": ("ok", "User updated."),
+    "user_logged_out": ("ok", "That user's logins have all ended."),
+    "invite_withdrawn": ("ok", "Invite withdrawn."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
@@ -119,33 +127,58 @@ METRICS: dict[str, tuple[str, str]] = {
 DEFAULT_SPAN = {Period.week: timedelta(weeks=52), Period.month: timedelta(days=3 * 365)}
 
 
-def _local(value: datetime | None) -> str:
-    """An aware datetime in the server's TIMEZONE."""
+@pass_context
+def _local(ctx: Context, value: datetime | None) -> str:
+    """An aware datetime in the server's TIMEZONE, on the viewer's clock (24h or 12h)."""
     if value is None:
         return charts.DASH
-    return value.astimezone(get_settings().timezone).strftime("%Y-%m-%d %H:%M")
+    return charts.when(value.astimezone(get_settings().timezone), ctx.get("time_format", "24h"))
 
 
-def _metric_fmt(metric: str, value: float) -> str:
+@pass_context
+def _when(ctx: Context, value: datetime | None) -> str:
+    """A datetime as it is (such as an activity's local start), on the viewer's clock."""
+    return charts.when(value, ctx.get("time_format", "24h"))
+
+
+def _metric_fmt(metric: str, value: float, units: str) -> str:
     if metric == "distance":
-        return charts.km(value, 0 if value >= 100_000 else 1)
+        return charts.distance(value, 0 if value >= 100_000 else 1, units)
     if metric == "time":
         return charts.hours(value)
     if metric == "elevation":
-        return charts.metres(value)
+        return charts.elevation(value, units)
     return f"{value:,.0f}"
 
 
+# Distances follow the viewer's Units preference, which render() puts in every page's context.
+@pass_context
+def _distance(ctx: Context, metres: float | None, digits: int = 2) -> str:
+    return charts.distance(metres, digits, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _elevation(ctx: Context, metres: float | None) -> str:
+    return charts.elevation(metres, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _pace_or_speed(
+    ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
+) -> str:
+    return charts.pace_or_speed(sport, distance_m, moving_s, ctx.get("units", Units.metric))
+
+
 templates.env.filters.update(
-    km=charts.km,
+    distance=_distance,
     duration=charts.duration,
     hours=charts.hours,
-    metres=charts.metres,
-    when=charts.when,
+    elevation=_elevation,
+    when=_when,
     local=_local,
 )
 templates.env.globals.update(
-    pace_or_speed=charts.pace_or_speed,
+    pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
@@ -195,9 +228,12 @@ def render(
         template,
         {
             "user": user,
+            "units": Units(user.units) if user else Units.metric,
+            "time_format": TimeFormat(user.time_format) if user else TimeFormat.h24,
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
+            "signups": settings.signups,
             "version": get_version(),
             **context,
         },
@@ -225,6 +261,15 @@ def redirect(
 
 
 # --- Login, registration ------------------------------------------------------------
+
+
+@router.get("/apple-touch-icon.png")
+@router.get("/apple-touch-icon-precomposed.png")
+async def apple_touch_icon() -> RedirectResponse:
+    """iOS asks for these at the root even when pages name one."""
+    return RedirectResponse(
+        "/static/apple-touch-icon.png", status_code=status.HTTP_301_MOVED_PERMANENTLY
+    )
 
 
 @router.get("/favicon.ico")
@@ -304,47 +349,67 @@ async def login_page(request: Request, user: OptionalUser, next: str | None = No
 async def login(
     request: Request,
     session: SessionDep,
+    redis: RedisDep,
     email: Annotated[str, Form()],
     password: Annotated[str, Form()],
     next: Annotated[str | None, Form()] = None,
 ) -> Response:
-    user = (await session.exec(select(User).where(User.email == email.strip().lower()))).first()
-    error = None
-    if user is None or not verify_password(password, user.hashed_password):
-        error = "Incorrect email or password."
-    elif not user.is_active:
-        error = "This account is disabled."
-    if error or user is None:
-        return render(
+    try:
+        user = await check_login(request, session, redis, email, password, "web")
+    except HTTPException as exc:
+        error = {
+            401: "Incorrect email or password.",
+            403: "This account is disabled.",
+            429: "Too many failed logins. Wait a few minutes, then try again.",
+        }.get(exc.status_code, "Couldn't log in.")
+        page = render(
             request,
             "login.html",
             None,
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400 if exc.status_code in (401, 403) else exc.status_code,
             error=error,
             email=email,
             next=safe_next(next),
         )
+        if exc.headers and "Retry-After" in exc.headers:
+            page.headers["Retry-After"] = exc.headers["Retry-After"]
+        return page
     response = redirect(safe_next(next))
-    start_session(response, user.id)
+    start_session(response, user)
     return response
 
 
 @router.get("/register")
 async def register_page(request: Request, user: OptionalUser) -> Response:
     if user is not None:
-        return redirect("/activities")
-    return render(request, "register.html", None)
+        return redirect("/")
+    return render(request, "register.html", None, signups=get_settings().signups)
 
 
 @router.post("/register", dependencies=[CSRFChecked])
 async def register(
     request: Request,
     session: SessionDep,
+    redis: RedisDep,
     email: Annotated[str, Form()],
     password: Annotated[str, Form()],
     confirm: Annotated[str, Form()],
     full_name: Annotated[str | None, Form()] = None,
+    invite_code: Annotated[str | None, Form()] = None,
 ) -> Response:
+    limits = [rate_limit.signup_limit(client_ip(request))]
+    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
+        auth_events.signup(request, "rate_limited")
+        page = render(
+            request,
+            "register.html",
+            None,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            errors=["Too many sign-ups from your address. Try again later."],
+            signups=get_settings().signups,
+        )
+        page.headers["Retry-After"] = str(wait)
+        return page
     errors: list[str] = []
     body: UserCreate | None = None
     try:
@@ -357,11 +422,16 @@ async def register(
         errors = [_field_error(e) for e in exc.errors()]
     if password != confirm:
         errors.append("The passwords don't match.")
+    user = None
     if body is not None and not errors:
-        taken = (await session.exec(select(User).where(User.email == body.email))).first()
-        if taken:
-            errors.append("That email is already registered. Log in instead.")
-    if errors or body is None:
+        try:
+            user = await users.sign_up(
+                session, body.email, body.password, body.full_name, invite_code
+            )
+        except users.SignupError as error:
+            errors.append(str(error))
+    if user is None:
+        auth_events.signup(request, "rejected")
         return render(
             request,
             "register.html",
@@ -370,16 +440,13 @@ async def register(
             errors=errors,
             email=email,
             full_name=full_name,
+            invite_code=invite_code,
+            signups=get_settings().signups,
         )
-    user = User(
-        email=body.email, full_name=body.full_name, hashed_password=hash_password(body.password)
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
+    auth_events.signup(request, "success")
     log.info("web.registered", user_id=str(user.id))
     response = redirect("/account", "welcome")
-    start_session(response, user.id)
+    start_session(response, user)
     return response
 
 
@@ -590,7 +657,10 @@ async def totals_page(
         first_day = WeekStart(user.week_start).weekday
         points = charts.fill_periods(values, period.value, first, today, first_day)
         chart = charts.bar_chart(
-            points, period.value, lambda v: _metric_fmt(metric, v), bar_width=_bar_width(period)
+            points,
+            period.value,
+            lambda v: _metric_fmt(metric, v, user.units),
+            bar_width=_bar_width(period),
         )
     sports = await activities.count_activities(session, user.id)
     context: dict[str, Any] = {
@@ -832,11 +902,12 @@ async def save_profile(
 async def save_preferences(
     session: SessionDep,
     user: WebUser,
-    week_start: Annotated[WeekStart, Form()] = WeekStart.monday,
+    week_start: Annotated[WeekStart | None, Form()] = None,
+    units: Annotated[Units | None, Form()] = None,
+    time_format: Annotated[TimeFormat | None, Form()] = None,
 ) -> Response:
-    user.week_start = week_start
-    session.add(user)
-    await session.commit()
+    prefs = Preferences(week_start=week_start, units=units, time_format=time_format)
+    await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 
@@ -868,9 +939,22 @@ async def change_password(
     user.hashed_password = hash_password(new)
     session.add(user)
     await session.commit()
+    # Ends every other login (other browsers, API tokens); this browser gets a new session.
+    await users.log_out_everywhere(session, user)
     log.info("web.password_changed", user_id=str(user.id))
-    # Other browsers stay logged in until their cookie expires; sessions aren't stored.
-    return redirect("/settings", "password_changed")
+    response = redirect("/settings", "password_changed")
+    start_session(response, user)
+    return response
+
+
+@router.post("/settings/logout-all", dependencies=[CSRFChecked])
+async def logout_everywhere(request: Request, session: SessionDep, user: WebUser) -> Response:
+    """End every login: other browsers, API tokens, and this browser too."""
+    await users.log_out_everywhere(session, user)
+    auth_events.logout_everywhere(request, "self")
+    response = redirect("/login", "logged_out_everywhere")
+    end_session(response)
+    return response
 
 
 @router.post("/settings/presets", dependencies=[CSRFChecked])
@@ -954,6 +1038,88 @@ async def revoke_key(session: SessionDep, user: WebSuperuser, key_id: uuid.UUID)
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
     log.info("web.api_key_revoked", user_id=str(user.id), key_id=str(key_id))
     return redirect("/settings", "key_revoked")
+
+
+# --- Admin --------------------------------------------------------------------------
+
+
+async def _admin_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    status_code: int = status.HTTP_200_OK,
+    **context: Any,
+) -> HTMLResponse:
+    return render(
+        request,
+        "admin.html",
+        user,
+        status_code=status_code,
+        users=await users.list_users(session),
+        invites=await users.list_invites(session),
+        **context,
+    )
+
+
+@router.get("/admin")
+async def admin_page(request: Request, session: SessionDep, user: WebSuperuser) -> Response:
+    return await _admin_page(request, session, user)
+
+
+ADMIN_ACTIONS = {"activate": True, "deactivate": False}
+
+
+@router.post("/admin/users/{user_id}", dependencies=[CSRFChecked])
+async def admin_user_action(
+    request: Request,
+    session: SessionDep,
+    user: WebSuperuser,
+    user_id: uuid.UUID,
+    action: Annotated[str, Form()],
+) -> Response:
+    target = await session.get(User, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if action == "logout_all":
+        await users.log_out_everywhere(session, target)
+        auth_events.logout_everywhere(request, "admin")
+        log.info("web.admin_logged_out", by=str(user.id), user_id=str(target.id))
+        return redirect("/admin", "user_logged_out")
+    if action not in ADMIN_ACTIONS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown action")
+    try:
+        await users.set_active(session, user, target, ADMIN_ACTIONS[action])
+    except users.AdminError as error:
+        return await _admin_page(
+            request, session, user, status.HTTP_409_CONFLICT, admin_error=str(error)
+        )
+    log.info("web.admin_user_updated", by=str(user.id), user_id=str(target.id), action=action)
+    return redirect("/admin", "user_updated")
+
+
+@router.post("/admin/invites", dependencies=[CSRFChecked])
+async def admin_create_invite(
+    request: Request,
+    session: SessionDep,
+    user: WebSuperuser,
+    note: Annotated[str | None, Form()] = None,
+    days: Annotated[int, Form(ge=1, le=90)] = 7,
+) -> Response:
+    invite, code = await users.create_invite(session, user, note, days)
+    log.info("web.invite_created", by=str(user.id), invite_id=str(invite.id))
+    # The code is shown in this response only (no redirect).
+    response = await _admin_page(request, session, user, new_code=code, new_note=invite.note)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/admin/invites/{invite_id}/delete", dependencies=[CSRFChecked])
+async def admin_delete_invite(
+    session: SessionDep, user: WebSuperuser, invite_id: uuid.UUID
+) -> Response:
+    if not await users.delete_invite(session, invite_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found")
+    return redirect("/admin", "invite_withdrawn", _anchor="invites")
 
 
 def error_page(request: Request, status_code: int, detail: str) -> HTMLResponse:
