@@ -183,3 +183,28 @@ async def test_activity_gear_id_comes_from_strava(client, auth_headers, fake):
         assert [r.gear_id for r in rows] == ["g1", "g1", "g2", None]
         assert rows[0].raw["gear_id"] == "g1"
         assert rows[0].start_date < datetime.now(UTC)
+
+
+async def test_failed_refresh_of_stored_gear_is_retried(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)  # g1 and g2 stored
+    # A new run with g1, but refreshing g1 fails.
+    fake.activities = [make_activity(5, days_ago=0, gear_id="g1")]
+    fake.gear["g1"]["distance"] = 800000.0
+    fake.gear_error = exc.Fault("500 Server Error")
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    r = await client.get(f"{GEAR}/g1", headers=auth_headers)
+    assert r.json()["distance_m"] == pytest.approx(719053.0)  # stale
+
+    # The next sync sees no activity with g1, but still retries it.
+    fake.gear_error = None
+    fake.activities = []
+    fake.calls.clear()
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert _gear_calls(fake) == ["g1"]
+    r = await client.get(f"{GEAR}/g1", headers=auth_headers)
+    assert r.json()["distance_m"] == pytest.approx(800000.0)
+
+    # Once fetched, it isn't fetched again until one of its activities changes.
+    fake.calls.clear()
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert _gear_calls(fake) == []

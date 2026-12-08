@@ -227,7 +227,7 @@ def write_if_still_linked(
 # --- Gear -----------------------------------------------------------------------------
 
 
-def gear_values(account: StravaAccount, g: DetailedGear, fetched_at: datetime) -> dict[str, Any]:
+def gear_values(account: StravaAccount, g: DetailedGear) -> dict[str, Any]:
     gear_id = str(g.id)
     return {
         "user_id": account.user_id,
@@ -240,32 +240,36 @@ def gear_values(account: StravaAccount, g: DetailedGear, fetched_at: datetime) -
         "description": g.description,
         "primary": g.primary,
         "distance_m": float(g.distance) if g.distance is not None else None,
-        "fetched_at": fetched_at,
+        # Postgres's clock, like the activities' updated_at it's compared with.
+        "fetched_at": func.now(),
         "raw": g.model_dump(mode="json", exclude_none=True),
     }
 
 
-def upsert_gear(
-    session: Session, account: StravaAccount, gear: DetailedGear, fetched_at: datetime
-) -> None:
-    values = gear_values(account, gear, fetched_at)
+def upsert_gear(session: Session, account: StravaAccount, gear: DetailedGear) -> None:
+    values = gear_values(account, gear)
     stmt = insert(StravaGear).values(id=uuid.uuid4(), **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
     update_cols["updated_at"] = func.now()
     session.exec(stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols))
 
 
-def unfetched_gear_ids(session: Session, user_id: uuid.UUID) -> set[str]:
-    """Gear ids the user's stored activities use that strava_gear has no row for."""
+def gear_to_fetch(session: Session, user_id: uuid.UUID) -> set[str]:
+    """Gear ids the user's activities use that need fetching from Strava: gear with no row
+    yet, and gear an activity was written for after the gear was last fetched.
+
+    Every sync rewrites the activities it sees (bumping `updated_at`), so this is the gear of
+    the activities synced since the gear's last fetch. Its Strava distance has changed. A
+    fetch that failed leaves `fetched_at` behind, so later syncs keep retrying it.
+    """
+    gear_id = col(StravaActivity.gear_id)
+    fetched_at = col(StravaGear.fetched_at)
     rows = session.exec(
-        select(StravaActivity.gear_id)
-        .distinct()
-        .outerjoin(StravaGear, col(StravaGear.strava_id) == col(StravaActivity.gear_id))
-        .where(
-            col(StravaActivity.user_id) == user_id,
-            col(StravaActivity.gear_id).is_not(None),
-            col(StravaGear.id).is_(None),
-        )
+        select(gear_id)
+        .outerjoin(StravaGear, col(StravaGear.strava_id) == gear_id)
+        .where(col(StravaActivity.user_id) == user_id, gear_id.is_not(None))
+        .group_by(gear_id, fetched_at)
+        .having(fetched_at.is_(None) | (fetched_at < func.max(StravaActivity.updated_at)))
     )
     return {g for g in rows if g}
 
@@ -281,7 +285,7 @@ def sync_gear(
 
     Gear is extra detail, so a failure here never fails the activity sync: gear Strava no
     longer has (deleted) is skipped, and any other error is logged and the rest are tried.
-    Missing gear is fetched again on the next sync.
+    Either way `gear_to_fetch` still returns it, so the next sync tries again.
     """
     fetched: list[DetailedGear] = []
     for gear_id in sorted(gear_ids):
@@ -292,10 +296,9 @@ def sync_gear(
         except (requests.RequestException, exc.RateLimitExceeded, ValidationError) as error:
             log.warning("strava.gear_fetch_failed", gear_id=gear_id, error=type(error).__name__)
     if fetched:
-        now = datetime.now(UTC)
         with still_linked(session, account, link) as row:
             for gear in fetched:
-                upsert_gear(session, row, gear, now)
+                upsert_gear(session, row, gear)
     return len(fetched)
 
 
@@ -323,22 +326,17 @@ def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) ->
     session.commit()  # hold no locks or snapshot while paging through Strava
     count = gear_count = 0
     batch: list[SummaryActivity] = []
-    # Gear used by the activities this sync sees: their Strava distance totals changed.
-    seen_gear: set[str] = set()
     try:
         for activity in client.get_activities(after=after):
             batch.append(activity)
-            if activity.gear_id:
-                seen_gear.add(activity.gear_id)
             if len(batch) == BATCH_SIZE:
                 write_if_still_linked(session, account, link, batch)
                 count += len(batch)
                 batch = []
         write_if_still_linked(session, account, link, batch, completed_at=started_at)
         count += len(batch)
-        # Plus gear never fetched (e.g. activities stored before gear existed here).
-        to_fetch = seen_gear | unfetched_gear_ids(session, user_id)
-        session.commit()
+        to_fetch = gear_to_fetch(session, user_id)
+        session.commit()  # hold nothing open across the Strava calls
         gear_count = sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         log.info("strava.sync_aborted_link_changed", user_id=str(user_id))
@@ -395,8 +393,9 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
         return False
     try:
         write_if_still_linked(session, account, link, [activity])
-        if activity.gear_id:  # its distance total just changed
-            sync_gear(session, client, account, link, [activity.gear_id])
+        to_fetch = gear_to_fetch(session, account.user_id)  # this activity's gear, if any
+        session.commit()
+        sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         return False
     return True

@@ -184,14 +184,18 @@ reads them from there:
 - Strava doesn't report whether gear is retired, so there's no such field.
 
 **When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
-them, so each sync fetches the gear used by the activities it saw (an incremental sync looks
-back 7 days before the last one; see [Syncing](#syncing)), plus any gear your activities reference that hasn't been
-fetched yet. A webhook update fetches that activity's gear. `fetched_at` says when each item
-was last fetched. Gear you don't use keeps its last details until a full sync
-(`POST /strava/sync?full=true`) sees all your activities and fetches every item again: use
-that to refresh everything, e.g. after renaming gear in Strava. Gear fetches never fail a sync:
-gear that Strava no longer has is skipped, and any other error is logged and retried on the next
-sync. Fetching gear needs no extra Strava permission beyond what linking asks for.
+them. So after each sync, the job fetches any gear an activity was written for since that
+gear was last fetched, plus gear your activities reference that hasn't been fetched yet. An
+incremental sync rewrites the last 7 days of activities (see [Syncing](#syncing)), so it
+refreshes the gear you've used lately; a webhook update refreshes that activity's gear; a full
+sync (`POST /strava/sync?full=true`) rewrites every activity, so it refreshes all gear. Use a
+full sync to pick up changes to gear you haven't used since, e.g. renaming it in Strava.
+`fetched_at` says when each item was last fetched.
+
+Gear fetches never fail a sync. If a fetch fails, the error is logged and the gear keeps its
+old details, and since it's still behind its activities, every later sync tries again until it
+succeeds. Gear that Strava no longer has is skipped (and also retried). Fetching gear needs no
+extra Strava permission beyond what linking asks for.
 
 ### Timezone
 
