@@ -333,6 +333,30 @@ The API serves Prometheus metrics at `GET /metrics` (not under `/api/v1`, and no
 It needs an API key with the `metrics` scope; anything else gets `401`. Turn metrics off with
 `METRICS_ENABLED=false`.
 
+**Setting up Prometheus**, with the stack up:
+
+```bash
+# 1. Only a superuser can own a metrics key (skip if you already are one).
+make superuser email=me@example.com
+
+# 2. Create the key straight into a file only you can read. It's shown only this once, and
+#    this keeps it out of your terminal and shell history.
+(umask 077 && make api-key email=me@example.com name=prometheus > terminator-api-key)
+
+# 3. Check it works: this should print metrics, not {"detail": ...}.
+curl -s -H "Authorization: Bearer $(cat terminator-api-key)" localhost:8847/metrics | head
+
+# 4. Give the file to Prometheus (e.g. /etc/prometheus/terminator-api-key, readable by the
+#    prometheus user) and add the scrape config below.
+```
+
+On a server without the Makefile, run the same commands inside the API container:
+`python -m app.cli superuser me@example.com`, then
+`python -m app.cli api-key me@example.com --name prometheus` (add `--days N` for a key that
+expires). For example `docker compose exec -T api python -m app.cli api-key ...`. Use a
+separate key per Prometheus server, so each can be revoked on its own (`make api-keys`,
+`make revoke-api-key prefix=...`).
+
 - `http_requests_total{method, handler, status}` and
   `http_request_duration_seconds{method, handler}`: `handler` is the route template, such as
   `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
