@@ -8,7 +8,7 @@
 
 name: terminator
 
-x-app: &app
+x-terminator: &terminator
   # Pin a release (e.g. 0.6.0) so upgrades happen when you choose. `latest` follows master.
   image: ghcr.io/jzucker2/terminator:${TERMINATOR_VERSION:-latest}
   restart: unless-stopped
@@ -54,12 +54,12 @@ services:
   # Applies database migrations, then exits. api and worker wait for it, so an upgrade
   # (pull + up -d) migrates before the new version serves anything.
   migrate:
-    <<: *app
+    <<: *terminator
     command: ["alembic", "upgrade", "head"]
     restart: "no"
 
   api:
-    <<: *app
+    <<: *terminator
     ports:
       # Behind a reverse proxy on the same machine (recommended, for HTTPS), publish to
       # localhost only: "127.0.0.1:8847:8847".
@@ -69,7 +69,7 @@ services:
         condition: service_completed_successfully
 
   worker:
-    <<: *app
+    <<: *terminator
     command: ["python", "-m", "app.worker"]
     healthcheck:
       disable: true
