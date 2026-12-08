@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models import Activity
+from app.models import StravaActivity
 from app.models.strava import ActivityCount, ActivityDetail, ActivityPage, ActivityTotals, Period
 from app.services import activities
 from app.services.activities import ActivityFilters
@@ -93,7 +93,9 @@ async def activity_totals(
 
 
 @router.get("/{activity_id}", response_model=ActivityDetail)
-async def get_activity(activity_id: uuid.UUID, session: SessionDep, user: CurrentUser) -> Activity:
+async def get_activity(
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> StravaActivity:
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")

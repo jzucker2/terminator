@@ -61,8 +61,8 @@ class ActivityBase(SQLModel):
     summary_polyline: str | None = None
 
 
-class Activity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
-    __tablename__ = "activities"
+class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
+    __tablename__ = "strava_activities"
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)

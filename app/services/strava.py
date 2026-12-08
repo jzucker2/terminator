@@ -16,7 +16,7 @@ from stravalib.model import SummaryActivity, SummaryAthlete
 
 from app.core.config import get_settings
 from app.core.security import decrypt, encrypt
-from app.models import Activity, StravaAccount
+from app.models import StravaAccount, StravaActivity
 
 log = structlog.get_logger(__name__)
 
@@ -147,7 +147,7 @@ def upsert_activity(session: Session, account: StravaAccount, activity: SummaryA
     """Insert or update by `strava_id`. Ownership follows the athlete's current link, so
     if the athlete was relinked to another user, existing rows move to that user."""
     values = activity_values(account, activity)
-    stmt = insert(Activity).values(id=uuid.uuid4(), **values)
+    stmt = insert(StravaActivity).values(id=uuid.uuid4(), **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
     update_cols["updated_at"] = func.now()
     session.exec(stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols))
@@ -288,8 +288,9 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
 def delete_activity(session: Session, athlete_id: int, activity_id: int) -> bool:
     """Delete our copy only if it belongs to this athlete and Strava no longer has it."""
     row = session.exec(
-        select(Activity).where(
-            col(Activity.strava_id) == activity_id, col(Activity.athlete_id) == athlete_id
+        select(StravaActivity).where(
+            col(StravaActivity.strava_id) == activity_id,
+            col(StravaActivity.athlete_id) == athlete_id,
         )
     ).first()
     account = get_account_by_athlete(session, athlete_id)

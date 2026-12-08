@@ -9,7 +9,7 @@ from sqlmodel import select
 
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.models import Activity, User
+from app.models import StravaActivity, User
 
 URL = "/api/v1/activities"
 
@@ -20,7 +20,7 @@ def _user_id(email: str = "runner@example.com") -> uuid.UUID:
 
 
 def _add(user_id: uuid.UUID, strava_id: int, start: datetime | None, **extra) -> uuid.UUID:
-    activity = Activity(
+    activity = StravaActivity(
         user_id=user_id,
         strava_id=strava_id,
         name=f"Activity {strava_id}",

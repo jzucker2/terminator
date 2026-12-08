@@ -40,7 +40,7 @@ app/
   api/deps.py           SessionDep, CurrentUser, QueueDep
   api/routes/           One router per area. Webhook router only mounts if enabled.
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
-  services/activities.py  Async reads of stored activities (backs /activities). No Strava calls.
+  services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
   cli.py                Admin commands: token, superuser (wrapped by `make token`, `make superuser`)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint
@@ -94,3 +94,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 
 Mirror Strava: `models/<source>.py`, `services/<source>.py`, `api/routes/<source>.py`,
 jobs in `worker/jobs.py`, a migration, and tests with a fake client.
+
+Each source keeps its own tables, named after it (`strava_accounts`, `strava_activities`;
+e.g. `apple_health_workouts`). There's no shared activities table. `/activities`, `/count`
+and `/totals` (in `services/activities.py`) currently read only `strava_activities`, so a new
+source must decide how it joins them: combine the tables in those queries, or add its own
+endpoints under `/<source>`.
