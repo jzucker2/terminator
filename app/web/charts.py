@@ -141,12 +141,14 @@ def next_period(start: date, period: str) -> date:
 
 
 def fill_periods(
-    values: dict[date, float], period: str, first: date, last: date
+    values: dict[date, float], period: str, first: date, last: date, week_start: int = 0
 ) -> list[tuple[date, float]]:
     """Every period from `first`'s to `last`'s, oldest first, with 0 where there's no value
-    (the database only returns periods that have activities)."""
+    (the database only returns periods that have activities). Weeks start on `week_start`
+    (0 Monday ... 6 Sunday), as the values' do."""
     points = []
-    current, end = period_start(first, period), period_start(last, period)
+    current = period_start(first, period, week_start)
+    end = period_start(last, period, week_start)
     while current <= end:
         points.append((current, values.get(current, 0.0)))
         current = next_period(current, period)

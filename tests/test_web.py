@@ -619,3 +619,19 @@ def test_period_start_with_a_week_start():
     assert charts.period_start(sunday, "week", 6) == sunday
     assert charts.period_start(monday, "week", 6) == sunday
     assert charts.period_start(date(2026, 12, 5), "week", 6) == sunday  # Saturday
+
+
+async def test_totals_page_weeks_follow_the_preference(client):
+    await signup(client)
+    _add_activity(1, "2026-11-29T12:00:00+00:00", "Yoga", 30)  # a Sunday
+    r = await client.get("/totals?period=week&span=all")
+    assert "Week of 2026-11-23" in r.text
+    await client.post("/settings/preferences", data={"week_start": "sunday", "csrf": csrf(client)})
+    r = await client.get("/totals?period=week&span=all")
+    assert "Week of 2026-11-29" in r.text and "Week of 2026-11-23" not in r.text
+    assert "29 Nov 2026" in r.text  # the chart's bar labels start on Sunday too
+
+
+def test_fill_periods_with_sunday_weeks():
+    weeks = charts.fill_periods({}, "week", date(2026, 12, 2), date(2026, 12, 14), 6)
+    assert [d for d, _ in weeks] == [date(2026, 11, 29), date(2026, 12, 6), date(2026, 12, 13)]

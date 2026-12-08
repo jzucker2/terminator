@@ -14,6 +14,11 @@ class WeekStart(StrEnum):
     monday = "monday"
     sunday = "sunday"
 
+    @property
+    def weekday(self) -> int:
+        """As date.weekday() numbers it: Monday 0 ... Sunday 6."""
+        return 6 if self is WeekStart.sunday else 0
+
 
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=320)

@@ -65,8 +65,6 @@ templates = Jinja2Templates(directory=WEB_DIR / "templates")
 router = APIRouter(include_in_schema=False)
 
 PAGE_SIZE = 50
-# date.weekday() of each choice of first day.
-WEEK_START_DAY = {WeekStart.monday: 0, WeekStart.sunday: 6}
 STRAVA_ACTIVITY_URL = "https://www.strava.com/activities/{}"
 
 # What `?msg=` codes say: (kind, text). kind is "ok" or "error".
@@ -247,7 +245,7 @@ async def home(
     default), in TIMEZONE."""
     if user is None:
         return redirect("/login")
-    first_day = WEEK_START_DAY[user.week_start]
+    first_day = WeekStart(user.week_start).weekday
     today = datetime.now(get_settings().timezone).date()
     this_week = charts.period_start(today, "week", first_day)
     start = this_week
@@ -582,13 +580,16 @@ async def totals_page(
     window = DEFAULT_SPAN.get(period) if span == "default" else None
     after = datetime.combine(today - window, datetime.min.time()) if window else None
     filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after)
-    totals = await activities.activity_totals(session, user.id, period, filters=filters)
+    totals = await activities.activity_totals(
+        session, user.id, period, filters=filters, week_start=user.week_start
+    )
     label, field = METRICS[metric]
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
     chart = None
     if values:
         first = after.date() if after else min(values)
-        points = charts.fill_periods(values, period.value, first, today)
+        first_day = WeekStart(user.week_start).weekday
+        points = charts.fill_periods(values, period.value, first, today, first_day)
         chart = charts.bar_chart(
             points, period.value, lambda v: _metric_fmt(metric, v), bar_width=_bar_width(period)
         )

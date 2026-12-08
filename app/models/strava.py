@@ -180,6 +180,7 @@ class ActivityTotalsBucket(ActivitySums):
 class ActivityTotals(SQLModel):
     period: Period
     timezone: str
+    week_start: str  # first day of a week bucket: "monday" or "sunday"
     by_sport: bool
     # Oldest first. Periods with no activities are left out.
     buckets: list[ActivityTotalsBucket]

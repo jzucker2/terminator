@@ -17,6 +17,7 @@ from app.models.strava import (
     ActivityTotals,
     Period,
 )
+from app.models.user import WeekStart
 from app.services import activities, strava
 from app.services.activities import ActivityFilters
 
@@ -98,13 +99,22 @@ async def activity_totals(
     filters: FiltersDep,
     period: Period = Period.month,
     by_sport: Annotated[bool, Query(description="One bucket per period and sport")] = False,
+    week_start: Annotated[
+        WeekStart | None, Query(description="First day of a week; default: your preference")
+    ] = None,
 ) -> ActivityTotals:
     """Count, distance, time and elevation per week, month or year, oldest first.
 
-    Periods follow the server TIMEZONE (weeks start Monday). Empty periods are left out.
+    Periods follow the server TIMEZONE. Weeks start on your preference (Monday unless you
+    chose Sunday in the GUI's settings), or on `week_start`. Empty periods are left out.
     """
     return await activities.activity_totals(
-        session, user.id, period, by_sport=by_sport, filters=filters
+        session,
+        user.id,
+        period,
+        by_sport=by_sport,
+        filters=filters,
+        week_start=week_start or user.week_start,
     )
 
 
