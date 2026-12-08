@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 ARG PYTHON_VERSION=3.13
 
-FROM ghcr.io/astral-sh/uv:0.11 AS uv
+FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
 # ---- build: resolve deps into /app/.venv from the lockfile ----
 FROM python:${PYTHON_VERSION}-slim AS build

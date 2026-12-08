@@ -40,7 +40,7 @@ app/
   api/deps.py           SessionDep, CurrentUser, QueueDep
   api/routes/           One router per area. Webhook router only mounts if enabled.
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
-  services/activities.py  Async reads of stored activities (backs /activities). No Strava calls.
+  services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
   cli.py                Admin commands: token, superuser (wrapped by `make token`, `make superuser`)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint
@@ -64,6 +64,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `queue.enqueue` directly: it records the owner (so `/jobs` can check it) and keeps results for
   `JOB_RESULT_TTL_S`. Register each new job function in `JOB_KINDS` (`app/worker/jobs.py`)
   so `GET /jobs` reports its source and kind.
+  For work a user can trigger repeatedly and that is expensive (anything paging through a
+  third-party API), use `enqueue_once(queue, key, ...)` with a per-user key, so only one such
+  job is queued or running at a time (see `strava_sync_key`).
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).
@@ -91,3 +94,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 
 Mirror Strava: `models/<source>.py`, `services/<source>.py`, `api/routes/<source>.py`,
 jobs in `worker/jobs.py`, a migration, and tests with a fake client.
+
+Each source keeps its own tables, named after it (`strava_accounts`, `strava_activities`;
+e.g. `apple_health_workouts`). There's no shared activities table. `/activities`, `/count`
+and `/totals` (in `services/activities.py`) currently read only `strava_activities`, so a new
+source must decide how it joins them: combine the tables in those queries, or add its own
+endpoints under `/<source>`.

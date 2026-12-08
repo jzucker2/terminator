@@ -1,5 +1,6 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import BigInteger, Column, DateTime, ForeignKey
@@ -60,8 +61,8 @@ class ActivityBase(SQLModel):
     summary_polyline: str | None = None
 
 
-class Activity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
-    __tablename__ = "activities"
+class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
+    __tablename__ = "strava_activities"
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -92,6 +93,34 @@ class ActivityCount(SQLModel):
     by_sport_type: dict[str, int]
 
 
+class Period(StrEnum):
+    week = "week"  # starts Monday
+    month = "month"
+    year = "year"
+
+
+class ActivitySums(SQLModel):
+    count: int
+    distance_m: float
+    moving_time_s: int
+    elapsed_time_s: int
+    total_elevation_gain_m: float
+
+
+class ActivityTotalsBucket(ActivitySums):
+    start: date  # first day of the period, in the server's TIMEZONE
+    sport_type: str | None = None  # set when by_sport=true ("unknown" if missing)
+
+
+class ActivityTotals(SQLModel):
+    period: Period
+    timezone: str
+    by_sport: bool
+    # Oldest first. Periods with no activities are left out.
+    buckets: list[ActivityTotalsBucket]
+    total: ActivitySums  # everything in the buckets
+
+
 class ActivityPage(SQLModel):
     items: list[ActivityPublic]
     total: int
@@ -102,6 +131,9 @@ class ActivityPage(SQLModel):
 class JobAccepted(SQLModel):
     job_id: str
     status: str
+    # True when an earlier job for the same work was still queued or running, and is
+    # returned instead of a new one.
+    already_queued: bool = False
 
 
 class JobStatus(SQLModel):

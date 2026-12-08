@@ -1,6 +1,6 @@
 [project]
 name = "strava-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 dependencies = [
@@ -40,7 +40,8 @@ select = ["E", "F", "W", "I", "B", "UP", "N", "S", "ASYNC", "BLE", "C4", "SIM", 
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106"]
+# F811: test parameters named after fixtures imported from another test module.
+"tests/**" = ["S105", "S106", "F811"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]

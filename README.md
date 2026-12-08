@@ -42,6 +42,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=202
 curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/totals?period=week&sport_type=Run&after=2026-01-01"
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
@@ -56,9 +57,10 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
-| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
+| `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
@@ -115,6 +117,27 @@ the webhook) and read again once the job finishes.
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
 
+### Totals
+
+`GET /activities/totals` adds up matching activities per period, for charts and training logs:
+
+```json
+{"period": "month", "timezone": "America/Los_Angeles", "by_sport": false,
+ "buckets": [{"start": "2026-01-01", "sport_type": null, "count": 30, "distance_m": 307012.4,
+              "moving_time_s": 101520, "elapsed_time_s": 108300, "total_elevation_gain_m": 1820.0}],
+ "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...}}
+```
+
+- `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
+  each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
+  started in there.
+- `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
+- Buckets are oldest first. Periods with no activities are left out, so fill gaps with zeros
+  when charting.
+- It takes the same filters as `/activities`. Activities with no start time are left out, since
+  they can't be placed in a period (`/activities/count` still includes them).
+- Missing values count as zero in the sums; units are metres and seconds.
+
 ### Timezone
 
 Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
@@ -125,8 +148,50 @@ and `timezone`.
 
 ### Jobs
 
-Syncs and webhook events run as background jobs. `GET /jobs` returns totals plus the latest
-jobs, newest first:
+Syncs and webhook events run as background jobs.
+
+**One sync per user at a time.** Strava's rate limit is shared by everyone using the app, so
+`POST /strava/sync` won't queue a second sync while one is queued or running for you. It
+returns that job instead, with `"already_queued": true`:
+
+```json
+{"job_id": "3f2a…", "status": "started", "already_queued": true}
+```
+
+Poll `GET /jobs/{job_id}`, and once it has finished, sync again. A `full=true` request made
+while an incremental sync is in progress also gets the running job, so repeat it afterwards.
+Linking (or relinking) Strava always queues its full backfill. If the new link is a different
+athlete, an older sync still running stops by itself; for the same athlete both finish, which
+is harmless because writes update activities in place.
+
+For API clients:
+
+- A `202` from `POST /strava/sync` doesn't mean a new job was created. With
+  `"already_queued": true` you get whichever sync is already in progress for the user, which
+  may have come from another device, an earlier request or the link backfill. Two calls can
+  return the same `job_id`, so treat it as one sync, not two.
+- The returned `status` can already be `started`, not just `queued`.
+- The job may not be the kind you asked for. Asking for `full=true` while an incremental
+  sync runs gets the incremental job, and no full sync happens. (The reverse is harmless:
+  you get a full sync, which covers more.) The response doesn't say which kind the existing
+  job is. Once it finishes, its result (`GET /jobs/{job_id}`) does: `"full": true` or
+  `false`. A sync stopped by a relink or unlink reports `"aborted"` instead.
+- To make sure a full resync happens:
+
+  ```text
+  r = POST /strava/sync?full=true
+  if r.already_queued:
+      poll GET /jobs/{r.job_id} until status is "finished" or "failed"
+      if its result isn't {"full": true, ...}: POST /strava/sync?full=true again
+  ```
+
+- If two requests arrive within a split second, the second can get a `job_id` that the first
+  is still queueing, and `GET /jobs/{job_id}` may return `404` for a moment. Retry the poll
+  after a second.
+- Webhook events aren't limited this way, and clients that ignore `already_queued` keep
+  working. Their only risk is assuming a `full=true` request ran when it didn't.
+
+`GET /jobs` returns totals plus the latest jobs, newest first:
 
 ```json
 {"total": 3, "by_status": {"finished": 2, "failed": 1}, "by_source": {"strava": 3},
@@ -219,14 +284,20 @@ make version            # print the current version
 `master`. The Release workflow then:
 
 1. Checks `VERSION` is valid, matches `pyproject.toml`, and is higher than the last release.
-   If tag `v<VERSION>` already exists it does nothing, so merging other changes never re-releases.
+   If that version is already released it stops there, so merging other changes never
+   re-releases.
 2. Creates tag `v<VERSION>` and a GitHub release. The notes start with a summary (version,
    number of commits, Docker image) and every commit since the previous release, followed by
    GitHub's generated list of merged pull requests and new contributors.
 3. Starts the Docker workflow for the tag, which pushes `ghcr.io/<owner>/<repo>:<version>` and
    `:<major>.<minor>`.
 
-The first release is `v0.1.0`, created when `VERSION` first lands on `master`. To preview the
+**If something failed** (for example the release exists but its Docker image never built),
+run it by hand: Actions → Release → Run workflow, on `master`. For the current version it
+creates the release if it's missing, and always rebuilds the Docker image for its tag. An
+existing tag isn't moved, and its notes cover only the commits in that tag.
+
+The first release was `v0.1.0`, created when `VERSION` first landed on `master`. To preview the
 notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, then read
 `release-notes.md` (it's gitignored).
 

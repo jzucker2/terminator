@@ -5,7 +5,7 @@ from sqlmodel import select
 
 from app.core.db import sync_session
 from app.core.security import create_token, decrypt
-from app.models import Activity, StravaAccount
+from app.models import StravaAccount, StravaActivity
 from app.services import strava
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
 
@@ -81,7 +81,7 @@ async def test_incremental_sync_is_idempotent(client, auth_headers, fake):
     assert last_call[1]["after"] is not None  # incremental
 
     with sync_session() as s:
-        rows = s.exec(select(Activity).order_by(Activity.strava_id)).all()
+        rows = s.exec(select(StravaActivity).order_by(StravaActivity.strava_id)).all()
         assert [r.strava_id for r in rows] == [1, 2]
         assert rows[0].name == "Renamed"
 
@@ -153,7 +153,7 @@ async def test_webhook_verify_and_event(client, auth_headers, fake):
     r = await client.post("/api/v1/strava/webhook", json=event)
     assert r.status_code == 200
     with sync_session() as s:
-        assert s.exec(select(Activity).where(Activity.strava_id == 555)).one().name == (
+        assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 555)).one().name == (
             "From webhook"
         )
 
@@ -348,7 +348,7 @@ async def test_sync_stops_if_account_is_relinked_midway(client, auth_headers, fa
 
     assert "aborted" in result
     with sync_session() as s:
-        assert s.exec(select(Activity)).all() == []
+        assert s.exec(select(StravaActivity)).all() == []
         assert s.exec(select(StravaAccount)).one().last_synced_at == synced_before
 
 
@@ -390,11 +390,11 @@ async def test_sync_batch_takes_account_lock_before_activity_rows(client, auth_h
         assert worker.is_alive()  # blocked on the account lock
         relink.exec(text("SET LOCAL lock_timeout = '3s'"))
         # Would time out (a deadlock in production) if the batch had locked row 1 first.
-        relink.exec(text("DELETE FROM activities WHERE strava_id = 1"))
+        relink.exec(text("DELETE FROM strava_activities WHERE strava_id = 1"))
         acct.athlete_id = 111
         relink.add(acct)
         relink.commit()
     worker.join(timeout=5)
     assert outcome == ["aborted"]
     with sync_session() as s:
-        assert s.exec(select(Activity).where(Activity.strava_id == 1)).first() is None
+        assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 1)).first() is None

@@ -12,12 +12,12 @@ from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
-from app.models import Activity, StravaAccount
+from app.models import StravaAccount, StravaActivity
 from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
 from app.services import activities, strava
 from app.services.activities import ActivityFilters
 from app.worker import jobs
-from app.worker.queue import enqueue
+from app.worker.queue import enqueue_once
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/strava", tags=["strava"])
@@ -97,9 +97,9 @@ async def callback(
         # A different athlete (or a fresh link): drop activities this user kept from any
         # other athlete, and make the queued sync a full backfill.
         await session.exec(
-            delete(Activity).where(
-                col(Activity.user_id) == user_id,
-                col(Activity.athlete_id).is_distinct_from(athlete.id),
+            delete(StravaActivity).where(
+                col(StravaActivity.user_id) == user_id,
+                col(StravaActivity.athlete_id).is_distinct_from(athlete.id),
             )
         )
         account.last_synced_at = None
@@ -111,11 +111,22 @@ async def callback(
     session.add(account)
     await session.commit()
 
-    job = enqueue(queue, jobs.sync_strava_activities, str(user_id), True, user_id=user_id)
+    # A new link always backfills, even if an older sync is still queued for this user.
+    # If the athlete changed, that older sync stops itself; if not, both run harmlessly
+    # (writes are upserts keyed on strava_id).
+    job = enqueue_once(
+        queue,
+        jobs.strava_sync_key(user_id),
+        jobs.sync_strava_activities,
+        str(user_id),
+        True,
+        user_id=user_id,
+        replace=True,
+    )
     redirect = get_settings().strava_post_connect_redirect
     if redirect:
         return RedirectResponse(redirect, status_code=status.HTTP_303_SEE_OTHER)
-    return {"linked": True, "athlete_id": athlete.id, "sync_job_id": job.id}
+    return {"linked": True, "athlete_id": athlete.id, "sync_job_id": job.job_id}
 
 
 @router.get("/account", response_model=StravaAccountPublic)
@@ -149,10 +160,21 @@ async def unlink(session: SessionDep, user: CurrentUser) -> None:
 async def sync(
     session: SessionDep, user: CurrentUser, queue: QueueDep, full: bool = False
 ) -> JobAccepted:
-    """Queue an activity sync. Incremental by default; `full=true` re-pulls everything."""
+    """Queue an activity sync. Incremental by default; `full=true` re-pulls everything.
+
+    Only one sync per user is queued or running at a time. While one is, this returns that
+    job with `already_queued: true` instead of queueing another (even if it isn't `full`).
+    """
     await _account(session, user)
-    job = enqueue(queue, jobs.sync_strava_activities, str(user.id), full, user_id=user.id)
-    return JobAccepted(job_id=job.id, status=job.get_status().value)
+    job = enqueue_once(
+        queue,
+        jobs.strava_sync_key(user.id),
+        jobs.sync_strava_activities,
+        str(user.id),
+        full,
+        user_id=user.id,
+    )
+    return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
 
 
 @router.get("/activities")

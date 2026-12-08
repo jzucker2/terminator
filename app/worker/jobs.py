@@ -14,6 +14,11 @@ from app.services import strava
 log = structlog.get_logger(__name__)
 
 
+def strava_sync_key(user_id: uuid.UUID | str) -> str:
+    """Redis key that allows one queued or running Strava sync per user."""
+    return f"strava:sync:{user_id}"
+
+
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
     with sync_session() as session:
         return strava.sync_activities(session, uuid.UUID(user_id), full=full)
