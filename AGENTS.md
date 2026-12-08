@@ -24,8 +24,21 @@ Use the Makefile. Run `make help` for the full list.
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
-Before you finish a change, run `make check` and make sure it passes. Never use `pip`;
-add dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) so `uv.lock` updates.
+Before you finish a change, and before every commit and push, run `make check` and make sure
+it passes. CI runs the same steps, so code that fails it locally fails CI. Decide "passed" only
+from `make check` itself, never from filtered output:
+
+- Run it unfiltered, or check its exit status (`make check; echo "exit $?"`, where 0 means
+  passed). Don't pipe it through `grep`, `tail` or `head` and read the leftovers: `make` stops
+  at the first failing step, so whatever lines you kept may come from a step that passed.
+- "All checks passed!" is only `ruff check`, the first step. `make check` then runs
+  `ruff format --check`, mypy and the tests, and has passed only when the tests' summary
+  (`N passed`) is at the end with no failure after it.
+- Run `make fmt` (or `uv run ruff format .`) after editing, so formatting never fails the check.
+- After any fix, run all of `make check` again before committing, not just the step that failed.
+
+Never use `pip`; add dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) so `uv.lock`
+updates.
 
 ## Layout
 

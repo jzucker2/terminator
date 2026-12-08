@@ -42,9 +42,7 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
     object_id = int(event["object_id"])
     with sync_session() as session:
         if object_type == "activity" and aspect in ("create", "update"):
-            strava.sync_one_activity(
-                session, owner_id, object_id, on_new=followups.new_activities
-            )
+            strava.sync_one_activity(session, owner_id, object_id, on_new=followups.new_activities)
         elif object_type == "activity" and aspect == "delete":
             strava.delete_activity(session, owner_id, object_id)
         elif object_type == "athlete" and (event.get("updates") or {}).get("authorized") == "false":
