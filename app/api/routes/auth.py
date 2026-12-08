@@ -45,10 +45,9 @@ async def register(
     """Create an account, if SIGNUPS allows: open (anyone), invite (needs `invite_code`)
     or closed (403). Limited per client IP (429)."""
     limits = [rate_limit.signup_limit(client_ip(request))]
-    if wait := await run_in_threadpool(rate_limit.retry_after, redis, limits):
+    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.signup(request, "rate_limited")
         raise too_many(wait, "sign-ups from your address")
-    await run_in_threadpool(rate_limit.count, redis, limits)
     try:
         user = await users.sign_up(
             session, body.email, body.password, body.full_name, body.invite_code
@@ -70,23 +69,27 @@ async def check_login(
 ) -> User:
     """The user for these credentials, counting failures against the login limits. Shared
     with the GUI. Raises 401 (wrong), 403 (inactive) or 429 (too many failures)."""
+    # Every attempt counts as a failure up front (so overlapping attempts can't all slip under
+    # the cap); a correct password takes it back.
     limits = rate_limit.login_limits(email, client_ip(request))
-    if wait := await run_in_threadpool(rate_limit.retry_after, redis, limits):
+    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.login(request, via, "rate_limited")
         raise too_many(wait, "failed logins")
-    user = (await session.exec(select(User).where(User.email == email.strip().lower()))).first()
+    user = (
+        await session.exec(select(User).where(User.email == rate_limit.normalize_email(email)))
+    ).first()
     if user is None or not verify_password(password, user.hashed_password):
-        await run_in_threadpool(rate_limit.count, redis, limits)
         auth_events.login(request, via, "failure")
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    await run_in_threadpool(rate_limit.refund, redis, limits[1:])  # this address's count
+    await run_in_threadpool(rate_limit.clear, redis, limits[:1])  # this email's failures
     if not user.is_active:
         auth_events.login(request, via, "inactive")
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Inactive user")
-    await run_in_threadpool(rate_limit.clear, redis, limits[:1])  # this email's failures
     auth_events.login(request, via, "success")
     return user
 

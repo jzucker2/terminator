@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import update
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -107,10 +108,22 @@ async def sign_up(
 
 
 async def log_out_everywhere(session: AsyncSession, user: User) -> None:
-    """Invalidate every login and token the user has (see TokenClaims)."""
-    user.session_epoch += 1
-    session.add(user)
+    """Invalidate every login and token the user has (see TokenClaims).
+
+    Bumped in the database (`session_epoch + 1`), not from the loaded value, so overlapping
+    calls each move it on: two can't both write the same number and leave a token issued in
+    between still current. `user` gets the new value, for a caller that starts a new session.
+    """
+    epoch = (
+        await session.exec(
+            update(User)
+            .where(col(User.id) == user.id)
+            .values(session_epoch=col(User.session_epoch) + 1)
+            .returning(col(User.session_epoch))
+        )
+    ).scalar_one()
     await session.commit()
+    set_committed_value(user, "session_epoch", epoch)
 
 
 # --- Admin --------------------------------------------------------------------------

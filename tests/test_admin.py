@@ -1,16 +1,19 @@
 """Sign-up modes and invites, login rate limits, "log out everywhere", the admin pages and
 API, the auth metrics, create-user, and the phone icons."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.cli import CliError, create_user
 from app.core.config import Settings, get_settings
-from app.core.db import sync_session
+from app.core.db import get_async_engine, sync_session
 from app.models import Invite, User
+from app.services import users
 from tests.test_web import csrf, other_client, signup
 
 API = "/api/v1"
@@ -163,6 +166,38 @@ async def test_gui_login_is_limited_too(client, monkeypatch):
     assert "retry-after" in r.headers
 
 
+async def test_overlapping_failed_logins_cannot_slip_past_the_limit(client, monkeypatch):
+    _set(monkeypatch, login_max_failures_per_email=3)
+    await _register(client, "a@example.com")
+    burst = await asyncio.gather(
+        *(_login(client, "a@example.com", "wrong-password") for _ in range(8))
+    )
+    assert sorted(r.status_code for r in burst) == [401] * 3 + [429] * 5
+
+
+async def test_email_spellings_share_one_login_limit(client, monkeypatch):
+    _set(monkeypatch, login_max_failures_per_email=2)
+    await _register(client, "a@example.com")
+    await _login(client, " a@example.com", "wrong-password")
+    await _login(client, "A@Example.com ", "wrong-password")
+    assert (await _login(client, "a@example.com")).status_code == 429
+
+
+async def test_good_logins_do_not_use_up_the_address_limit(client, monkeypatch):
+    _set(monkeypatch, login_max_failures_per_ip=2)
+    await _register(client, "a@example.com")
+    for _ in range(5):
+        assert (await _login(client, "a@example.com")).status_code == 200
+
+
+async def test_gui_signup_limit_sends_retry_after(client, monkeypatch):
+    _set(monkeypatch, signups_per_ip_per_hour=0)
+    await client.get("/register")
+    data = {"email": "g@example.com", "password": PASSWORD, "confirm": PASSWORD}
+    r = await client.post("/register", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+
+
 async def test_signups_are_limited_per_ip(client, monkeypatch):
     _set(monkeypatch, signups_per_ip_per_hour=2)
     assert await _register(client, "a@example.com") == 201
@@ -186,6 +221,17 @@ async def test_logout_all_ends_every_token(client):
     assert r.status_code == 401
     fresh = await _headers(client, "a@example.com")  # logging in again works
     assert (await client.get(f"{API}/users/me", headers=fresh)).status_code == 200
+
+
+async def test_overlapping_logouts_each_move_the_epoch(client):
+    await _register(client, "a@example.com")
+    async with AsyncSession(get_async_engine()) as one, AsyncSession(get_async_engine()) as two:
+        stmt = select(User).where(User.email == "a@example.com")
+        first = (await one.exec(stmt)).one()
+        second = (await two.exec(stmt)).one()  # both loaded at epoch 0
+        await users.log_out_everywhere(one, first)
+        await users.log_out_everywhere(two, second)
+        assert (first.session_epoch, second.session_epoch) == (1, 2)
 
 
 async def test_gui_logout_everywhere_and_password_change(client, app):

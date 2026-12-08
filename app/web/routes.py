@@ -369,9 +369,9 @@ async def register(
     invite_code: Annotated[str | None, Form()] = None,
 ) -> Response:
     limits = [rate_limit.signup_limit(client_ip(request))]
-    if await run_in_threadpool(rate_limit.retry_after, redis, limits):
+    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.signup(request, "rate_limited")
-        return render(
+        page = render(
             request,
             "register.html",
             None,
@@ -379,7 +379,8 @@ async def register(
             errors=["Too many sign-ups from your address. Try again later."],
             signups=get_settings().signups,
         )
-    await run_in_threadpool(rate_limit.count, redis, limits)
+        page.headers["Retry-After"] = str(wait)
+        return page
     errors: list[str] = []
     body: UserCreate | None = None
     try:

@@ -20,10 +20,19 @@ class Limit:
     window_s: int
 
 
+def normalize_email(email: str) -> str:
+    """How accounts store emails, so every spelling of one address shares one counter."""
+    return email.strip().lower()
+
+
 def login_limits(email: str, ip: str) -> list[Limit]:
     s = get_settings()
     return [
-        Limit(f"login:email:{email.lower()}", s.login_max_failures_per_email, s.login_window_s),
+        Limit(
+            f"login:email:{normalize_email(email)}",
+            s.login_max_failures_per_email,
+            s.login_window_s,
+        ),
         Limit(f"login:ip:{ip}", s.login_max_failures_per_ip, s.login_window_s),
     ]
 
@@ -32,26 +41,36 @@ def signup_limit(ip: str) -> Limit:
     return Limit(f"signup:ip:{ip}", get_settings().signups_per_ip_per_hour, 3600)
 
 
-def retry_after(redis: Redis, limits: list[Limit]) -> int:
-    """Seconds until every limit allows another event; 0 if they already do."""
-    wait = 0
-    for limit in limits:
-        key = PREFIX + limit.key
-        count = redis.get(key)
-        if count is not None and int(count) >= limit.max_events:
-            ttl = int(redis.ttl(key))
-            wait = max(wait, ttl if ttl > 0 else limit.window_s)
-    return wait
+def hit(redis: Redis, limits: list[Limit]) -> int:
+    """Record one event against each limit, atomically, and return the seconds until every
+    limit allows another (0 if this event was within all of them, so it may go ahead).
 
-
-def count(redis: Redis, limits: list[Limit]) -> None:
-    """Record one event against each limit."""
+    Counting first and checking the new total means overlapping requests can't all see a
+    count under the cap: each gets its own number from INCR. Refused events count too, but the
+    window only starts at the first event (EXPIRE NX), so they never extend it.
+    """
     with redis.pipeline() as pipe:
         for limit in limits:
             key = PREFIX + limit.key
             pipe.incr(key)
-            pipe.expire(key, limit.window_s, nx=True)  # the window starts at the first event
-        pipe.execute()
+            pipe.expire(key, limit.window_s, nx=True)
+            pipe.ttl(key)
+        results = pipe.execute()
+    wait = 0
+    for i, limit in enumerate(limits):
+        total, ttl = int(results[3 * i]), int(results[3 * i + 2])
+        if total > limit.max_events:
+            wait = max(wait, ttl if ttl > 0 else limit.window_s)
+    return wait
+
+
+def refund(redis: Redis, limits: list[Limit]) -> None:
+    """Take back an event `hit` recorded that turned out not to count (a correct password)."""
+    for limit in limits:
+        key = PREFIX + limit.key
+        if int(redis.decr(key)) <= 0:
+            # Nothing left, or the window ended in between and DECR made a key with no expiry.
+            redis.delete(key)
 
 
 def clear(redis: Redis, limits: list[Limit]) -> None:

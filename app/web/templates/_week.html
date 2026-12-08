@@ -3,17 +3,19 @@
 <p class="card">Welcome! <a href="/account">Link your Strava account</a> to sync your activities.</p>
 {% endif %}
 <div class="week-head">
-  <a class="button secondary" href="/?week={{ prev_week }}" hx-get="/?week={{ prev_week }}" hx-target="#week" hx-push-url="true" aria-label="Previous week">←</a>
   <h1>
     {% if is_current %}This week{% else %}Week of {{ start.strftime("%-d %b %Y") }}{% endif %}
     <span class="muted">{{ start.strftime("%a %-d %b") }} – {{ last_day.strftime("%a %-d %b") }}</span>
   </h1>
-  {% if next_week %}
-  <a class="button secondary" href="/?week={{ next_week }}" hx-get="/?week={{ next_week }}" hx-target="#week" hx-push-url="true" aria-label="Next week">→</a>
-  {% if not is_current %}<a href="/" hx-get="/" hx-target="#week" hx-push-url="true">This week</a>{% endif %}
-  {% else %}
-  <span class="button secondary disabled" aria-hidden="true">→</span>
-  {% endif %}
+  <nav class="week-nav" aria-label="Weeks">
+    {% if not is_current %}<a href="/" hx-get="/" hx-target="#week" hx-push-url="true">This week</a>{% endif %}
+    <a class="button secondary" href="/?week={{ prev_week }}" hx-get="/?week={{ prev_week }}" hx-target="#week" hx-push-url="true" aria-label="Previous week">←</a>
+    {% if next_week %}
+    <a class="button secondary" href="/?week={{ next_week }}" hx-get="/?week={{ next_week }}" hx-target="#week" hx-push-url="true" aria-label="Next week">→</a>
+    {% else %}
+    <span class="button secondary disabled" aria-hidden="true">→</span>
+    {% endif %}
+  </nav>
 </div>
 
 {% if sports %}
