@@ -6,6 +6,9 @@
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
   <title>{% block title %}{% endblock %} · {{ project_name }}</title>
   <link rel="icon" href="/static/favicon.svg?v={{ version }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{ version }}">
+  <link rel="manifest" href="/static/manifest.webmanifest?v={{ version }}">
+  <meta name="theme-color" content="#14171c">
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
   <script src="/static/htmx.min.js?v={{ version }}" defer></script>
   <script src="/static/app.js?v={{ version }}" defer></script>
@@ -22,6 +25,7 @@
       <a href="/gear" {% if here.startswith('/gear') %}aria-current="page"{% endif %}>Gear</a>
       <a href="/account" {% if here.startswith('/account') %}aria-current="page"{% endif %}>Account</a>
       <a href="/settings" {% if here.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
+      {% if user.is_superuser %}<a href="/admin" {% if here.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>{% endif %}
     </nav>
     <form method="post" action="/logout" class="logout">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">

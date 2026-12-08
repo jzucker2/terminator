@@ -74,15 +74,20 @@ Then:
 
 ## 4. First user and admin commands
 
-Sign up in the GUI (anyone who can reach it can), then make yourself a superuser:
+Create your account on the server, as a superuser (it asks for the password):
 
 ```sh
-docker compose exec api python -m app.cli superuser you@example.com
+docker compose exec api python -m app.cli create-user you@example.com --superuser
 ```
 
-The other admin commands work the same way: `python -m app.cli --help`. Superusers manage
-API keys (for Prometheus) under Settings in the GUI, or with
-`python -m app.cli api-key you@example.com --name prometheus`.
+`env.example` sets `SIGNUPS=invite`: other people sign up with a one-time code from the Admin
+page in the GUI. Use `open` to let anyone who can reach the site sign up, or `closed` to add
+every account with `create-user`. The other admin commands work the same way:
+`python -m app.cli --help`. Superusers manage API keys (for Prometheus) under Settings, and
+accounts and invites under Admin.
+
+If a reverse proxy runs on the same machine, set `FORWARDED_ALLOW_IPS` in `.env` to its address
+as the containers see it, so the login rate limits count real client addresses.
 
 ## 5. Upgrading
 

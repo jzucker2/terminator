@@ -63,12 +63,14 @@ def queue(app):
     import fakeredis
     from rq import Queue
 
-    from app.worker.queue import get_queue
+    from app.worker.queue import get_queue, get_redis
 
     q = Queue("test", connection=fakeredis.FakeRedis(), is_async=False)
     app.dependency_overrides[get_queue] = lambda: q
+    app.dependency_overrides[get_redis] = lambda: q.connection  # rate limits
     yield q
     app.dependency_overrides.pop(get_queue, None)
+    app.dependency_overrides.pop(get_redis, None)
 
 
 @pytest.fixture(autouse=True)

@@ -1,9 +1,10 @@
 import uuid
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr
-from sqlalchemy import Column, String
+from sqlalchemy import Column, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -31,6 +32,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     hashed_password: str
     is_active: bool = True
     is_superuser: bool = False
+    # Bumped by "log out everywhere" (and password changes): every token carries the value
+    # it was issued with, and only tokens with the current value are accepted.
+    session_epoch: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
     # First day of the week on the GUI's home page.
     week_start: WeekStart = Field(
         default=WeekStart.monday,
@@ -45,6 +51,27 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
 
 class UserCreate(UserBase):
     password: str = Field(min_length=8, max_length=128)
+
+
+class UserRegister(UserCreate):
+    # Needed when SIGNUPS=invite: a code from a superuser.
+    invite_code: str | None = Field(default=None, max_length=100)
+
+
+class AdminUser(UserBase):
+    """A user as superusers see them."""
+
+    id: uuid.UUID
+    is_active: bool
+    is_superuser: bool
+    created_at: datetime
+    strava_athlete: str | None  # linked athlete's name, or None if not linked
+    activity_count: int
+
+
+class AdminUserUpdate(SQLModel):
+    # Superuser rights aren't here on purpose: only the CLI grants them (make superuser).
+    is_active: bool
 
 
 class UserPublic(UserBase):

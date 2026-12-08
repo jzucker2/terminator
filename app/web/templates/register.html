@@ -6,14 +6,21 @@
   {% if errors %}
   <div class="flash error"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
   {% endif %}
+  {% if signups == "closed" %}
+  <p>Sign-ups are closed. Ask an admin to create an account for you.</p>
+  {% else %}
   <form method="post" action="/register" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <label>Email <input type="email" name="email" value="{{ email or '' }}" autocomplete="username" required autofocus></label>
+    {% if signups == "invite" %}
+    <label>Invite code <input type="text" name="invite_code" value="{{ invite_code or '' }}" autocomplete="off" required></label>
+    {% endif %}
+    <label>Email <input type="email" name="email" value="{{ email or '' }}" autocomplete="username" required {% if signups != "invite" %}autofocus{% endif %}></label>
     <label>Name <span class="muted">(optional)</span> <input type="text" name="full_name" value="{{ full_name or '' }}" maxlength="255" autocomplete="name"></label>
     <label>Password <span class="muted">(8 or more characters)</span> <input type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
     <label>Confirm password <input type="password" name="confirm" minlength="8" maxlength="128" autocomplete="new-password" required></label>
     <button type="submit">Create account</button>
   </form>
+  {% endif %}
   <p class="muted">Already registered? <a href="/login">Log in</a></p>
 </section>
 {% endblock %}

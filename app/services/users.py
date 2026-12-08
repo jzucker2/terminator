@@ -1,0 +1,207 @@
+"""Accounts: sign-up (with SIGNUPS and invites), admin changes, and "log out everywhere".
+
+Shared by the API, the GUI and the CLI (the CLI wraps the async functions it needs).
+"""
+
+import hashlib
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import update
+from sqlmodel import col, func, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.core.config import get_settings
+from app.core.security import hash_password
+from app.models import Invite, StravaAccount, StravaActivity, User
+from app.models.invite import InvitePublic
+from app.models.user import AdminUser
+
+INVITE_PREFIX = "inv"
+
+
+class SignupError(ValueError):
+    """A sign-up that isn't allowed. The message is safe to show. `kind` is "closed",
+    "invite" (missing or bad code) or "taken" (email already registered)."""
+
+    def __init__(self, message: str, kind: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class AdminError(ValueError):
+    """An admin change that isn't allowed (such as locking yourself out)."""
+
+
+def hash_code(code: str) -> str:
+    return hashlib.sha256(code.strip().encode()).hexdigest()
+
+
+async def email_taken(session: AsyncSession, email: str) -> bool:
+    found = await session.exec(select(User).where(User.email == email.lower()))
+    return found.first() is not None
+
+
+async def create_user(
+    session: AsyncSession,
+    email: str,
+    password: str,
+    full_name: str | None = None,
+    *,
+    superuser: bool = False,
+    invite_code: str | None = None,
+) -> User:
+    """Add an account and commit. With `invite_code`, the invite is used up in the same
+    transaction, so a code can't make two accounts. No SIGNUPS check: see `sign_up`."""
+    email = email.lower()
+    if await email_taken(session, email):
+        raise SignupError("That email is already registered.", "taken")
+    user = User(
+        email=email,
+        full_name=full_name,
+        hashed_password=hash_password(password),
+        is_superuser=superuser,
+    )
+    session.add(user)
+    await session.flush()
+    if invite_code is not None:
+        claimed = await session.exec(
+            update(Invite)
+            .where(
+                col(Invite.code_hash) == hash_code(invite_code),
+                col(Invite.used_at).is_(None),
+                col(Invite.expires_at) > func.now(),
+            )
+            .values(used_at=func.now(), used_by=user.id)
+            .returning(col(Invite.id))
+        )
+        if claimed.first() is None:
+            await session.rollback()
+            raise SignupError("That invite code isn't valid, or was already used.", "invite")
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def sign_up(
+    session: AsyncSession,
+    email: str,
+    password: str,
+    full_name: str | None = None,
+    invite_code: str | None = None,
+) -> User:
+    """Self-service sign-up, as SIGNUPS allows."""
+    mode = get_settings().signups
+    if mode == "closed":
+        raise SignupError("Sign-ups are closed. Ask an admin for an account.", "closed")
+    if mode == "invite" and not (invite_code and invite_code.strip()):
+        raise SignupError("Sign-ups need an invite code. Ask an admin for one.", "invite")
+    return await create_user(
+        session,
+        email,
+        password,
+        full_name,
+        invite_code=invite_code if mode == "invite" else None,
+    )
+
+
+async def log_out_everywhere(session: AsyncSession, user: User) -> None:
+    """Invalidate every login and token the user has (see TokenClaims)."""
+    user.session_epoch += 1
+    session.add(user)
+    await session.commit()
+
+
+# --- Admin --------------------------------------------------------------------------
+
+
+async def list_users(session: AsyncSession) -> list[AdminUser]:
+    counts = (
+        select(col(StravaActivity.user_id).label("user_id"), func.count().label("n"))
+        .group_by(col(StravaActivity.user_id))
+        .subquery()
+    )
+    rows = await session.exec(
+        select(  # type: ignore[call-overload]
+            User,
+            StravaAccount.firstname,
+            StravaAccount.lastname,
+            col(StravaAccount.id).is_not(None),
+            func.coalesce(counts.c.n, 0),
+        )
+        .outerjoin(StravaAccount, col(StravaAccount.user_id) == col(User.id))
+        .outerjoin(counts, counts.c.user_id == col(User.id))
+        .order_by(col(User.created_at))
+    )
+    users = []
+    for user, first, last, linked, n in rows:
+        athlete = (" ".join(p for p in (first, last) if p) or "linked") if linked else None
+        users.append(
+            AdminUser.model_validate(user, update={"strava_athlete": athlete, "activity_count": n})
+        )
+    return users
+
+
+async def set_active(session: AsyncSession, actor: User, target: User, active: bool) -> None:
+    """Activate or deactivate an account. Not your own, so there's always someone left to
+    undo it. (Superuser rights are only granted from the CLI, never here.)"""
+    if target.id == actor.id and not active:
+        raise AdminError("You can't deactivate yourself.")
+    target.is_active = active
+    session.add(target)
+    await session.commit()
+
+
+async def create_invite(
+    session: AsyncSession, actor: User, note: str | None, expires_in_days: int
+) -> tuple[Invite, str]:
+    """A new invite. Returns (row, code to show once)."""
+    code = f"{INVITE_PREFIX}_{secrets.token_urlsafe(16)}"
+    invite = Invite(
+        code_hash=hash_code(code),
+        note=(note or "").strip() or None,
+        created_by=actor.id,
+        expires_at=datetime.now(UTC) + timedelta(days=expires_in_days),
+    )
+    session.add(invite)
+    await session.commit()
+    await session.refresh(invite)
+    return invite, code
+
+
+async def list_invites(session: AsyncSession) -> list[InvitePublic]:
+    """Newest first, with who used each."""
+    rows = await session.exec(
+        select(Invite, User.email)
+        .outerjoin(User, col(User.id) == col(Invite.used_by))
+        .order_by(col(Invite.created_at).desc())
+    )
+    return [
+        InvitePublic.model_validate(invite, update={"used_by_email": email})
+        for invite, email in rows
+    ]
+
+
+async def delete_invite(session: AsyncSession, invite_id: uuid.UUID) -> bool:
+    invite = await session.get(Invite, invite_id)
+    if invite is None:
+        return False
+    await session.delete(invite)
+    await session.commit()
+    return True
+
+
+async def user_counts(session: AsyncSession) -> dict[str, int]:
+    """For the users gauge."""
+    row = (
+        await session.exec(
+            select(
+                func.count().filter(col(User.is_active)),
+                func.count().filter(col(User.is_active).is_(False)),
+                func.count().filter(col(User.is_superuser), col(User.is_active)),
+            )
+        )
+    ).one()
+    linked = (await session.exec(select(func.count()).select_from(StravaAccount))).one()
+    return {"active": row[0], "inactive": row[1], "superuser": row[2], "strava_linked": linked}

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% if admin_error %}<p class="flash error">{{ admin_error }}</p>{% endif %}
+
+<section class="card" id="users">
+  <h2>Users</h2>
+  <p class="muted">Sign-ups are <strong>{{ signups }}</strong> (the SIGNUPS setting).{% if signups == "invite" %} New users need an invite code from below.{% elif signups == "closed" %} Add users with <code>python -m app.cli create-user</code>.{% endif %}</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Strava</th><th class="num">Activities</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for u in users %}
+    <tr {% if not u.is_active %}class="muted"{% endif %}>
+      <td>{{ u.email }}{% if u.id == user.id %} <span class="tag">you</span>{% endif %}</td>
+      <td>{{ u.full_name or "" }}</td>
+      <td class="nowrap">{{ u.created_at | local }}</td>
+      <td>{{ u.strava_athlete or "–" }}</td>
+      <td class="num">{{ "{:,}".format(u.activity_count) }}</td>
+      <td>{% if not u.is_active %}<span class="tag">deactivated</span>{% endif %}{% if u.is_superuser %}<span class="tag">superuser</span>{% endif %}</td>
+      <td class="actions">
+        {% if u.id != user.id %}
+        <form method="post" action="/admin/users/{{ u.id }}">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          {% if u.is_active %}
+          <button type="submit" name="action" value="deactivate" class="small danger">Deactivate</button>
+          {% else %}
+          <button type="submit" name="action" value="activate" class="small">Activate</button>
+          {% endif %}
+          <button type="submit" name="action" value="logout_all" class="small secondary-btn">Log out everywhere</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">Deactivated users can't log in, and their current logins stop working. Their data is kept. Superuser rights are granted only on the server: <code>make superuser email=…</code>.</p>
+</section>
+
+<section class="card" id="invites">
+  <h2>Invites</h2>
+  {% if new_code %}
+  <div class="flash ok">
+    <p>New invite{% if new_note %} for <strong>{{ new_note }}</strong>{% endif %}. Send this code now: it won't be shown again.</p>
+    <input class="key" type="text" value="{{ new_code }}" readonly>
+  </div>
+  {% endif %}
+  {% if signups != "invite" %}<p class="muted">Invites only matter when SIGNUPS=invite.</p>{% endif %}
+  <form method="post" action="/admin/invites" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>For <input type="text" name="note" maxlength="200" placeholder="who it's for (optional)"></label>
+    <label>Expires after <input type="number" name="days" min="1" max="90" value="7" class="short"> days</label>
+    <button type="submit">Create invite</button>
+  </form>
+  {% if invites %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>For</th><th>Created</th><th>Expires</th><th>Used</th><th></th></tr></thead>
+    <tbody>
+    {% for i in invites %}
+    <tr>
+      <td>{{ i.note or "–" }}</td>
+      <td class="nowrap">{{ i.created_at | local }}</td>
+      <td class="nowrap">{{ i.expires_at | local }}</td>
+      <td>{% if i.used_at %}{{ i.used_by_email or "deleted user" }}, {{ i.used_at | local }}{% else %}not yet{% endif %}</td>
+      <td>
+        {% if not i.used_at %}
+        <form method="post" action="/admin/invites/{{ i.id }}/delete">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small danger">Withdraw</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

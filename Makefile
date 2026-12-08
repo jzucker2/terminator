@@ -92,6 +92,11 @@ api-key: ## Create an API key, printed once (stack up): make api-key email=me@x.
 api-keys: ## List API keys, not the keys themselves (stack up) [all=1 to include revoked]
 	@$(COMPOSE) exec -T api python -m app.cli api-keys $(if $(all),--all)
 
+.PHONY: create-user
+create-user: ## Add an account, prompting for its password (stack up): make create-user email=me@x.com [superuser=1]
+	@test -n "$(email)" || (echo 'usage: make create-user email=me@example.com [name="Me"] [superuser=1]' && exit 1)
+	@$(COMPOSE) exec api python -m app.cli create-user "$(email)" $(if $(name),--name "$(name)") $(if $(superuser),--superuser)
+
 .PHONY: revoke-api-key
 revoke-api-key: ## Revoke an API key (stack up): make revoke-api-key prefix=<prefix from api-keys>
 	@test -n "$(prefix)" || (echo 'usage: make revoke-api-key prefix=<prefix>' && exit 1)

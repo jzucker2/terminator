@@ -196,3 +196,5 @@ textarea { font: inherit; color: inherit; background: var(--card); border: 1px s
 .sport-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 1rem; margin: 0; }
 .sport-card dt { font-size: 0.75rem; color: var(--muted); }
 .sport-card dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+button.secondary-btn { background: var(--card); color: var(--accent); border-color: var(--border); }
+td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }

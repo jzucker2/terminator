@@ -23,6 +23,8 @@ the GUI, uv, Docker Compose.
   - [Superusers](#superusers)
   - [API keys](#api-keys)
   - [Metrics](#metrics)
+- [Accounts and sign-ups](#accounts-and-sign-ups)
+- [To do](#to-do)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -49,7 +51,7 @@ the GUI, uv, Docker Compose.
 ## Web GUI
 
 The API container also serves a web GUI at `/` (turn it off with `WEB_ENABLED=false`; the API
-works either way). Anyone who can reach it can sign up.
+works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-ups](#accounts-and-sign-ups)).
 
 | Page | What's there |
 | --- | --- |
@@ -58,7 +60,8 @@ works either way). Anyone who can reach it can sign up.
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
-| Settings | Name, password, week start, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
+| Settings | Name, password, log out everywhere, week start, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 
@@ -365,10 +368,11 @@ A superuser is an ordinary user with the `is_superuser` flag set. It allows:
 - `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs such as
   Strava webhook events. Everyone else gets `403` for `all_users=true`.
 - Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
+- The Admin page and `/admin` API: accounts (deactivate, log out everywhere) and invites.
 
 Superusers have no other extra access.
 
-There's no API for this, on purpose: only someone who can run commands on the server can grant
+Granting it has no API or page, on purpose: only someone who can run commands on the server can grant
 it. With the stack up:
 
 ```bash
@@ -508,6 +512,67 @@ scrape_configs:
       - targets: ["api.example.com:8847"]
 ```
 
+## Accounts and sign-ups
+
+**Who can sign up** is the `SIGNUPS` setting:
+
+| `SIGNUPS` | Sign-up (GUI and `POST /auth/register`) |
+| --- | --- |
+| `open` (default) | Anyone who can reach the site |
+| `invite` | Only with a one-time invite code, made by a superuser on the Admin page or with `POST /admin/invites`. Codes expire (7 days by default) and are stored only as hashes |
+| `closed` | No one. Superusers add accounts with `make create-user email=…` |
+
+With `invite` or `closed`, make the first account on the server:
+`make create-user email=me@example.com superuser=1` (it asks for the password).
+
+**Admin page (superusers).** Lists every account with its Strava link and activity count, and
+can deactivate or reactivate one, or end all of its logins. A deactivated user can't log in and
+their current logins stop working at once; their data is kept. The API is the same:
+`GET /admin/users`, `PATCH /admin/users/{id}` with `{"is_active": false}`,
+`POST /admin/users/{id}/logout-all`, and `GET`/`POST`/`DELETE /admin/invites`. Superuser rights
+still come only from the server (`make superuser`), never from the page or the API.
+
+**Log out everywhere.** Settings › Logins ends every login you have: other browsers, API
+access and refresh tokens, and this browser. `POST /auth/logout-all` does the same from the API.
+Changing your password ends your other logins but keeps the browser you changed it in. API keys
+aren't affected (revoke them separately). How it works: each user has a counter that every token
+records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
+count as 0, so upgrading logs no one out.
+
+**Rate limits.** Failed logins are counted per email and per client address, in Redis:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `LOGIN_MAX_FAILURES_PER_EMAIL` | 10 | then that email's logins get `429` (even with the right password) until the window ends |
+| `LOGIN_MAX_FAILURES_PER_IP` | 50 | the same, per client address |
+| `LOGIN_WINDOW_S` | 900 | the window, in seconds |
+| `SIGNUPS_PER_IP_PER_HOUR` | 20 | sign-up attempts per address per hour |
+
+A successful login clears that email's count. Responses carry `Retry-After`. Behind a reverse
+proxy every request seems to come from the proxy, so per-address limits would lump everyone
+together: set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then trusts its
+`X-Forwarded-For`). Per-email limits work either way.
+
+**Metrics.** With metrics on, `/metrics` also has `auth_logins_total{via,result}` (`via`: web,
+api, refresh; `result`: success, failure, inactive, rate_limited), `auth_signups_total{result}`,
+`auth_logouts_everywhere_total{by}`, and a `users{state}` gauge (active, inactive, superuser,
+strava_linked) counted at each scrape. There's no count of active sessions: logins aren't
+stored, so there's nothing to count.
+
+## To do
+
+Bigger features, roughly in order:
+
+- [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
+  and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
+  `/totals` combine sources.
+- [ ] **More edits on Strava** with the `activity:write` permission already used for renaming:
+  sport type, gear, description, and the commute and trainer flags.
+- [ ] **Totals split by sport**: stacked bars on the Totals page (running and workouts in the same
+  week), from the `by_sport` totals the API already has.
+- [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
+  so it waits on HTTPS for the deployment.
+
 ## Strava webhook (optional, off by default)
 
 Polling with `/strava/sync` works without it. To get pushes from Strava when
@@ -609,9 +674,11 @@ notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, t
 - Strava access and refresh tokens are Fernet-encrypted at rest (`TOKEN_ENCRYPTION_KEY`).
   Rotating that key makes stored tokens unreadable, so users would need to reconnect.
 - Change `SECRET_KEY` and the Postgres password for any non-local deployment.
-- The GUI's login has no rate limit or lockout. On a public server, rate limit `POST /login`
-  and `/register` in your reverse proxy. Logging out ends the session in that browser only:
-  sessions aren't stored, so a stolen cookie works until it expires (or `SECRET_KEY` changes).
+- Failed logins and sign-ups are rate limited (see [Accounts and sign-ups](#accounts-and-sign-ups));
+  behind a proxy, set `FORWARDED_ALLOW_IPS` so per-address limits see real addresses. On a public
+  server, consider `SIGNUPS=invite` or `closed`.
+- Logging out ends the session in that browser. If a login may have leaked (a lost phone, a
+  shared computer), use "Log out everywhere", or a superuser can do it for any account.
 - API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
   key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
   `make revoke-api-key`.

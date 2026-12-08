@@ -6,6 +6,7 @@ wrap them.
     python -m app.cli api-key EMAIL --name NAME [--scope metrics] [--days N]
     python -m app.cli api-keys [--all]
     python -m app.cli revoke-api-key PREFIX
+    python -m app.cli create-user EMAIL [--name NAME] [--superuser]
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
@@ -13,19 +14,25 @@ SECRET_KEY, which anyone who can run commands in the container already holds.
 `superuser` grants (or with --remove, takes away) superuser rights. It needs an explicit
 email, unlike `token`, so a privilege is never granted by default.
 
+`create-user` adds an account whatever SIGNUPS says (how the first user is made when sign-ups
+are closed or by invite). It reads the password from a prompt, or from stdin when piped, so
+it never appears in the shell history.
+
 `api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
 works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
 one by the prefix those listings show.
 """
 
 import argparse
+import getpass
+import sys
 from datetime import UTC, datetime, timedelta
 
 from sqlmodel import Session, col, func, select
 
 from app.core.config import get_settings
 from app.core.db import get_sync_engine, sync_session
-from app.core.security import create_token
+from app.core.security import create_token, hash_password
 from app.models import ApiKey, User
 from app.models.api_key import ApiKeyScope
 from app.services.api_keys import ApiKeyError, new_api_key
@@ -62,7 +69,7 @@ def mint_access_token(
 ) -> str:
     user = find_user(session, email)
     lifetime = minutes or get_settings().access_token_expire_minutes
-    return create_token(user.id, "access", timedelta(minutes=lifetime))
+    return create_token(user.id, "access", timedelta(minutes=lifetime), user.session_epoch)
 
 
 def set_superuser(session: Session, email: str, enabled: bool) -> str:
@@ -130,6 +137,37 @@ def revoke_api_key(session: Session, prefix: str) -> str:
     return f"{prefix} ({key.name}) is revoked"
 
 
+def create_user(
+    session: Session, email: str, password: str, name: str | None, superuser: bool
+) -> str:
+    email = email.strip().lower()
+    if "@" not in email:
+        raise CliError(f"{email} isn't an email address")
+    if session.exec(select(User).where(User.email == email)).first():
+        raise CliError(f"{email} is already registered")
+    if not 8 <= len(password) <= 128:
+        raise CliError("the password must be 8 to 128 characters")
+    user = User(
+        email=email,
+        full_name=name,
+        hashed_password=hash_password(password),
+        is_superuser=superuser,
+    )
+    session.add(user)
+    session.commit()
+    return f"created {email}{' (superuser)' if superuser else ''}"
+
+
+def read_password() -> str:
+    """From stdin when piped (`echo pw | ...`), else a prompt asked twice."""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\n")
+    first = getpass.getpass("Password: ")
+    if getpass.getpass("Again: ") != first:
+        raise CliError("the passwords don't match")
+    return first
+
+
 def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -163,6 +201,10 @@ def main(argv: list[str] | None = None) -> None:
     p_keys.add_argument("--all", action="store_true", help="Include revoked keys")
     p_revoke = sub.add_parser("revoke-api-key", help="Revoke an API key by its prefix")
     p_revoke.add_argument("prefix")
+    p_create = sub.add_parser("create-user", help="Add an account (ignores SIGNUPS)")
+    p_create.add_argument("email")
+    p_create.add_argument("--name", help="Full name")
+    p_create.add_argument("--superuser", action="store_true", help="Make them a superuser")
     args = parser.parse_args(argv)
 
     try:
@@ -177,6 +219,9 @@ def main(argv: list[str] | None = None) -> None:
                 output = create_api_key(session, args.email, args.name, scopes, args.days)
             elif args.cmd == "api-keys":
                 output = list_api_keys(session, include_revoked=args.all)
+            elif args.cmd == "create-user":
+                password = read_password()
+                output = create_user(session, args.email, password, args.name, args.superuser)
             else:
                 output = revoke_api_key(session, args.prefix)
     except CliError as exc:

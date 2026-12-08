@@ -28,6 +28,15 @@
   </form>
 </section>
 
+<section class="card" id="sessions">
+  <h2>Logins</h2>
+  <p class="muted">Changing your password ends your other logins. To end all of them, including this one (for a lost phone or a shared computer), log out everywhere. API keys keep working; revoke those separately.</p>
+  <form method="post" action="/settings/logout-all">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="danger">Log out everywhere</button>
+  </form>
+</section>
+
 <section class="card" id="password">
   <h2>Password</h2>
   {% if password_error %}<p class="flash error">{{ password_error }}</p>{% endif %}
