@@ -24,11 +24,11 @@
         <form method="post" action="/admin/users/{{ u.id }}">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
           {% if u.is_active %}
-          <button type="submit" name="action" value="deactivate" class="small danger">Deactivate</button>
+          <button type="submit" name="action" value="deactivate" class="small danger" data-confirm="Deactivate {{ u.email }}?" data-confirm-detail="They can't log in or use the API until you activate them again.">Deactivate</button>
           {% else %}
           <button type="submit" name="action" value="activate" class="small">Activate</button>
           {% endif %}
-          <button type="submit" name="action" value="logout_all" class="small secondary-btn">Log out everywhere</button>
+          <button type="submit" name="action" value="logout_all" class="small secondary-btn" data-confirm="Log {{ u.email }} out everywhere?" data-confirm-detail="Every browser and API token they're logged in with stops working. Their API keys keep working.">Log out everywhere</button>
         </form>
         {% endif %}
       </td>
@@ -70,7 +70,7 @@
         {% if not i.used_at %}
         <form method="post" action="/admin/invites/{{ i.id }}/delete">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <button type="submit" class="small danger">Withdraw</button>
+          <button type="submit" class="small danger" data-confirm="Withdraw this invite?" data-confirm-detail="The code stops working.">Withdraw</button>
         </form>
         {% endif %}
       </td>

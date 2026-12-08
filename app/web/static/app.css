@@ -64,6 +64,12 @@ footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1
 .top nav a { text-decoration: none; color: var(--muted); padding: 0.2rem 0; }
 .top nav a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--accent); }
 .logout { margin: 0; }
+/* Outlined in red, so it doesn't read as just another page link. */
+button.logout-btn {
+  background: none; color: var(--danger); border: 1px solid var(--danger);
+  padding: 0.25rem 0.75rem; font-size: 0.9rem; font-weight: 600; border-radius: 999px;
+}
+button.logout-btn:hover, button.logout-btn:focus-visible { background: var(--danger); color: #fff; }
 
 .card {
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
@@ -103,8 +109,6 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 button.small { padding: 0.2rem 0.55rem; font-size: 0.85rem; }
 .button.strava { background: var(--strava); border-color: var(--strava); color: #fff; }
 a.strava { color: var(--strava); font-weight: 600; }
-details.danger { margin-top: 1rem; }
-details.danger summary { cursor: pointer; color: var(--danger); }
 
 table { width: 100%; border-collapse: collapse; background: var(--card); }
 th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
@@ -231,3 +235,9 @@ td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   input, select, textarea { font-size: 16px; }
   th, td { padding: 0.4rem 0.45rem; }
 }
+
+dialog.confirm { width: min(400px, calc(100vw - 2rem)); }
+dialog.confirm h2 { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
+dialog.confirm .confirm-detail:empty { display: none; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin: 1rem 0 0; }
+form.unlink { margin-top: 1rem; }

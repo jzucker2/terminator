@@ -33,7 +33,8 @@
   <p class="muted">Changing your password ends your other logins. To end all of them, including this one (for a lost phone or a shared computer), log out everywhere. API keys keep working; revoke those separately.</p>
   <form method="post" action="/settings/logout-all">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <button type="submit" class="danger">Log out everywhere</button>
+    <button type="submit" class="danger" data-confirm="Log out everywhere?"
+            data-confirm-detail="Every browser and API token you're logged in with stops working, including this one. API keys keep working.">Log out everywhere</button>
   </form>
 </section>
 
@@ -117,7 +118,8 @@
       <td>
         <form method="post" action="/settings/api-keys/{{ k.id }}/revoke">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-          <button type="submit" class="danger small">Revoke</button>
+          <button type="submit" class="danger small" data-confirm="Revoke “{{ k.name }}”?"
+                  data-confirm-detail="Anything using this key stops working at once. This can't be undone." data-confirm-button="Revoke key">Revoke</button>
         </form>
       </td>
     </tr>

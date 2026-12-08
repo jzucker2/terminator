@@ -19,14 +19,11 @@
   <p class="muted">To rename activities on Strava from here, allow editing. Strava asks you to approve it.</p>
   <p><a class="button secondary" href="/account/strava/connect?write=true">Allow editing activities</a></p>
   {% endif %}
-  <details class="danger">
-    <summary>Unlink Strava…</summary>
-    <p>This revokes our access at Strava. Your synced activities and gear stay here.</p>
-    <form method="post" action="/account/strava/unlink">
-      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <button type="submit" class="danger">Unlink Strava</button>
-    </form>
-  </details>
+  <form method="post" action="/account/strava/unlink" class="unlink">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="danger" data-confirm="Unlink Strava?"
+            data-confirm-detail="This revokes our access at Strava, so syncs stop until you link again. Your synced activities and gear stay here.">Unlink Strava</button>
+  </form>
   {% else %}
   <p>Link your Strava account to sync your activities and gear. You'll be sent to Strava to approve access, then back here.</p>
   <p><a class="button strava" href="/account/strava/connect">Connect with Strava</a></p>

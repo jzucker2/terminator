@@ -695,3 +695,21 @@ async def test_rename_return_path_with_control_characters(client, fake):
     client.cookies.set("terminator_after_connect", "/\t\\evil.example")
     r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
     assert r.status_code == 400  # ignored: answered as JSON, no redirect
+
+
+async def test_risky_buttons_ask_first(client):
+    """Log out, log out everywhere and revoking a key carry data-confirm, which app.js turns
+    into an "Are you sure?" dialog (without JavaScript they just submit)."""
+    from tests.test_admin import _make_superuser
+
+    await signup(client)
+    _make_superuser("runner@example.com")
+    r = await client.post(
+        "/settings/api-keys", data={"name": "grafana", "scopes": "metrics", "csrf": csrf(client)}
+    )
+    assert r.status_code == 200  # the new key, shown once
+    page = (await client.get("/settings")).text
+    assert 'id="confirm"' in page
+    assert 'data-confirm="Log out?"' in page
+    assert 'data-confirm="Log out everywhere?"' in page
+    assert 'data-confirm="Revoke “grafana”?"' in page

@@ -29,7 +29,7 @@
     </nav>
     <form method="post" action="/logout" class="logout">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <button type="submit" class="link">Log out</button>
+      <button type="submit" class="logout-btn" data-confirm="Log out?" data-confirm-detail="You'll need your password to log in again on this browser.">Log out</button>
     </form>
     {% endif %}
   </header>
@@ -38,6 +38,15 @@
     {% block content %}{% endblock %}
   </main>
   <div id="modal"></div>
+  {#- Filled in and opened by app.js for buttons with data-confirm. #}
+  <dialog id="confirm" class="modal confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title" class="confirm-title"></h2>
+    <p class="confirm-detail muted"></p>
+    <form method="dialog" class="confirm-actions">
+      <button type="submit" value="cancel" class="secondary-btn confirm-cancel">Cancel</button>
+      <button type="submit" value="ok" class="danger confirm-ok">OK</button>
+    </form>
+  </dialog>
   <footer>
     {{ project_name }} {{ version }} · <a href="/settings#about">About and bug reports</a>
   </footer>
