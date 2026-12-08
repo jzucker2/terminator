@@ -71,6 +71,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).
+- **Strava tokens**: only `authed_client` refreshes them, under a row lock, and stores the new
+  refresh token (Strava issues a new one on every refresh and the old one stops working). Get
+  every client from `new_client`, which turns off stravalib's own auto-refresh, and never give
+  stravalib the refresh token: it would refresh without storing the new one.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through

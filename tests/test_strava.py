@@ -398,3 +398,14 @@ async def test_sync_batch_takes_account_lock_before_activity_rows(client, auth_h
     assert outcome == ["aborted"]
     with sync_session() as s:
         assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 1)).first() is None
+
+
+def test_new_client_turns_off_stravalib_auto_refresh(monkeypatch):
+    # stravalib enables its own token refresh when these are in the environment. It would
+    # refresh without storing Strava's new refresh token, so new_client must turn it off.
+    monkeypatch.setenv("STRAVA_CLIENT_ID", "12345")
+    monkeypatch.setenv("STRAVA_CLIENT_SECRET", "secret")
+    client = strava.new_client("access")
+    assert client.protocol.client_id is None
+    assert client.protocol.client_secret is None
+    assert client.protocol.refresh_token is None
