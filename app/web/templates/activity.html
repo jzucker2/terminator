@@ -25,11 +25,28 @@
     {% if activity.max_heartrate %}<div><dt>Max heart rate</dt><dd>{{ "%.0f" | format(activity.max_heartrate) }} bpm</dd></div>{% endif %}
     {% if activity.average_watts %}<div><dt>Average power</dt><dd>{{ "%.0f" | format(activity.average_watts) }} W</dd></div>{% endif %}
     {% if activity.kilojoules %}<div><dt>Energy</dt><dd>{{ "%.0f" | format(activity.kilojoules) }} kJ</dd></div>{% endif %}
+    {% if activity.calories_kcal %}<div><dt>Calories</dt><dd>{{ "{:,.0f}".format(activity.calories_kcal) }} kcal</dd></div>{% endif %}
+    {% if activity.average_temp_c is not none %}<div><dt>Temperature</dt><dd>{{ activity.average_temp_c | temperature }}</dd></div>{% endif %}
+    {% if activity.perceived_exertion %}<div><dt>Perceived exertion</dt><dd>{{ "%.0f" | format(activity.perceived_exertion) }} / 10</dd></div>{% endif %}
     {% if activity.gear_id %}<div><dt>Gear</dt><dd><a href="/gear/{{ activity.gear_id }}">{{ gear_item.name if gear_item and gear_item.name else activity.gear_id }}</a></dd></div>{% endif %}
     {% set flags = [] %}
     {% for flag in ["commute", "trainer", "manual", "private"] %}{% if activity[flag] %}{% set _ = flags.append(flag) %}{% endif %}{% endfor %}
     {% if flags %}<div><dt>Flags</dt><dd>{{ flags | join(", ") }}</dd></div>{% endif %}
   </dl>
+  {% if linked %}
+  {#- Syncs store Strava's summaries; calories, temperature, perceived exertion, laps and
+      splits are only in its full details. #}
+  <form method="post" action="/activities/{{ activity.id }}/details" class="fetch-details">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    {% if activity.details_fetched_at %}
+    <span class="muted">Full details from Strava, {{ activity.details_fetched_at | local }}.</span>
+    <button type="submit" class="link">Refresh details</button>
+    {% else %}
+    <button type="submit" class="secondary-btn small">Get full details from Strava</button>
+    <span class="muted">Calories, temperature and perceived exertion aren't in what syncs fetch.</span>
+    {% endif %}
+  </form>
+  {% endif %}
   {% if route %}
   <figure class="route">
     <svg viewBox="0 0 {{ "%.1f" | format(route.width) }} {{ "%.1f" | format(route.height) }}" role="img" aria-label="Route shape">

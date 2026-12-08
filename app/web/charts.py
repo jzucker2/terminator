@@ -45,6 +45,15 @@ def hours(seconds: float | None) -> str:
     return DASH if seconds is None else f"{seconds / 3600:,.1f} h"
 
 
+def temperature(celsius: float | None, units: str = METRIC) -> str:
+    """18 °C, or 64 °F."""
+    if celsius is None:
+        return DASH
+    if units == IMPERIAL:
+        return f"{celsius * 9 / 5 + 32:.0f} °F"
+    return f"{celsius:.0f} °C"
+
+
 def elevation(metres: float | None, units: str = METRIC) -> str:
     """Climbing: 120 m, or 394 ft."""
     if metres is None:

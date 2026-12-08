@@ -59,7 +59,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
@@ -166,6 +166,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |

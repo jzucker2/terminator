@@ -86,6 +86,13 @@ class ActivityBase(SQLModel):
     max_heartrate: float | None = None
     average_watts: float | None = None
     kilojoules: float | None = None
+    # From an activity's full details only (syncs page through summaries, which lack them),
+    # so syncs never set or clear these. See `detail_values` in services/strava.py.
+    calories_kcal: float | None = None  # Strava's estimate; 0 means it had none
+    average_temp_c: float | None = None  # from the recording device's sensor
+    perceived_exertion: float | None = None  # the athlete's own rating, 1 (easy) to 10
+    # When its full details were last fetched; None if only its summary has been stored.
+    details_fetched_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     trainer: bool | None = None
     commute: bool | None = None
     manual: bool | None = None

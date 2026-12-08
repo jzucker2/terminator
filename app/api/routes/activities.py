@@ -137,6 +137,27 @@ async def get_activity(
     return activity
 
 
+@router.post("/{activity_id}/fetch-details", response_model=ActivityDetail)
+async def fetch_details(
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> StravaActivity:
+    """Get an activity's full details from Strava and store them. Syncs store summaries,
+    which lack `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the
+    description, private note, laps, splits, best efforts, segment efforts and photos. This
+    fills them in and sets `details_fetched_at`; later syncs keep them. Needs no write
+    permission. One Strava call."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    try:
+        await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
+    except strava.EditError as error:
+        code, detail = strava.EDIT_ERROR_STATUS[error.code]
+        raise HTTPException(code, detail) from None
+    await session.refresh(activity)
+    return activity
+
+
 @router.post("/{activity_id}/rename", response_model=ActivityDetail)
 async def rename_activity(
     activity_id: uuid.UUID, body: ActivityRename, session: SessionDep, user: CurrentUser

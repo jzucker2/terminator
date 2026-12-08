@@ -111,6 +111,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "invite_withdrawn": ("ok", "Invite withdrawn."),
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
+    "details_fetched": ("ok", "Got its full details from Strava."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
@@ -178,6 +179,11 @@ def _elevation(ctx: Context, metres: float | None) -> str:
 
 
 @pass_context
+def _temperature(ctx: Context, celsius: float | None) -> str:
+    return charts.temperature(celsius, ctx.get("units", Units.metric))
+
+
+@pass_context
 def _pace_or_speed(
     ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
 ) -> str:
@@ -189,6 +195,7 @@ templates.env.filters.update(
     duration=charts.duration,
     hours=charts.hours,
     elevation=_elevation,
+    temperature=_temperature,
     when=_when,
     local=_local,
 )
@@ -581,7 +588,23 @@ async def activity_page(
         description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
+        linked=await _account(session, user) is not None,
     )
+
+
+@router.post("/activities/{activity_id}/details", dependencies=[CSRFChecked])
+async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UUID) -> Response:
+    """Get an activity's full details from Strava (calories, temperature, perceived exertion,
+    description, laps, splits, ...) and store them."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    page = f"/activities/{activity.id}"
+    try:
+        await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
+    except strava.EditError as error:
+        return redirect(page, error.code)
+    return redirect(page, "details_fetched")
 
 
 NAME_MAX = presets.NAME_MAX

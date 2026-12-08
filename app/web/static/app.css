@@ -152,6 +152,7 @@ td form { margin: 0; }
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;
   border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
 }
+.fetch-details { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: -0.5rem 0 1.25rem; font-size: 0.9rem; }
 .tag.preset-tag { border-color: var(--accent); color: var(--accent); }
 .pager { display: flex; gap: 1rem; justify-content: center; align-items: center; margin: 1rem 0; }
 
