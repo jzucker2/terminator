@@ -1,6 +1,7 @@
 """Strava gear: fetched by the sync job, read from the local database by /gear."""
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import select
@@ -133,12 +134,47 @@ async def test_gear_failures_do_not_fail_the_sync(client, auth_headers, fake):
     r = await client.get(GEAR, headers=auth_headers)
     assert r.json() == []
 
-    # Gear Strava no longer has is skipped; the rest is stored.
+    # Both failed, so the next sync retries both.
     fake.gear_error = None
-    del fake.gear["g1"]
+    fake.calls.clear()
     await client.post("/api/v1/strava/sync", headers=auth_headers)
-    r = await client.get(GEAR, headers=auth_headers)
-    assert [g["strava_id"] for g in r.json()] == ["g2"]
+    assert sorted(_gear_calls(fake)) == ["g1", "g2"]
+
+
+async def test_gear_deleted_in_strava_is_recorded_not_retried(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    del fake.gear["g1"]
+    await client.post("/api/v1/strava/sync", headers=auth_headers, params={"full": "true"})
+    r = await client.get(f"{GEAR}/g1", headers=auth_headers)
+    g1 = r.json()
+    assert g1["deleted_in_strava"] is True
+    assert g1["name"] == "Old pair"  # details from before are kept
+    assert g1["activity_count"] == 2
+    r = await client.get(f"{GEAR}/g2", headers=auth_headers)
+    assert r.json()["deleted_in_strava"] is False
+
+    # Not asked for again while none of its activities change.
+    fake.activities = []
+    fake.calls.clear()
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert _gear_calls(fake) == []
+
+
+async def test_gear_never_found_is_stored_as_deleted(client, auth_headers, fake):
+    del fake.gear["g1"]
+    await _link(client, auth_headers, fake)
+    r = await client.get(f"{GEAR}/g1", headers=auth_headers)
+    assert r.json()["deleted_in_strava"] is True
+    assert r.json()["name"] is None
+    assert r.json()["kind"] == "shoe"
+
+
+async def test_rate_limit_stops_gear_fetching(client, auth_headers, fake):
+    fake.gear_error = exc.Fault("429 Client Error", response=SimpleNamespace(status_code=429))
+    body = await _link(client, auth_headers, fake)
+    r = await client.get(f"/api/v1/jobs/{body['sync_job_id']}", headers=auth_headers)
+    assert r.json()["status"] == "finished"
+    assert len(_gear_calls(fake)) == 1  # didn't go on to ask for g2
 
 
 async def test_gear_is_private(client, auth_headers, fake):
@@ -166,6 +202,11 @@ async def test_linking_a_different_athlete_drops_old_gear(client, auth_headers, 
 
 async def test_webhook_update_refreshes_its_gear(client, auth_headers, fake):
     await _link(client, auth_headers, fake)
+    # g2 is due a fetch (a new activity, refresh failed); the webhook must leave it alone.
+    fake.activities = [make_activity(5, days_ago=0, gear_id="g2")]
+    fake.gear_error = exc.Fault("500 Server Error")
+    await client.post("/api/v1/strava/sync", headers=auth_headers)
+    fake.gear_error = None
     fake.calls.clear()
     fake.detail_extra = {"gear_id": "g1"}
     fake.gear["g1"]["distance"] = 800000.0

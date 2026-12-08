@@ -98,8 +98,11 @@ class GearBase(SQLModel):
     primary: bool | None = None  # the athlete's default gear of its kind
     # Strava's running total for this gear, including distance added by hand in Strava.
     distance_m: float | None = None
-    # When these details were last fetched from Strava.
+    # When these details were last fetched (or found missing) from Strava.
     fetched_at: datetime = Field(sa_type=DateTime(timezone=True))
+    # Strava returned 404 at fetched_at (the athlete deleted the gear). Earlier details, if
+    # any, are kept.
+    deleted_in_strava: bool = False
 
 
 class StravaGear(GearBase, UUIDPrimaryKey, Timestamps, table=True):

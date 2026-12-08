@@ -49,6 +49,7 @@ def upgrade() -> None:
         sa.Column("primary", sa.Boolean(), nullable=True),
         sa.Column("distance_m", sa.Float(), nullable=True),
         sa.Column("fetched_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("deleted_in_strava", sa.Boolean(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("athlete_id", sa.BigInteger(), nullable=False),
         sa.Column("raw", postgresql.JSONB(astext_type=sa.Text()), nullable=False),

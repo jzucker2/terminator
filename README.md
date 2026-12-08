@@ -170,7 +170,7 @@ reads them from there:
 ```json
 [{"strava_id": "g28416614", "kind": "shoe", "name": "Altra Escalante 3 White Green 2nd",
   "brand_name": "Altra", "model_name": "Escalante 3", "description": null, "primary": false,
-  "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z",
+  "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z", "deleted_in_strava": false,
   "activity_count": 96, "activity_distance_m": 702113.4,
   "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z"}]
 ```
@@ -181,6 +181,9 @@ reads them from there:
 - The list is most recently used first; gear never used on a synced activity comes last.
   `kind` filters it to `shoe`, `bike` or `other`.
 - Filter activities, counts and totals by gear with `gear_id` (see the filter table above).
+- `deleted_in_strava` is `true` when Strava last said the gear doesn't exist (you deleted it
+  there). It stays listed, with whatever details were fetched before (`null` if none), because
+  activities still reference it.
 - Strava doesn't report whether gear is retired, so there's no such field.
 
 **When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
@@ -193,9 +196,12 @@ full sync to pick up changes to gear you haven't used since, e.g. renaming it in
 `fetched_at` says when each item was last fetched.
 
 Gear fetches never fail a sync. If a fetch fails, the error is logged and the gear keeps its
-old details, and since it's still behind its activities, every later sync tries again until it
-succeeds. Gear that Strava no longer has is skipped (and also retried). Fetching gear needs no
-extra Strava permission beyond what linking asks for.
+old details, and since it's still behind its activities, the next sync tries again. A webhook
+update fetches only its own activity's gear, and leaves other retries to syncs. Gear Strava
+no longer has is marked `deleted_in_strava` and not asked for again until one of its
+activities changes. If Strava says the app's rate limit is reached, or rejects the token, the
+sync stops fetching gear (the rest would fail too) and leaves it for the next sync. Fetching
+gear needs no extra Strava permission beyond what linking asks for.
 
 ### Timezone
 

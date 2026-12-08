@@ -5,7 +5,7 @@ these helpers through a threadpool; the RQ worker calls them directly.
 """
 
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -242,6 +242,7 @@ def gear_values(account: StravaAccount, g: DetailedGear) -> dict[str, Any]:
         "distance_m": float(g.distance) if g.distance is not None else None,
         # Postgres's clock, like the activities' updated_at it's compared with.
         "fetched_at": func.now(),
+        "deleted_in_strava": False,
         "raw": g.model_dump(mode="json", exclude_none=True),
     }
 
@@ -254,22 +255,58 @@ def upsert_gear(session: Session, account: StravaAccount, gear: DetailedGear) ->
     session.exec(stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols))
 
 
-def gear_to_fetch(session: Session, user_id: uuid.UUID) -> set[str]:
+def mark_gear_deleted(session: Session, account: StravaAccount, gear_id: str) -> None:
+    """Record that Strava has no such gear, keeping any details fetched before. Its
+    `fetched_at` moves on, so it isn't asked for again until one of its activities changes."""
+    stmt = insert(StravaGear).values(
+        id=uuid.uuid4(),
+        user_id=account.user_id,
+        athlete_id=account.athlete_id,
+        strava_id=gear_id,
+        kind=gear_kind(gear_id).value,
+        fetched_at=func.now(),
+        deleted_in_strava=True,
+        raw={},
+    )
+    session.exec(
+        stmt.on_conflict_do_update(
+            index_elements=["strava_id"],
+            set_={
+                "user_id": stmt.excluded.user_id,
+                "athlete_id": stmt.excluded.athlete_id,
+                "fetched_at": stmt.excluded.fetched_at,
+                "deleted_in_strava": True,
+                "updated_at": func.now(),
+            },
+        )
+    )
+
+
+def gear_to_fetch(
+    session: Session, user_id: uuid.UUID, only: Collection[str] | None = None
+) -> set[str]:
     """Gear ids the user's activities use that need fetching from Strava: gear with no row
-    yet, and gear an activity was written for after the gear was last fetched.
+    yet, and gear an activity was written for after the gear was last fetched. `only`
+    limits it to those ids.
 
     Every sync rewrites the activities it sees (bumping `updated_at`), so this is the gear of
     the activities synced since the gear's last fetch. Its Strava distance has changed. A
-    fetch that failed leaves `fetched_at` behind, so later syncs keep retrying it.
+    fetch that failed leaves `fetched_at` behind, so later syncs keep retrying it. Gear Strava
+    no longer has is recorded (`mark_gear_deleted`), so it isn't retried every sync.
     """
     gear_id = col(StravaActivity.gear_id)
     fetched_at = col(StravaGear.fetched_at)
-    rows = session.exec(
+    query = (
         select(gear_id)
         .outerjoin(StravaGear, col(StravaGear.strava_id) == gear_id)
         .where(col(StravaActivity.user_id) == user_id, gear_id.is_not(None))
-        .group_by(gear_id, fetched_at)
-        .having(fetched_at.is_(None) | (fetched_at < func.max(StravaActivity.updated_at)))
+    )
+    if only is not None:
+        query = query.where(gear_id.in_(only))
+    rows = session.exec(
+        query.group_by(gear_id, fetched_at).having(
+            fetched_at.is_(None) | (fetched_at < func.max(StravaActivity.updated_at))
+        )
     )
     return {g for g in rows if g}
 
@@ -283,23 +320,38 @@ def sync_gear(
 ) -> int:
     """Fetch these gear ids from Strava and store them. Returns how many were stored.
 
-    Gear is extra detail, so a failure here never fails the activity sync: gear Strava no
-    longer has (deleted) is skipped, and any other error is logged and the rest are tried.
-    Either way `gear_to_fetch` still returns it, so the next sync tries again.
+    Gear is extra detail, so a failure here never fails the activity sync. Gear Strava no
+    longer has is recorded as deleted. Any other error is logged and the gear is left as it
+    was, so `gear_to_fetch` returns it again on the next sync. On a rate limit or a rejected
+    token the rest would fail too, so fetching stops there rather than spend more requests.
     """
     fetched: list[DetailedGear] = []
+    deleted: list[str] = []
     for gear_id in sorted(gear_ids):
         try:
             fetched.append(client.get_gear(gear_id))
         except exc.ObjectNotFound:
             log.info("strava.gear_not_found", gear_id=gear_id)
+            deleted.append(gear_id)
         except (requests.RequestException, exc.RateLimitExceeded, ValidationError) as error:
             log.warning("strava.gear_fetch_failed", gear_id=gear_id, error=type(error).__name__)
-    if fetched:
+            if _stop_fetching(error):
+                break
+    if fetched or deleted:
         with still_linked(session, account, link) as row:
             for gear in fetched:
                 upsert_gear(session, row, gear)
+            for gear_id in deleted:
+                mark_gear_deleted(session, row, gear_id)
     return len(fetched)
+
+
+def _stop_fetching(error: Exception) -> bool:
+    """True if more requests would fail the same way: rate limited, or our token rejected."""
+    if isinstance(error, exc.RateLimitExceeded) or grant_revoked(error):
+        return True
+    response = getattr(error, "response", None)
+    return getattr(response, "status_code", None) == 429
 
 
 def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) -> dict[str, Any]:
@@ -393,9 +445,10 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
         return False
     try:
         write_if_still_linked(session, account, link, [activity])
-        to_fetch = gear_to_fetch(session, account.user_id)  # this activity's gear, if any
-        session.commit()
-        sync_gear(session, client, account, link, to_fetch)
+        if activity.gear_id:  # only this activity's gear; syncs retry anything else
+            to_fetch = gear_to_fetch(session, account.user_id, only=[activity.gear_id])
+            session.commit()
+            sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         return False
     return True
