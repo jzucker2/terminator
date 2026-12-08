@@ -668,6 +668,13 @@ Bigger features, roughly in order:
     endpoint for the default gear. Strava's API can't change which gear is primary, so a
     default set in the GUI would be a local override: decide whether that's wanted.
   - Check whether Strava's gear payload (`raw`) says retired, to fill in `is_active`.
+- [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
+  swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
+  activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
+  Our own simple line icons, not Strava's, as one SVG sprite in `app/web/static` (no icon
+  font or CDN; fine under the CSP), drawn in `currentColor` so they follow light and dark.
+  One shared lookup from sport type to icon, with a generic fallback for the many types
+  without one; decorative (`aria-hidden`), since the type's name is always shown too.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
