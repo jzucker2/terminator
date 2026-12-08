@@ -870,3 +870,16 @@ async def test_totals_split_by_sport(client):
     # One sport: plain bars, no legend.
     r = await client.get("/totals?period=month&metric=time&span=all&sport=Yoga")
     assert "Yoga only" in r.text and 'class="legend"' not in r.text and "<rect" in r.text
+
+
+async def test_page_banner_can_go_away(client):
+    """The ?msg= banner: green is a status, red an alert; both get a close button that app.js
+    shows (hidden without JavaScript, where the banner simply stays)."""
+    await signup(client)
+    page = (await client.get("/activities?msg=columns_saved")).text
+    assert '<p class="flash ok page-flash" role="status"><span>Columns saved.</span>' in page
+    assert '<button type="button" class="flash-close" aria-label="Dismiss" hidden>' in page
+    assert (
+        'class="flash error page-flash" role="alert"'
+        in (await client.get("/activities?msg=strava_denied")).text
+    )

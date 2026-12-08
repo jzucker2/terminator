@@ -1,5 +1,5 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
-// modals and the "Are you sure?" step.
+// modals, the "Are you sure?" step and banners that go away.
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -42,3 +42,29 @@ document.addEventListener("submit", (event) => {
   dialog.showModal();
   dialog.querySelector(".confirm-cancel").focus(); // Enter on a stray keypress cancels
 });
+
+// The banner at the top of a page (base.html, from ?msg=): green ones fade out after a few
+// seconds (not while the pointer is on them), red ones stay until closed. Either way msg
+// leaves the address, so reloading or going back doesn't show it again.
+const flash = document.querySelector(".page-flash");
+if (flash) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("msg")) {
+    url.searchParams.delete("msg");
+    history.replaceState(history.state, "", url);
+  }
+  const dismiss = () => {
+    flash.classList.add("leaving");
+    setTimeout(() => flash.remove(), 450); // after the fade (none with reduced motion)
+  };
+  const close = flash.querySelector(".flash-close");
+  close.hidden = false;
+  close.addEventListener("click", dismiss);
+  if (flash.classList.contains("ok")) {
+    let timer = setTimeout(dismiss, 5000);
+    flash.addEventListener("mouseenter", () => clearTimeout(timer));
+    flash.addEventListener("mouseleave", () => {
+      timer = setTimeout(dismiss, 2000);
+    });
+  }
+}
