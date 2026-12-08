@@ -1,0 +1,209 @@
+"""Display helpers for the web GUI: unit formatting, bar charts and route shapes as SVG.
+
+Charts and routes are drawn on the server as plain SVG, so the GUI needs no chart library
+and loads no map tiles from other sites.
+"""
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+DASH = "\u2013"  # en dash, for missing values
+
+# Sports where pace (min/km) means more than speed.
+PACE_SPORTS = frozenset({"Run", "TrailRun", "VirtualRun", "Walk", "Hike"})
+
+
+def km(metres: float | None, digits: int = 2) -> str:
+    return DASH if metres is None else f"{metres / 1000:,.{digits}f} km"
+
+
+def duration(seconds: float | None) -> str:
+    """1:02:03, or 12:03 under an hour."""
+    if seconds is None:
+        return DASH
+    total = round(seconds)
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def hours(seconds: float | None) -> str:
+    return DASH if seconds is None else f"{seconds / 3600:,.1f} h"
+
+
+def metres(value: float | None) -> str:
+    return DASH if value is None else f"{value:,.0f} m"
+
+
+def pace_or_speed(sport: str | None, distance_m: float | None, moving_s: int | None) -> str:
+    """Pace (min/km) for running and walking, otherwise speed (km/h)."""
+    if not distance_m or not moving_s:
+        return DASH
+    if sport in PACE_SPORTS:
+        per_km = moving_s / (distance_m / 1000)
+        return f"{duration(per_km)} /km"
+    return f"{distance_m / moving_s * 3.6:.1f} km/h"
+
+
+def when(value: datetime | None) -> str:
+    return DASH if value is None else value.strftime("%Y-%m-%d %H:%M")
+
+
+# --- Bar charts ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Bar:
+    x: float
+    y: float
+    width: float
+    height: float
+    label: str  # shown under the bar (only some are, so they don't overlap)
+    title: str  # tooltip
+    show_label: bool
+
+
+@dataclass(frozen=True)
+class BarChart:
+    width: float
+    height: float
+    bars: list[Bar]
+    max_label: str  # value at the top of the scale
+    baseline: float  # y of the x axis
+
+
+CHART_HEIGHT = 220.0
+LABEL_SPACE = 24.0
+MIN_WIDTH = 640.0
+
+
+def bar_chart(
+    points: Sequence[tuple[date, float]],
+    period: str,
+    fmt: Callable[[float], str],
+    bar_width: float = 18.0,
+) -> BarChart | None:
+    """Bars for (period start, value) points, oldest first."""
+    if not points:
+        return None
+    top = max(v for _, v in points) or 1.0
+    gap = bar_width * 0.25
+    width = max(MIN_WIDTH, len(points) * (bar_width + gap) + gap)
+    baseline = CHART_HEIGHT - LABEL_SPACE
+    every = max(1, math.ceil(len(points) * (bar_width + gap) / 70))  # a label every ~70 px
+    bars = []
+    for i, (start, value) in enumerate(points):
+        h = (value / top) * (baseline - 8)
+        label = _period_label(start, period)
+        bars.append(
+            Bar(
+                x=gap + i * (bar_width + gap),
+                y=baseline - h,
+                width=bar_width,
+                height=h,
+                label=label,
+                title=f"{label}: {fmt(value)}",
+                show_label=i % every == 0,
+            )
+        )
+    return BarChart(
+        width=width, height=CHART_HEIGHT, bars=bars, max_label=fmt(top), baseline=baseline
+    )
+
+
+def period_start(day: date, period: str) -> date:
+    """The first day of `day`'s period, as Postgres's date_trunc gives it (weeks start Monday)."""
+    if period == "year":
+        return date(day.year, 1, 1)
+    if period == "month":
+        return date(day.year, day.month, 1)
+    return day - timedelta(days=day.weekday())
+
+
+def next_period(start: date, period: str) -> date:
+    if period == "year":
+        return date(start.year + 1, 1, 1)
+    if period == "month":
+        return date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    return start + timedelta(weeks=1)
+
+
+def fill_periods(
+    values: dict[date, float], period: str, first: date, last: date
+) -> list[tuple[date, float]]:
+    """Every period from `first`'s to `last`'s, oldest first, with 0 where there's no value
+    (the database only returns periods that have activities)."""
+    points = []
+    current, end = period_start(first, period), period_start(last, period)
+    while current <= end:
+        points.append((current, values.get(current, 0.0)))
+        current = next_period(current, period)
+    return points
+
+
+def _period_label(start: date, period: str) -> str:
+    if period == "year":
+        return f"{start:%Y}"
+    if period == "month":
+        return f"{start:%b %Y}"
+    return f"{start:%d %b %Y}"
+
+
+# --- Routes -------------------------------------------------------------------------
+
+
+def decode_polyline(encoded: str) -> list[tuple[float, float]]:
+    """Decode Google's encoded polyline format (what Strava's summary_polyline uses) into
+    (latitude, longitude) pairs."""
+    points: list[tuple[float, float]] = []
+    index = lat = lng = 0
+    while index < len(encoded):
+        deltas = []
+        for _ in range(2):
+            shift = result = 0
+            while True:
+                if index >= len(encoded):
+                    return points  # truncated input: keep what decoded cleanly
+                byte = ord(encoded[index]) - 63
+                index += 1
+                result |= (byte & 0x1F) << shift
+                shift += 5
+                if byte < 0x20:
+                    break
+            deltas.append(~(result >> 1) if result & 1 else result >> 1)
+        lat += deltas[0]
+        lng += deltas[1]
+        points.append((lat / 1e5, lng / 1e5))
+    return points
+
+
+@dataclass(frozen=True)
+class RouteShape:
+    width: float
+    height: float
+    path: str  # SVG path data
+    start: tuple[float, float]
+    end: tuple[float, float]
+
+
+def route_shape(encoded: str | None, size: float = 480.0, pad: float = 12.0) -> RouteShape | None:
+    """The route as an SVG path, north up, keeping its proportions."""
+    if not encoded:
+        return None
+    points = decode_polyline(encoded)
+    if len(points) < 2:
+        return None
+    mid_lat = math.radians(sum(p[0] for p in points) / len(points))
+    # Equirectangular projection: fine at the scale of one activity.
+    xy = [(lng * math.cos(mid_lat), -lat) for lat, lng in points]
+    min_x, max_x = min(x for x, _ in xy), max(x for x, _ in xy)
+    min_y, max_y = min(y for _, y in xy), max(y for _, y in xy)
+    span = max(max_x - min_x, max_y - min_y) or 1e-9
+    scale = (size - 2 * pad) / span
+    width = (max_x - min_x) * scale + 2 * pad
+    height = (max_y - min_y) * scale + 2 * pad
+    coords = [((x - min_x) * scale + pad, (y - min_y) * scale + pad) for x, y in xy]
+    path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    return RouteShape(width=width, height=height, path=path, start=coords[0], end=coords[-1])

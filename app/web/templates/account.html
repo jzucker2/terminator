@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Account{% endblock %}
+{% block content %}
+<h1>Account</h1>
+<section class="card">
+  <h2>Strava</h2>
+  {% if account %}
+  <dl class="stats">
+    <div><dt>Athlete</dt><dd>{{ [account.firstname, account.lastname] | select | join(" ") or account.athlete_id }}</dd></div>
+    <div><dt>Access</dt><dd>{{ (account.scope or "–").replace(",", ", ") }}</dd></div>
+    <div><dt>Last sync</dt><dd>{{ account.last_synced_at | local }}</dd></div>
+  </dl>
+  <form method="post" action="/account/sync" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit">Sync now</button>
+    <label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities)</label>
+  </form>
+  <details class="danger">
+    <summary>Unlink Strava…</summary>
+    <p>This revokes our access at Strava. Your synced activities and gear stay here.</p>
+    <form method="post" action="/account/strava/unlink">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="danger">Unlink Strava</button>
+    </form>
+  </details>
+  {% else %}
+  <p>Link your Strava account to sync your activities and gear. You'll be sent to Strava to approve access, then back here.</p>
+  <p><a class="button strava" href="/account/strava/connect">Connect with Strava</a></p>
+  {% endif %}
+</section>
+
+{% if job %}
+<section class="card">
+  <h2>This sync</h2>
+  {% include "_job.html" %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Recent jobs</h2>
+  {% if summary.items %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Kind</th><th>Status</th><th>Queued</th><th>Ended</th><th>Error</th></tr></thead>
+    <tbody>
+    {% for j in summary.items %}
+    <tr>
+      <td>{{ j.kind }}</td>
+      <td><span class="status {{ j.status }}">{{ j.status.replace("_", " ") }}</span></td>
+      <td class="nowrap">{{ j.enqueued_at | local }}</td>
+      <td class="nowrap">{{ j.ended_at | local }}</td>
+      <td>{{ j.error or "" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">Finished jobs are kept for {{ summary.retention_s // 86400 }} days.</p>
+  {% else %}
+  <p class="muted">No recent jobs.</p>
+  {% endif %}
+</section>
+{% endblock %}

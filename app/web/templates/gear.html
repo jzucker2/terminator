@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Gear{% endblock %}
+{% block content %}
+<h1>Gear</h1>
+{% if not bikes and not shoes and not other %}
+<p class="card">No gear yet. Gear is fetched when your activities sync.</p>
+{% endif %}
+{% for title, items in [("Bikes", bikes), ("Shoes", shoes), ("Other", other)] if items %}
+<h2>{{ title }}</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Name</th><th>Make and model</th><th class="num">Strava distance</th><th class="num">Activities</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {% for g in items %}
+  <tr {% if g.deleted_in_strava %}class="muted"{% endif %}>
+    <td><a href="/gear/{{ g.strava_id }}">{{ g.name or g.strava_id }}</a></td>
+    <td>{{ [g.brand_name, g.model_name] | select | join(" ") or "–" }}</td>
+    <td class="num">{{ g.distance_m | km(0) }}</td>
+    <td class="num">{{ g.activity_count }}</td>
+    <td class="nowrap">{{ g.last_used_at | local }}</td>
+    <td>{% if g.primary %}<span class="tag">default</span>{% endif %}{% if g.deleted_in_strava %}<span class="tag">removed from Strava</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endfor %}
+{% endblock %}

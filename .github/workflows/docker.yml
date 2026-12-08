@@ -56,6 +56,12 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=pr
 
+      - id: info
+        name: Build info
+        run: |
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - id: build
         uses: docker/build-push-action@v7
         with:
@@ -64,6 +70,9 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_SHA=${{ steps.info.outputs.sha }}
+            BUILD_DATE=${{ steps.info.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

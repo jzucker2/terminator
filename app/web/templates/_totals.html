@@ -1,0 +1,38 @@
+{% if chart %}
+<p class="muted">{{ metric_label }} per {{ period }}{% if sport %}, {{ sport }} only{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.</p>
+<div class="scroll chart-box">
+  <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}">
+    <line class="grid" x1="0" x2="{{ chart.width }}" y1="8" y2="8"/>
+    <text class="axis max" x="4" y="20">{{ chart.max_label }}</text>
+    <line class="base" x1="0" x2="{{ chart.width }}" y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"/>
+    {% for b in chart.bars %}
+    <rect x="{{ "%.1f" | format(b.x) }}" y="{{ "%.1f" | format(b.y) }}" width="{{ "%.1f" | format(b.width) }}" height="{{ "%.1f" | format(b.height) }}"><title>{{ b.title }}</title></rect>
+    {% if b.show_label %}<text class="axis" x="{{ "%.1f" | format(b.x + b.width / 2) }}" y="{{ chart.baseline + 16 }}" text-anchor="middle">{{ b.label }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+</div>
+<dl class="stats">
+  <div><dt>Activities</dt><dd>{{ "{:,}".format(totals.total.count) }}</dd></div>
+  <div><dt>Distance</dt><dd>{{ totals.total.distance_m | km(0) }}</dd></div>
+  <div><dt>Moving time</dt><dd>{{ totals.total.moving_time_s | hours }}</dd></div>
+  <div><dt>Elevation gain</dt><dd>{{ totals.total.total_elevation_gain_m | metres }}</dd></div>
+</dl>
+<div class="scroll">
+<table>
+  <thead><tr><th>{{ period | capitalize }}</th><th class="num">Activities</th><th class="num">Distance</th><th class="num">Moving time</th><th class="num">Elevation</th></tr></thead>
+  <tbody>
+  {% for b in rows %}
+  <tr>
+    <td class="nowrap">{% if period == "year" %}{{ b.start.year }}{% elif period == "month" %}{{ b.start.strftime("%b %Y") }}{% else %}Week of {{ b.start.isoformat() }}{% endif %}</td>
+    <td class="num">{{ b.count }}</td>
+    <td class="num">{{ b.distance_m | km(1) }}</td>
+    <td class="num">{{ b.moving_time_s | hours }}</td>
+    <td class="num">{{ b.total_elevation_gain_m | metres }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="card">No activities in this range.</p>
+{% endif %}

@@ -1,7 +1,11 @@
 name: terminator
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      BUILD_SHA: ${BUILD_SHA:-}
+      BUILD_DATE: ${BUILD_DATE:-}
   image: ${IMAGE:-terminator:local}
   env_file: .env
   environment:

@@ -1,15 +1,13 @@
 """API keys for machines (e.g. Prometheus). Superusers only."""
 
 import uuid
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlmodel import col, select
 
 from app.api.deps import SessionDep, SuperUser
-from app.models import ApiKey, User
 from app.models.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyPublic
+from app.services import api_keys
 from app.services.api_keys import ApiKeyError, new_api_key
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
@@ -40,30 +38,11 @@ async def list_api_keys(
 ) -> list[ApiKeyPublic]:
     """Every user's keys, newest first, with each owner's email. Keys themselves are never
     shown again."""
-    query = (
-        select(ApiKey, User.email)
-        .join(User, col(User.id) == col(ApiKey.user_id))
-        .order_by(col(ApiKey.created_at).desc())
-    )
-    if not include_revoked:
-        query = query.where(col(ApiKey.revoked_at).is_(None))
-    if name is not None:
-        # Escape LIKE's wildcards so "_" and "%" in the filter match themselves.
-        pattern = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        query = query.where(col(ApiKey.name).ilike(f"%{pattern}%", escape="\\"))
-    return [
-        ApiKeyPublic.model_validate(key, update={"owner_email": email})
-        for key, email in await session.exec(query)
-    ]
+    return await api_keys.list_keys(session, name=name, include_revoked=include_revoked)
 
 
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_api_key(key_id: uuid.UUID, session: SessionDep, user: SuperUser) -> None:
     """Revoke a key. It stops working at once; the row is kept so listings show it."""
-    row = await session.get(ApiKey, key_id)
-    if row is None:
+    if not await api_keys.revoke(session, key_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
-    if row.revoked_at is None:
-        row.revoked_at = datetime.now(UTC)
-        session.add(row)
-        await session.commit()

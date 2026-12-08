@@ -36,6 +36,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(metrics_router(metrics))
     app.include_router(health.router)
     app.include_router(build_api_router(), prefix=settings.api_v1_prefix)
+    if settings.web_enabled:
+        from app.web import mount
+
+        mount(app, settings)
     return app
 
 

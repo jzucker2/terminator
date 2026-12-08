@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in terminator doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. "Report a bug" on the web GUI's settings page fills in
+        the version and commit for you.
+
+        **Never paste passwords, access tokens, API keys, Strava secrets or your `.env`.**
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to ...
+        2. Click ...
+        3. See ...
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where?
+      options:
+        - Web GUI
+        - JSON API
+        - Strava linking or sync
+        - Background jobs
+        - Metrics
+        - Install, upgrade or Docker
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From Settings › About in the GUI, or GET /version.
+      placeholder: "0.6.0"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: From Settings › About ("unknown" if the image wasn't built with one).
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - ghcr.io image
+        - Built locally (make up)
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `docker compose logs api worker`. Check them for secrets first.
+      render: text

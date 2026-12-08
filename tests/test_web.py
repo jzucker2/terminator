@@ -1,0 +1,472 @@
+"""The web GUI: cookie login, CSRF, pages, Strava linking from the browser, settings."""
+
+from datetime import date
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlmodel import select
+
+from app.core.config import Settings, get_settings
+from app.core.db import sync_session
+from app.core.security import create_access_token
+from app.models import ApiKey, StravaActivity, User
+from app.services import strava
+from app.web import charts
+from app.web.session import CSRF_COOKIE, SESSION_COOKIE
+from tests.fakes import FakeStrava, make_activity, make_gear
+
+PASSWORD = "hunter2hunter2"
+# Google's example polyline: (38.5, -120.2), (40.7, -120.95), (43.252, -126.453).
+POLYLINE = "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeStrava:
+    f = FakeStrava(
+        activities=[
+            make_activity(1, days_ago=40, gear_id="g1"),
+            make_activity(
+                2, days_ago=2, gear_id="g1", map={"id": "a2", "summary_polyline": POLYLINE}
+            ),
+            make_activity(3, days_ago=1, sport_type="Ride", type="Ride", name="Evening ride"),
+        ]
+    )
+    f.gear = {"g1": make_gear("g1", name="Trail shoes")}
+    monkeypatch.setattr(strava, "new_client", f)
+    return f
+
+
+def csrf(client: AsyncClient) -> str:
+    return client.cookies[CSRF_COOKIE]
+
+
+async def signup(client: AsyncClient, email: str = "runner@example.com") -> None:
+    await client.get("/register")  # sets the CSRF cookie
+    r = await client.post(
+        "/register",
+        data={"email": email, "password": PASSWORD, "confirm": PASSWORD, "csrf": csrf(client)},
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == "/account?msg=welcome"
+
+
+async def link_strava(client: AsyncClient) -> None:
+    r = await client.get("/account/strava/connect")
+    assert r.status_code == 303
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    r = await client.get(
+        "/api/v1/strava/callback",
+        params={"code": "abc", "state": state, "scope": "read,activity:read_all"},
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == "/account?msg=strava_linked"
+
+
+def make_superuser(email: str = "runner@example.com") -> None:
+    with sync_session() as s:
+        user = s.exec(select(User).where(User.email == email)).one()
+        user.is_superuser = True
+        s.add(user)
+        s.commit()
+
+
+async def other_client(app) -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+# --- Login, sessions, CSRF ------------------------------------------------------------
+
+
+async def test_pages_need_a_login(client):
+    r = await client.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    r = await client.get("/activities?sport=Run")
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login?next=%2Factivities%3Fsport%3DRun"
+    # HTMX requests are told to navigate, so the login page isn't swapped into a fragment.
+    r = await client.get("/activities", headers={"HX-Request": "true"})
+    assert r.headers["HX-Redirect"] == "/login?next=%2Factivities"
+
+
+async def test_signup_logs_in_with_safe_cookies(client):
+    await signup(client)
+    r = await client.get("/register")  # sets cookies again? no: logged in, so redirected
+    assert r.status_code == 303
+    r = await client.get("/account")
+    assert r.status_code == 200
+    assert "Connect with Strava" in r.text
+
+    await client.get("/logout")  # GET does nothing
+    # The session cookie is httpOnly and SameSite=Lax (Secure only in production).
+    fresh = await other_client(client._transport.app)  # type: ignore[attr-defined]
+    async with fresh:
+        await fresh.get("/login")
+        r = await fresh.post(
+            "/login",
+            data={"email": "runner@example.com", "password": PASSWORD, "csrf": csrf(fresh)},
+        )
+    cookie = next(v for k, v in r.headers.multi_items() if v.startswith(SESSION_COOKIE + "="))
+    assert "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
+    assert "Secure" not in cookie
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        ({"email": "nope", "password": PASSWORD, "confirm": PASSWORD}, "valid email"),
+        ({"email": "a@example.com", "password": "short", "confirm": "short"}, "8 to 128"),
+        ({"email": "a@example.com", "password": PASSWORD, "confirm": "different1"}, "match"),
+    ],
+)
+async def test_signup_errors(client, data, error):
+    await client.get("/register")
+    r = await client.post("/register", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 400
+    assert error in r.text
+    assert SESSION_COOKIE not in client.cookies
+
+
+async def test_signup_with_a_taken_email(client):
+    await signup(client)
+    async with await other_client(client._transport.app) as other:  # type: ignore[attr-defined]
+        await other.get("/register")
+        data = {"email": "Runner@Example.com", "password": PASSWORD, "confirm": PASSWORD}
+        r = await other.post("/register", data={**data, "csrf": csrf(other)})
+    assert r.status_code == 400
+    assert "already registered" in r.text
+
+
+async def test_login_and_next(client):
+    await signup(client)
+    async with await other_client(client._transport.app) as c:  # type: ignore[attr-defined]
+        await c.get("/login")
+        bad = {"email": "runner@example.com", "password": "wrong-password", "csrf": csrf(c)}
+        r = await c.post("/login", data=bad)
+        assert r.status_code == 400 and "Incorrect email or password" in r.text
+
+        good = {"email": "runner@example.com", "password": PASSWORD, "csrf": csrf(c)}
+        r = await c.post("/login", data={**good, "next": "/totals?period=year"})
+        assert r.headers["location"] == "/totals?period=year"
+        c.cookies.delete(SESSION_COOKIE)
+        for evil in ("https://evil.example", "//evil.example", "/\\evil.example"):
+            r = await c.post("/login", data={**good, "next": evil, "csrf": csrf(c)})
+            assert r.headers["location"] == "/activities", evil
+            c.cookies.delete(SESSION_COOKIE)
+
+
+async def test_inactive_users_cant_log_in_or_stay_logged_in(client):
+    await signup(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.is_active = False
+        s.add(user)
+        s.commit()
+    assert (await client.get("/activities")).status_code == 303
+    r = await client.post(
+        "/login", data={"email": "runner@example.com", "password": PASSWORD, "csrf": csrf(client)}
+    )
+    assert r.status_code == 400 and "disabled" in r.text
+
+
+async def test_posts_need_the_csrf_token(client):
+    await signup(client)
+    for data in ({}, {"csrf": "wrong"}):
+        r = await client.post("/settings/profile", data={"full_name": "X", **data})
+        assert r.status_code == 403
+    # The header works too (HTMX sends it).
+    r = await client.post(
+        "/settings/profile", data={"full_name": "X"}, headers={"X-CSRF-Token": csrf(client)}
+    )
+    assert r.status_code == 303
+    # Login itself is protected, so another site can't log a browser into its account.
+    client.cookies.clear()
+    r = await client.post("/login", data={"email": "runner@example.com", "password": PASSWORD})
+    assert r.status_code == 403
+
+
+async def test_logout(client):
+    await signup(client)
+    r = await client.post("/logout", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/login?msg=logged_out"
+    assert SESSION_COOKIE not in client.cookies
+    assert (await client.get("/activities")).status_code == 303
+
+
+async def test_api_tokens_arent_sessions(client):
+    await signup(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+    client.cookies.set(SESSION_COOKIE, create_access_token(user.id))
+    assert (await client.get("/activities")).status_code == 303
+
+
+async def test_security_headers(client):
+    r = await client.get("/login")
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["vary"] == "HX-Request"
+
+
+async def test_static_and_api_errors_stay_as_they_were(client):
+    r = await client.get("/static/htmx.min.js")
+    assert r.status_code == 200
+    # API errors are JSON even for a browser; GUI errors are pages.
+    r = await client.get("/api/v1/strava/account", headers={"accept": "text/html"})
+    assert r.headers["content-type"] == "application/json"
+    await signup(client)
+    r = await client.get("/gear/nope", headers={"accept": "text/html"})
+    assert r.status_code == 404 and "Gear not found" in r.text
+    assert r.headers["content-type"].startswith("text/html")
+
+
+async def test_gui_can_be_turned_off(_migrated_db):
+    from app.main import create_app
+
+    app = create_app(Settings(web_enabled=False, metrics_enabled=False))  # type: ignore[call-arg]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        assert (await c.get("/login")).status_code == 404
+        assert (await c.get("/health/live")).status_code == 200
+
+
+# --- Pages with data --------------------------------------------------------------------
+
+
+async def test_link_sync_and_browse(client, fake):
+    await signup(client)
+    await link_strava(client)
+    r = await client.get("/account?msg=strava_linked")
+    assert "Strava is linked" in r.text
+    assert "Sync now" in r.text and "strava_sync" in r.text  # the first sync, finished
+
+    r = await client.get("/activities")
+    assert r.status_code == 200
+    assert "Evening ride" in r.text and "Run 1" in r.text
+    assert "3 activities" in r.text
+
+    r = await client.get("/activities?sport=Ride", headers={"HX-Request": "true"})
+    assert "Evening ride" in r.text and "Run 1" not in r.text
+    assert "<html" not in r.text  # a fragment
+
+    r = await client.get("/activities?gear=g1")
+    assert "Run 1" in r.text and "Evening ride" not in r.text
+
+    with sync_session() as s:
+        activity = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 2)).one()
+    r = await client.get(f"/activities/{activity.id}")
+    assert r.status_code == 200
+    assert "<path d=" in r.text  # the route
+    assert "https://www.strava.com/activities/2" in r.text
+    assert "Trail shoes" in r.text
+
+    r = await client.get("/gear")
+    assert "Trail shoes" in r.text
+    r = await client.get("/gear/g1")
+    assert "Trail shoes" in r.text and "Run 1" in r.text
+
+    for period in ("week", "month", "year"):
+        r = await client.get(f"/totals?period={period}&metric=distance")
+        assert r.status_code == 200
+        assert '<svg class="chart"' in r.text
+    r = await client.get("/totals?metric=time&span=all&sport=Ride", headers={"HX-Request": "1"})
+    assert "Moving time per month, Ride only" in r.text
+
+
+async def test_other_users_data_is_hidden(client, fake):
+    await signup(client)
+    await link_strava(client)
+    with sync_session() as s:
+        activity = s.exec(select(StravaActivity)).first()
+    assert activity is not None
+    async with await other_client(client._transport.app) as other:  # type: ignore[attr-defined]
+        await signup(other, "other@example.com")
+        assert (await other.get(f"/activities/{activity.id}")).status_code == 404
+        assert (await other.get("/gear/g1")).status_code == 404
+        r = await other.get("/activities")
+        assert "0 activities" in r.text
+
+
+async def test_sync_from_the_account_page(client, fake):
+    await signup(client)
+    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/account?msg=not_linked"
+
+    await link_strava(client)
+    r = await client.post("/account/sync", data={"csrf": csrf(client), "full": "true"})
+    assert r.status_code == 303
+    location = urlparse(r.headers["location"])
+    query = parse_qs(location.query)
+    assert query["msg"] == ["sync_queued"]
+    job_id = query["job"][0]
+
+    # The test queue runs jobs inline, so it's already done and the box stops polling.
+    r = await client.get(f"/account/jobs/{job_id}")
+    assert "finished" in r.text and "3 activities" in r.text
+    assert "hx-trigger" not in r.text
+    r = await client.get(f"/account?job={job_id}")
+    assert "This sync" in r.text
+
+    async with await other_client(client._transport.app) as other:  # type: ignore[attr-defined]
+        await signup(other, "other@example.com")
+        assert (await other.get(f"/account/jobs/{job_id}")).status_code == 404
+
+
+async def test_unlink_from_the_account_page(client, fake):
+    await signup(client)
+    await link_strava(client)
+    r = await client.post("/account/strava/unlink", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/account?msg=strava_unlinked"
+    r = await client.get("/account")
+    assert "Connect with Strava" in r.text
+    assert "Evening ride" in (await client.get("/activities")).text  # activities are kept
+
+
+async def test_callback_returns_to_the_gui_with_a_message(client, fake):
+    await signup(client)
+    await client.get("/account/strava/connect")  # sets the return cookie
+    r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
+    assert r.headers["location"] == "/account?msg=strava_expired"
+    assert "after_connect" not in str(client.cookies)
+
+    await client.get("/account/strava/connect")
+    r = await client.get("/api/v1/strava/callback", params={"state": "x", "error": "access_denied"})
+    assert r.headers["location"] == "/account?msg=strava_denied"
+    assert "declined" in (await client.get(r.headers["location"])).text
+
+
+async def test_callback_ignores_a_return_cookie_for_another_site(client, fake):
+    client.cookies.set("terminator_after_connect", "//evil.example")
+    r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
+    assert r.status_code == 400
+    assert r.headers["content-type"] == "application/json"
+
+
+async def test_messages_are_codes_not_text(client):
+    r = await client.get("/login?msg=<script>alert(1)</script>")
+    assert "alert(1)" not in r.text
+
+
+# --- Settings -------------------------------------------------------------------------
+
+
+async def test_profile_and_password(client):
+    await signup(client)
+    r = await client.post("/settings/profile", data={"full_name": " Ada ", "csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=profile_saved"
+    assert 'value="Ada"' in (await client.get("/settings")).text
+
+    data = {"current": "wrong-password", "new": "new-password-1", "confirm": "new-password-1"}
+    r = await client.post("/settings/password", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 400 and "current password is wrong" in r.text
+    data["current"] = PASSWORD
+    r = await client.post("/settings/password", data={**data, "confirm": "x", "csrf": csrf(client)})
+    assert r.status_code == 400 and "don&#39;t match" in r.text
+    r = await client.post("/settings/password", data={**data, "csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=password_changed"
+
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "runner@example.com", "password": "new-password-1"}
+    )
+    assert r.status_code == 200
+
+
+async def test_settings_show_build_info_and_a_bug_link(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "build_sha", "abc1234")
+    await signup(client)
+    r = await client.get("/settings")
+    assert "abc1234" in r.text
+    from app.core.version import get_version
+
+    assert (
+        "https://github.com/jzucker2/terminator/issues/new?template=bug_report.yml"
+        f"&amp;version={get_version()}&amp;commit=abc1234"
+    ) in r.text
+    assert "Create key" not in r.text  # superusers only
+
+
+async def test_superusers_manage_api_keys(client):
+    await signup(client)
+    data = {"name": "prometheus", "scopes": "metrics"}
+    r = await client.post("/settings/api-keys", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 403
+
+    make_superuser()
+    r = await client.post("/settings/api-keys", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    with sync_session() as s:
+        row = s.exec(select(ApiKey)).one()
+    assert f'value="tk_{row.prefix}_' in r.text  # shown once
+    r = await client.get("/settings")
+    assert row.prefix in r.text and "tk_" + row.prefix + "_" not in r.text
+
+    r = await client.post("/settings/api-keys", data={"name": "x", "csrf": csrf(client)})
+    assert r.status_code == 400 and "at least one scope" in r.text
+    r = await client.post("/settings/api-keys", data={**data, "days": "0", "csrf": csrf(client)})
+    assert r.status_code == 400 and "1 or more" in r.text
+
+    r = await client.post(f"/settings/api-keys/{row.id}/revoke", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=key_revoked"
+    with sync_session() as s:
+        assert s.exec(select(ApiKey)).one().revoked_at is not None
+
+
+# --- Charts -------------------------------------------------------------------------------
+
+
+def test_decode_polyline():
+    points = charts.decode_polyline(POLYLINE)
+    assert points == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
+    assert charts.decode_polyline(POLYLINE[:-2]) == points[:2]  # truncated: keep what decoded
+
+
+def test_route_shape_keeps_proportions():
+    shape = charts.route_shape(POLYLINE, size=100, pad=0)
+    assert shape is not None
+    assert max(shape.width, shape.height) == pytest.approx(100)
+    assert shape.path.startswith("M")
+    assert charts.route_shape(None) is None and charts.route_shape("") is None
+
+
+def test_fill_periods():
+    values = {date(2026, 1, 1): 3.0, date(2026, 3, 1): 5.0}
+    points = charts.fill_periods(values, "month", date(2025, 12, 15), date(2026, 3, 9))
+    assert points == [
+        (date(2025, 12, 1), 0.0),
+        (date(2026, 1, 1), 3.0),
+        (date(2026, 2, 1), 0.0),
+        (date(2026, 3, 1), 5.0),
+    ]
+    weeks = charts.fill_periods({}, "week", date(2026, 12, 2), date(2026, 12, 14))
+    assert [d for d, _ in weeks] == [date(2026, 11, 30), date(2026, 12, 7), date(2026, 12, 14)]
+    years = charts.fill_periods({}, "year", date(2024, 5, 1), date(2026, 1, 1))
+    assert [d.year for d, _ in years] == [2024, 2025, 2026]
+
+
+def test_bar_chart():
+    points = [(date(2026, m, 1), float(m)) for m in range(1, 4)]
+    chart = charts.bar_chart(points, "month", lambda v: f"{v:.0f}")
+    assert chart is not None
+    assert chart.bars[2].height > chart.bars[0].height
+    assert chart.bars[2].y == pytest.approx(8)  # the tallest reaches the top of the scale
+    assert chart.max_label == "3"
+    assert chart.bars[0].title == "Jan 2026: 1"
+    assert charts.bar_chart([], "month", str) is None
+    flat = charts.bar_chart([(date(2026, 1, 1), 0.0)], "month", str)
+    assert flat is not None and flat.bars[0].height == 0
+
+
+def test_formatting():
+    assert charts.km(12345.6) == "12.35 km"
+    assert charts.duration(3723) == "1:02:03"
+    assert charts.duration(59.6) == "1:00"
+    assert charts.pace_or_speed("Run", 10000, 3000) == "5:00 /km"
+    assert charts.pace_or_speed("Ride", 36000, 3600) == "36.0 km/h"
+    assert charts.pace_or_speed("Run", 0, 100) == charts.DASH
+
+
+async def test_secure_cookies_are_opt_in(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "secure_cookies", True)
+    r = await client.get("/register")  # no cookies yet, so it sets the CSRF cookie
+    cookie = next(v for k, v in r.headers.multi_items() if v.startswith(CSRF_COOKIE + "="))
+    assert "Secure" in cookie

@@ -1,0 +1,13 @@
+<div id="job" class="job"
+     {% if job.active %}hx-get="/account/jobs/{{ job.id }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <span class="status {{ job.status }}">{{ job.status.replace("_", " ") }}</span>
+  {% if job.status == "rate_limited" %}
+  <span class="muted">Waiting for another user's sync to finish.</span>
+  {% elif job.active %}
+  <span class="muted">Working… this updates by itself.</span>
+  {% elif job.result %}
+  <span>{{ job.result.synced }} activities{% if job.result.gear is not none %}, {{ job.result.gear }} gear{% endif %} synced{% if job.result.full %} (full){% endif %}.</span>
+  {% elif job.error %}
+  <span>{{ job.error }}</span>
+  {% endif %}
+</div>

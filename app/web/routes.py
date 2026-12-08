@@ -1,0 +1,747 @@
+"""The web GUI: server-rendered pages (Jinja2) with HTMX for partial updates.
+
+Pages read the same services as the JSON API; nothing here calls Strava except linking,
+unlinking and queueing syncs, which go through the same helpers the API uses.
+
+Every POST checks the CSRF token (see `session.py`) and answers with a redirect
+("post/redirect/get"), carrying a `msg` code that the next page shows from MESSAGES. Codes,
+never free text, so a link can't make the page say something we didn't write.
+"""
+
+import platform
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import urlencode
+
+import structlog
+from fastapi import APIRouter, Form, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+from rq.exceptions import NoSuchJobError
+from rq.job import Job
+from sqlmodel import select
+from starlette.concurrency import run_in_threadpool
+
+from app.api.deps import QueueDep, SessionDep
+from app.api.routes.strava import RETURN_COOKIE, RETURN_COOKIE_MAX_AGE_S
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.core.security import create_token, hash_password, verify_password
+from app.core.version import get_version
+from app.models import StravaAccount, User
+from app.models.api_key import ApiKeyScope
+from app.models.strava import GearKind, Period
+from app.models.user import UserCreate
+from app.services import activities, api_keys, gear, strava
+from app.services import jobs as job_service
+from app.services.activities import NO_GEAR, ActivityFilters
+from app.services.jobs import JobFilters
+from app.web import charts
+from app.web.session import (
+    CSRF_FIELD,
+    CSRF_HEADER,
+    CSRFChecked,
+    OptionalUser,
+    WebSuperuser,
+    WebUser,
+    csrf_token,
+    end_session,
+    safe_next,
+    set_csrf_cookie,
+    start_session,
+)
+from app.worker import jobs
+from app.worker.queue import ACTIVE_STATUSES, enqueue_once
+
+log = structlog.get_logger(__name__)
+
+WEB_DIR = Path(__file__).resolve().parent
+STATIC_DIR = WEB_DIR / "static"
+templates = Jinja2Templates(directory=WEB_DIR / "templates")
+
+router = APIRouter(include_in_schema=False)
+
+PAGE_SIZE = 50
+STRAVA_ACTIVITY_URL = "https://www.strava.com/activities/{}"
+
+# What `?msg=` codes say: (kind, text). kind is "ok" or "error".
+MESSAGES: dict[str, tuple[str, str]] = {
+    "welcome": ("ok", "Welcome! Link your Strava account to start syncing."),
+    "logged_out": ("ok", "You're logged out."),
+    "strava_linked": ("ok", "Strava is linked. Your first sync is queued."),
+    "strava_denied": ("error", "Strava access was declined, so nothing was linked."),
+    "strava_scope": (
+        "error",
+        "Strava didn't grant access to your activities. Connect again and leave that "
+        "permission checked.",
+    ),
+    "strava_expired": ("error", "That Strava link took too long. Please try again."),
+    "strava_taken": ("error", "That Strava athlete is already linked to another account."),
+    "strava_failed": ("error", "Linking with Strava failed. Please try again."),
+    "strava_unlinked": ("ok", "Strava is unlinked. Your synced activities are kept."),
+    "unlink_failed": ("error", "Couldn't revoke access at Strava. Please try again."),
+    "not_linked": ("error", "Link your Strava account first."),
+    "sync_queued": ("ok", "Sync queued."),
+    "sync_running": ("ok", "A sync is already queued or running; showing that one."),
+    "profile_saved": ("ok", "Profile saved."),
+    "password_changed": ("ok", "Password changed."),
+    "key_revoked": ("ok", "API key revoked."),
+}
+
+# Totals chart: metric -> (label, totals bucket field).
+METRICS: dict[str, tuple[str, str]] = {
+    "distance": ("Distance", "distance_m"),
+    "time": ("Moving time", "moving_time_s"),
+    "elevation": ("Elevation gain", "total_elevation_gain_m"),
+    "count": ("Activities", "count"),
+}
+# How far back the totals chart goes by default, per period.
+DEFAULT_SPAN = {Period.week: timedelta(weeks=52), Period.month: timedelta(days=3 * 365)}
+
+
+def _local(value: datetime | None) -> str:
+    """An aware datetime in the server's TIMEZONE."""
+    if value is None:
+        return charts.DASH
+    return value.astimezone(get_settings().timezone).strftime("%Y-%m-%d %H:%M")
+
+
+def _metric_fmt(metric: str, value: float) -> str:
+    if metric == "distance":
+        return charts.km(value, 0 if value >= 100_000 else 1)
+    if metric == "time":
+        return charts.hours(value)
+    if metric == "elevation":
+        return charts.metres(value)
+    return f"{value:,.0f}"
+
+
+templates.env.filters.update(
+    km=charts.km,
+    duration=charts.duration,
+    hours=charts.hours,
+    metres=charts.metres,
+    when=charts.when,
+    local=_local,
+)
+templates.env.globals.update(
+    pace_or_speed=charts.pace_or_speed,
+    csrf_field=CSRF_FIELD,
+    csrf_header=CSRF_HEADER,
+    strava_activity_url=STRAVA_ACTIVITY_URL.format,
+)
+
+# Pages only load what we serve: no inline scripts, no other sites. htmx is configured (in
+# base.html) not to inject its own style element or to evaluate code.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "frame-ancestors 'none'; form-action 'self' https://www.strava.com; base-uri 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+def _is_htmx(request: Request) -> bool:
+    """A request HTMX made for a fragment. Not a boosted navigation, and not a history
+    restore (HTMX asks for the whole page when its history cache misses)."""
+    headers = request.headers
+    return (
+        bool(headers.get("HX-Request"))
+        and not headers.get("HX-Boosted")
+        and not headers.get("HX-History-Restore-Request")
+    )
+
+
+def render(
+    request: Request,
+    template: str,
+    user: User | None,
+    status_code: int = status.HTTP_200_OK,
+    **context: Any,
+) -> HTMLResponse:
+    token, new = csrf_token(request)
+    settings = get_settings()
+    msg = MESSAGES.get(request.query_params.get("msg", ""))
+    response = templates.TemplateResponse(
+        request,
+        template,
+        {
+            "user": user,
+            "csrf": token,
+            "msg": msg,
+            "project_name": settings.project_name,
+            "version": get_version(),
+            **context,
+        },
+        status_code=status_code,
+    )
+    if new:
+        set_csrf_cookie(response, token)
+    response.headers.update(SECURITY_HEADERS)
+    # The same URL answers with a page or a fragment; caches must keep them apart.
+    response.headers["Vary"] = "HX-Request"
+    return response
+
+
+def redirect(path: str, msg: str | None = None, **params: str) -> RedirectResponse:
+    query = {**params, **({"msg": msg} if msg else {})}
+    target = f"{path}?{urlencode(query)}" if query else path
+    return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
+
+
+# --- Login, registration ------------------------------------------------------------
+
+
+@router.get("/")
+async def home(user: OptionalUser) -> RedirectResponse:
+    return redirect("/activities" if user else "/login")
+
+
+@router.get("/login")
+async def login_page(request: Request, user: OptionalUser, next: str | None = None) -> Response:
+    if user is not None:
+        return redirect(safe_next(next))
+    return render(request, "login.html", None, next=safe_next(next))
+
+
+@router.post("/login", dependencies=[CSRFChecked])
+async def login(
+    request: Request,
+    session: SessionDep,
+    email: Annotated[str, Form()],
+    password: Annotated[str, Form()],
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    user = (await session.exec(select(User).where(User.email == email.strip().lower()))).first()
+    error = None
+    if user is None or not verify_password(password, user.hashed_password):
+        error = "Incorrect email or password."
+    elif not user.is_active:
+        error = "This account is disabled."
+    if error or user is None:
+        return render(
+            request,
+            "login.html",
+            None,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error=error,
+            email=email,
+            next=safe_next(next),
+        )
+    response = redirect(safe_next(next))
+    start_session(response, user.id)
+    return response
+
+
+@router.get("/register")
+async def register_page(request: Request, user: OptionalUser) -> Response:
+    if user is not None:
+        return redirect("/activities")
+    return render(request, "register.html", None)
+
+
+@router.post("/register", dependencies=[CSRFChecked])
+async def register(
+    request: Request,
+    session: SessionDep,
+    email: Annotated[str, Form()],
+    password: Annotated[str, Form()],
+    confirm: Annotated[str, Form()],
+    full_name: Annotated[str | None, Form()] = None,
+) -> Response:
+    errors: list[str] = []
+    body: UserCreate | None = None
+    try:
+        body = UserCreate(
+            email=email.strip().lower(),
+            full_name=(full_name or "").strip() or None,
+            password=password,
+        )
+    except ValidationError as exc:
+        errors = [_field_error(e) for e in exc.errors()]
+    if password != confirm:
+        errors.append("The passwords don't match.")
+    if body is not None and not errors:
+        taken = (await session.exec(select(User).where(User.email == body.email))).first()
+        if taken:
+            errors.append("That email is already registered. Log in instead.")
+    if errors or body is None:
+        return render(
+            request,
+            "register.html",
+            None,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            errors=errors,
+            email=email,
+            full_name=full_name,
+        )
+    user = User(
+        email=body.email, full_name=body.full_name, hashed_password=hash_password(body.password)
+    )
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+    log.info("web.registered", user_id=str(user.id))
+    response = redirect("/account", "welcome")
+    start_session(response, user.id)
+    return response
+
+
+def _field_error(error: Any) -> str:
+    field = str(error["loc"][0]) if error.get("loc") else ""
+    if field == "email":
+        return "Enter a valid email address."
+    if field == "password":
+        return "The password must be 8 to 128 characters."
+    if field == "full_name":
+        return "The name is too long."
+    return str(error.get("msg", "Invalid value."))
+
+
+@router.post("/logout", dependencies=[CSRFChecked])
+async def logout() -> Response:
+    response = redirect("/login", "logged_out")
+    end_session(response)
+    return response
+
+
+# --- Activities ---------------------------------------------------------------------
+
+
+def _parse_day(value: str | None) -> datetime | None:
+    """A yyyy-mm-dd from a date input, as naive midnight (read in TIMEZONE), or None."""
+    if not value:
+        return None
+    try:
+        return datetime.combine(date.fromisoformat(value), datetime.min.time())
+    except ValueError:
+        return None
+
+
+@router.get("/activities")
+async def activities_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    sport: str | None = None,
+    gear_id: Annotated[str | None, Query(alias="gear")] = None,
+    after: str | None = None,
+    before: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> Response:
+    before_day = _parse_day(before)
+    filters = ActivityFilters(
+        sport_types=(sport,) if sport else (),
+        gear_ids=(gear_id,) if gear_id else (),
+        after=_parse_day(after),
+        # The form's "to" date is inclusive; the filter's `before` isn't.
+        before=before_day + timedelta(days=1) if before_day else None,
+    )
+    result = await activities.list_activities(
+        session, user.id, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE, filters=filters
+    )
+    pages = max(1, -(-result.total // PAGE_SIZE))
+    query = {
+        k: v
+        for k, v in {"sport": sport, "gear": gear_id, "after": after, "before": before}.items()
+        if v
+    }
+    context: dict[str, Any] = {
+        "result": result,
+        "page": page,
+        "pages": pages,
+        "query": query,
+        "page_url": lambda n: "/activities?" + urlencode({**query, "page": n}),
+    }
+    if _is_htmx(request):
+        return render(request, "_activity_rows.html", user, **context)
+    sports = await activities.count_activities(session, user.id)
+    return render(
+        request,
+        "activities.html",
+        user,
+        sports=sports.by_sport_type,
+        gear_list=await gear.list_gear(session, user.id),
+        no_gear=NO_GEAR,
+        filters={"sport": sport, "gear": gear_id, "after": after, "before": before},
+        linked=await _account(session, user) is not None,
+        **context,
+    )
+
+
+@router.get("/activities/{activity_id}")
+async def activity_page(
+    request: Request, session: SessionDep, user: WebUser, activity_id: uuid.UUID
+) -> Response:
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    used = await gear.get_gear(session, user.id, activity.gear_id) if activity.gear_id else None
+    return render(
+        request,
+        "activity.html",
+        user,
+        activity=activity,
+        route=charts.route_shape(activity.summary_polyline),
+        gear_item=used,
+    )
+
+
+# --- Totals -------------------------------------------------------------------------
+
+
+@router.get("/totals")
+async def totals_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    period: Period = Period.month,
+    metric: str = "distance",
+    sport: str | None = None,
+    span: Annotated[str, Query(pattern="^(default|all)$")] = "default",
+) -> Response:
+    if metric not in METRICS:
+        metric = "distance"
+    today = datetime.now(get_settings().timezone).date()
+    window = DEFAULT_SPAN.get(period) if span == "default" else None
+    after = datetime.combine(today - window, datetime.min.time()) if window else None
+    filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after)
+    totals = await activities.activity_totals(session, user.id, period, filters=filters)
+    label, field = METRICS[metric]
+    values = {b.start: float(getattr(b, field)) for b in totals.buckets}
+    chart = None
+    if values:
+        first = after.date() if after else min(values)
+        points = charts.fill_periods(values, period.value, first, today)
+        chart = charts.bar_chart(
+            points, period.value, lambda v: _metric_fmt(metric, v), bar_width=_bar_width(period)
+        )
+    sports = await activities.count_activities(session, user.id)
+    context: dict[str, Any] = {
+        "totals": totals,
+        "chart": chart,
+        "metric": metric,
+        "metric_label": label,
+        "metrics": {k: v[0] for k, v in METRICS.items()},
+        "period": period.value,
+        "periods": [p.value for p in Period],
+        "sport": sport,
+        "sports": sports.by_sport_type,
+        "span": span,
+        "rows": list(reversed(totals.buckets)),
+    }
+    if _is_htmx(request):
+        return render(request, "_totals.html", user, **context)
+    return render(request, "totals.html", user, **context)
+
+
+def _bar_width(period: Period) -> float:
+    return {Period.week: 10.0, Period.month: 18.0, Period.year: 36.0}.get(period, 18.0)
+
+
+# --- Gear ---------------------------------------------------------------------------
+
+
+@router.get("/gear")
+async def gear_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    items = await gear.list_gear(session, user.id)
+    return render(
+        request,
+        "gear.html",
+        user,
+        bikes=[g for g in items if g.kind == GearKind.bike],
+        shoes=[g for g in items if g.kind == GearKind.shoe],
+        other=[g for g in items if g.kind == GearKind.other],
+    )
+
+
+@router.get("/gear/{gear_id}")
+async def gear_item_page(
+    request: Request, session: SessionDep, user: WebUser, gear_id: str
+) -> Response:
+    item = await gear.get_gear(session, user.id, gear_id)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
+    recent = await activities.list_activities(
+        session, user.id, limit=20, offset=0, filters=ActivityFilters(gear_ids=(gear_id,))
+    )
+    return render(request, "gear_item.html", user, item=item, recent=recent)
+
+
+# --- Account and sync ---------------------------------------------------------------
+
+
+async def _account(session: SessionDep, user: User) -> StravaAccount | None:
+    return (
+        await session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id))
+    ).first()
+
+
+@router.get("/account")
+async def account_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    queue: QueueDep,
+    job: str | None = None,
+) -> Response:
+    account = await _account(session, user)
+    summary = await run_in_threadpool(job_service.summarize, queue, JobFilters(user_id=user.id), 10)
+    return render(
+        request,
+        "account.html",
+        user,
+        account=account,
+        summary=summary,
+        job=_own_job(queue, job, user) if job else None,
+    )
+
+
+@router.get("/account/strava/connect")
+async def strava_connect(user: WebUser) -> Response:
+    state = create_token(user.id, "strava_state", timedelta(seconds=RETURN_COOKIE_MAX_AGE_S))
+    response = RedirectResponse(
+        strava.authorization_url(state), status_code=status.HTTP_303_SEE_OTHER
+    )
+    # The callback (an API route) sends the browser back here when it's done.
+    response.set_cookie(
+        RETURN_COOKIE,
+        "/account",
+        max_age=RETURN_COOKIE_MAX_AGE_S,
+        httponly=True,
+        secure=get_settings().secure_cookies,
+        samesite="lax",
+    )
+    return response
+
+
+@router.post("/account/sync", dependencies=[CSRFChecked])
+async def strava_sync(
+    session: SessionDep,
+    user: WebUser,
+    queue: QueueDep,
+    full: Annotated[bool, Form()] = False,
+) -> Response:
+    if await _account(session, user) is None:
+        return redirect("/account", "not_linked")
+    queued = enqueue_once(
+        queue,
+        jobs.strava_sync_key(user.id),
+        jobs.sync_strava_activities,
+        str(user.id),
+        full,
+        user_id=user.id,
+        rate_limit=jobs.strava_sync_limit(),
+    )
+    msg = "sync_queued" if queued.created else "sync_running"
+    return redirect("/account", msg, job=queued.job_id)
+
+
+def _own_job(queue: QueueDep, job_id: str, user: User) -> dict[str, Any] | None:
+    """The job's status and outcome, if it's this user's."""
+    try:
+        job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    except NoSuchJobError:
+        return None
+    if job.meta.get("user_id") != str(user.id):
+        return None
+    state = job.get_status()
+    result = job.return_value() if state.value == "finished" else None
+    return {
+        "id": job.id,
+        "status": state.value,
+        "active": state in ACTIVE_STATUSES,
+        "result": result if isinstance(result, dict) else None,
+        "error": job_service.error_line(job) if state.value == "failed" else None,
+    }
+
+
+@router.get("/account/jobs/{job_id}")
+async def job_fragment(request: Request, user: WebUser, queue: QueueDep, job_id: str) -> Response:
+    """The job status box. HTMX polls it while the job is active."""
+    found = await run_in_threadpool(_own_job, queue, job_id, user)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    return render(request, "_job.html", user, job=found)
+
+
+@router.post("/account/strava/unlink", dependencies=[CSRFChecked])
+async def strava_unlink(session: SessionDep, user: WebUser) -> Response:
+    if await _account(session, user) is None:
+        return redirect("/account", "not_linked")
+
+    def _revoke() -> bool:
+        with sync_session() as sync:
+            return strava.revoke_and_unlink(sync, user.id)
+
+    try:
+        await run_in_threadpool(_revoke)
+    except Exception:
+        log.warning("strava.deauthorize_failed", user_id=str(user.id), exc_info=True)
+        return redirect("/account", "unlink_failed")
+    return redirect("/account", "strava_unlinked")
+
+
+# --- Settings -----------------------------------------------------------------------
+
+
+def bug_report_url() -> str:
+    """A new GitHub issue from .github/ISSUE_TEMPLATE/bug_report.yml, with the version and
+    commit filled in (issue forms take field values as query parameters, by field id)."""
+    settings = get_settings()
+    params = {"template": "bug_report.yml", "version": get_version()}
+    if settings.build_sha:
+        params["commit"] = settings.build_sha
+    return f"{settings.repo_url.rstrip('/')}/issues/new?{urlencode(params)}"
+
+
+async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
+    settings = get_settings()
+    return {
+        "server": {
+            "Environment": settings.environment,
+            "Time zone": settings.timezone.key,
+            "Strava syncs at once (all users)": settings.strava_sync_concurrency,
+            "Strava webhook": "on" if settings.strava_webhook_enabled else "off",
+            "Prometheus metrics": "on" if settings.metrics_enabled else "off",
+            "Finished jobs kept": f"{settings.job_result_ttl_s // 86400} days",
+        },
+        "build": {
+            "Version": get_version(),
+            "Commit": settings.build_sha or "unknown",
+            "Built": settings.build_date or "unknown",
+            "Python": platform.python_version(),
+        },
+        "repo_url": settings.repo_url,
+        "bug_url": bug_report_url(),
+        "keys": await api_keys.list_keys(session) if user.is_superuser else [],
+        "scopes": [s.value for s in ApiKeyScope],
+    }
+
+
+@router.get("/settings")
+async def settings_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    return render(request, "settings.html", user, **await _settings_context(session, user))
+
+
+@router.post("/settings/profile", dependencies=[CSRFChecked])
+async def save_profile(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    full_name: Annotated[str | None, Form()] = None,
+) -> Response:
+    name = (full_name or "").strip() or None
+    if name is not None and len(name) > 255:
+        return render(
+            request,
+            "settings.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            profile_error="The name is too long.",
+            **await _settings_context(session, user),
+        )
+    user.full_name = name
+    session.add(user)
+    await session.commit()
+    return redirect("/settings", "profile_saved")
+
+
+@router.post("/settings/password", dependencies=[CSRFChecked])
+async def change_password(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    current: Annotated[str, Form()],
+    new: Annotated[str, Form()],
+    confirm: Annotated[str, Form()],
+) -> Response:
+    error = None
+    if not verify_password(current, user.hashed_password):
+        error = "The current password is wrong."
+    elif not 8 <= len(new) <= 128:
+        error = "The new password must be 8 to 128 characters."
+    elif new != confirm:
+        error = "The new passwords don't match."
+    if error:
+        return render(
+            request,
+            "settings.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            password_error=error,
+            **await _settings_context(session, user),
+        )
+    user.hashed_password = hash_password(new)
+    session.add(user)
+    await session.commit()
+    log.info("web.password_changed", user_id=str(user.id))
+    # Other browsers stay logged in until their cookie expires; sessions aren't stored.
+    return redirect("/settings", "password_changed")
+
+
+@router.post("/settings/api-keys", dependencies=[CSRFChecked])
+async def create_key(
+    request: Request,
+    session: SessionDep,
+    user: WebSuperuser,
+    name: Annotated[str, Form()],
+    scopes: Annotated[list[ApiKeyScope] | None, Form()] = None,
+    days: Annotated[str | None, Form()] = None,
+) -> Response:
+    error = None
+    expires_in: int | None = None
+    name = name.strip()
+    if days and days.strip():
+        try:
+            expires_in = int(days)
+        except ValueError:
+            expires_in = 0
+        if expires_in < 1:
+            error = "Days must be a whole number, 1 or more."
+    if not name or len(name) > 100:
+        error = "The name must be 1 to 100 characters."
+    key = None
+    if error is None:
+        try:
+            row, key = api_keys.new_api_key(user, name, scopes or [], expires_in)
+        except api_keys.ApiKeyError as exc:
+            error = str(exc)
+        else:
+            session.add(row)
+            await session.commit()
+            log.info("web.api_key_created", user_id=str(user.id), prefix=row.prefix)
+    # The new key is shown in this response only, never again (no redirect).
+    response = render(
+        request,
+        "settings.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        key_error=error,
+        new_key=key,
+        new_key_name=name,
+        **await _settings_context(session, user),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/settings/api-keys/{key_id}/revoke", dependencies=[CSRFChecked])
+async def revoke_key(session: SessionDep, user: WebSuperuser, key_id: uuid.UUID) -> Response:
+    if not await api_keys.revoke(session, key_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
+    log.info("web.api_key_revoked", user_id=str(user.id), key_id=str(key_id))
+    return redirect("/settings", "key_revoked")
+
+
+def error_page(request: Request, status_code: int, detail: str) -> HTMLResponse:
+    """An HTML error page, for GUI requests that fail (see create_app)."""
+    return render(
+        request, "error.html", None, status_code=status_code, code=status_code, detail=detail
+    )

@@ -5,6 +5,10 @@ COMPOSE ?= docker compose
 RUN ?= uv run
 # The compose database, reached from the host.
 LOCAL_DATABASE_URL ?= postgresql+psycopg://app:app@localhost:5432/app
+# Build info for the image (shown on the GUI's settings page). Commit gets "-dirty" when the
+# working tree has uncommitted changes.
+export BUILD_SHA ?= $(shell git describe --always --dirty --abbrev=7 --exclude='*' 2>/dev/null)
+export BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 ##@ Setup
 .PHONY: install

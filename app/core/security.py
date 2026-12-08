@@ -8,7 +8,8 @@ from pwdlib import PasswordHash
 
 from app.core.config import get_settings
 
-TokenType = Literal["access", "refresh", "strava_state"]
+# web_session: the web GUI's login cookie (see app/web/session.py).
+TokenType = Literal["access", "refresh", "strava_state", "web_session"]
 
 password_hash = PasswordHash.recommended()  # argon2id
 
