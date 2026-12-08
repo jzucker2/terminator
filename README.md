@@ -61,7 +61,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
-| Settings | Name, password, log out everywhere, week start, units (metric or imperial, display only), name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 

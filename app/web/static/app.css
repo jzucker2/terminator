@@ -18,6 +18,8 @@
   --row-hover: #e8eef9;
   --head-bg: #e6eaf0;
   --head-text: #2b3440;
+  --admin: #a16207;
+  --admin-bg: #fef6e0;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -39,6 +41,8 @@
     --row-hover: #26303d;
     --head-bg: #2a313b;
     --head-text: #d5dbe3;
+    --admin: #fbbf24;
+    --admin-bg: #3a2e10;
   }
 }
 * { box-sizing: border-box; }
@@ -63,6 +67,13 @@ footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1
 .top nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; flex: 1; }
 .top nav a { text-decoration: none; color: var(--muted); padding: 0.2rem 0; }
 .top nav a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--accent); }
+/* Superusers only: an amber tag, set apart from the everyday pages. */
+.top nav a.admin-link {
+  color: var(--admin); background: var(--admin-bg); border: 1px solid var(--admin);
+  border-radius: 999px; padding: 0.1rem 0.65rem; font-size: 0.85rem; font-weight: 600;
+  letter-spacing: 0.03em; align-self: center;
+}
+.top nav a.admin-link[aria-current="page"] { background: var(--admin); color: var(--card); border-bottom-width: 1px; }
 .logout { margin: 0; }
 /* Outlined in red, so it doesn't read as just another page link. */
 button.logout-btn {

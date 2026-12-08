@@ -29,6 +29,13 @@ class Units(StrEnum):
     imperial = "imperial"  # mi, ft, min/mi, mph
 
 
+class TimeFormat(StrEnum):
+    """How the GUI shows times of day. Display only."""
+
+    h24 = "24h"  # 18:14
+    h12 = "12h"  # 6:14 PM
+
+
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=320)
     full_name: str | None = Field(default=None, max_length=255)
@@ -54,6 +61,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     units: Units = Field(
         default=Units.metric,
         sa_column=Column(String(10), nullable=False, server_default=Units.metric.value),
+    )
+    # 24-hour or 12-hour clock in the GUI (display only).
+    time_format: TimeFormat = Field(
+        default=TimeFormat.h24,
+        sa_column=Column(String(10), nullable=False, server_default=TimeFormat.h24.value),
     )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
@@ -92,6 +104,7 @@ class UserPublic(UserBase):
     is_active: bool
     week_start: WeekStart
     units: Units
+    time_format: TimeFormat
 
 
 class Preferences(SQLModel):
@@ -99,6 +112,7 @@ class Preferences(SQLModel):
 
     week_start: WeekStart | None = None  # first day of a week, for weekly totals
     units: Units | None = None  # how the GUI shows distances (the API always returns SI)
+    time_format: TimeFormat | None = None  # 24h or 12h clock in the GUI (the API returns ISO)
 
 
 class TokenPair(SQLModel):

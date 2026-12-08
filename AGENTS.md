@@ -124,7 +124,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `moving_time_s`, `average_speed_mps`). Keep Strava's full payload in `raw` (JSONB).
   The API always returns SI. The user's `units` preference (metric or imperial) is display
   only: GUI templates format with the `distance` and `elevation` filters and `pace_or_speed`,
-  which read it from the page context, never with fixed km or m.
+  which read it from the page context, never with fixed km or m. Times likewise go through
+  the `local` and `when` filters, which follow the `time_format` preference (24h or 12h).
 - **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
   migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
   `activity_values`, rather than re-syncing from Strava.

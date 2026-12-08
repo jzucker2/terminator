@@ -38,7 +38,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, User
 from app.models.api_key import ApiKeyScope
 from app.models.strava import ActivitySums, GearKind, Period
-from app.models.user import Preferences, Units, UserCreate, WeekStart
+from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
 from app.services import activities, api_keys, gear, presets, rate_limit, strava, users
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
@@ -127,11 +127,18 @@ METRICS: dict[str, tuple[str, str]] = {
 DEFAULT_SPAN = {Period.week: timedelta(weeks=52), Period.month: timedelta(days=3 * 365)}
 
 
-def _local(value: datetime | None) -> str:
-    """An aware datetime in the server's TIMEZONE."""
+@pass_context
+def _local(ctx: Context, value: datetime | None) -> str:
+    """An aware datetime in the server's TIMEZONE, on the viewer's clock (24h or 12h)."""
     if value is None:
         return charts.DASH
-    return value.astimezone(get_settings().timezone).strftime("%Y-%m-%d %H:%M")
+    return charts.when(value.astimezone(get_settings().timezone), ctx.get("time_format", "24h"))
+
+
+@pass_context
+def _when(ctx: Context, value: datetime | None) -> str:
+    """A datetime as it is (such as an activity's local start), on the viewer's clock."""
+    return charts.when(value, ctx.get("time_format", "24h"))
 
 
 def _metric_fmt(metric: str, value: float, units: str) -> str:
@@ -167,7 +174,7 @@ templates.env.filters.update(
     duration=charts.duration,
     hours=charts.hours,
     elevation=_elevation,
-    when=charts.when,
+    when=_when,
     local=_local,
 )
 templates.env.globals.update(
@@ -222,6 +229,7 @@ def render(
         {
             "user": user,
             "units": Units(user.units) if user else Units.metric,
+            "time_format": TimeFormat(user.time_format) if user else TimeFormat.h24,
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -896,8 +904,10 @@ async def save_preferences(
     user: WebUser,
     week_start: Annotated[WeekStart | None, Form()] = None,
     units: Annotated[Units | None, Form()] = None,
+    time_format: Annotated[TimeFormat | None, Form()] = None,
 ) -> Response:
-    await users.set_preferences(session, user, Preferences(week_start=week_start, units=units))
+    prefs = Preferences(week_start=week_start, units=units, time_format=time_format)
+    await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 

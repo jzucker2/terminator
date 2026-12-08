@@ -19,6 +19,7 @@ PACE_SPORTS = frozenset({"Run", "TrailRun", "VirtualRun", "Walk", "Hike"})
 METRES_PER_MILE = 1609.344
 FEET_PER_METRE = 1 / 0.3048
 METRIC, IMPERIAL = "metric", "imperial"  # app.models.user.Units values
+H24, H12 = "24h", "12h"  # app.models.user.TimeFormat values
 
 
 def distance(metres: float | None, digits: int = 2, units: str = METRIC) -> str:
@@ -66,8 +67,14 @@ def pace_or_speed(
     return f"{per_hour:.1f} {'mph' if units == IMPERIAL else 'km/h'}"
 
 
-def when(value: datetime | None) -> str:
-    return DASH if value is None else value.strftime("%Y-%m-%d %H:%M")
+def when(value: datetime | None, time_format: str = H24) -> str:
+    """2026-12-07 18:14, or 2026-12-07 6:14 PM with `time_format` "12h"."""
+    if value is None:
+        return DASH
+    if time_format == H12:
+        hour = value.hour % 12 or 12
+        return f"{value:%Y-%m-%d} {hour}:{value:%M} {'AM' if value.hour < 12 else 'PM'}"
+    return f"{value:%Y-%m-%d %H:%M}"
 
 
 def sport_label(sport: str | None) -> str:

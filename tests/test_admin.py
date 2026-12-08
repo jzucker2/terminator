@@ -321,7 +321,7 @@ async def test_admin_page(client):
     _make_superuser("runner@example.com")
     r = await client.get("/admin")
     assert r.status_code == 200 and "other@example.com" in r.text
-    assert 'href="/admin" aria-current="page"' in r.text
+    assert 'href="/admin" class="admin-link" aria-current="page"' in r.text
     with sync_session() as s:
         other_id = s.exec(select(User).where(User.email == "other@example.com")).one().id
         me = s.exec(select(User).where(User.email == "runner@example.com")).one().id
