@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Rotation{% endblock %}
+{% block content %}
+<h1>Workout rotation</h1>
+{% if rotation.days %}
+{% include "_rotation.html" %}
+{% else %}
+<p class="card">Choose the days you rotate through below, and this page shows what you did yesterday, what's on today and what's next tomorrow.</p>
+{% endif %}
+
+<section class="card" id="rules">
+  <h2>Days</h2>
+  <p class="muted">Give each workout a day; the days repeat in order, after the last comes the first. The workouts are your <a href="/settings#presets">name presets</a>, since an activity counts as a workout when it has that name (rename it with the preset). What's next follows what you did, not the calendar: the day after the last one you did comes next, so a missed day just shifts the rotation.</p>
+  {% if rotation_error %}<p class="flash error">{{ rotation_error }}</p>{% endif %}
+  {% if choices %}
+  <form method="post" action="/rotation">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <div class="scroll">
+    <table class="rotation-table">
+      <thead><tr><th>Workout</th><th>Preset for</th><th>Day</th></tr></thead>
+      <tbody>
+      {% for name, sport in choices %}
+      <tr{% if chosen.get(name) %} class="chosen"{% endif %}>
+        <td>{{ name }}</td>
+        <td class="muted">{{ sport or "No longer a preset" }}</td>
+        <td>
+          <input type="hidden" name="workout" value="{{ name }}">
+          <select name="day" aria-label="Day for {{ name }}">
+            <option value="">—</option>
+            {% for n in day_numbers %}<option value="{{ n }}" {% if chosen.get(name) == n | string %}selected{% endif %}>Day {{ n }}</option>{% endfor %}
+          </select>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <label class="check"><input type="checkbox" name="show_on_home" value="true" {% if show_on_home %}checked{% endif %}> Show on the home page</label>
+    <p class="hint muted">Two to {{ day_numbers | length }} days, numbered in order with none skipped, and up to 10 workouts a day.</p>
+    <button type="submit">Save</button>
+  </form>
+  {% else %}
+  <p>You have no name presets yet. <a href="/settings#presets">Add some in Settings</a>, then come back to put them in days.</p>
+  {% endif %}
+  {% if rules.days %}
+  <form method="post" action="/rotation/clear" class="clear-rotation-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="clear-rotation" data-confirm="Clear your rotation?"
+            data-confirm-detail="Its {{ rules.days | length }} days and their workouts are removed, and Home stops showing it. Your activities and presets aren't changed."
+            data-confirm-button="Clear rotation">Clear rotation</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

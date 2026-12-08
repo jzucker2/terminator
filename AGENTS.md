@@ -48,6 +48,7 @@ app/
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
+  services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,

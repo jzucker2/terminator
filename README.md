@@ -18,6 +18,7 @@ the GUI, uv, Docker Compose.
   - [Reading activities](#reading-activities)
   - [Totals](#totals)
   - [Gear](#gear)
+  - [Workout rotation](#workout-rotation)
   - [Timezone](#timezone)
   - [Jobs](#jobs)
   - [Superusers](#superusers)
@@ -60,6 +61,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
+| Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
 | Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
@@ -155,6 +157,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
+| `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
+| `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts; `DELETE` clears them |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -251,6 +255,31 @@ combined with AND:
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
   they can't be placed in a period (`/activities/count` still includes them).
 - Missing values count as zero in the sums; units are metres and seconds.
+
+### Workout rotation
+
+For workouts you cycle through, such as "Back & Bis" and "Planks & Abs" one day, then
+"Chest & Tris" and "Leg Day" the next. The workouts are your name presets: on the Rotation
+page each preset gets a day (or none), or with the API:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $API/rotation/rules \
+  -d '{"days": [["Back & Bis", "Planks & Abs"], ["Chest & Tris", "Leg Day"]], "show_on_home": true}'
+curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and tomorrow
+```
+
+- What's next follows what you did, not the calendar. An activity counts as a workout when its
+  name (a local rename if it has one) matches, ignoring case and spacing; renaming it with the
+  preset does that in one click. So `PUT` accepts only your presets (of any sport type) and
+  workouts already in the rotation, which stay if you remove the preset later. The day after the last one you did is
+  next, so a missed day shifts the rotation instead of skipping workouts. With nothing done in
+  the last 60 days, it starts again from the first day.
+- A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
+  its workouts as `done` and `remaining`; until you start one, `today` is the next day and
+  `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,
+  today becomes that day and tomorrow follows it.
+- Two to 7 days, at most 10 workouts a day, and each workout in only one day. `DELETE /rotation/rules`
+  (or Clear rotation on the page, which asks first) removes the rotation. Dates are in `TIMEZONE`, as for weekly totals.
 
 ### Gear
 

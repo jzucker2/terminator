@@ -1,0 +1,214 @@
+"""Workout rotation: a cycle of days, each with its workouts (such as "Back & Bis" and
+"Planks & Abs" one day, "Chest & Tris" and "Leg Day" the next).
+
+What's next follows what you did, not the calendar. Activities count as workouts by name (the
+name shown here, local renames included, ignoring case and spacing), and the rotation day after
+the last one you did is next. So a missed day shifts the rotation instead of skipping workouts.
+
+A date counts as a rotation day when any of that day's workouts was done on it. A workout can be
+in only one day, so a date rarely matches two; when it does, the day with the most workouts done
+wins (the earlier day on a tie). Dates are in the server's TIMEZONE, as for weekly totals.
+"""
+
+from collections.abc import Iterable, Sequence
+from datetime import date, datetime, time, timedelta
+
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.core.config import get_settings
+from app.models import StravaActivity, User
+from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
+from app.services import presets
+
+MAX_DAYS = 7
+MAX_WORKOUTS = 10  # per day
+# How far back to look for the last rotation day you did. Longer than any break worth
+# remembering: after it, the rotation starts again from its first day.
+LOOKBACK_DAYS = 60
+
+
+class RotationError(ValueError):
+    """Rules that can't be saved as given."""
+
+
+def rules(user: User) -> RotationRules:
+    stored = user.workout_rotation or {}
+    return RotationRules(
+        days=[list(day) for day in stored.get("days", [])],
+        show_on_home=stored.get("show_on_home", True),
+    )
+
+
+def _key(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def choices(user: User) -> list[tuple[str, str | None]]:
+    """What a rotation can hold, as (workout, sport type): the user's name presets, by sport
+    type, then anything already in the rotation that no longer is one (sport type None)."""
+    found: dict[str, tuple[str, str | None]] = {}
+    for sport, names in presets.presets(user).items():
+        for name in names:
+            found.setdefault(_key(name), (name, sport))
+    for day in rules(user).days:
+        for name in day:
+            found.setdefault(_key(name), (name, None))
+    return list(found.values())
+
+
+def clean_days(days: Iterable[Iterable[str]], allowed: Iterable[str]) -> list[list[str]]:
+    """Each day's workouts trimmed, without repeats and spelled as in `allowed` (the only names
+    it may hold); empty days dropped. Raises RotationError."""
+    spelling = {_key(name): name for name in allowed}
+    cleaned: list[list[str]] = []
+    seen: set[str] = set()
+    unknown: list[str] = []
+    for names in days:
+        try:
+            tidy = presets.clean(names)
+        except presets.PresetError as error:
+            raise RotationError(str(error)) from None
+        firsts: dict[str, str] = {}  # repeats within a day (in any case) dropped, first kept
+        for name in tidy:
+            firsts.setdefault(_key(name), name)
+        day = list(firsts.values())
+        if not day:
+            continue
+        if len(day) > MAX_WORKOUTS:
+            raise RotationError(f"At most {MAX_WORKOUTS} workouts a day.")
+        for name in day:
+            if _key(name) in seen:
+                raise RotationError(f"{name} is in more than one day: put each workout in one.")
+            seen.add(_key(name))
+            if _key(name) not in spelling:
+                unknown.append(name)
+        cleaned.append([spelling.get(_key(name), name) for name in day])
+    if len(cleaned) == 1:
+        raise RotationError("A rotation needs at least two days.")
+    if len(cleaned) > MAX_DAYS:
+        raise RotationError(f"A rotation can have at most {MAX_DAYS} days.")
+    if unknown:
+        # Workouts are matched to activities by name, so only names you give activities (your
+        # name presets) make sense here.
+        raise RotationError(
+            f"Not one of your name presets: {', '.join(unknown)}. Add them in Settings first."
+        )
+    return cleaned
+
+
+def days_from_choices(workouts: Sequence[str], day_numbers: Sequence[str]) -> list[list[str]]:
+    """The GUI's form: a day number ("" for none) for each workout, in the order shown."""
+    days: list[list[str]] = [[] for _ in range(MAX_DAYS)]
+    for workout, number in zip(workouts, day_numbers, strict=False):
+        if not number:
+            continue
+        if not number.isdigit() or not 1 <= int(number) <= MAX_DAYS:
+            raise RotationError("Choose a day for each workout from the list.")
+        days[int(number) - 1].append(workout)
+    while days and not days[-1]:
+        days.pop()
+    if gaps := [str(n) for n, day in enumerate(days, 1) if not day]:
+        raise RotationError(f"Day {', '.join(gaps)} has no workouts: number the days in order.")
+    return days
+
+
+async def set_rules(session: AsyncSession, user: User, new: RotationRules) -> RotationRules:
+    """Replace the rotation. No days removes it. Raises RotationError."""
+    days = clean_days(new.days, (name for name, _sport in choices(user)))
+    user.workout_rotation = {"days": days, "show_on_home": new.show_on_home} if days else None
+    session.add(user)
+    await session.commit()
+    return rules(user)
+
+
+async def clear(session: AsyncSession, user: User) -> None:
+    """Remove the rotation (its days and the home page setting)."""
+    user.workout_rotation = None
+    session.add(user)
+    await session.commit()
+
+
+def _rotation_day(days: Sequence[Sequence[str]], done: set[str]) -> int | None:
+    """Index of the rotation day these workout keys make a date, or None."""
+    best, best_count = None, 0
+    for index, day in enumerate(days):
+        count = sum(_key(name) in done for name in day)
+        if count > best_count:
+            best, best_count = index, count
+    return best
+
+
+def _day(
+    on: date,
+    index: int | None,
+    days: Sequence[Sequence[str]],
+    activities: Sequence[StravaActivity],
+    workouts_by_key: dict[str, str],
+) -> RotationDay:
+    planned = list(days[index]) if index is not None else []
+    done_keys = {_key(a.local_name or a.name or "") for a in activities}
+    return RotationDay(
+        date=on,
+        rotation_day=None if index is None else index + 1,
+        workouts=planned,
+        done=[w for w in planned if _key(w) in done_keys],
+        remaining=[w for w in planned if _key(w) not in done_keys],
+        activities=[
+            RotationActivity(
+                id=a.id,
+                name=a.local_name or a.name,
+                sport_type=a.sport_type,
+                start_date=a.start_date,
+                workout=workouts_by_key.get(_key(a.local_name or a.name or "")),
+            )
+            for a in activities
+        ],
+    )
+
+
+async def status(session: AsyncSession, user: User, today: date | None = None) -> RotationStatus:
+    tz = get_settings().timezone
+    today = today or datetime.now(tz).date()
+    days = rules(user).days
+    since = datetime.combine(today - timedelta(days=LOOKBACK_DAYS), time(), tz)
+    until = datetime.combine(today + timedelta(days=1), time(), tz)
+    rows = await session.exec(
+        select(StravaActivity)
+        .where(
+            col(StravaActivity.user_id) == user.id,
+            col(StravaActivity.start_date) >= since,
+            col(StravaActivity.start_date) < until,
+        )
+        .order_by(col(StravaActivity.start_date), col(StravaActivity.id))
+    )
+    by_date: dict[date, list[StravaActivity]] = {}
+    for activity in rows:
+        if activity.start_date is not None:
+            by_date.setdefault(activity.start_date.astimezone(tz).date(), []).append(activity)
+
+    def index_on(on: date) -> int | None:
+        keys = {_key(a.local_name or a.name or "") for a in by_date.get(on, [])}
+        return _rotation_day(days, keys)
+
+    yesterday = today - timedelta(days=1)
+    today_index = tomorrow_index = None
+    if days:
+        today_index = index_on(today)
+        if today_index is None:
+            # Not started yet: the day after the last one done (the first day if none was).
+            done_before = (index_on(d) for d in sorted(by_date, reverse=True) if d < today)
+            last = next((i for i in done_before if i is not None), None)
+            today_index = 0 if last is None else (last + 1) % len(days)
+        tomorrow_index = (today_index + 1) % len(days)
+    workouts_by_key = {_key(w): w for day in days for w in day}
+
+    def show(on: date, index: int | None) -> RotationDay:
+        return _day(on, index, days, by_date.get(on, []), workouts_by_key)
+
+    return RotationStatus(
+        days=days,
+        yesterday=show(yesterday, index_on(yesterday)),
+        today=show(today, today_index),
+        tomorrow=show(today + timedelta(days=1), tomorrow_index),
+    )

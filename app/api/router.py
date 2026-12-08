@@ -8,6 +8,7 @@ from app.api.routes import (
     devices,
     gear,
     jobs,
+    rotation,
     strava,
     strava_webhook,
     users,
@@ -22,6 +23,7 @@ def build_api_router() -> APIRouter:
     router.include_router(devices.router)
     router.include_router(activities.router)
     router.include_router(gear.router)
+    router.include_router(rotation.router)
     router.include_router(strava.router)
     router.include_router(jobs.router)
     router.include_router(api_keys.router)

@@ -1,0 +1,44 @@
+"""Workout rotation schemas (the rules live in users.workout_rotation; no table of their own)."""
+
+import datetime as dt
+import uuid
+
+from sqlmodel import Field, SQLModel
+
+
+class RotationRules(SQLModel):
+    """A cycle of days, each with its workouts, in order: after the last day comes the first.
+    Workouts are your name presets, since they are matched to activities by name. No days means
+    no rotation."""
+
+    days: list[list[str]] = Field(default_factory=list)
+    show_on_home: bool = True  # also show yesterday, today and tomorrow on the GUI's home page
+
+
+class RotationActivity(SQLModel):
+    id: uuid.UUID
+    name: str | None  # as shown here: a local rename if there is one
+    sport_type: str | None
+    start_date: dt.datetime | None
+    workout: str | None  # the rotation workout it counts as, if any
+
+
+class RotationDay(SQLModel):
+    date: dt.date
+    # The rotation day (1 is the first), or None: nothing from the rotation was done
+    # (yesterday), or there is no rotation.
+    rotation_day: int | None
+    workouts: list[str]  # that rotation day's workouts
+    done: list[str]  # those of them done on this date
+    remaining: list[str]  # those not done (yet)
+    activities: list[RotationActivity]  # everything done on this date, oldest first
+
+
+class RotationStatus(SQLModel):
+    """What you did yesterday, what's on today (and how much of it is done) and what's next
+    tomorrow. Dates are in the server's TIMEZONE."""
+
+    days: list[list[str]]
+    yesterday: RotationDay
+    today: RotationDay
+    tomorrow: RotationDay

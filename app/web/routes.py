@@ -37,6 +37,7 @@ from app.core.security import create_token, hash_password, verify_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
+from app.models.rotation import RotationRules
 from app.models.strava import ActivitySums, GearKind, Period
 from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
 from app.services import (
@@ -46,6 +47,7 @@ from app.services import (
     gear,
     presets,
     rate_limit,
+    rotation,
     strava,
     users,
 )
@@ -112,6 +114,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
+    "rotation_saved": ("ok", "Rotation saved."),
+    "rotation_removed": ("ok", "Rotation removed."),
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
         "error",
@@ -346,6 +350,9 @@ async def home(
     }
     if _is_htmx(request):
         return render(request, "_week.html", user, **context)
+    rules = rotation.rules(user)
+    if rules.days and rules.show_on_home:
+        context["rotation"] = await rotation.status(session, user)
     return render(request, "home.html", user, **context)
 
 
@@ -792,6 +799,67 @@ def _bar_width(period: Period) -> float:
 # --- Gear ---------------------------------------------------------------------------
 
 
+async def _rotation_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    chosen: dict[str, str] | None = None,
+    show_on_home: bool | None = None,
+    error: str | None = None,
+) -> Response:
+    """The rotation page: yesterday, today and tomorrow, then a day for each name preset
+    (`chosen`, workout -> day number, as given on an error)."""
+    rules = rotation.rules(user)
+    if chosen is None:
+        chosen = {w: str(n) for n, day in enumerate(rules.days, 1) for w in day}
+    return render(
+        request,
+        "rotation.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        rotation=await rotation.status(session, user),
+        rules=rules,
+        choices=rotation.choices(user),
+        chosen=chosen,
+        show_on_home=rules.show_on_home if show_on_home is None else show_on_home,
+        day_numbers=range(1, rotation.MAX_DAYS + 1),
+        rotation_error=error,
+    )
+
+
+@router.get("/rotation")
+async def rotation_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    return await _rotation_page(request, session, user)
+
+
+@router.post("/rotation", dependencies=[CSRFChecked])
+async def save_rotation(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout: Annotated[list[str] | None, Form()] = None,
+    day: Annotated[list[str] | None, Form()] = None,
+    show_on_home: Annotated[bool, Form()] = False,
+) -> Response:
+    """Replace the rotation: a `day` number ("" for none) for each `workout`, in pairs."""
+    workouts, numbers = workout or [], day or []
+    try:
+        days = rotation.days_from_choices(workouts, numbers)
+        saved = await rotation.set_rules(
+            session, user, RotationRules(days=days, show_on_home=show_on_home)
+        )
+    except rotation.RotationError as error:
+        chosen = dict(zip(workouts, numbers, strict=False))
+        return await _rotation_page(request, session, user, chosen, show_on_home, str(error))
+    return redirect("/rotation", "rotation_saved" if saved.days else "rotation_removed")
+
+
+@router.post("/rotation/clear", dependencies=[CSRFChecked])
+async def clear_rotation(session: SessionDep, user: WebUser) -> Response:
+    await rotation.clear(session, user)
+    return redirect("/rotation", "rotation_removed")
+
+
 @router.get("/gear")
 async def gear_page(request: Request, session: SessionDep, user: WebUser) -> Response:
     items = await gear.list_gear(session, user.id)
@@ -966,6 +1034,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Python": platform.python_version(),
         },
         "repo_url": settings.repo_url,
+        "openapi_url": f"{settings.api_v1_prefix}/openapi.json",
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
         "devices": await devices.list_devices(session, user.id),

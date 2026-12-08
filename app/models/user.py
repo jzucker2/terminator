@@ -77,6 +77,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     name_presets: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB, nullable=True)
     )
+    # The workout rotation (see services/rotation.py): {"days": [[name, ...], ...],
+    # "show_on_home": bool}. None until the user sets one up.
+    workout_rotation: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSONB, nullable=True)
+    )
 
 
 class UserCreate(UserBase):

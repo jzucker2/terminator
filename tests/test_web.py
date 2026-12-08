@@ -814,3 +814,14 @@ async def test_admin_link_stands_out_for_superusers(client):
     assert "admin-link" not in (await client.get("/")).text
     _make_superuser("runner@example.com")
     assert 'class="admin-link"' in (await client.get("/")).text
+
+
+async def test_settings_links_the_api_docs_and_github(client):
+    await signup(client)
+    r = await client.get("/settings")
+    assert 'href="/docs"' in r.text and 'href="/redoc"' in r.text
+    assert 'href="/api/v1/openapi.json"' in r.text
+    assert 'class="github-link"' in r.text and 'aria-label="Source code on GitHub"' in r.text
+    assert ">Source code<" not in r.text
+    for path in ("/docs", "/redoc", "/api/v1/openapi.json"):
+        assert (await client.get(path)).status_code == 200
