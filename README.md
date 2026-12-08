@@ -333,12 +333,18 @@ The API serves Prometheus metrics at `GET /metrics` (not under `/api/v1`, and no
 It needs an API key with the `metrics` scope; anything else gets `401`. Turn metrics off with
 `METRICS_ENABLED=false`.
 
-- `http_requests_total{method, route, status}` and `http_request_duration_seconds{method, route}`:
-  `route` is the route template, such as `/api/v1/activities/{activity_id}`, never the real id, so
-  the number of time series stays bounded. Requests that match no route share `route="unmatched"`;
-  scrapes of `/metrics` itself aren't counted.
-- `http_requests_in_progress{method}`, `app_info{version}`, and the standard `process_*`
-  (Linux only) and `python_*` metrics.
+- `http_requests_total{method, handler, status}` and
+  `http_request_duration_seconds{method, handler}`: `handler` is the route template, such as
+  `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
+  bounded. Requests that match no route share `handler="none"`, and methods other than the
+  standard ones share `method="other"`. `status` is the exact code (`200`, `401`). Scrapes of
+  `/metrics` itself aren't counted.
+- `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
+
+The requests are instrumented by
+[prometheus-fastapi-instrumentator](https://github.com/trallnag/prometheus-fastapi-instrumentator),
+recording into the app's own metrics (see `app/core/metrics.py`). Its in-progress gauge is off,
+because it always registers on prometheus_client's global registry.
 
 Only the API container has metrics. The worker and the migrate container never load them,
 whatever `METRICS_ENABLED` says. The API runs as a single process, so its numbers are complete; if

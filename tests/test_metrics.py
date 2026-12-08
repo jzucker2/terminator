@@ -15,16 +15,22 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from httpx import ASGITransport, AsyncClient
+from prometheus_fastapi_instrumentator.middleware import PrometheusInstrumentatorMiddleware
 
 from app.core.config import Settings
-from app.core.metrics import MetricsMiddleware
+from app.core.metrics import UNMATCHED
 from app.core.version import get_version
 from app.main import create_app
 from tests.test_api_keys import make_key
 
 ROOT = Path(__file__).resolve().parent.parent
 # Modules that only the API should ever load.
-API_ONLY = ("prometheus_client", "app.core.metrics", "app.main")
+API_ONLY = (
+    "prometheus_client",
+    "prometheus_fastapi_instrumentator",
+    "app.core.metrics",
+    "app.main",
+)
 
 
 def _app(**settings) -> FastAPI:
@@ -57,8 +63,8 @@ def _sample(app: FastAPI, name: str, **labels: str) -> float | None:
     return app.state.metrics.registry.get_sample_value(name, labels)
 
 
-def _requests(app: FastAPI, route: str, status: str, method: str = "GET") -> float | None:
-    return _sample(app, "http_requests_total", method=method, route=route, status=status)
+def _requests(app: FastAPI, handler: str, status: str, method: str = "GET") -> float | None:
+    return _sample(app, "http_requests_total", method=method, handler=handler, status=status)
 
 
 # --- The endpoint ---------------------------------------------------------------------
@@ -78,17 +84,18 @@ async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, s
     assert f'app_info{{version="{get_version()}"}} 1.0' in body
     assert "http_request_duration_seconds_bucket" in body
 
+    assert any(m.cls is PrometheusInstrumentatorMiddleware for m in metrics_app.user_middleware)
     assert _requests(metrics_app, "/health/live", "200") == 2
     # The template, not the id, so each activity doesn't make a new time series.
     assert _requests(metrics_app, "/api/v1/activities/{activity_id}", "401") == 1
-    assert _requests(metrics_app, "unmatched", "404") == 1
+    assert _requests(metrics_app, UNMATCHED, "404") == 1
     timed = _sample(
-        metrics_app, "http_request_duration_seconds_count", method="GET", route="/health/live"
+        metrics_app, "http_request_duration_seconds_count", method="GET", handler="/health/live"
     )
     assert timed == 2
     # Scrapes aren't counted.
     assert "/metrics" not in {
-        s.labels.get("route")
+        s.labels.get("handler")
         for m in metrics_app.state.metrics.registry.collect()
         for s in m.samples
     }
@@ -107,7 +114,7 @@ async def test_metrics_not_in_openapi(mclient):
 async def test_disabled_means_no_endpoint_and_no_middleware(_migrated_db):
     app = _app(metrics_enabled=False)
     assert not hasattr(app.state, "metrics")
-    assert all(m.cls is not MetricsMiddleware for m in app.user_middleware)
+    assert all(m.cls is not PrometheusInstrumentatorMiddleware for m in app.user_middleware)
     async with await _client(app) as c:
         assert (await c.get("/metrics")).status_code == 404
         assert (await c.get("/health/live")).status_code == 200
@@ -127,23 +134,37 @@ async def test_apps_have_separate_registries(_migrated_db):
 
 
 @pytest.fixture
-def busy_app(metrics_app) -> Iterator[tuple[FastAPI, list[float], set[int]]]:
-    """Test routes: one async, one sync (FastAPI runs it in its threadpool)."""
-    peak: list[float] = []
+def busy_app(metrics_app) -> Iterator[tuple[FastAPI, list[int], set[int]]]:
+    """Test routes: one async, one sync (FastAPI runs it in its threadpool). Each records how
+    many handlers were running at once, to show the requests really overlapped."""
+    running = [0]
+    peak: list[int] = []
     threads: set[int] = set()
     lock = threading.Lock()
 
+    def enter() -> None:
+        with lock:
+            running[0] += 1
+            peak.append(running[0])
+
+    def leave() -> None:
+        with lock:
+            running[0] -= 1
+
     @metrics_app.get("/t/async")
     async def slow_async() -> dict[str, bool]:
+        enter()
         await asyncio.sleep(0.02)
+        leave()
         return {"ok": True}
 
     @metrics_app.get("/t/sync")
     def slow_sync() -> dict[str, bool]:
-        time.sleep(0.02)
+        enter()
         with lock:
             threads.add(threading.get_ident())
-            peak.append(_sample(metrics_app, "http_requests_in_progress", method="GET") or 0)
+        time.sleep(0.02)
+        leave()
         return {"ok": True}
 
     yield metrics_app, peak, threads
@@ -164,8 +185,6 @@ async def test_concurrent_async_and_threadpool_requests(busy_app, mclient):
     assert max(peak) > 1
     assert len(threads) > 1
     assert threading.get_ident() not in threads  # ...not on the event loop's thread
-    # ...and the in-progress gauge went back to zero.
-    assert _sample(app, "http_requests_in_progress", method="GET") == 0
 
 
 async def test_unhandled_error_is_counted_as_500_and_still_raised(metrics_app):
@@ -181,7 +200,6 @@ async def test_unhandled_error_is_counted_as_500_and_still_raised(metrics_app):
     async with await _client(metrics_app, raise_app_exceptions=False) as c:
         assert (await c.get("/t/boom")).status_code == 500
     assert _requests(metrics_app, "/t/boom", "500") == 2
-    assert _sample(metrics_app, "http_requests_in_progress", method="GET") == 0
 
 
 async def test_streaming_responses_pass_through(metrics_app, mclient):
@@ -199,7 +217,7 @@ async def test_streaming_responses_pass_through(metrics_app, mclient):
     assert _requests(metrics_app, "/t/stream", "200") == 1
     # Timed until the last chunk was sent, not just until the response started.
     total = _sample(
-        metrics_app, "http_request_duration_seconds_sum", method="GET", route="/t/stream"
+        metrics_app, "http_request_duration_seconds_sum", method="GET", handler="/t/stream"
     )
     assert total is not None and total >= 0.03
 

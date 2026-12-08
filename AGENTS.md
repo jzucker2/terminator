@@ -36,7 +36,7 @@ app/
   core/version.py       get_version() from the VERSION file; served at GET /version
   core/time.py          with_server_tz(): naive query datetimes -> TIMEZONE setting
   core/security.py      JWT (access/refresh/strava_state), argon2 hashing, Fernet encryption
-  core/metrics.py       Prometheus registry, ASGI middleware and /metrics (API process only)
+  core/metrics.py       Prometheus metrics via prometheus-fastapi-instrumentator, and /metrics
   models/               SQLModel tables AND request/response schemas, side by side
   api/deps.py           SessionDep, CurrentUser, QueueDep
   api/routes/           One router per area. Webhook router only mounts if enabled.
@@ -86,7 +86,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Metrics**: only `create_app` imports `app.core.metrics`, and only when `METRICS_ENABLED`, so
   the worker, migrations and CLI never load prometheus_client (tests check this in separate
   processes). Each app gets its own `CollectorRegistry`; never use prometheus_client's global
-  one. Label routes by template, never by raw path or ids.
+  one (so no instrumentator feature that registers there, such as its in-progress gauge).
+  Add HTTP metrics as functions passed to `Instrumentator.add`. Label routes by template,
+  never by raw path or ids.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through

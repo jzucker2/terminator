@@ -8,6 +8,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "fastapi[standard]>=0.165.2",
     "prometheus-client>=0.26.0",
+    "prometheus-fastapi-instrumentator>=8.1.0",
     "psycopg[binary]>=3.3.9",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.4",

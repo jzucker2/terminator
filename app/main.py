@@ -27,12 +27,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     if settings.metrics_enabled:
         # Imported here so nothing else (worker, migrations, CLI) loads prometheus_client.
-        from app.core.metrics import Metrics, MetricsMiddleware, metrics_router
+        from app.core.metrics import Metrics, metrics_router
 
         metrics = Metrics(get_version())
         app.state.metrics = metrics
         # Added last, so it's the outermost middleware and times everything inside it.
-        app.add_middleware(MetricsMiddleware, metrics=metrics, api_prefix=settings.api_v1_prefix)
+        metrics.instrument(app)
         app.include_router(metrics_router(metrics))
     app.include_router(health.router)
     app.include_router(build_api_router(), prefix=settings.api_v1_prefix)
