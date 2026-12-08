@@ -152,6 +152,19 @@ class ActivityRename(SQLModel):
     strava: bool = True
 
 
+class ActivityEdit(SQLModel):
+    """Changes to make on Strava. Leave a field out to keep it; at least one is needed."""
+
+    sport_type: str | None = None  # one of Strava's sport types, e.g. "Run", "Workout"
+    gear_id: str | None = None  # one of your gear ids (GET /gear)
+    # Take the gear off the activity. Refused (403) unless "Allow removing gear" is on in
+    # Settings; gear_id null is refused (422), so nothing removes gear by accident.
+    remove_gear: bool = False
+    description: str | None = Field(default=None, max_length=10_000)  # "" empties it
+    commute: bool | None = None
+    trainer: bool | None = None
+
+
 class ActivityCount(SQLModel):
     count: int
     # Sport type -> count, largest first. Activities without one are under "unknown".

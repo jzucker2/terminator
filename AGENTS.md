@@ -45,6 +45,7 @@ app/
   services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
   services/api_keys.py  API keys: create, list, revoke (shared by API, GUI, CLI), authenticate
   services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere
+  services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
@@ -92,14 +93,17 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   stravalib the refresh token: it would refresh without storing the new one.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
-  change Strava, then store what Strava returns (as `rename_activity` does), so a refused
+  change Strava, then store what Strava returns (every edit goes through `_write`, as
+  `rename_activity` and `edit_activity` do), so a refused
   change leaves our copy untouched. Local-only overrides (`local_name`) live in columns that
   `activity_values` never sets, so syncs can't overwrite them.
 - **Logins**: every login token carries the user's `session_epoch` (`create_token(...,
   epoch)`); check it with `decode_claims(...).current_for(user.session_epoch)` wherever a token
   logs someone in (API, refresh, web session). `log_out_everywhere` bumps it. Count logins,
   sign-ups and log-outs with `app.core.auth_events`, never prometheus_client directly. Granting
-  superuser stays CLI-only.
+  superuser stays CLI-only. Phone app logins carry a device id too (`create_token(...,
+  device=...)`); `get_current_login` and `/auth/refresh` accept them only while that `Device`
+  exists, so removing one logs the phone out. Never tie devices to API keys.
 - **API keys** (`services/api_keys.py`): for machines only. Protect a route with
   `Depends(require_api_key(ApiKeyScope.<scope>))`; routes for users keep `CurrentUser`. A new
   scope goes in `ApiKeyScope`, and in `SUPERUSER_SCOPES` if only superusers may hold it.

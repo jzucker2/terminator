@@ -24,6 +24,7 @@ the GUI, uv, Docker Compose.
   - [API keys](#api-keys)
   - [Metrics](#metrics)
 - [Accounts and sign-ups](#accounts-and-sign-ups)
+- [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
@@ -56,12 +57,12 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, and Rename |
+| Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
-| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 
@@ -81,6 +82,16 @@ How it works:
   The API does the same: `POST /api/v1/activities/{id}/rename` with
   `{"name": "...", "strava": true}` (`false` for here only), and
   `GET /api/v1/strava/connect?write=true` for the permission.
+- **Editing** an activity (the Edit button on its page) changes its sport type, gear,
+  description, and commute and trainer flags on Strava, then stores what Strava returns. Only
+  what you changed is sent, and the description gets the same `Updated by terminator` line as a
+  rename. It needs the same `activity:write` permission; if Strava refuses, nothing changes here.
+  The API: `PATCH /api/v1/activities/{id}` with any of `sport_type`, `gear_id`, `description`,
+  `commute` and `trainer`.
+  **Removing gear is off by default**, so no edit takes an activity's shoes or bike off by
+  accident: turn on "Allow removing gear from activities" under Settings › Strava edits (only in
+  the GUI, never the API). Then the edit dialog offers "Remove gear", and the API takes
+  `"remove_gear": true` (403 while it's off). `gear_id: null` is always refused.
 - **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
   edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
   Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.
@@ -535,7 +546,7 @@ still come only from the server (`make superuser`), never from the page or the A
 **Log out everywhere.** Settings › Logins ends every login you have: other browsers, API
 access and refresh tokens, and this browser. `POST /auth/logout-all` does the same from the API.
 Changing your password ends your other logins but keeps the browser you changed it in. API keys
-aren't affected (revoke them separately). How it works: each user has a counter that every token
+aren't affected (revoke them separately). Phone app devices are removed too (see below). How it works: each user has a counter that every token
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.
 
@@ -554,10 +565,34 @@ together: set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then trusts 
 `X-Forwarded-For`). Per-email limits work either way.
 
 **Metrics.** With metrics on, `/metrics` also has `auth_logins_total{via,result}` (`via`: web,
-api, refresh; `result`: success, failure, inactive, rate_limited), `auth_signups_total{result}`,
+api, device, refresh; `result`: success, failure, inactive, rate_limited), `auth_signups_total{result}`,
 `auth_logouts_everywhere_total{by}`, and a `users{state}` gauge (active, inactive, superuser,
 strava_linked) counted at each scrape. There's no count of active sessions: logins aren't
 stored, so there's nothing to count.
+
+## Phone app devices
+
+Groundwork for an iOS app with push notifications. Nothing sends notifications yet; this keeps
+track of where they'd go, tied to each phone's login.
+
+- The app logs in with `POST /auth/device-login`:
+  `{"email": ..., "password": ..., "device": {"name": "Ada's iPhone", "platform": "ios",
+  "app_version": "1.0", "push_token": "<APNs token>", "push_sandbox": false}}`. It gets the
+  usual access and refresh tokens plus a `device_id`, with the same rate limits as `/auth/login`.
+  `push_token` can wait: send it later with `PATCH /devices/current`.
+- Those tokens carry the device's id and work only while the device exists. Removing it logs
+  that phone out at once, and its push token goes with it. Refreshing records when it was
+  last seen.
+- `GET /devices` lists yours (push tokens are never shown, only whether there is one);
+  `PATCH /devices/current` sets the app's push token, name or version (`push_token: null`
+  stops notifications); `DELETE /devices/current` logs the phone out from the app; and
+  `DELETE /devices/{id}` removes one from any login (a lost phone). Settings › Logins lists
+  them with a Remove button.
+- Log out everywhere, and changing your password, remove every device.
+- A push token belongs to one app install, so if it turns up on another device (a reinstall,
+  or someone else logging in on that phone) it moves there, and nobody gets another person's
+  notifications.
+- Devices log in with the user's password, never with API keys, which stay machine-only.
 
 ## To do
 
@@ -566,10 +601,10 @@ Bigger features, roughly in order:
 - [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
   and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
   `/totals` combine sources.
-- [ ] **More edits on Strava** with the `activity:write` permission already used for renaming:
-  sport type, gear, description, and the commute and trainer flags.
 - [ ] **Totals split by sport**: stacked bars on the Totals page (running and workouts in the same
   week), from the `by_sport` totals the API already has.
+- [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
+  finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 

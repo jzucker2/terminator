@@ -6,10 +6,11 @@ these helpers through a threadpool; the RQ worker calls them directly.
 
 import re
 import uuid
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import requests
 import structlog
@@ -18,7 +19,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, func, select, update
 from stravalib import Client, exc
 from stravalib.model import SummaryActivity, SummaryAthlete
-from stravalib.strava_model import DetailedGear
+from stravalib.strava_model import DetailedGear, SportType
 
 from app.core.config import get_settings
 from app.core.db import sync_session
@@ -519,7 +520,7 @@ _NOTE = re.compile(rf"\s*{re.escape(NOTE_PREFIX)} v\S+\s*$")
 def with_note(description: str | None, version: str) -> str:
     """The description with our note at the end, replacing an earlier one, so renaming
     twice doesn't stack notes."""
-    base = _NOTE.sub("", description or "").rstrip()
+    base = without_note(description)
     note = f"{NOTE_PREFIX} v{version}"
     return f"{base}\n\n{note}" if base else note
 
@@ -539,7 +540,7 @@ EDIT_ERROR_STATUS = {
     "edit_refused": (403, "Strava refused the change: link again with the activity:write scope"),
     "edit_not_found": (404, "Strava doesn't have that activity any more"),
     "edit_rate_limited": (429, "Strava's rate limit is used up; try again later"),
-    "edit_failed": (502, "Renaming on Strava failed; nothing changed"),
+    "edit_failed": (502, "Changing it on Strava failed; nothing changed"),
 }
 
 
@@ -557,6 +558,102 @@ def rename_activity_now(user_id: uuid.UUID, strava_id: int, name: str) -> None:
 def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: str) -> None:
     """Rename an activity on Strava, add our note to its description, then store what Strava
     returns, clearing any local-only name. Nothing changes here if Strava refuses."""
+    _write(
+        session,
+        user_id,
+        strava_id,
+        lambda current: {
+            "name": name,
+            "description": with_note(current.description, get_version()),
+        },
+        clear_local_name=True,
+    )
+
+
+# The sport types Strava accepts (stravalib's list), for edits.
+SPORT_TYPES: tuple[str, ...] = tuple(sorted(get_args(SportType.model_fields["root"].annotation)))
+NO_GEAR = "none"  # what Strava takes as gear_id to remove an activity's gear
+
+
+@dataclass(frozen=True)
+class ActivityChanges:
+    """Fields to change on Strava; None leaves one as it is. `gear_id` NO_GEAR removes it."""
+
+    sport_type: str | None = None
+    gear_id: str | None = None
+    description: str | None = None  # without our note: it's added on the way out
+    commute: bool | None = None
+    trainer: bool | None = None
+
+
+def edit_activity_now(user_id: uuid.UUID, strava_id: int, changes: ActivityChanges) -> None:
+    """`edit_activity` with its own session, for routes (run it in a threadpool)."""
+    with sync_session() as session:
+        edit_activity(session, user_id, strava_id, changes)
+
+
+def edit_activity(
+    session: Session, user_id: uuid.UUID, strava_id: int, changes: ActivityChanges
+) -> None:
+    """Change an activity's sport type, gear, description or commute and trainer flags on
+    Strava, then store what Strava returns. Like a rename it adds our note to the description.
+    Only fields that differ from Strava's are sent. Nothing changes here if Strava refuses."""
+
+    def fields(current: Any) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if changes.sport_type is not None and changes.sport_type != _str(current.sport_type):
+            out["sport_type"] = changes.sport_type
+        if changes.gear_id is not None and changes.gear_id != (current.gear_id or NO_GEAR):
+            out["gear_id"] = changes.gear_id
+        for flag in ("commute", "trainer"):
+            value = getattr(changes, flag)
+            if value is not None and value != bool(getattr(current, flag)):
+                out[flag] = value
+        text = current.description if changes.description is None else changes.description
+        out["description"] = with_note(text, get_version())
+        return out
+
+    _write(session, user_id, strava_id, fields)
+
+
+def fetch_description_now(user_id: uuid.UUID, strava_id: int) -> str | None:
+    """An activity's description from Strava (the summaries syncs store have none), for the
+    edit form. Raises EditError like an edit would. Run it in a threadpool."""
+    with sync_session() as session:
+        account = get_account(session, user_id)
+        if account is None:
+            raise EditError("not_linked")
+        try:
+            current = authed_client(session, account).get_activity(strava_id)
+            session.commit()
+        except exc.ObjectNotFound:
+            raise EditError("edit_not_found") from None
+        except exc.RateLimitExceeded:
+            raise EditError("edit_rate_limited") from None
+        except Exception:
+            log.warning("strava.description_fetch_failed", strava_id=strava_id, exc_info=True)
+            raise EditError("edit_failed") from None
+        if current.athlete is None or current.athlete.id != account.athlete_id:
+            raise EditError("edit_not_found")
+        return current.description
+
+
+def without_note(description: str | None) -> str:
+    """A description as the user wrote it: our note taken off the end."""
+    return _NOTE.sub("", description or "").rstrip()
+
+
+def _write(
+    session: Session,
+    user_id: uuid.UUID,
+    strava_id: int,
+    fields: Callable[[Any], dict[str, Any]],
+    *,
+    clear_local_name: bool = False,
+) -> None:
+    """Fetch the activity from Strava, send `fields(current)` as an update, and store what
+    Strava returns. Every edit goes through here: checks the write permission, that the
+    activity is this athlete's, and maps Strava's errors to EditError."""
     account = get_account(session, user_id)
     if account is None:
         raise EditError("not_linked")
@@ -570,9 +667,7 @@ def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: 
         session.commit()  # hold nothing open across Strava calls
         if current.athlete is None or current.athlete.id != account.athlete_id:
             raise EditError("edit_not_found")
-        updated = client.update_activity(
-            strava_id, name=name, description=with_note(current.description, get_version())
-        )
+        updated = client.update_activity(strava_id, **fields(current))
     except EditError:
         raise
     except exc.ObjectNotFound:
@@ -580,19 +675,20 @@ def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: 
     except exc.RateLimitExceeded:
         raise EditError("edit_rate_limited") from None
     except Exception as error:
-        log.warning("strava.rename_failed", strava_id=strava_id, exc_info=True)
+        log.warning("strava.edit_failed", strava_id=strava_id, exc_info=True)
         raise EditError("edit_refused" if grant_revoked(error) else "edit_failed") from None
-    log.info("strava.activity_renamed", strava_id=strava_id, user_id=str(user_id))
+    log.info("strava.activity_edited", strava_id=strava_id, user_id=str(user_id))
     try:
         with still_linked(session, account, link) as row:
             upsert_activity(session, row, updated)
-            session.exec(
-                update(StravaActivity)
-                .where(
-                    col(StravaActivity.strava_id) == strava_id,
-                    col(StravaActivity.user_id) == row.user_id,
+            if clear_local_name:
+                session.exec(
+                    update(StravaActivity)
+                    .where(
+                        col(StravaActivity.strava_id) == strava_id,
+                        col(StravaActivity.user_id) == row.user_id,
+                    )
+                    .values(local_name=None)
                 )
-                .values(local_name=None)
-            )
     except LinkChangedError:
-        pass  # renamed on Strava; the account was relinked meanwhile, so keep nothing here
+        pass  # changed on Strava; the account was relinked meanwhile, so keep nothing here

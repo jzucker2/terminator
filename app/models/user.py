@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr
-from sqlalchemy import Column, Integer, String
+from sqlalchemy import Boolean, Column, Integer, String, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -67,6 +67,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
         default=TimeFormat.h24,
         sa_column=Column(String(10), nullable=False, server_default=TimeFormat.h24.value),
     )
+    # Off by default, so no edit removes an activity's gear by accident: while it's off the
+    # GUI and the API refuse to. Changed only in the GUI's settings, not the API.
+    allow_gear_removal: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
@@ -105,6 +110,7 @@ class UserPublic(UserBase):
     week_start: WeekStart
     units: Units
     time_format: TimeFormat
+    allow_gear_removal: bool  # set in the GUI's settings only
 
 
 class Preferences(SQLModel):

@@ -124,6 +124,8 @@ class FakeStrava:
             **self.detail_extra,
             **{k: v for k, v in changes.items() if v is not None},
         }
+        if current.get("gear_id") == "none":  # how Strava is told to remove the gear
+            current["gear_id"] = None
         return DetailedActivity.model_validate(make_activity(activity_id, **current))
 
     def get_gear(self, gear_id: str) -> DetailedGear:

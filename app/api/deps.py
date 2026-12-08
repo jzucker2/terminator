@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -10,9 +11,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import get_settings
 from app.core.db import get_async_session
 from app.core.security import InvalidTokenError, decode_claims
-from app.models import ApiKey, User
+from app.models import ApiKey, Device, User
 from app.models.api_key import ApiKeyScope
-from app.services import api_keys
+from app.services import api_keys, devices
 from app.worker.queue import get_queue, get_redis
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{get_settings().api_v1_prefix}/auth/login")
@@ -36,7 +37,15 @@ CREDENTIALS_ERROR = HTTPException(
 )
 
 
-async def get_current_user(session: SessionDep, token: TokenDep) -> User:
+@dataclass(frozen=True)
+class Login:
+    """Who a request's access token logs in, and the phone app device it belongs to, if any."""
+
+    user: User
+    device: Device | None
+
+
+async def get_current_login(session: SessionDep, token: TokenDep) -> Login:
     try:
         claims = decode_claims(token, "access")
     except InvalidTokenError:
@@ -44,7 +53,20 @@ async def get_current_user(session: SessionDep, token: TokenDep) -> User:
     user = await session.get(User, claims.user_id)
     if user is None or not user.is_active or not claims.current_for(user.session_epoch):
         raise CREDENTIALS_ERROR
-    return user
+    device = None
+    if claims.device_id is not None:
+        # A device's login lasts only as long as the device: removing it logs the phone out.
+        device = await devices.get(session, user.id, claims.device_id)
+        if device is None:
+            raise CREDENTIALS_ERROR
+    return Login(user, device)
+
+
+CurrentLogin = Annotated[Login, Depends(get_current_login)]
+
+
+async def get_current_user(login: CurrentLogin) -> User:
+    return login.user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]

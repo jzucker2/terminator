@@ -1,3 +1,4 @@
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -15,18 +16,19 @@ from app.core.security import (
     verify_password,
 )
 from app.models import User
+from app.models.device import DeviceLogin, DeviceTokens
 from app.models.user import RefreshRequest, TokenPair, UserPublic, UserRegister
-from app.services import rate_limit, users
+from app.services import devices, rate_limit, users
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 SIGNUP_STATUS = {"closed": 403, "invite": 403, "taken": 409}
 
 
-def _tokens(user: User) -> TokenPair:
+def _tokens(user: User, device: uuid.UUID | None = None) -> TokenPair:
     return TokenPair(
-        access_token=create_access_token(user.id, user.session_epoch),
-        refresh_token=create_refresh_token(user.id, user.session_epoch),
+        access_token=create_access_token(user.id, user.session_epoch, device),
+        refresh_token=create_refresh_token(user.id, user.session_epoch, device),
     )
 
 
@@ -107,6 +109,18 @@ async def login(
     return _tokens(user)
 
 
+@router.post("/device-login", status_code=status.HTTP_201_CREATED)
+async def device_login(
+    body: DeviceLogin, request: Request, session: SessionDep, redis: RedisDep
+) -> DeviceTokens:
+    """Log in from the phone app. Makes a device (with its push token, if the app has one
+    yet) and returns tokens tied to it: they stop working when the device is removed (from
+    the app, Settings, or log out everywhere). Same limits and errors as `/auth/login`."""
+    user = await check_login(request, session, redis, body.email, body.password, "device")
+    device = await devices.register(session, user, body.device)
+    return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
+
+
 @router.post("/refresh")
 async def refresh(body: RefreshRequest, request: Request, session: SessionDep) -> TokenPair:
     try:
@@ -118,8 +132,14 @@ async def refresh(body: RefreshRequest, request: Request, session: SessionDep) -
     if user is None or not user.is_active or not claims.current_for(user.session_epoch):
         auth_events.login(request, "refresh", "failure")
         raise CREDENTIALS_ERROR
+    if claims.device_id is not None:
+        device = await devices.get(session, user.id, claims.device_id)
+        if device is None:  # removed: that phone is logged out
+            auth_events.login(request, "refresh", "failure")
+            raise CREDENTIALS_ERROR
+        await devices.touch(session, device)
     auth_events.login(request, "refresh", "success")
-    return _tokens(user)
+    return _tokens(user, claims.device_id)
 
 
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
