@@ -100,7 +100,7 @@ the webhook) and read again once the job finishes.
 
 | Filter | Example | Matches |
 | --- | --- | --- |
-| `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names) |
+| `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names; `unknown` matches activities with no sport type) |
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |

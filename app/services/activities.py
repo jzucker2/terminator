@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, or_
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -18,7 +18,8 @@ UNKNOWN_SPORT = "unknown"
 
 @dataclass(frozen=True)
 class ActivityFilters:
-    # Any of these sport types (exact match). Empty means all.
+    # Any of these sport types (exact match). "unknown" matches activities with none.
+    # Empty means all.
     sport_types: tuple[str, ...] = ()
     # Bounds on start_date: `after` is inclusive, `before` exclusive. Naive values use TIMEZONE.
     after: datetime | None = None
@@ -33,7 +34,15 @@ class ActivityFilters:
 def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
     conds: list[ColumnElement[bool]] = [col(Activity.user_id) == user_id]
     if f.sport_types:
-        conds.append(col(Activity.sport_type).in_(f.sport_types))
+        named = [s for s in f.sport_types if s != UNKNOWN_SPORT]
+        matches: list[ColumnElement[bool]] = []
+        if named:
+            matches.append(col(Activity.sport_type).in_(named))
+        if UNKNOWN_SPORT in f.sport_types:
+            # The same rows count_activities groups under "unknown": no sport type at all.
+            matches.append(col(Activity.sport_type).is_(None))
+            matches.append(col(Activity.sport_type) == "")
+        conds.append(or_(*matches))
     if after := with_server_tz(f.after):
         conds.append(col(Activity.start_date) >= after)
     if before := with_server_tz(f.before):

@@ -18,7 +18,10 @@ router = APIRouter(prefix="/activities", tags=["activities"])
 def activity_filters(
     sport_type: Annotated[
         list[str] | None,
-        Query(description="Repeat for several, e.g. sport_type=Run&sport_type=TrailRun"),
+        Query(
+            description="Repeat for several, e.g. sport_type=Run&sport_type=TrailRun. "
+            '"unknown" matches activities with no sport type.'
+        ),
     ] = None,
     after: Annotated[
         datetime | None,

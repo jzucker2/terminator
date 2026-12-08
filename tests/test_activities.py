@@ -254,3 +254,30 @@ async def test_count_uses_server_timezone(client, auth_headers, seeded, monkeypa
     assert (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()["count"] == 0
     monkeypatch.setattr(get_settings(), "timezone", ZoneInfo("America/New_York"))
     assert (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()["count"] == 1
+
+
+@pytest.fixture
+def untyped(auth_headers) -> None:
+    """One Run plus two activities with no sport type: NULL and an empty string."""
+    uid = _user_id()
+    day = datetime(2026, 7, 1, tzinfo=UTC)
+    _add(uid, 20, day)
+    _add(uid, 21, day, sport_type=None)
+    _add(uid, 22, day, sport_type="")
+
+
+async def test_unknown_key_round_trips_as_filter(client, auth_headers, untyped):
+    # Every key the count returns must work as a sport_type filter for the same rows.
+    counts = (await client.get(COUNT_URL, headers=auth_headers)).json()["by_sport_type"]
+    assert counts == {"unknown": 2, "Run": 1}
+    for sport, n in counts.items():
+        params = {"sport_type": sport}
+        listed = (await client.get(URL, headers=auth_headers, params=params)).json()
+        counted = (await client.get(COUNT_URL, headers=auth_headers, params=params)).json()
+        assert listed["total"] == counted["count"] == n, sport
+
+
+async def test_unknown_combines_with_named_types(client, auth_headers, untyped):
+    params = [("sport_type", "unknown"), ("sport_type", "Run")]
+    body = (await client.get(URL, headers=auth_headers, params=params)).json()
+    assert sorted(_ids(body)) == [20, 21, 22]
