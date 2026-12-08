@@ -6,6 +6,26 @@ Postgres, with background jobs on Redis.
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
 Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, Docker Compose.
 
+## Contents
+
+- [Quick start](#quick-start)
+- [Using the API](#using-the-api)
+  - [Access tokens](#access-tokens)
+  - [Syncing](#syncing)
+  - [Reading activities](#reading-activities)
+  - [Totals](#totals)
+  - [Gear](#gear)
+  - [Timezone](#timezone)
+  - [Jobs](#jobs)
+  - [Superusers](#superusers)
+  - [API keys](#api-keys)
+  - [Metrics](#metrics)
+- [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
+- [Development](#development)
+- [CI / images](#ci--images)
+- [Versioning and releases](#versioning-and-releases)
+- [Security notes](#security-notes)
+
 ## Quick start
 
 1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
@@ -310,10 +330,41 @@ make api-keys                                                 # list (add all=1 
 make revoke-api-key prefix=3f9a1c0b7e42                       # stop one
 ```
 
-Superusers can do the same over HTTP: `POST /api-keys` with
-`{"name": "prometheus", "scopes": ["metrics"], "expires_in_days": 365}` (the response has the
-key, owned by you), `GET /api-keys` (every user's keys; `include_revoked=true` for revoked
-ones), and `DELETE /api-keys/{id}`.
+Superusers can do the same over HTTP, with their login token:
+
+```bash
+TOKEN=$(make -s token email=me@example.com)   # a superuser's login token
+
+# Create: the response is the only time the key is shown. It's owned by you.
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "prometheus", "scopes": ["metrics"], "expires_in_days": 365}' \
+  localhost:8847/api/v1/api-keys
+
+# List every user's keys, newest first (add ?include_revoked=true for revoked ones)
+curl -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys
+
+# Revoke one, by the id from the list
+curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys/<id>
+```
+
+The list never includes the key or its hash. Each entry has:
+
+| Field | What it is |
+| --- | --- |
+| `id` | The key's id; revoke with `DELETE /api-keys/{id}` |
+| `name` | Its label, e.g. `"prometheus"` |
+| `prefix` | The visible middle part of the key (`tk_<prefix>_…`), to tell keys apart |
+| `scopes` | e.g. `["metrics"]` |
+| `user_id` | The owner |
+| `created_at` | When it was created |
+| `last_used_at` | Last successful use (updated at most once a minute); `null` if never used |
+| `expires_at` | When it stops working; `null` if it never expires |
+| `revoked_at` | When it was revoked; `null` if it wasn't |
+
+Revoking takes effect on the key's next request. The key stays in the database, so it still
+shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
+`404`. `make api-keys` shows the same information, with the owner's email, and
+`make revoke-api-key prefix=...` revokes by prefix.
 
 - A key looks like `tk_3f9a1c0b7e42_…`. The middle part is its prefix: it identifies the key in
   listings and isn't secret. The whole key is shown only when it's created; the database keeps
