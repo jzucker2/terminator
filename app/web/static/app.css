@@ -24,6 +24,8 @@
   --strava: #fc4c02;
   --stripe: #f3f5f8;
   --row-hover: #e8eef9;
+  --today: #fff7e0;
+  --today-stripe: #fcefcb;
   --head-bg: #e6eaf0;
   --head-text: #2b3440;
   --admin: #a16207;
@@ -53,6 +55,8 @@
     --danger: #ef5350;
     --stripe: #20262e;
     --row-hover: #26303d;
+    --today: #2e2a1c;
+    --today-stripe: #363020;
     --head-bg: #2a313b;
     --head-text: #d5dbe3;
     --admin: #fbbf24;
@@ -152,6 +156,11 @@ tr.muted td { color: var(--muted); }
 /* Every other row shaded, and the row under the pointer highlighted, so rows are easy to follow. */
 tbody tr:nth-child(even) { background: var(--stripe); }
 tbody tr:hover { background: var(--row-hover); }
+/* Today's activities: a warm tint and an accent edge (screen readers hear "today"). */
+tbody tr.today { background: var(--today); }
+tbody tr.today:nth-child(even) { background: var(--today-stripe); }  /* keeps the striping */
+tbody tr.today:hover, tbody tr.today:nth-child(even):hover { background: var(--row-hover); }
+tbody tr.today > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 td form { margin: 0; }
 .tag {
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;

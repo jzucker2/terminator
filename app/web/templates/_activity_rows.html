@@ -38,11 +38,13 @@
     <th><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   {% for a in result.items %}
-  <tr>
+  {%- set is_today = a.start_date_local is not none and a.start_date_local.date() == today %}
+  <tr{% if is_today %} class="today"{% endif %}>
     {%- for column in lead %}
     <td class="nowrap">{{ cell(column, a) }}</td>
     {%- endfor %}
     <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a>
+      {%- if is_today %}<span class="visually-hidden"> (today)</span>{% endif %}
       {%- if a.preset_name %} <span class="tag preset-tag" title="Renamed with this name preset">Preset</span>
       {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}</td>
     {%- for column in rest %}

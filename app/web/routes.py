@@ -315,6 +315,8 @@ def render(
             "activity_columns": activity_columns(user.activity_columns if user else None),
             "gear_columns": gear_columns(user.gear_columns if user else None),
             "gear_names": {},
+            # In TIMEZONE; activity lists mark the rows whose local start date is today.
+            "today": datetime.now(settings.timezone).date(),
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,

@@ -108,3 +108,18 @@ async def test_columns_through_the_api(client, auth_headers):
         f"{API}/users/me/preferences", json={"activity_columns": ["nope"]}, headers=auth_headers
     )
     assert r.status_code == 422
+
+
+async def test_todays_activities_are_marked(client, fake):
+    fake.activities.append(make_activity(5, days_ago=0, name="Today's run"))
+    await signup(client)
+    await link_strava(client)
+    for url in ("/activities", "/"):
+        rows = (await client.get(url)).text.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        today, other = (
+            [r for r in rows.split("<tr")[1:] if "Today&#39;s run" in r],
+            [r for r in rows.split("<tr")[1:] if "Tempo" in r],
+        )
+        assert today[0].startswith(' class="today">')
+        assert '<span class="visually-hidden"> (today)</span>' in today[0]
+        assert not other[0].startswith(' class="today"') and "(today)" not in other[0]
