@@ -14,6 +14,8 @@
   --error-text: #8a1c1c;
   --danger: #c62828;
   --strava: #fc4c02;
+  --stripe: #f3f5f8;
+  --row-hover: #e8eef9;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +33,8 @@
     --error-bg: #3a1717;
     --error-text: #f5b1b1;
     --danger: #ef5350;
+    --stripe: #20262e;
+    --row-hover: #26303d;
   }
 }
 * { box-sizing: border-box; }
@@ -103,6 +107,9 @@ th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-a
 th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.muted td { color: var(--muted); }
+/* Every other row shaded, and the row under the pointer highlighted, so rows are easy to follow. */
+tbody tr:nth-child(even) { background: var(--stripe); }
+tbody tr:hover { background: var(--row-hover); }
 td form { margin: 0; }
 .tag {
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;
