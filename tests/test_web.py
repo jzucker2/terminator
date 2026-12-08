@@ -603,9 +603,10 @@ async def test_home_shows_a_weeks_totals_by_sport(client, fake):
     assert f'hx-get="/?week={(_week_of(1) - timedelta(weeks=1)).isoformat()}"' in r.text
 
 
-async def test_home_never_shows_future_weeks(client):
+async def test_home_never_shows_future_weeks(client, clock):
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))  # a Wednesday
     await signup(client)
-    this_week = charts.period_start(date.today(), "week")
+    this_week = date(2026, 12, 7)
     for week in ("2999-01-01", "not-a-date", None):
         r = await client.get("/" + (f"?week={week}" if week else ""))
         assert r.status_code == 200

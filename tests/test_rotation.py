@@ -16,8 +16,17 @@ DAYS = [["Back & Bis", "Planks & Abs"], ["Chest & Tris", "Leg Day"]]
 _ids = itertools.count(1000)
 
 
+# A fixed day, so "yesterday, today, tomorrow" never straddle a midnight mid-test.
+TODAY = date(2026, 12, 9)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_day(clock) -> None:
+    clock(datetime.combine(TODAY, time(20), get_settings().timezone))
+
+
 def _today() -> date:
-    return datetime.now(get_settings().timezone).date()
+    return TODAY
 
 
 def _add(days_ago: int, name: str, local_name: str | None = None, hour: int = 7) -> None:
