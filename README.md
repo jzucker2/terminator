@@ -58,7 +58,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
@@ -100,6 +100,16 @@ How it works:
   The API: `GET /api/v1/users/me/name-presets`, `PUT .../name-presets/{sport_type}` with
   `{"names": [...]}`, `DELETE .../name-presets/{sport_type}`, and `DELETE .../name-presets` to
   go back to the defaults. Settings uses the same code (`services/presets.py`).
+  Renaming with a preset also **links** the activity to it (`preset_name`, tagged "Preset"), so
+  it's known to be that workout, not just named like it; a custom name drops the link, and
+  syncs never change it. In the API, rename with `"preset": true` (422 if the name isn't one
+  of your presets).
+- **Generic names**: Strava names new activities "<time of day> <sport>", such as "Morning
+  Run" or "Lunch Activity". Activities still named like that are tagged "Not renamed", and the
+  Activities page's Name filter (or `generic_name=true` on the API) finds them;
+  `generic_name=false` finds the renamed ones. A local rename counts as renamed. The sport
+  labels are Strava's English ones (`GENERIC_SPORTS` in `app/models/strava.py`); a name with
+  one not listed there counts as renamed.
 - Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
   the browser back to Account with a message (instead of answering with JSON).
 - The commit and build date on the settings page come from the image: CI and `make up` pass
@@ -224,6 +234,7 @@ combined with AND:
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+| `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
   the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
@@ -268,18 +279,22 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and tomorrow
 ```
 
-- What's next follows what you did, not the calendar. An activity counts as a workout when its
-  name (a local rename if it has one) matches, ignoring case and spacing; renaming it with the
-  preset does that in one click. So `PUT` accepts only your presets (of any sport type) and
-  workouts already in the rotation, which stay if you remove the preset later. The day after the last one you did is
+- What's next follows what you did, not the calendar. An activity counts as the workout it's
+  linked to by renaming it with that preset. One without a link (renamed before links existed,
+  or on Strava) counts when its name (a local rename if it has one) matches, ignoring case and
+  spacing. So `PUT` accepts only your presets (of any sport type) and workouts already in the
+  rotation, which stay if you remove the preset later. The day after the last one you did is
   next, so a missed day shifts the rotation instead of skipping workouts. With nothing done in
   the last 60 days, it starts again from the first day.
+- Activities that count as no workout are listed under "Also"; those still named generically
+  ("Morning Activity") get a rename link, to pick the preset.
 - A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
   its workouts as `done` and `remaining`; until you start one, `today` is the next day and
   `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,
   today becomes that day and tomorrow follows it.
-- Two to 7 days, at most 10 workouts a day, and each workout in only one day. `DELETE /rotation/rules`
-  (or Clear rotation on the page, which asks first) removes the rotation. Dates are in `TIMEZONE`, as for weekly totals.
+- Two to 7 days, at most 10 workouts a day, and each workout in only one day.
+  `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
+  rotation. Dates are in `TIMEZONE`, as for weekly totals.
 
 ### Gear
 

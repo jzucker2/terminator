@@ -96,8 +96,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
   `rename_activity` and `edit_activity` do), so a refused
-  change leaves our copy untouched. Local-only overrides (`local_name`) live in columns that
-  `activity_values` never sets, so syncs can't overwrite them.
+  change leaves our copy untouched. Local-only overrides (`local_name`, and `preset_name`, the
+  preset an activity was renamed with) live in columns that `activity_values` never sets, so
+  syncs can't overwrite them; `_write(..., local={...})` sets them after a Strava edit.
 - **Logins**: every login token carries the user's `session_epoch` (`create_token(...,
   epoch)`); check it with `decode_claims(...).current_for(user.session_epoch)` wherever a token
   logs someone in (API, refresh, web session). `log_out_everywhere` bumps it. Count logins,

@@ -1,13 +1,45 @@
+import re
 import uuid
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
+from pydantic import computed_field
 from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
+
+# Strava names new activities "<time of day> <sport>", such as "Morning Run" or "Evening Weight
+# Training". An activity still named like that hasn't been renamed. The sports are Strava's
+# English labels; a name with a label not listed here counts as renamed.
+GENERIC_TIMES = ("Morning", "Lunch", "Afternoon", "Evening", "Night")
+GENERIC_SPORTS = (
+    "Activity",
+    "Run", "Trail Run", "Virtual Run",
+    "Ride", "Mountain Bike Ride", "Gravel Ride", "E-Bike Ride", "E-Mountain Bike Ride",
+    "Virtual Ride", "Velomobile", "Handcycle", "Wheelchair",
+    "Walk", "Hike", "Snowshoe",
+    "Swim",
+    "Workout", "Weight Training", "Yoga", "Pilates", "HIIT", "CrossFit", "Crossfit",
+    "Elliptical", "Stair-Stepper", "Row", "Rowing", "Virtual Row",
+    "Alpine Ski", "Nordic Ski", "Backcountry Ski", "Roller Ski", "Snowboard",
+    "Ice Skate", "Inline Skate", "Skateboard",
+    "Kayaking", "Canoe", "Stand Up Paddling", "Surf", "Sail", "Windsurf", "Kitesurf",
+    "Rock Climb", "Golf", "Tennis", "Pickleball", "Padel", "Badminton", "Squash",
+    "Table Tennis", "Racquetball", "Soccer",
+)  # fmt: skip
+# Both Python's re and Postgres's `~` read it the same way.
+GENERIC_NAME_PATTERN = (
+    f"^({'|'.join(GENERIC_TIMES)}) ({'|'.join(re.escape(s) for s in GENERIC_SPORTS)})$"
+)
+_GENERIC_NAME = re.compile(GENERIC_NAME_PATTERN)
+
+
+def is_generic_name(name: str | None) -> bool:
+    """Whether `name` is one Strava gives new activities (so not renamed yet)."""
+    return name is not None and _GENERIC_NAME.match(name) is not None
 
 
 class StravaAccount(UUIDPrimaryKey, Timestamps, table=True):
@@ -64,6 +96,10 @@ class ActivityBase(SQLModel):
     # A name given here only (a local rename), shown instead of `name`. Syncs never change
     # it; renaming on Strava clears it.
     local_name: str | None = Field(default=None, max_length=255)
+    # The name preset it was renamed with (here or on Strava), so it's known to be that
+    # workout, not just named like it. Renaming with a custom name clears it; syncs never
+    # change it.
+    preset_name: str | None = Field(default=None, max_length=255)
 
 
 class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
@@ -136,6 +172,13 @@ class GearPublic(GearBase, GearUsage):
 class ActivityPublic(ActivityBase):
     id: uuid.UUID
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def generic_name(self) -> bool:
+        """True while it has a name Strava gives new activities ("Morning Run"), so it hasn't
+        been renamed; a local rename counts."""
+        return is_generic_name(self.local_name or self.name)
+
 
 class ActivityDetail(ActivityPublic):
     """One activity, with Strava's full stored payload."""
@@ -150,6 +193,10 @@ class ActivityRename(SQLModel):
     # True: rename on Strava too (needs the activity:write permission) and add a note to its
     # description. False: rename here only; Strava keeps its name and syncs won't undo it.
     strava: bool = True
+    # True: `name` is one of your name presets, and the activity is linked to it
+    # (`preset_name`), so the workout rotation counts it as that workout. 422 if it isn't one.
+    # False clears any link.
+    preset: bool = False
 
 
 class ActivityEdit(SQLModel):

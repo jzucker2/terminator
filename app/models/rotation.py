@@ -21,6 +21,8 @@ class RotationActivity(SQLModel):
     sport_type: str | None
     start_date: dt.datetime | None
     workout: str | None  # the rotation workout it counts as, if any
+    preset_name: str | None  # the name preset it was renamed with, if any
+    generic_name: bool  # still named as Strava names new ones ("Morning Activity")
 
 
 class RotationDay(SQLModel):

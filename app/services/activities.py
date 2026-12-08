@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.time import with_server_tz
 from app.models import StravaActivity, StravaGear
 from app.models.strava import (
+    GENERIC_NAME_PATTERN,
     ActivityCount,
     ActivityPage,
     ActivityPublic,
@@ -46,6 +47,9 @@ class ActivityFilters:
     trainer: bool | None = None
     manual: bool | None = None
     private: bool | None = None
+    # True: only activities still named as Strava names new ones ("Morning Run"), so not
+    # renamed yet. False: only renamed ones. None means either.
+    generic_name: bool | None = None
 
 
 def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
@@ -80,6 +84,10 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
     ):
         if wanted is not None:
             conds.append(col(column).is_(wanted))
+    if f.generic_name is not None:
+        shown = func.coalesce(col(StravaActivity.local_name), col(StravaActivity.name), "")
+        generic = shown.regexp_match(GENERIC_NAME_PATTERN)
+        conds.append(generic if f.generic_name else ~generic)
     return conds
 
 
@@ -228,9 +236,13 @@ async def get_activity(
     return activity
 
 
-async def rename_locally(session: AsyncSession, activity: StravaActivity, name: str) -> None:
-    """Show `name` here without changing Strava. Giving Strava's own name back clears it."""
+async def rename_locally(
+    session: AsyncSession, activity: StravaActivity, name: str, preset: bool = False
+) -> None:
+    """Show `name` here without changing Strava. Giving Strava's own name back clears it.
+    `preset`: `name` is a name preset, so link the activity to it (or clear the link)."""
     activity.local_name = None if name == activity.name else name
+    activity.preset_name = name if preset else None
     session.add(activity)
     await session.commit()
 

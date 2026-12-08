@@ -16,7 +16,10 @@
     {% endif %}
     {% set others = d.activities | rejectattr("workout") | list %}
     {% if others %}
-    <p class="muted also">Also: {% for a in others %}<a href="/activities/{{ a.id }}">{{ a.name or "Untitled" }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p class="muted also">Also: {% for a in others %}<a href="/activities/{{ a.id }}">{{ a.name or "Untitled" }}</a>
+      {%- if a.generic_name %}{% set rename_url = "/activities/%s/rename?%s" | format(a.id, {"next": request.url.path} | urlencode) %}
+      (<a href="{{ rename_url }}" hx-get="{{ rename_url }}" hx-target="#modal" aria-label="Rename {{ a.name }} with a preset">rename</a>){% endif %}
+      {%- if not loop.last %}, {% endif %}{% endfor %}</p>
     {% endif %}
   </section>
   {% endfor %}

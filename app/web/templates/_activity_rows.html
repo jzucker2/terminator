@@ -7,7 +7,9 @@
   {% for a in result.items %}
   <tr>
     <td class="nowrap">{{ a.start_date_local | when }}</td>
-    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a></td>
+    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a>
+      {%- if a.preset_name %} <span class="tag preset-tag" title="Renamed with this name preset">Preset</span>
+      {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}</td>
     <td>{{ a.sport_type or "–" }}</td>
     <td class="num">{{ a.distance_m | distance }}</td>
     <td class="num">{{ a.moving_time_s | duration }}</td>

@@ -38,7 +38,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
 from app.models.rotation import RotationRules
-from app.models.strava import ActivitySums, GearKind, Period
+from app.models.strava import ActivitySums, GearKind, Period, is_generic_name
 from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
 from app.services import (
     activities,
@@ -193,6 +193,7 @@ templates.env.filters.update(
     local=_local,
 )
 templates.env.globals.update(
+    is_generic_name=is_generic_name,
     pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
@@ -508,6 +509,7 @@ async def activities_page(
     gear_id: Annotated[str | None, Query(alias="gear")] = None,
     after: str | None = None,
     before: str | None = None,
+    named: Annotated[str | None, Query(pattern="^(generic|renamed)?$")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
     before_day = _parse_day(before)
@@ -517,6 +519,7 @@ async def activities_page(
         after=_parse_day(after),
         # The form's "to" date is inclusive; the filter's `before` isn't.
         before=before_day + timedelta(days=1) if before_day else None,
+        generic_name={"generic": True, "renamed": False}.get(named or ""),
     )
     result = await activities.list_activities(
         session, user.id, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE, filters=filters
@@ -524,7 +527,13 @@ async def activities_page(
     pages = max(1, -(-result.total // PAGE_SIZE))
     query = {
         k: v
-        for k, v in {"sport": sport, "gear": gear_id, "after": after, "before": before}.items()
+        for k, v in {
+            "sport": sport,
+            "gear": gear_id,
+            "after": after,
+            "before": before,
+            "named": named,
+        }.items()
         if v
     }
     context: dict[str, Any] = {
@@ -544,7 +553,13 @@ async def activities_page(
         sports=sports.by_sport_type,
         gear_list=await gear.list_gear(session, user.id),
         no_gear=NO_GEAR,
-        filters={"sport": sport, "gear": gear_id, "after": after, "before": before},
+        filters={
+            "sport": sport,
+            "gear": gear_id,
+            "after": after,
+            "before": before,
+            "named": named,
+        },
         linked=await _account(session, user) is not None,
         **context,
     )
@@ -617,7 +632,9 @@ async def rename(
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    name = strava.tidy_name(preset or name)
+    # A preset button links the activity to that preset (when it still is one).
+    linked_preset = presets.find(user, preset) if preset else None
+    name = linked_preset or strava.tidy_name(preset or name)
     page = safe_next(next, f"/activities/{activity.id}")
     if not name or len(name) > NAME_MAX:
         account = await _account(session, user)
@@ -634,12 +651,15 @@ async def rename(
             next=page,
             error=f"The name must be 1 to {NAME_MAX} characters.",
         )
+    is_preset = linked_preset is not None
     if where == "local":
-        await activities.rename_locally(session, activity, name)
+        await activities.rename_locally(session, activity, name, is_preset)
         return redirect(page, "renamed_here")
 
     try:
-        await run_in_threadpool(strava.rename_activity_now, user.id, activity.strava_id, name)
+        await run_in_threadpool(
+            strava.rename_activity_now, user.id, activity.strava_id, name, is_preset
+        )
     except strava.EditError as error:
         return redirect(page, error.code)
     return redirect(page, "renamed")

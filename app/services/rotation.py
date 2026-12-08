@@ -1,9 +1,11 @@
 """Workout rotation: a cycle of days, each with its workouts (such as "Back & Bis" and
 "Planks & Abs" one day, "Chest & Tris" and "Leg Day" the next).
 
-What's next follows what you did, not the calendar. Activities count as workouts by name (the
-name shown here, local renames included, ignoring case and spacing), and the rotation day after
-the last one you did is next. So a missed day shifts the rotation instead of skipping workouts.
+What's next follows what you did, not the calendar. An activity counts as the workout it was
+renamed with (its linked preset, `preset_name`); one without a link (renamed before links, or
+elsewhere) counts by name: the name shown here, local renames included, ignoring case and
+spacing. The rotation day after the last one you did is next, so a missed day shifts the
+rotation instead of skipping workouts.
 
 A date counts as a rotation day when any of that day's workouts was done on it. A workout can be
 in only one day, so a date rarely matches two; when it does, the day with the most workouts done
@@ -19,6 +21,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import get_settings
 from app.models import StravaActivity, User
 from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
+from app.models.strava import is_generic_name
 from app.services import presets
 
 MAX_DAYS = 7
@@ -42,6 +45,11 @@ def rules(user: User) -> RotationRules:
 
 def _key(name: str) -> str:
     return " ".join(name.split()).casefold()
+
+
+def _workout_key(activity: StravaActivity) -> str:
+    """The workout an activity counts as: its linked preset, or else its name."""
+    return _key(activity.preset_name or activity.local_name or activity.name or "")
 
 
 def choices(user: User) -> list[tuple[str, str | None]]:
@@ -147,7 +155,7 @@ def _day(
     workouts_by_key: dict[str, str],
 ) -> RotationDay:
     planned = list(days[index]) if index is not None else []
-    done_keys = {_key(a.local_name or a.name or "") for a in activities}
+    done_keys = {_workout_key(a) for a in activities}
     return RotationDay(
         date=on,
         rotation_day=None if index is None else index + 1,
@@ -160,7 +168,9 @@ def _day(
                 name=a.local_name or a.name,
                 sport_type=a.sport_type,
                 start_date=a.start_date,
-                workout=workouts_by_key.get(_key(a.local_name or a.name or "")),
+                workout=workouts_by_key.get(_workout_key(a)),
+                preset_name=a.preset_name,
+                generic_name=is_generic_name(a.local_name or a.name),
             )
             for a in activities
         ],
@@ -188,7 +198,7 @@ async def status(session: AsyncSession, user: User, today: date | None = None) -
             by_date.setdefault(activity.start_date.astimezone(tz).date(), []).append(activity)
 
     def index_on(on: date) -> int | None:
-        keys = {_key(a.local_name or a.name or "") for a in by_date.get(on, [])}
+        keys = {_workout_key(a) for a in by_date.get(on, [])}
         return _rotation_day(days, keys)
 
     yesterday = today - timedelta(days=1)

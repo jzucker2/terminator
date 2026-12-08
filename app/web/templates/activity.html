@@ -9,6 +9,8 @@
   <a class="button secondary" href="/activities/{{ activity.id }}/edit"
      hx-get="/activities/{{ activity.id }}/edit" hx-target="#modal">Edit</a>
 </div>
+{% if activity.preset_name %}<p class="muted"><span class="tag preset-tag">Preset</span> Renamed with your name preset “{{ activity.preset_name }}”.</p>
+{% elif is_generic_name(activity.local_name or activity.name) %}<p class="muted"><span class="tag">Not renamed</span> Still the name Strava gave it.</p>{% endif %}
 {% if activity.local_name %}<p class="muted">Renamed here only. On Strava it's “{{ activity.name or "Untitled" }}”.</p>{% endif %}
 <p class="muted">{{ sport_label(activity.sport_type) if activity.sport_type else "Unknown sport" }} · {{ activity.start_date_local | when }}{% if activity.timezone %} ({{ activity.timezone }}){% endif %}</p>
 {% if description %}<p class="description">{{ description }}</p>{% endif %}

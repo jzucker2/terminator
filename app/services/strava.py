@@ -549,15 +549,20 @@ def tidy_name(name: str) -> str:
     return " ".join(name.split())
 
 
-def rename_activity_now(user_id: uuid.UUID, strava_id: int, name: str) -> None:
+def rename_activity_now(
+    user_id: uuid.UUID, strava_id: int, name: str, preset: bool = False
+) -> None:
     """`rename_activity` with its own session, for routes (run it in a threadpool)."""
     with sync_session() as session:
-        rename_activity(session, user_id, strava_id, name)
+        rename_activity(session, user_id, strava_id, name, preset)
 
 
-def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: str) -> None:
+def rename_activity(
+    session: Session, user_id: uuid.UUID, strava_id: int, name: str, preset: bool = False
+) -> None:
     """Rename an activity on Strava, add our note to its description, then store what Strava
-    returns, clearing any local-only name. Nothing changes here if Strava refuses."""
+    returns, clearing any local-only name. `preset`: `name` is a name preset, so link the
+    activity to it (otherwise any link is cleared). Nothing changes here if Strava refuses."""
     _write(
         session,
         user_id,
@@ -566,7 +571,7 @@ def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: 
             "name": name,
             "description": with_note(current.description, get_version()),
         },
-        clear_local_name=True,
+        local={"local_name": None, "preset_name": name if preset else None},
     )
 
 
@@ -649,7 +654,7 @@ def _write(
     strava_id: int,
     fields: Callable[[Any], dict[str, Any]],
     *,
-    clear_local_name: bool = False,
+    local: dict[str, Any] | None = None,
 ) -> None:
     """Fetch the activity from Strava, send `fields(current)` as an update, and store what
     Strava returns. Every edit goes through here: checks the write permission, that the
@@ -681,14 +686,14 @@ def _write(
     try:
         with still_linked(session, account, link) as row:
             upsert_activity(session, row, updated)
-            if clear_local_name:
+            if local:  # columns of ours that Strava doesn't have (activity_values never sets)
                 session.exec(
                     update(StravaActivity)
                     .where(
                         col(StravaActivity.strava_id) == strava_id,
                         col(StravaActivity.user_id) == row.user_id,
                     )
-                    .values(local_name=None)
+                    .values(**local)
                 )
     except LinkChangedError:
         pass  # changed on Strava; the account was relinked meanwhile, so keep nothing here
