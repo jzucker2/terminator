@@ -44,3 +44,16 @@ class TokenPair(SQLModel):
 
 class RefreshRequest(SQLModel):
     refresh_token: str
+
+
+class NamePresets(SQLModel):
+    """Quick names for renaming activities, by Strava sport type."""
+
+    presets: dict[str, list[str]]
+    defaults: bool  # true until the user edits them
+
+
+class NamePresetsUpdate(SQLModel):
+    # One sport type's names, in order. Blank and repeated names are dropped; none removes
+    # the sport type.
+    names: list[str]

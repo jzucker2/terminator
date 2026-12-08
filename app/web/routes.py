@@ -712,8 +712,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "repo_url": settings.repo_url,
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
-        "presets": presets.presets(user),
-        "preset_defaults": user.name_presets is None,
+        "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
     }

@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import User
+from app.models.user import NamePresets
 
 DEFAULT_PRESETS: dict[str, list[str]] = {
     "Workout": ["Planks & Abs", "Back & Bis", "Chest & Tris", "Leg Day", "Post Run Stretch"],
@@ -26,6 +27,11 @@ def presets(user: User) -> dict[str, list[str]]:
     """The user's presets by sport type, sorted by sport type."""
     stored = user.name_presets if user.name_presets is not None else DEFAULT_PRESETS
     return {sport: list(stored[sport]) for sport in sorted(stored) if stored[sport]}
+
+
+def state(user: User) -> NamePresets:
+    """What the API returns and the settings page shows."""
+    return NamePresets(presets=presets(user), defaults=user.name_presets is None)
 
 
 def for_sport(user: User, sport_type: str | None) -> list[str]:

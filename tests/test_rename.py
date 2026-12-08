@@ -337,3 +337,48 @@ async def test_api_connect_can_ask_for_write(client, auth_headers, fake):
     assert "activity:write" in fake.calls[-1][1]["scope"]
     await client.get("/api/v1/strava/connect", headers=auth_headers)
     assert "activity:write" not in fake.calls[-1][1]["scope"]
+
+
+async def test_api_name_presets(client, auth_headers):
+    url = "/api/v1/users/me/name-presets"
+    r = await client.get(url, headers=auth_headers)
+    assert r.json() == {"presets": presets.DEFAULT_PRESETS, "defaults": True}
+    assert (await client.get(url)).status_code == 401
+
+    r = await client.put(
+        f"{url}/Run", json={"names": ["Tempo", " Long  run", "", "Tempo"]}, headers=auth_headers
+    )
+    assert r.status_code == 200
+    assert r.json() == {
+        "presets": {"Run": ["Tempo", "Long run"], **presets.DEFAULT_PRESETS},
+        "defaults": False,
+    }
+
+    r = await client.delete(f"{url}/Workout", headers=auth_headers)
+    assert r.json()["presets"] == {"Run": ["Tempo", "Long run"]}
+
+    r = await client.put(f"{url}/Run", json={"names": ["x" * 256]}, headers=auth_headers)
+    assert r.status_code == 422 and "255" in r.json()["detail"]
+    r = await client.put(
+        f"{url}/Run", json={"names": [str(i) for i in range(31)]}, headers=auth_headers
+    )
+    assert r.status_code == 422
+
+    r = await client.delete(url, headers=auth_headers)
+    assert r.json() == {"presets": presets.DEFAULT_PRESETS, "defaults": True}
+
+
+async def test_settings_and_api_share_presets(client, auth_headers):
+    """The settings page shows what the API set, for the same user."""
+    await client.put(
+        "/api/v1/users/me/name-presets/Ride",
+        json={"names": ["Coffee ride"]},
+        headers=auth_headers,
+    )
+    await client.get("/login")
+    await client.post(
+        "/login",
+        data={"email": "runner@example.com", "password": "hunter2hunter2", "csrf": csrf(client)},
+    )
+    page = await client.get("/settings")
+    assert "Coffee ride" in page.text and "Save Ride" in page.text

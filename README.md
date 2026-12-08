@@ -80,6 +80,9 @@ How it works:
 - **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
   edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
   Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.
+  The API: `GET /api/v1/users/me/name-presets`, `PUT .../name-presets/{sport_type}` with
+  `{"names": [...]}`, `DELETE .../name-presets/{sport_type}`, and `DELETE .../name-presets` to
+  go back to the defaults. Settings uses the same code (`services/presets.py`).
 - Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
   the browser back to Account with a message (instead of answering with JSON).
 - The commit and build date on the settings page come from the image: CI and `make up` pass
