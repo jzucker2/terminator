@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ activity.local_name or activity.name or "activity" }}{% endblock %}
+{% block content %}
+<p><a href="{{ next }}">← Back</a></p>
+<section class="narrow card">
+  <h1>Edit activity</h1>
+  {% include "_edit_form.html" %}
+</section>
+{% endblock %}

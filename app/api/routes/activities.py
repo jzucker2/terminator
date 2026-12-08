@@ -1,4 +1,4 @@
-"""Activities already stored in Postgres. These endpoints never call Strava."""
+"""Activities stored in Postgres. Only the edits (rename, PATCH) call Strava."""
 
 import uuid
 from datetime import datetime
@@ -12,6 +12,7 @@ from app.models import StravaActivity
 from app.models.strava import (
     ActivityCount,
     ActivityDetail,
+    ActivityEdit,
     ActivityPage,
     ActivityRename,
     ActivityTotals,
@@ -155,5 +156,35 @@ async def rename_activity(
         except strava.EditError as error:
             code, detail = strava.EDIT_ERROR_STATUS[error.code]
             raise HTTPException(code, detail) from None
+    await session.refresh(activity)
+    return activity
+
+
+@router.patch("/{activity_id}", response_model=ActivityDetail)
+async def edit_activity(
+    activity_id: uuid.UUID, body: ActivityEdit, session: SessionDep, user: CurrentUser
+) -> StravaActivity:
+    """Change an activity on Strava: sport type, gear, description, commute or trainer.
+    Leave out what you don't change; `gear_id: null` removes the gear. (Rename with
+    `POST /{activity_id}/rename`.)
+
+    Like renaming, it needs the `activity:write` permission (403 without it), adds
+    `Updated by terminator v<version>` to the end of the description, and stores what Strava
+    returns. If Strava refuses, nothing changes here. 422 for an unknown sport type or gear.
+    """
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    sent = body.model_dump(exclude_unset=True)
+    if "gear_id" in sent and sent["gear_id"] is None:
+        sent["gear_id"] = strava.NO_GEAR
+    changes = strava.ActivityChanges(**{k: v for k, v in sent.items() if v is not None})
+    if problem := await activities.check_changes(session, user.id, changes):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    try:
+        await run_in_threadpool(strava.edit_activity_now, user.id, activity.strava_id, changes)
+    except strava.EditError as error:
+        code, detail = strava.EDIT_ERROR_STATUS[error.code]
+        raise HTTPException(code, detail) from None
     await session.refresh(activity)
     return activity

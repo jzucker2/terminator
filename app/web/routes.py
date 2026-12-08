@@ -35,11 +35,20 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, hash_password, verify_password
 from app.core.version import get_version
-from app.models import StravaAccount, User
+from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
 from app.models.strava import ActivitySums, GearKind, Period
 from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
-from app.services import activities, api_keys, gear, presets, rate_limit, strava, users
+from app.services import (
+    activities,
+    api_keys,
+    devices,
+    gear,
+    presets,
+    rate_limit,
+    strava,
+    users,
+)
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.jobs import JobFilters
@@ -98,6 +107,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "user_updated": ("ok", "User updated."),
     "user_logged_out": ("ok", "That user's logins have all ended."),
     "invite_withdrawn": ("ok", "Invite withdrawn."),
+    "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
@@ -113,7 +123,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "edit_not_found": ("error", "Strava doesn't have that activity any more."),
     "edit_rate_limited": ("error", "Strava's rate limit is used up. Try again in a while."),
-    "edit_failed": ("error", "Renaming on Strava failed. Nothing changed; please try again."),
+    "edit_failed": ("error", "Changing it on Strava failed. Nothing changed; please try again."),
+    "edited": ("ok", "Changed on Strava and here."),
 }
 
 # Totals chart: metric -> (label, totals bucket field).
@@ -627,6 +638,98 @@ async def rename(
     return redirect(page, "renamed")
 
 
+async def _edit_context(
+    session: SessionDep, user: User, activity: StravaActivity, next: str | None
+) -> dict[str, Any]:
+    """What the edit form needs. The description comes from Strava when we haven't stored it
+    (syncs store summaries, which have none); if Strava can't be asked, the form leaves the
+    description out and the edit keeps it."""
+    account = await _account(session, user)
+    can_write = account is not None and strava.can_write(account)
+    description: str | None = None
+    description_known = "description" in activity.raw
+    if description_known:
+        description = activity.raw.get("description")
+    elif can_write:
+        try:
+            description = await run_in_threadpool(
+                strava.fetch_description_now, user.id, activity.strava_id
+            )
+            description_known = True
+        except strava.EditError:
+            pass
+    return {
+        "activity": activity,
+        "linked": account is not None,
+        "can_write": can_write,
+        "sport_types": strava.SPORT_TYPES,
+        "gear_list": await gear.list_gear(session, user.id),
+        "description": strava.without_note(description),
+        "description_known": description_known,
+        "next": safe_next(next, f"/activities/{activity.id}"),
+    }
+
+
+@router.get("/activities/{activity_id}/edit")
+async def edit_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    activity_id: uuid.UUID,
+    next: str | None = None,
+) -> Response:
+    """The edit form (sport type, gear, description, flags): a dialog for HTMX, or a page of
+    its own without JavaScript."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    template = "_edit_dialog.html" if _is_htmx(request) else "edit.html"
+    return render(request, template, user, **await _edit_context(session, user, activity, next))
+
+
+@router.post("/activities/{activity_id}/edit", dependencies=[CSRFChecked])
+async def edit(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    activity_id: uuid.UUID,
+    sport_type: Annotated[str, Form()] = "",
+    gear_id: Annotated[str, Form()] = "",
+    description: Annotated[str, Form()] = "",
+    has_description: Annotated[bool, Form()] = False,
+    commute: Annotated[bool, Form()] = False,
+    trainer: Annotated[bool, Form()] = False,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Send the form's values to Strava. Unchanged fields aren't sent (see edit_activity).
+    The description only counts when the form showed it (`has_description`)."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    changes = strava.ActivityChanges(
+        sport_type=sport_type or None,  # none chosen: an activity with an unknown sport
+        gear_id=gear_id or strava.NO_GEAR,
+        description=description.replace("\r\n", "\n") if has_description else None,
+        commute=commute,
+        trainer=trainer,
+    )
+    page = safe_next(next, f"/activities/{activity.id}")
+    if problem := await activities.check_changes(session, user.id, changes):
+        context = await _edit_context(session, user, activity, next)
+        return render(
+            request,
+            "edit.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            **{**context, "error": problem},
+        )
+    try:
+        await run_in_threadpool(strava.edit_activity_now, user.id, activity.strava_id, changes)
+    except strava.EditError as error:
+        return redirect(page, error.code)
+    return redirect(page, "edited")
+
+
 # --- Totals -------------------------------------------------------------------------
 
 
@@ -864,6 +967,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "repo_url": settings.repo_url,
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
+        "devices": await devices.list_devices(session, user.id),
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
@@ -945,6 +1049,16 @@ async def change_password(
     response = redirect("/settings", "password_changed")
     start_session(response, user)
     return response
+
+
+@router.post("/settings/devices/{device_id}/delete", dependencies=[CSRFChecked])
+async def remove_device(session: SessionDep, user: WebUser, device_id: uuid.UUID) -> Response:
+    """Remove a phone app device: it's logged out and gets no more notifications."""
+    device = await devices.get(session, user.id, device_id)
+    if device is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
+    await devices.remove(session, device)
+    return redirect("/settings", "device_removed", _anchor="sessions")
 
 
 @router.post("/settings/logout-all", dependencies=[CSRFChecked])

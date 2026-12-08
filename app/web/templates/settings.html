@@ -45,8 +45,35 @@
   <form method="post" action="/settings/logout-all">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit" class="danger" data-confirm="Log out everywhere?"
-            data-confirm-detail="Every browser and API token you're logged in with stops working, including this one. API keys keep working.">Log out everywhere</button>
+            data-confirm-detail="Every browser, device and API token you're logged in with stops working, including this one. API keys keep working.">Log out everywhere</button>
   </form>
+  {% if devices %}
+  <h3>Devices</h3>
+  <p class="muted">Phone apps logged in to your account. Removing one logs it out and stops its notifications.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Name</th><th>App</th><th>Notifications</th><th>Added</th><th>Last seen</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+    {% for d in devices %}
+    <tr>
+      <td>{{ d.name }}</td>
+      <td class="nowrap">{{ "iOS" if d.platform == "ios" else d.platform }}{% if d.app_version %} {{ d.app_version }}{% endif %}</td>
+      <td>{% if d.push_token %}on{% if d.push_sandbox %} (development){% endif %}{% else %}off{% endif %}</td>
+      <td class="nowrap">{{ d.created_at | local }}</td>
+      <td class="nowrap">{{ d.last_seen_at | local }}</td>
+      <td>
+        <form method="post" action="/settings/devices/{{ d.id }}/delete">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="danger small" data-confirm="Remove “{{ d.name }}”?"
+                  data-confirm-detail="It's logged out at once and gets no more notifications." data-confirm-button="Remove device">Remove</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
 </section>
 
 <section class="card" id="password">

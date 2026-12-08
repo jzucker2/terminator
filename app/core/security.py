@@ -24,10 +24,15 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 def create_token(
-    subject: str | uuid.UUID, token_type: TokenType, expires_in: timedelta, epoch: int = 0
+    subject: str | uuid.UUID,
+    token_type: TokenType,
+    expires_in: timedelta,
+    epoch: int = 0,
+    device: uuid.UUID | None = None,
 ) -> str:
     """A signed token. `epoch` is the user's session_epoch: bumping it ("log out
-    everywhere") invalidates every token issued before (see TokenClaims)."""
+    everywhere") invalidates every token issued before (see TokenClaims). `device` ties a
+    phone app's login to its Device row, so removing the device logs it out."""
     settings = get_settings()
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
@@ -38,19 +43,23 @@ def create_token(
         "jti": uuid.uuid4().hex,
         "ep": epoch,
     }
+    if device is not None:
+        payload["dev"] = str(device)
     return jwt.encode(
         payload, settings.secret_key.get_secret_value(), algorithm=settings.jwt_algorithm
     )
 
 
-def create_access_token(user_id: uuid.UUID, epoch: int = 0) -> str:
+def create_access_token(user_id: uuid.UUID, epoch: int = 0, device: uuid.UUID | None = None) -> str:
     minutes = get_settings().access_token_expire_minutes
-    return create_token(user_id, "access", timedelta(minutes=minutes), epoch)
+    return create_token(user_id, "access", timedelta(minutes=minutes), epoch, device)
 
 
-def create_refresh_token(user_id: uuid.UUID, epoch: int = 0) -> str:
+def create_refresh_token(
+    user_id: uuid.UUID, epoch: int = 0, device: uuid.UUID | None = None
+) -> str:
     days = get_settings().refresh_token_expire_days
-    return create_token(user_id, "refresh", timedelta(days=days), epoch)
+    return create_token(user_id, "refresh", timedelta(days=days), epoch, device)
 
 
 class InvalidTokenError(Exception):
@@ -63,6 +72,9 @@ class TokenClaims:
     # The user's session_epoch when the token was issued. Only tokens whose epoch matches
     # the user's current one are accepted. Tokens from before epochs existed count as 0.
     epoch: int
+    # The Device a phone app's login belongs to; None for other logins. A device token is
+    # only accepted while its device still exists.
+    device_id: uuid.UUID | None = None
 
     def current_for(self, session_epoch: int) -> bool:
         return self.epoch == session_epoch
@@ -89,7 +101,10 @@ def decode_claims(token: str, expected_type: TokenType) -> TokenClaims:
         epoch = payload.get("ep", 0)
         if not isinstance(epoch, int):
             raise InvalidTokenError("bad epoch")
-        return TokenClaims(uuid.UUID(payload["sub"]), epoch)
+        device = payload.get("dev")
+        return TokenClaims(
+            uuid.UUID(payload["sub"]), epoch, uuid.UUID(device) if device is not None else None
+        )
     except (jwt.PyJWTError, ValueError) as exc:
         raise InvalidTokenError(str(exc)) from exc
 

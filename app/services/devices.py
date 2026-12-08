@@ -1,0 +1,77 @@
+"""Devices (phone app logins, with push tokens), shared by the API and the GUI."""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import update
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.models import Device, User
+from app.models.device import DeviceInfo, DevicePlatform, DevicePublic
+
+
+async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | None) -> None:
+    """Take `push_token` off any other device: it now reaches this one (see Device)."""
+    await session.exec(
+        update(Device)
+        .where(col(Device.push_token) == push_token, col(Device.id) != keep)
+        .values(push_token=None)
+    )
+
+
+async def register(session: AsyncSession, user: User, info: DeviceInfo) -> Device:
+    device = Device(
+        id=uuid.uuid4(), user_id=user.id, last_seen_at=datetime.now(UTC), **info.model_dump()
+    )
+    if info.push_token:
+        await _release(session, info.push_token, device.id)
+    session.add(device)
+    await session.commit()
+    await session.refresh(device)
+    return device
+
+
+async def update_device(session: AsyncSession, device: Device, changes: dict[str, Any]) -> None:
+    """Apply the fields the app sent (DeviceUpdate, unset ones left out)."""
+    if changes.get("push_token"):
+        await _release(session, changes["push_token"], device.id)
+    for field, value in changes.items():
+        setattr(device, field, value)
+    session.add(device)
+    await session.commit()
+    await session.refresh(device)
+
+
+async def touch(session: AsyncSession, device: Device) -> None:
+    device.last_seen_at = datetime.now(UTC)
+    session.add(device)
+    await session.commit()
+
+
+async def get(session: AsyncSession, user_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
+    device = await session.get(Device, device_id)
+    return device if device is not None and device.user_id == user_id else None
+
+
+async def list_devices(session: AsyncSession, user_id: uuid.UUID) -> list[Device]:
+    query = (
+        select(Device).where(Device.user_id == user_id).order_by(col(Device.last_seen_at).desc())
+    )
+    return list(await session.exec(query))
+
+
+async def remove(session: AsyncSession, device: Device) -> None:
+    """Log the device out: its tokens stop working, and its push token goes with it."""
+    await session.delete(device)
+    await session.commit()
+
+
+def public(device: Device, current: uuid.UUID | None = None) -> DevicePublic:
+    return DevicePublic(
+        **device.model_dump(exclude={"push_token", "platform"}),
+        platform=DevicePlatform(device.platform),  # the database gives back a plain str
+        has_push_token=device.push_token is not None,
+        current=device.id == current,
+    )

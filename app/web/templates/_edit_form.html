@@ -1,0 +1,46 @@
+{#- Changes go to Strava, then we store what it returns. Rename has its own form. #}
+{% if not can_write %}
+<p class="flash error">
+  {% if not linked %}Link Strava on the <a href="/account">Account</a> page to edit activities.
+  {% else %}Strava hasn't allowed edits yet. <a href="/account/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).{% endif %}
+</p>
+{% endif %}
+<form method="post" action="/activities/{{ activity.id }}/edit" class="stack">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  <label>Sport
+    <select name="sport_type">
+      {% if activity.sport_type not in sport_types %}<option value="" selected disabled>{{ sport_label(activity.sport_type) }}</option>{% endif %}
+      {% for t in sport_types %}<option value="{{ t }}" {% if t == activity.sport_type %}selected{% endif %}>{{ sport_label(t) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gear
+    <select name="gear_id">
+      <option value="">No gear</option>
+      {% for g in gear_list %}<option value="{{ g.strava_id }}" {% if g.strava_id == activity.gear_id %}selected{% endif %}>{{ g.name or g.strava_id }}{% if g.deleted_in_strava %} (deleted on Strava){% endif %}</option>{% endfor %}
+    </select>
+  </label>
+  {% if description_known %}
+  <input type="hidden" name="has_description" value="true">
+  <label>Description
+    <textarea name="description" rows="4" maxlength="10000">{{ description }}</textarea>
+  </label>
+  <p class="hint muted">“Updated by terminator v{{ version }}” is added to the end on Strava.</p>
+  {% else %}
+  <p class="hint muted">The description couldn't be loaded from Strava, so it stays as it is.</p>
+  {% endif %}
+  <fieldset>
+    <legend>Flags</legend>
+    <label class="check"><input type="checkbox" name="commute" value="true" {% if activity.commute %}checked{% endif %}> Commute</label>
+    <label class="check"><input type="checkbox" name="trainer" value="true" {% if activity.trainer %}checked{% endif %}> Indoor / trainer</label>
+  </fieldset>
+  <div class="row">
+    <button type="submit" {% if not can_write %}disabled{% endif %}>Save on Strava</button>
+    {% if in_dialog %}
+    <button type="submit" class="link" formmethod="dialog" formnovalidate>Cancel</button>
+    {% else %}
+    <a href="{{ next }}">Cancel</a>
+    {% endif %}
+  </div>
+</form>

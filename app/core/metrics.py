@@ -44,7 +44,7 @@ from app.models.api_key import ApiKeyScope
 from app.services.users import user_counts
 
 METRICS_PATH = "/metrics"
-AUTH_VIAS = ("web", "api", "refresh")
+AUTH_VIAS = ("web", "api", "device", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
 # Requests that match no route (404s, scanners) are all labelled handler="none" by the

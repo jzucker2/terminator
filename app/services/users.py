@@ -8,14 +8,14 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import hash_password
-from app.models import Invite, StravaAccount, StravaActivity, User
+from app.models import Device, Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
 from app.models.user import AdminUser, Preferences
 
@@ -122,6 +122,8 @@ async def log_out_everywhere(session: AsyncSession, user: User) -> None:
             .returning(col(User.session_epoch))
         )
     ).scalar_one()
+    # Devices' logins have just ended too; with them go their push tokens.
+    await session.exec(delete(Device).where(col(Device.user_id) == user.id))
     await session.commit()
     set_committed_value(user, "session_epoch", epoch)
 
