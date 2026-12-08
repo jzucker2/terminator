@@ -710,13 +710,29 @@ Bigger features, roughly in order:
   filters on the Gear page and `GET /gear`; `GET /gear/default`; the edit dialog lists only
   active gear, defaults first; every bike and pair of shoes from the athlete profile, and
   Strava's `retired` flag if it sends one. The Gear page's columns are customizable too.
-- [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
-  swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
-  activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
-  Our own simple line icons, not Strava's, as one SVG sprite in `app/web/static` (no icon
-  font or CDN; fine under the CSP), drawn in `currentColor` so they follow light and dark.
-  One shared lookup from sport type to icon, with a generic fallback for the many types
-  without one; decorative (`aria-hidden`), since the type's name is always shown too.
+- [x] **Icons by type** (0.13.0): our own line icons (`app/web/static/icons.svg`) beside each
+  activity's sport type and each gear's kind, in the activity lists, the activity page, the
+  home page's sport cards, the Totals legend, the rotation cards and the Gear pages. Sport
+  types without their own icon get a generic one. The default name presets have icons too
+  (beside activities renamed with one or named like one, in the rename dialog and the
+  rotation); presets you add don't.
+- [ ] **Totals by preset**: split totals by name preset as well as by sport. An activity counts
+  as a preset by the rotation's rule (`_workout_key` in `services/rotation.py`): the preset it
+  was renamed with (`preset_name`), or else a name matching one of your presets, ignoring case
+  and extra spaces. So activities named on Strava count too.
+  - API, additions only (existing callers unchanged): `GET /activities/totals?by_preset=true`,
+    one bucket per period and preset, each with a `preset` field, and `by_preset` on the
+    response, alongside `by_sport` (asking for both is a 422). An optional `preset=` filter on
+    `/activities`, `/activities/count` and `/activities/totals`, like the sport filter.
+  - The query matches names in SQL, normalized as the rotation normalizes them; keep the two
+    in step (or share one helper).
+  - Totals page: "Split by: Sport / Preset". Bars stacked by preset, coloured in the order of
+    your presets (the five defaults fill the five colour slots), the legend with the preset
+    icons, and the per-preset table. Moving time suits it better than distance (workouts have
+    none).
+  - Undecided: activities that aren't a preset (runs, rides, ...) are either left out (the
+    chart covers preset workouts only, and says so) or shown as "Other" (bars still add up to
+    everything, but runs would swamp them). Leaning towards leaving them out.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and

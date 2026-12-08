@@ -35,7 +35,7 @@
   {% if quick_names %}
   <div class="presets">
     <span class="muted">Or rename in one click (using the choice above)</span>
-    {% for q in quick_names %}<button type="submit" name="preset" value="{{ q }}" class="chip" formnovalidate>{{ q }}</button>{% endfor %}
+    {% for q in quick_names %}<button type="submit" name="preset" value="{{ q }}" class="chip" formnovalidate>{{ preset_icon(q) }}{{ q }}</button>{% endfor %}
   </div>
   {% endif %}
 </form>

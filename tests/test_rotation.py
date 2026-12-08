@@ -1,6 +1,7 @@
 """The workout rotation: rules, what's next (following what was done), the page and home."""
 
 import itertools
+import re
 from datetime import date, datetime, time, timedelta
 
 import pytest
@@ -190,6 +191,14 @@ async def test_gui_page_picks_days_for_presets(client):
     assert "✓" in r.text  # yesterday's Back & Bis
     assert "Also: <a" in r.text and ">Leg Day</a>" in r.text
     assert '<option value="2" selected>Day 2</option>' in r.text
+
+    # The default presets' icons, before each workout (done or not) and in the table.
+    def icon(name: str) -> str:
+        return r'<svg class="icon"[^>]*><use [^>]*#' + name + r'"/></svg>'
+
+    assert re.search("✓</span> " + icon("curl") + "Back &amp; Bis", r.text)
+    assert re.search("<li>" + icon("bench") + "Chest &amp; Tris</li>", r.text)
+    assert re.search("<td>" + icon("squat") + "Leg Day</td>", r.text)
     home = await client.get("/")
     assert 'aria-label="Tomorrow"' in home.text and 'href="/rotation"' in home.text
 

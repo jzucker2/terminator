@@ -83,8 +83,8 @@
     <button type="submit" name="action" value="running" class="secondary-btn small">Mark running</button>
     <button type="submit" name="action" value="not_running" class="secondary-btn small">Mark not running</button>
   </div>
-{% for title, items in [("Bikes", bikes), ("Shoes", shoes), ("Other", other)] if items %}
-<h2>{{ title }}</h2>
+{% for title, kind, items in [("Bikes", "bike", bikes), ("Shoes", "shoe", shoes), ("Other", "other", other)] if items %}
+<h2>{{ gear_icon(kind) }}{{ title }}</h2>
 <div class="scroll">
 <table>
   {#- app.js shows the header checkbox (it needs JavaScript) and keeps it in step with the rows. #}

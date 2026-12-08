@@ -21,7 +21,7 @@
       <tbody>
       {% for name, sport in choices %}
       <tr{% if chosen.get(name) %} class="chosen"{% endif %}>
-        <td>{{ name }}</td>
+        <td>{{ preset_icon(name) }}{{ name }}</td>
         <td class="muted">{{ sport or "No longer a preset" }}</td>
         <td>
           <input type="hidden" name="workout" value="{{ name }}">

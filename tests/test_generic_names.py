@@ -1,5 +1,7 @@
 """Generic (not renamed) activity names, and activities linked to the name preset they got."""
 
+import re
+
 import pytest
 
 from app.core.db import sync_session
@@ -131,7 +133,9 @@ async def test_gui_preset_button_links_and_filter(linked):
     assert r.status_code == 303
     assert _activity(5).preset_name == "Planks & Abs"
     page = (await linked.get(f"/activities/{activity.id}")).text
-    assert "Renamed with your name preset “Planks &amp; Abs”." in page
+    # With the preset's icon (a default preset) before its name.
+    icon = r'<svg [^>]*><use [^>]*#plank"/></svg>'
+    assert re.search("Renamed with your name preset " + icon + "“Planks &amp; Abs”\\.", page)
     r = await linked.get("/activities?named=generic")
     assert "Lunch Run" in r.text and "Hill repeats" not in r.text and "Planks" not in r.text
     assert "Not renamed" in r.text and '<option value="generic" selected>' in r.text

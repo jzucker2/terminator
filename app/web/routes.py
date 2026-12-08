@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from jinja2.runtime import Context
+from markupsafe import Markup
 from pydantic import ValidationError
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
@@ -76,7 +77,7 @@ from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.gear import GearFilters
 from app.services.jobs import JobFilters
-from app.web import charts, columns
+from app.web import charts, columns, icons
 from app.web.session import (
     CSRF_FIELD,
     CSRF_HEADER,
@@ -252,8 +253,27 @@ def static_url(name: str) -> str:
     return f"/static/{name}?v={_fingerprint(path, mtime_ns)}"
 
 
+def _sport_icon(sport_type: str | None) -> Markup:
+    """The icon for a sport type (generic if it has none), for templates."""
+    return icons.icon_svg(static_url("icons.svg"), icons.sport_icon(sport_type))
+
+
+def _gear_icon(kind: str | None) -> Markup:
+    """The icon for a gear kind (shoe, bike, other), for templates."""
+    return icons.icon_svg(static_url("icons.svg"), icons.gear_icon(kind))
+
+
+def _preset_icon(name: str | None) -> Markup:
+    """The icon for a name preset, or nothing: only the default presets have one."""
+    symbol = icons.preset_icon(name)
+    return icons.icon_svg(static_url("icons.svg"), symbol) if symbol else Markup("")
+
+
 templates.env.globals.update(
     static_url=static_url,
+    sport_icon=_sport_icon,
+    gear_icon=_gear_icon,
+    preset_icon=_preset_icon,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
@@ -431,7 +451,14 @@ async def home(
 
 
 # What the service worker (/sw.js) caches when it installs, besides the offline page.
-PRECACHE_STATIC = ("app.css", "app.js", "htmx.min.js", "favicon.svg", "manifest.webmanifest")
+PRECACHE_STATIC = (
+    "app.css",
+    "app.js",
+    "htmx.min.js",
+    "favicon.svg",
+    "icons.svg",
+    "manifest.webmanifest",
+)
 OFFLINE_URL = "/offline"
 
 
@@ -925,7 +952,7 @@ async def totals_page(
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
     sports = await activities.count_activities(session, user.id)
     chart = stacked = None
-    legend: list[tuple[str, str]] = []
+    legend: list[tuple[str, str, str | None]] = []  # CSS class, name, sport type (None: Other)
     by_sport_rows: list[tuple[date, list[float], float]] = []
     if values:
         first = after.date() if after else min(values)
@@ -960,8 +987,11 @@ async def totals_page(
                 series_points, names, period.value, fmt, bar_width=_bar_width(period)
             )
             present = [any(v[n] for v in per.values()) for n in range(len(names))]
+            types: list[str | None] = [*ranked, None]
             legend = [
-                (charts.series_class(n, name), name) for n, name in enumerate(names) if present[n]
+                (charts.series_class(n, name), name, types[n])
+                for n, name in enumerate(names)
+                if present[n]
             ]
             # The chart as a table (newest first), for exact values and for readers who
             # can't tell the colours apart.

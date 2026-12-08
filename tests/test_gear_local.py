@@ -344,3 +344,20 @@ async def test_local_default_from_the_gear_list(linked):
         0
     ]
     assert ">Strava default</span>" in trainers and "Make default" in trainers
+
+
+async def test_gear_pages_show_the_kind_s_icon(linked):
+    page = (await linked.get("/gear")).text
+    headings = re.findall(r"<h2>(.*?)</h2>", page)
+    shoes = next(h for h in headings if h.endswith("Shoes"))
+    bikes = next(h for h in headings if h.endswith("Bikes"))
+    assert '#shoe"/></svg>' in shoes and '#ride"/></svg>' in bikes
+    item = (await linked.get("/gear/g2")).text
+    assert '#shoe"/></svg>shoe' in item.split('<p class="muted">', 1)[1].split("</p>", 1)[0]
+    # An activity's page shows its gear with the gear's icon.
+    page = (await linked.get("/activities")).text
+    run = re.search(r'<a href="/activities/([0-9a-f-]{36})">[^<]*</a>', page)
+    assert run
+    page = (await linked.get(f"/activities/{run.group(1)}")).text
+    gear = page.split("<dt>Gear</dt>", 1)[1].split("</dd>", 1)[0]
+    assert re.search(r'#(shoe|ride)"/></svg>', gear)
