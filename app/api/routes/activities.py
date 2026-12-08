@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import Activity
-from app.models.strava import ActivityCount, ActivityDetail, ActivityPage
+from app.models.strava import ActivityCount, ActivityDetail, ActivityPage, ActivityTotals, Period
 from app.services import activities
 from app.services.activities import ActivityFilters
 
@@ -65,13 +65,31 @@ async def list_activities(
     )
 
 
-# Declared before /{activity_id}, which would otherwise try to parse "count" as an id.
+# /count and /totals are declared before /{activity_id}, which would otherwise try to parse
+# them as ids.
 @router.get("/count")
 async def count_activities(
     session: SessionDep, user: CurrentUser, filters: FiltersDep
 ) -> ActivityCount:
     """How many synced activities match the filters, in total and per sport type."""
     return await activities.count_activities(session, user.id, filters)
+
+
+@router.get("/totals")
+async def activity_totals(
+    session: SessionDep,
+    user: CurrentUser,
+    filters: FiltersDep,
+    period: Period = Period.month,
+    by_sport: Annotated[bool, Query(description="One bucket per period and sport")] = False,
+) -> ActivityTotals:
+    """Count, distance, time and elevation per week, month or year, oldest first.
+
+    Periods follow the server TIMEZONE (weeks start Monday). Empty periods are left out.
+    """
+    return await activities.activity_totals(
+        session, user.id, period, by_sport=by_sport, filters=filters
+    )
 
 
 @router.get("/{activity_id}", response_model=ActivityDetail)

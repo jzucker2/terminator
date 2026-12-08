@@ -26,7 +26,7 @@ def _add(user_id: uuid.UUID, strava_id: int, start: datetime | None, **extra) ->
         name=f"Activity {strava_id}",
         sport_type=extra.pop("sport_type", "Run"),
         start_date=start,
-        distance_m=5000.0,
+        distance_m=extra.pop("distance_m", 5000.0),
         raw={"id": strava_id, "kudos_count": 3},
         **extra,
     )

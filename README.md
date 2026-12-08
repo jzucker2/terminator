@@ -42,6 +42,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=202
 curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/totals?period=week&sport_type=Run&after=2026-01-01"
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
@@ -59,6 +60,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
+| `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
@@ -114,6 +116,27 @@ the webhook) and read again once the job finishes.
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
+
+### Totals
+
+`GET /activities/totals` adds up matching activities per period, for charts and training logs:
+
+```json
+{"period": "month", "timezone": "America/Los_Angeles", "by_sport": false,
+ "buckets": [{"start": "2026-01-01", "sport_type": null, "count": 30, "distance_m": 307012.4,
+              "moving_time_s": 101520, "elapsed_time_s": 108300, "total_elevation_gain_m": 1820.0}],
+ "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...}}
+```
+
+- `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
+  each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
+  started in there.
+- `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
+- Buckets are oldest first. Periods with no activities are left out, so fill gaps with zeros
+  when charting.
+- It takes the same filters as `/activities`. Activities with no start time are left out, since
+  they can't be placed in a period (`/activities/count` still includes them).
+- Missing values count as zero in the sums; units are metres and seconds.
 
 ### Timezone
 
