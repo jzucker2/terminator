@@ -5,7 +5,17 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import computed_field
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, String
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    false,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -161,7 +171,9 @@ class GearBase(SQLModel):
     brand_name: str | None = None
     model_name: str | None = None
     description: str | None = None
-    primary: bool | None = None  # the athlete's default gear of its kind
+    primary: bool | None = None  # Strava's default gear of its kind (changed only on Strava)
+    # Strava's "retired" flag, when its gear payload has one (its docs don't list it).
+    retired: bool | None = None
     # Strava's running total for this gear, including distance added by hand in Strava.
     distance_m: float | None = None
     # When these details were last fetched (or found missing) from Strava.
@@ -169,12 +181,31 @@ class GearBase(SQLModel):
     # Strava returned 404 at fetched_at (the athlete deleted the gear). Earlier details, if
     # any, are kept.
     deleted_in_strava: bool = False
+    # Ours, set in the GUI or with PATCH /gear; syncs never change them (like an activity's
+    # local_name). None follows Strava or a guess: see GearPublic.active and .running.
+    is_active: bool | None = None
+    is_running: bool | None = None
+    # Our default of its kind, overriding Strava's `primary` here only (Strava's API can't
+    # change that). At most one per user and kind: see services/gear.set_local_default.
+    local_default: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
 
 
 class StravaGear(GearBase, UUIDPrimaryKey, Timestamps, table=True):
     """Shoes and bikes, fetched from Strava for the gear ids seen on activities."""
 
     __tablename__ = "strava_gear"
+    # At most one local default per user and kind.
+    __table_args__ = (
+        Index(
+            "uq_strava_gear_local_default",
+            "user_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("local_default"),
+        ),
+    )
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -193,7 +224,50 @@ class GearUsage(SQLModel):
 
 
 class GearPublic(GearBase, GearUsage):
-    pass
+    # The default of its kind in this app: the local default if one of its kind is set,
+    # otherwise Strava's primary.
+    default: bool = False
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def active(self) -> bool:
+        """`is_active` if set, otherwise active unless Strava says it's retired."""
+        return self.is_active if self.is_active is not None else not self.retired
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def running(self) -> bool:
+        """`is_running` if set, otherwise true for shoes."""
+        return self.is_running if self.is_running is not None else self.kind == GearKind.shoe
+
+
+class GearDefaults(SQLModel):
+    """The default gear of each kind (see GearPublic.default); None when there's none."""
+
+    bike: GearPublic | None
+    shoe: GearPublic | None
+
+
+class GearUpdate(SQLModel):
+    """Our own fields for gear. Leave a field out to keep it."""
+
+    is_active: bool | None = None  # null: follow Strava (active unless retired)
+    is_running: bool | None = None  # null: shoes are, the rest aren't
+    # true: the local default of its kind, here only (replacing any other of its kind);
+    # false: not the local default (with none of its kind, Strava's primary is the default).
+    local_default: bool | None = None
+
+
+class GearBulkUpdate(SQLModel):
+    """The same change to several items of gear."""
+
+    gear_ids: list[str] = Field(min_length=1, max_length=500)
+    is_active: bool | None = None
+    is_running: bool | None = None
+
+
+class GearBulkResult(SQLModel):
+    updated: int  # how many of the ids were yours (the rest are skipped)
 
 
 class ActivityPublic(ActivityBase):

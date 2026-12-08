@@ -22,10 +22,11 @@
     <select name="gear_id">
       {% if not activity.gear_id %}<option value="" selected>No gear</option>{% endif %}
       {% if activity.gear_id and activity.gear_id not in known %}<option value="{{ activity.gear_id }}" selected>{{ activity.gear_id }}</option>{% endif %}
-      {% for g in gear_list %}<option value="{{ g.strava_id }}" {% if g.strava_id == activity.gear_id %}selected{% endif %}>{{ g.name or g.strava_id }}{% if g.deleted_in_strava %} (deleted on Strava){% endif %}</option>{% endfor %}
+      {% for g in gear_list %}<option value="{{ g.strava_id }}" {% if g.strava_id == activity.gear_id %}selected{% endif %}>{{ g.name or g.strava_id }}{% if g.default %} (default){% endif %}{% if not g.active %} (not active){% endif %}{% if g.deleted_in_strava %} (deleted on Strava){% endif %}</option>{% endfor %}
       {% if activity.gear_id and user.allow_gear_removal %}<option value="{{ no_gear }}">Remove gear</option>{% endif %}
     </select>
   </label>
+  <p class="hint muted">Only active gear is listed: defaults first (running gear first for runs). Mark gear active or not on the <a href="/gear">Gear page</a>.</p>
   {% if activity.gear_id and not user.allow_gear_removal %}<p class="hint muted">To take the gear off, first allow it under <a href="/settings#strava-edits">Settings › Strava edits</a>.</p>{% endif %}
   {% if description_known %}
   <input type="hidden" name="has_description" value="true">

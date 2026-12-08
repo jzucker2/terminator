@@ -1,28 +1,113 @@
 {% extends "base.html" %}
+{% from "_gear_tags.html" import gear_tags %}
 {% block title %}Gear{% endblock %}
 {% block content %}
 <h1>Gear</h1>
-{% if not bikes and not shoes and not other %}
-<p class="card">No gear yet. Gear is fetched when your activities sync.</p>
+{% if total == 0 %}
+<p class="card">No gear yet. Every bike and pair of shoes on your Strava profile is fetched when your activities sync.</p>
+{% else %}
+<p class="muted">The <span class="tag default-tag">Default</span> bike and shoes are Strava's, unless you pick a
+  <span class="tag default-tag local">Default (local)</span> on an item's page: a local default applies only in this app (the edit dialog lists it first),
+  because Strava doesn't let apps change your default there.</p>
+{% if local_defaults %}
+<p class="card local-defaults">Local defaults in use:
+  {% for g in local_defaults %}<a href="/gear/{{ g.strava_id }}">{{ g.name or g.strava_id }}</a> ({{ "shoes" if g.kind == "shoe" else g.kind ~ "s" }}){{ ", " if not loop.last }}{% endfor %}.
+  Strava's own defaults are unchanged.</p>
 {% endif %}
+
+{% set active_filters = [filters.show != "active", filters.running, filters.default] | select | list | length %}
+<details class="filter-box"{% if active_filters %} open{% endif %}>
+<summary>Filters{% if active_filters %} <span class="muted">({{ active_filters }} set)</span>{% endif %}</summary>
+<form class="filters" method="get" action="/gear">
+  <label>Show
+    <select name="show">
+      <option value="active" {% if filters.show == "active" %}selected{% endif %}>Active</option>
+      <option value="inactive" {% if filters.show == "inactive" %}selected{% endif %}>Not active</option>
+      <option value="all" {% if filters.show == "all" %}selected{% endif %}>All</option>
+    </select>
+  </label>
+  <label>Running
+    <select name="running">
+      <option value="">Any</option>
+      <option value="yes" {% if filters.running == "yes" %}selected{% endif %}>Running gear</option>
+      <option value="no" {% if filters.running == "no" %}selected{% endif %}>Not running gear</option>
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="default" value="yes" {% if filters.default %}checked{% endif %}> Defaults only</label>
+  <button type="submit">Filter</button>
+  <a href="/gear" class="muted">Clear</a>
+</form>
+</details>
+
+<details class="filter-box" id="columns">
+<summary>Columns</summary>
+<form method="post" action="/gear/columns" class="column-picker">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ here }}">
+  <p class="muted">Name and status are always shown. Columns appear in this order.</p>
+  <div class="column-options">
+  {%- for column in gear_columns + (gear_column_info.keys() | reject("in", gear_columns) | list) %}
+    <label class="check"><input type="checkbox" name="column" value="{{ column.value }}" {% if column in gear_columns %}checked{% endif %}>
+      {{ gear_column_info[column][0] }}{% if gear_column_hints.get(column) %} <span class="muted">({{ gear_column_hints[column] }})</span>{% endif %}</label>
+  {%- endfor %}
+  </div>
+  <div class="row">
+    <button type="submit">Save columns</button>
+    <button type="submit" name="reset" value="true" class="secondary-btn">Reset to defaults</button>
+  </div>
+</form>
+</details>
+
+{% if hidden %}<p class="muted">{{ hidden }} not active hidden. <a href="/gear?show=all">Show all</a></p>{% endif %}
+
+{% macro cell(column, g) -%}
+  {%- if column == "make_model" %}{{ [g.brand_name, g.model_name] | select | join(" ") or "–" }}
+  {%- elif column == "strava_distance" %}{{ g.distance_m | distance(0) }}
+  {%- elif column == "activity_distance" %}{{ g.activity_distance_m | distance(0) }}
+  {%- elif column == "activities" %}{{ g.activity_count }}
+  {%- elif column == "first_used" %}{{ g.first_used_at | local }}
+  {%- elif column == "last_used" %}{{ g.last_used_at | local }}
+  {%- elif column == "running" %}{{ "Yes" if g.running else "No" }}{% if g.is_running is none %} <span class="muted">(auto)</span>{% endif %}
+  {%- elif column == "description" %}{{ g.description or "–" }}
+  {%- endif %}
+{%- endmacro %}
+
+{% if bikes or shoes or other %}
+<form method="post" action="/gear/bulk" class="gear-bulk">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ here }}">
+  <div class="bulk-actions">
+    <span class="muted">With the checked gear:</span>
+    <button type="submit" name="action" value="inactive" class="secondary-btn small">Mark not active</button>
+    <button type="submit" name="action" value="active" class="secondary-btn small">Mark active</button>
+    <button type="submit" name="action" value="running" class="secondary-btn small">Mark running</button>
+    <button type="submit" name="action" value="not_running" class="secondary-btn small">Mark not running</button>
+  </div>
 {% for title, items in [("Bikes", bikes), ("Shoes", shoes), ("Other", other)] if items %}
 <h2>{{ title }}</h2>
 <div class="scroll">
 <table>
-  <thead><tr><th>Name</th><th>Make and model</th><th class="num">Strava distance</th><th class="num">Activities</th><th>Last used</th><th></th></tr></thead>
+  <thead><tr><th><span class="visually-hidden">Select</span></th><th>Name</th>
+    {%- for column in gear_columns %}<th{% if gear_column_info[column][1] %} class="num"{% endif %}>{{ gear_column_info[column][0] }}</th>{% endfor -%}
+    <th>Status</th></tr></thead>
   <tbody>
   {% for g in items %}
-  <tr {% if g.deleted_in_strava %}class="muted"{% endif %}>
+  <tr {% if g.deleted_in_strava or not g.active %}class="muted"{% endif %}>
+    <td><input type="checkbox" name="gear_id" value="{{ g.strava_id }}" aria-label="Select {{ g.name or g.strava_id }}"></td>
     <td><a href="/gear/{{ g.strava_id }}">{{ g.name or g.strava_id }}</a></td>
-    <td>{{ [g.brand_name, g.model_name] | select | join(" ") or "–" }}</td>
-    <td class="num">{{ g.distance_m | distance(0) }}</td>
-    <td class="num">{{ g.activity_count }}</td>
-    <td class="nowrap">{{ g.last_used_at | local }}</td>
-    <td>{% if g.primary %}<span class="tag">default</span>{% endif %}{% if g.deleted_in_strava %}<span class="tag">removed from Strava</span>{% endif %}</td>
+    {%- for column in gear_columns %}
+    <td class="{{ 'num' if gear_column_info[column][1] else 'nowrap' if column in ('first_used', 'last_used') }}">{{ cell(column, g) }}</td>
+    {%- endfor %}
+    <td>{{ gear_tags(g) }}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% endfor %}
+</form>
+{% else %}
+<p class="card">No gear matches these filters. <a href="/gear?show=all">Show all</a></p>
+{% endif %}
+{% endif %}
 {% endblock %}

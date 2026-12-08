@@ -294,7 +294,11 @@ def write_if_still_linked(
 # --- Gear -----------------------------------------------------------------------------
 
 
-def gear_values(account: StravaAccount, g: DetailedGear) -> dict[str, Any]:
+def gear_values(account: StravaAccount, raw: dict[str, Any]) -> dict[str, Any]:
+    """Columns from Strava's gear JSON as it came (stravalib's model drops fields it doesn't
+    declare, such as `retired`, so `raw` is kept whole). Never our own fields (is_active,
+    is_running, local_default): syncs don't change those."""
+    g = DetailedGear.model_validate(raw)
     gear_id = str(g.id)
     return {
         "user_id": account.user_id,
@@ -306,16 +310,29 @@ def gear_values(account: StravaAccount, g: DetailedGear) -> dict[str, Any]:
         "model_name": g.model_name,
         "description": g.description,
         "primary": g.primary,
+        "retired": _retired(raw),
         "distance_m": float(g.distance) if g.distance is not None else None,
         # Postgres's clock, like the activities' updated_at it's compared with.
         "fetched_at": func.now(),
         "deleted_in_strava": False,
-        "raw": g.model_dump(mode="json", exclude_none=True),
+        "raw": raw,
     }
 
 
-def upsert_gear(session: Session, account: StravaAccount, gear: DetailedGear) -> None:
-    values = gear_values(account, gear)
+def _retired(raw: dict[str, Any]) -> bool | None:
+    value = raw.get("retired")
+    return value if isinstance(value, bool) else None
+
+
+def fetch_gear_json(client: Client, gear_id: str) -> dict[str, Any]:
+    """Strava's gear JSON, whole. The same request (and errors) as `client.get_gear`."""
+    raw: dict[str, Any] = client.protocol.get("/gear/{id}", id=gear_id)
+    DetailedGear.model_validate(raw)  # raises ValidationError, as get_gear would
+    return raw
+
+
+def upsert_gear(session: Session, account: StravaAccount, raw: dict[str, Any]) -> None:
+    values = gear_values(account, raw)
     stmt = insert(StravaGear).values(id=uuid.uuid4(), **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
     update_cols["updated_at"] = func.now()
@@ -392,11 +409,11 @@ def sync_gear(
     was, so `gear_to_fetch` returns it again on the next sync. On a rate limit or a rejected
     token the rest would fail too, so fetching stops there rather than spend more requests.
     """
-    fetched: list[DetailedGear] = []
+    fetched: list[dict[str, Any]] = []
     deleted: list[str] = []
     for gear_id in sorted(gear_ids):
         try:
-            fetched.append(client.get_gear(gear_id))
+            fetched.append(fetch_gear_json(client, gear_id))
         except exc.ObjectNotFound:
             log.info("strava.gear_not_found", gear_id=gear_id)
             deleted.append(gear_id)
@@ -411,6 +428,55 @@ def sync_gear(
             for gear_id in deleted:
                 mark_gear_deleted(session, row, gear_id)
     return len(fetched)
+
+
+def athlete_gear(client: Client) -> list[dict[str, Any]] | None:
+    """Every bike and pair of shoes on the athlete's profile, as summaries (id, name,
+    primary, distance, and `retired` if Strava sends it), including gear no synced activity
+    uses. None if the request failed (gear is extra detail: the sync goes on)."""
+    try:
+        raw: dict[str, Any] = client.protocol.get("/athlete")
+    except (requests.RequestException, exc.RateLimitExceeded) as error:
+        log.warning("strava.athlete_gear_failed", error=type(error).__name__)
+        return None
+    return [
+        g
+        for key in ("bikes", "shoes")
+        for g in raw.get(key) or []
+        if isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"]
+    ]
+
+
+def apply_gear_summaries(
+    session: Session, account: StravaAccount, link: tuple[Any, Any], summaries: list[dict[str, Any]]
+) -> set[str]:
+    """Update stored gear from the athlete profile's summaries (so a default changed on
+    Strava, a rename or a retirement shows after the next sync), and return the ids not
+    stored yet, to fetch in full."""
+    by_id = {g["id"]: g for g in summaries}
+    with still_linked(session, account, link) as row:
+        stored = set(
+            session.exec(
+                select(StravaGear.strava_id).where(
+                    StravaGear.user_id == row.user_id, col(StravaGear.strava_id).in_(by_id)
+                )
+            )
+        )
+        for gear_id in stored:
+            g = by_id[gear_id]
+            values: dict[str, Any] = {"primary": bool(g.get("primary")), "updated_at": func.now()}
+            if isinstance(g.get("name"), str):
+                values["name"] = g["name"]
+            if isinstance(g.get("distance"), int | float):
+                values["distance_m"] = float(g["distance"])
+            if "retired" in g:
+                values["retired"] = _retired(g)
+            session.exec(
+                update(StravaGear)
+                .where(col(StravaGear.strava_id) == gear_id, col(StravaGear.user_id) == row.user_id)
+                .values(**values)
+            )
+    return set(by_id) - stored
 
 
 def _stop_fetching(error: Exception) -> bool:
@@ -470,6 +536,10 @@ def sync_activities(
         count += len(batch)
         to_fetch = gear_to_fetch(session, user_id)
         session.commit()  # hold nothing open across the Strava calls
+        # The profile lists gear no synced activity uses too (new shoes, old bikes).
+        summaries = athlete_gear(client)
+        if summaries is not None:
+            to_fetch |= apply_gear_summaries(session, account, link, summaries)
         gear_count = sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         log.info("strava.sync_aborted_link_changed", user_id=str(user_id))

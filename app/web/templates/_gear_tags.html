@@ -1,0 +1,9 @@
+{#- Status tags for an item of gear, on the Gear page and its own page. A local default is
+    labelled as such everywhere, since it differs from Strava's. #}
+{% macro gear_tags(g) -%}
+  {%- if g.local_default %}<span class="tag default-tag local" title="Your local default for this kind: used in this app only. Strava's own default is unchanged.">Default (local)</span>
+  {%- elif g.default %}<span class="tag default-tag" title="Strava's default for this kind">Default</span>
+  {%- elif g.primary %}<span class="tag" title="Strava's default, overridden in this app by your local default">Strava default</span>{% endif %}
+  {%- if not g.active %} <span class="tag">{{ "retired on Strava" if g.is_active is none and g.retired else "not active" }}</span>{% endif %}
+  {%- if g.deleted_in_strava %} <span class="tag">removed from Strava</span>{% endif %}
+{%- endmacro %}

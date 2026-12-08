@@ -157,6 +157,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   has it). Set them in `detail_values`, not `activity_values`, so `upsert_activity` updates
   them only from full details and a sync can't clear them. Likewise a summary is merged into `raw` (keeping the
   description, laps, splits, ...) while full details replace it.
+- **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
+  `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
+  `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from
+  `client.protocol.get` (`fetch_gear_json`, `athlete_gear`), because stravalib's models drop
+  fields they don't declare (such as `retired`). Effective values (`active`, `running`,
+  `default`) are computed in `GearPublic` and, for filters, as SQL in `services/gear.py`; keep
+  the two in step.
 - **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
   migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
   `activity_values`, rather than re-syncing from Strava.

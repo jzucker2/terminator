@@ -159,6 +159,11 @@ td form { margin: 0; }
 }
 .fetch-details { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 1.25rem; font-size: 0.9rem; }
 .tag.preset-tag { border-color: var(--accent); color: var(--accent); }
+.tag.default-tag { border-color: var(--accent); color: var(--accent); }
+/* A local default is ours, not Strava's: filled, so it stands out from Strava's default. */
+.tag.default-tag.local { background: var(--accent); color: var(--accent-text); }
+.bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-size: 0.9rem; }
+.local-defaults { font-size: 0.95rem; }
 .pager { display: flex; gap: 1rem; justify-content: center; align-items: center; margin: 1rem 0; }
 
 .stats { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 0 0 1.25rem; }

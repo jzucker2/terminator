@@ -73,12 +73,44 @@ DEFAULT_ACTIVITY_COLUMNS = (
 )
 
 
-def activity_columns(stored: list[str] | None) -> list[ActivityColumn]:
+class GearColumn(StrEnum):
+    """Columns the GUI's gear tables can show (display only). The name, the checkbox and
+    the status tags (default, not active, ...) are always there."""
+
+    make_model = "make_model"
+    strava_distance = "strava_distance"  # Strava's total, including distance added by hand
+    activity_distance = "activity_distance"  # summed over the synced activities
+    activities = "activities"
+    first_used = "first_used"
+    last_used = "last_used"
+    running = "running"
+    description = "description"
+
+
+DEFAULT_GEAR_COLUMNS = (
+    GearColumn.make_model,
+    GearColumn.strava_distance,
+    GearColumn.activities,
+    GearColumn.last_used,
+)
+
+
+def _chosen[C: StrEnum](
+    stored: list[str] | None, kind: type[C], defaults: tuple[C, ...]
+) -> list[C]:
     """The columns to show, in order, from what's stored: the defaults when nothing (or
     nothing still known) is. Unknown names, such as a column since removed, are skipped."""
-    names = {c.value for c in ActivityColumn}
-    known = [ActivityColumn(c) for c in stored or () if c in names]
-    return list(dict.fromkeys(known)) or list(DEFAULT_ACTIVITY_COLUMNS)
+    names = {c.value for c in kind}
+    known = [kind(c) for c in stored or () if c in names]
+    return list(dict.fromkeys(known)) or list(defaults)
+
+
+def activity_columns(stored: list[str] | None) -> list[ActivityColumn]:
+    return _chosen(stored, ActivityColumn, DEFAULT_ACTIVITY_COLUMNS)
+
+
+def gear_columns(stored: list[str] | None) -> list[GearColumn]:
+    return _chosen(stored, GearColumn, DEFAULT_GEAR_COLUMNS)
 
 
 class UserBase(SQLModel):
@@ -130,6 +162,8 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     # Columns of the GUI's activity lists, in order (ActivityColumn values). None until the
     # user picks: until then they get DEFAULT_ACTIVITY_COLUMNS. Read with activity_columns().
     activity_columns: list[str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Likewise for the gear tables (GearColumn values; DEFAULT_GEAR_COLUMNS until picked).
+    gear_columns: list[str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
 
 
 class UserCreate(UserBase):
@@ -166,11 +200,17 @@ class UserPublic(UserBase):
     allow_gear_removal: bool  # set in the GUI's settings only
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
+    gear_columns: list[GearColumn]  # the GUI's gear table columns, likewise
 
     @field_validator("activity_columns", mode="before")
     @classmethod
-    def _columns(cls, stored: list[str] | None) -> list[ActivityColumn]:
+    def _activity_columns(cls, stored: list[str] | None) -> list[ActivityColumn]:
         return activity_columns(stored)
+
+    @field_validator("gear_columns", mode="before")
+    @classmethod
+    def _gear_columns(cls, stored: list[str] | None) -> list[GearColumn]:
+        return gear_columns(stored)
 
 
 class Preferences(SQLModel):
@@ -182,6 +222,7 @@ class Preferences(SQLModel):
     # Columns of the GUI's activity lists, in order; repeats are dropped. [] restores the
     # defaults.
     activity_columns: list[ActivityColumn] | None = Field(default=None, max_length=50)
+    gear_columns: list[GearColumn] | None = Field(default=None, max_length=50)  # likewise
 
 
 class TokenPair(SQLModel):
