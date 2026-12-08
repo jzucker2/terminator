@@ -61,10 +61,17 @@ if (flash) {
   close.hidden = false;
   close.addEventListener("click", dismiss);
   if (flash.classList.contains("ok")) {
-    let timer = setTimeout(dismiss, 5000);
+    // One timer at a time. When it fires it checks :hover too, since a pointer already on
+    // the banner when the page loads never sends mouseenter; mouseleave starts it again.
+    let timer;
+    const dismissIn = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!flash.matches(":hover")) dismiss();
+      }, ms);
+    };
+    dismissIn(5000);
     flash.addEventListener("mouseenter", () => clearTimeout(timer));
-    flash.addEventListener("mouseleave", () => {
-      timer = setTimeout(dismiss, 2000);
-    });
+    flash.addEventListener("mouseleave", () => dismissIn(2000));
   }
 }
