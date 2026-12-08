@@ -102,6 +102,9 @@ class ActivityPage(SQLModel):
 class JobAccepted(SQLModel):
     job_id: str
     status: str
+    # True when an earlier job for the same work was still queued or running, and is
+    # returned instead of a new one.
+    already_queued: bool = False
 
 
 class JobStatus(SQLModel):

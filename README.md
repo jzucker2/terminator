@@ -56,7 +56,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
-| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill) |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
@@ -125,7 +125,23 @@ and `timezone`.
 
 ### Jobs
 
-Syncs and webhook events run as background jobs. `GET /jobs` returns totals plus the latest
+Syncs and webhook events run as background jobs.
+
+**One sync per user at a time.** Strava's rate limit is shared by everyone using the app, so
+`POST /strava/sync` won't queue a second sync while one is queued or running for you. It
+returns that job instead, with `"already_queued": true`:
+
+```json
+{"job_id": "3f2a…", "status": "started", "already_queued": true}
+```
+
+Poll `GET /jobs/{job_id}`, and once it has finished, sync again. A `full=true` request made
+while an incremental sync is in progress also gets the running job, so repeat it afterwards.
+Linking (or relinking) Strava always queues its full backfill. If the new link is a different
+athlete, an older sync still running stops by itself; for the same athlete both finish, which
+is harmless because writes update activities in place.
+
+ `GET /jobs` returns totals plus the latest
 jobs, newest first:
 
 ```json
