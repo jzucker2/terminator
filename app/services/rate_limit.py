@@ -46,8 +46,10 @@ def hit(redis: Redis, limits: list[Limit]) -> int:
     limit allows another (0 if this event was within all of them, so it may go ahead).
 
     Counting first and checking the new total means overlapping requests can't all see a
-    count under the cap: each gets its own number from INCR. Refused events count too, but the
-    window only starts at the first event (EXPIRE NX), so they never extend it.
+    count under the cap: each gets its own number from INCR. A refused event is taken back from
+    every limit, so it uses none of them up: retrying a locked email doesn't drain the address's
+    limit (which would lock out everyone else behind that address). The window starts at the
+    first event (EXPIRE NX), so nothing here extends it.
     """
     with redis.pipeline() as pipe:
         for limit in limits:
@@ -61,6 +63,8 @@ def hit(redis: Redis, limits: list[Limit]) -> int:
         total, ttl = int(results[3 * i]), int(results[3 * i + 2])
         if total > limit.max_events:
             wait = max(wait, ttl if ttl > 0 else limit.window_s)
+    if wait:
+        refund(redis, limits)
     return wait
 
 

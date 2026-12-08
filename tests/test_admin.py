@@ -175,6 +175,17 @@ async def test_overlapping_failed_logins_cannot_slip_past_the_limit(client, monk
     assert sorted(r.status_code for r in burst) == [401] * 3 + [429] * 5
 
 
+async def test_retrying_a_locked_email_does_not_use_up_the_address(client, monkeypatch):
+    _set(monkeypatch, login_max_failures_per_email=2, login_max_failures_per_ip=5)
+    await _register(client, "a@example.com")
+    await _register(client, "b@example.com")
+    for _ in range(2):
+        await _login(client, "a@example.com", "wrong-password")
+    for _ in range(10):  # a's email is locked; these are refused
+        assert (await _login(client, "a@example.com", "wrong-password")).status_code == 429
+    assert (await _login(client, "b@example.com")).status_code == 200  # the address isn't
+
+
 async def test_email_spellings_share_one_login_limit(client, monkeypatch):
     _set(monkeypatch, login_max_failures_per_email=2)
     await _register(client, "a@example.com")
