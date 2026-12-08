@@ -1,0 +1,82 @@
+# Run terminator on a server from the published image (no source checkout or build needed).
+#
+#   mkdir terminator && cd terminator
+#   # copy this file here as compose.yaml, and env.example as .env; fill in .env
+#   docker compose up -d
+#
+# See README.md next to this file for the details (HTTPS, Strava app, upgrades, backups).
+
+name: terminator
+
+x-app: &app
+  # Pin a release (e.g. 0.6.0) so upgrades happen when you choose. `latest` follows master.
+  image: ghcr.io/jzucker2/terminator:${TERMINATOR_VERSION:-latest}
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-app}
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  # Postgres and Redis publish no ports: only the app containers reach them.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Applies database migrations, then exits. api and worker wait for it, so an upgrade
+  # (pull + up -d) migrates before the new version serves anything.
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *app
+    ports:
+      # Behind a reverse proxy on the same machine (recommended, for HTTPS), publish to
+      # localhost only: "127.0.0.1:8847:8847".
+      - "${API_PORT:-8847}:8847"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  redisdata:

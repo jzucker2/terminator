@@ -40,6 +40,19 @@ class Settings(BaseSettings):
     # turn with status "rate_limited". Webhook events aren't limited.
     strava_sync_concurrency: int = Field(default=1, ge=1)
 
+    # The web GUI at / (login, activities, totals, gear, account, settings). The JSON API
+    # works either way. Its login cookie lasts refresh_token_expire_days.
+    web_enabled: bool = True
+    # Mark the GUI's cookies Secure, so browsers send them only over HTTPS. Turn on once the
+    # site is served over HTTPS; leave off for plain http:// (then anyone on the network
+    # path can read the login cookie).
+    secure_cookies: bool = False
+    # Where "Report a bug" in the GUI opens a new issue (a GitHub repository URL).
+    repo_url: str = "https://github.com/jzucker2/terminator"
+    # Set at image build time (see Dockerfile); shown on the GUI's settings page.
+    build_sha: str | None = None
+    build_date: str | None = None
+
     # Prometheus metrics at GET /metrics (API only; the worker and migrations never load
     # them). Scrapes need an API key with the metrics scope: `make api-key`.
     metrics_enabled: bool = True

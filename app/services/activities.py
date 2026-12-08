@@ -3,8 +3,9 @@
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import ColumnElement, or_
+from sqlalchemy import ColumnElement, literal_column, or_
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -20,6 +21,7 @@ from app.models.strava import (
     ActivityTotalsBucket,
     Period,
 )
+from app.models.user import WeekStart
 
 # Key for activities with no sport type in ActivityCount.by_sport_type.
 UNKNOWN_SPORT = "unknown"
@@ -129,12 +131,25 @@ async def activity_totals(
     *,
     by_sport: bool = False,
     filters: ActivityFilters | None = None,
+    week_start: WeekStart = WeekStart.monday,
 ) -> ActivityTotals:
     """Sums per week, month or year (optionally per sport), bucketed in the server TIMEZONE.
+    Weeks start on `week_start`.
 
     Activities without a start time can't be placed in a period, so they're left out.
     """
     tz = get_settings().timezone.key
+    local = func.timezone(tz, col(StravaActivity.start_date))
+    # Postgres weeks start on Monday. For another first day, shift every time forward so that
+    # day lands on a Monday, truncate, and shift the bucket back.
+    week_start = WeekStart(week_start)  # the column loads as a plain string
+    shift = (7 - week_start.weekday) % 7
+    if period is Period.week and shift:
+        # `shift` is 1..6, never user input, so a literal is safe here.
+        offset: ColumnElement[Any] = literal_column(f"interval '{shift} days'")
+        bucket = func.date_trunc(period.value, local + offset) - offset
+    else:
+        bucket = func.date_trunc(period.value, local)
     # Compute the bucket once in a subquery, then group the outer query by its column.
     # (Grouping by the expression itself would repeat its bound parameters, which
     # Postgres treats as a different expression from the one in SELECT.)
@@ -142,9 +157,7 @@ async def activity_totals(
     # at four, hence the ignores below.
     rows = (
         select(  # type: ignore[call-overload]
-            func.date_trunc(period.value, func.timezone(tz, col(StravaActivity.start_date))).label(
-                "start"
-            ),
+            bucket.label("start"),
             func.coalesce(col(StravaActivity.sport_type), "").label("sport"),
             col(StravaActivity.distance_m).label("distance_m"),
             col(StravaActivity.moving_time_s).label("moving_time_s"),
@@ -195,7 +208,12 @@ async def activity_totals(
         total_elevation_gain_m=sum(b.total_elevation_gain_m for b in buckets),
     )
     return ActivityTotals(
-        period=period, timezone=tz, by_sport=by_sport, buckets=buckets, total=total
+        period=period,
+        timezone=tz,
+        week_start=week_start,
+        by_sport=by_sport,
+        buckets=buckets,
+        total=total,
     )
 
 
@@ -206,3 +224,54 @@ async def get_activity(
     if activity is None or activity.user_id != user_id:
         return None
     return activity
+
+
+async def rename_locally(session: AsyncSession, activity: StravaActivity, name: str) -> None:
+    """Show `name` here without changing Strava. Giving Strava's own name back clears it."""
+    activity.local_name = None if name == activity.name else name
+    session.add(activity)
+    await session.commit()
+
+
+async def sums_by_sport(
+    session: AsyncSession, user_id: uuid.UUID, filters: ActivityFilters
+) -> list[ActivityTotalsBucket]:
+    """Sums per sport type over everything matching `filters` (no periods), most activities
+    first. Each bucket's `start` is the earliest activity's day; activities without a start
+    time are left out, as in activity_totals."""
+    rows = await session.exec(
+        select(  # type: ignore[call-overload]
+            col(StravaActivity.sport_type),
+            func.min(col(StravaActivity.start_date)),
+            func.count(),
+            func.coalesce(func.sum(StravaActivity.distance_m), 0.0),
+            func.coalesce(func.sum(StravaActivity.moving_time_s), 0),
+            func.coalesce(func.sum(StravaActivity.elapsed_time_s), 0),
+            func.coalesce(func.sum(StravaActivity.total_elevation_gain_m), 0.0),
+        )
+        .where(*_conditions(user_id, filters), col(StravaActivity.start_date).is_not(None))
+        .group_by(col(StravaActivity.sport_type))
+    )
+    # NULL and "" are both "unknown", so merge them here rather than in SQL.
+    merged: dict[str, ActivityTotalsBucket] = {}
+    for sport, first, n, dist, moving, elapsed, gain in rows:
+        key = sport or UNKNOWN_SPORT
+        bucket = merged.get(key)
+        if bucket is None:
+            merged[key] = ActivityTotalsBucket(
+                start=first.date(),
+                sport_type=key,
+                count=n,
+                distance_m=float(dist),
+                moving_time_s=int(moving),
+                elapsed_time_s=int(elapsed),
+                total_elevation_gain_m=float(gain),
+            )
+        else:
+            bucket.start = min(bucket.start, first.date())
+            bucket.count += n
+            bucket.distance_m += float(dist)
+            bucket.moving_time_s += int(moving)
+            bucket.elapsed_time_s += int(elapsed)
+            bucket.total_elevation_gain_m += float(gain)
+    return sorted(merged.values(), key=lambda b: (-b.count, -b.moving_time_s, b.sport_type or ""))

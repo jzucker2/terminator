@@ -30,6 +30,7 @@ async def test_empty(client, auth_headers):
         "total_elevation_gain_m": 0.0,
     }
     assert (body["period"], body["timezone"], body["by_sport"]) == ("month", "UTC", False)
+    assert body["week_start"] == "monday"
 
 
 async def test_monthly_by_default_undated_left_out(client, auth_headers, seeded):
@@ -106,3 +107,47 @@ async def test_only_own_activities(client, auth_headers, other_headers, seeded):
 @pytest.mark.parametrize("params", [{"period": "day"}, {"by_sport": "maybe"}])
 async def test_bad_params(client, auth_headers, params):
     assert (await client.get(URL, headers=auth_headers, params=params)).status_code == 422
+
+
+async def test_weeks_can_start_on_sunday(client, auth_headers):
+    user_id = _user_id()
+    _add(user_id, 1, datetime(2026, 11, 29, 12, tzinfo=UTC))  # Sunday
+    _add(user_id, 2, datetime(2026, 11, 30, 12, tzinfo=UTC))  # Monday
+    _add(user_id, 3, datetime(2026, 12, 5, 23, tzinfo=UTC))  # Saturday, late
+
+    body = (await client.get(URL, headers=auth_headers, params={"period": "week"})).json()
+    assert body["week_start"] == "monday"
+    assert [(b["start"], b["count"]) for b in body["buckets"]] == [
+        ("2026-11-23", 1),
+        ("2026-11-30", 2),
+    ]
+
+    params = {"period": "week", "week_start": "sunday"}
+    body = (await client.get(URL, headers=auth_headers, params=params)).json()
+    assert body["week_start"] == "sunday"
+    assert [(b["start"], b["count"]) for b in body["buckets"]] == [("2026-11-29", 3)]
+
+    # Months and years don't depend on it.
+    params = {"period": "month", "week_start": "sunday"}
+    body = (await client.get(URL, headers=auth_headers, params=params)).json()
+    assert [b["start"] for b in body["buckets"]] == ["2026-11-01", "2026-12-01"]
+
+
+async def test_weeks_follow_the_users_preference(client, auth_headers):
+    from sqlmodel import select
+
+    from app.core.db import sync_session
+    from app.models import User
+    from app.models.user import WeekStart
+
+    _add(_user_id(), 1, datetime(2026, 11, 29, 12, tzinfo=UTC))  # Sunday
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.week_start = WeekStart.sunday
+        s.add(user)
+        s.commit()
+    body = (await client.get(URL, headers=auth_headers, params={"period": "week"})).json()
+    assert [b["start"] for b in body["buckets"]] == ["2026-11-29"]
+    params = {"period": "week", "week_start": "monday"}  # the parameter wins
+    body = (await client.get(URL, headers=auth_headers, params=params)).json()
+    assert [b["start"] for b in body["buckets"]] == ["2026-11-23"]

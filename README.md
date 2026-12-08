@@ -1,14 +1,17 @@
 # terminator
 
 FastAPI service that links users' Strava accounts and syncs their activities into
-Postgres, with background jobs on Redis.
+Postgres, with background jobs on Redis. It has a JSON API and a web GUI.
 
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
-Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, Docker Compose.
+Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), Jinja2 + htmx for
+the GUI, uv, Docker Compose.
 
 ## Contents
 
 - [Quick start](#quick-start)
+- [Web GUI](#web-gui)
+- [Deploying on another machine](#deploying-on-another-machine)
 - [Using the API](#using-the-api)
   - [Access tokens](#access-tokens)
   - [Syncing](#syncing)
@@ -40,7 +43,58 @@ Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, D
    make up           # db, redis, migrations, api, worker
    ```
 
-3. Open <http://localhost:8847/docs>.
+3. Open <http://localhost:8847/> for the web GUI (sign up, then link Strava from Account),
+   or <http://localhost:8847/docs> for the API.
+
+## Web GUI
+
+The API container also serves a web GUI at `/` (turn it off with `WEB_ENABLED=false`; the API
+works either way). Anyone who can reach it can sign up.
+
+| Page | What's there |
+| --- | --- |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
+| Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, and Rename |
+| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
+| Gear | Bikes and shoes with Strava's distance and their synced activities |
+| Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
+| Settings | Name, password, week start, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+
+How it works:
+
+- Pages are rendered on the server (Jinja2) and use [htmx](https://htmx.org) (vendored in
+  `app/web/static`, no CDN) to update filters, pages and job status in place. Charts and route
+  shapes are SVG drawn on the server: no chart library, no map tiles from other sites.
+- Login is a cookie (`terminator_session`, httpOnly, SameSite=Lax, lasting
+  `REFRESH_TOKEN_EXPIRE_DAYS`). HTTPS is optional: once you serve the GUI over HTTPS, set
+  `SECURE_COOKIES=true` so browsers never send the cookie over plain http. Every form carries a CSRF token. Pages send a strict Content-Security-Policy.
+- **Renaming** an activity (the Rename button opens a dialog) changes it on Strava and here by
+  default, and adds `Updated by terminator v<version>` to the end of its Strava description
+  (replacing an earlier such line). Or pick "Only here": Strava keeps its name and syncs never
+  undo it (it's stored as `local_name`, which the API returns too). Renaming on Strava needs
+  the `activity:write` permission, which isn't asked for when linking: "Allow editing
+  activities" on the Account page asks Strava for it. That re-link only catches up with an
+  incremental sync, not a full backfill.
+  The API does the same: `POST /api/v1/activities/{id}/rename` with
+  `{"name": "...", "strava": true}` (`false` for here only), and
+  `GET /api/v1/strava/connect?write=true` for the permission.
+- **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
+  edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
+  Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.
+  The API: `GET /api/v1/users/me/name-presets`, `PUT .../name-presets/{sport_type}` with
+  `{"names": [...]}`, `DELETE .../name-presets/{sport_type}`, and `DELETE .../name-presets` to
+  go back to the defaults. Settings uses the same code (`services/presets.py`).
+- Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
+  the browser back to Account with a message (instead of answering with JSON).
+- The commit and build date on the settings page come from the image: CI and `make up` pass
+  them as build args (`BUILD_SHA`, `BUILD_DATE`). Elsewhere they show "unknown".
+
+## Deploying on another machine
+
+[`docs/deploy/`](docs/deploy/) has a `compose.yaml` that runs the published image
+(`ghcr.io/jzucker2/terminator`) instead of building from source, an `env.example` for a
+server, and a [walkthrough](docs/deploy/README.md): HTTPS, the first superuser, upgrades and
+backups.
 
 ## Using the API
 
@@ -555,6 +609,9 @@ notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, t
 - Strava access and refresh tokens are Fernet-encrypted at rest (`TOKEN_ENCRYPTION_KEY`).
   Rotating that key makes stored tokens unreadable, so users would need to reconnect.
 - Change `SECRET_KEY` and the Postgres password for any non-local deployment.
+- The GUI's login has no rate limit or lockout. On a public server, rate limit `POST /login`
+  and `/register` in your reverse proxy. Logging out ends the session in that browser only:
+  sessions aren't stored, so a stolen cookie works until it expires (or `SECRET_KEY` changes).
 - API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
   key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
   `make revoke-api-key`.

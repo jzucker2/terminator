@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete
 from sqlmodel import col, select
@@ -12,6 +12,7 @@ from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
+from app.core.urls import safe_path
 from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
 from app.services import activities, strava
@@ -36,14 +37,49 @@ async def _account(session: SessionDep, user: CurrentUser) -> StravaAccount:
 
 
 @router.get("/connect")
-async def connect(user: CurrentUser) -> dict[str, str]:
-    """Return the Strava consent URL. `state` is a short-lived signed JWT naming the user."""
+async def connect(user: CurrentUser, write: bool = False) -> dict[str, str]:
+    """Return the Strava consent URL. `state` is a short-lived signed JWT naming the user.
+
+    `write=true` also asks for `activity:write`, needed to rename activities on Strava.
+    Linking again for it only catches up with an incremental sync.
+    """
     state = create_token(user.id, "strava_state", timedelta(minutes=10))
-    return {"authorization_url": strava.authorization_url(state)}
+    return {"authorization_url": strava.authorization_url(state, write=write)}
+
+
+# Set by the web GUI before it sends the browser to Strava: the GUI path to return to.
+# Without it (API clients) the callback answers with JSON, or STRAVA_POST_CONNECT_REDIRECT.
+RETURN_COOKIE = "terminator_after_connect"
+RETURN_COOKIE_MAX_AGE_S = 600  # as long as the OAuth state lasts
+
+
+class LinkError(HTTPException):
+    """The callback can't link the account. `code` names it for the GUI's message."""
+
+    def __init__(self, status_code: int, detail: str, code: str) -> None:
+        super().__init__(status_code, detail)
+        self.code = code
+
+
+def _gui_return(request: Request) -> str | None:
+    # Only a path on this site, never another host (an open redirect).
+    return safe_path(request.cookies.get(RETURN_COOKIE), "") or None
+
+
+def _clear_return_cookie(response: RedirectResponse) -> None:
+    # The same flags it was set with: browsers ignore a non-Secure overwrite of a Secure cookie.
+    response.delete_cookie(
+        RETURN_COOKIE, httponly=True, secure=get_settings().secure_cookies, samesite="lax"
+    )
+
+
+def _with_msg(path: str, code: str) -> str:
+    return f"{path}{'&' if '?' in path else '?'}msg={code}"
 
 
 @router.get("/callback", response_model=None)
 async def callback(
+    request: Request,
     session: SessionDep,
     queue: QueueDep,
     state: str,
@@ -51,22 +87,72 @@ async def callback(
     scope: str | None = None,
     error: str | None = None,
 ) -> dict[str, Any] | RedirectResponse:
-    """Strava redirects here after consent. Links the athlete and queues a first full sync."""
+    """Strava redirects here after consent. Links the athlete and queues a first full sync.
+
+    When the web GUI started the link, the browser goes back to the GUI page it came from,
+    with a message saying whether it worked.
+    """
+    gui_return = _gui_return(request)
+    try:
+        body = await _link(session, queue, state, code, scope, error)
+    except LinkError as exc:
+        if gui_return is None:
+            raise
+        response = RedirectResponse(
+            _with_msg(gui_return, exc.code), status_code=status.HTTP_303_SEE_OTHER
+        )
+        _clear_return_cookie(response)
+        return response
+    if gui_return is not None:
+        msg = "strava_relinked" if body["relinked"] else "strava_linked"
+        response = RedirectResponse(
+            _with_msg(gui_return, msg), status_code=status.HTTP_303_SEE_OTHER
+        )
+        _clear_return_cookie(response)
+        return response
+    redirect = get_settings().strava_post_connect_redirect
+    if redirect:
+        return RedirectResponse(redirect, status_code=status.HTTP_303_SEE_OTHER)
+    return body
+
+
+async def _link(
+    session: SessionDep,
+    queue: QueueDep,
+    state: str,
+    code: str | None,
+    scope: str | None,
+    error: str | None,
+) -> dict[str, Any]:
     if error or not code:
         reason = error or "no code returned"
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Strava authorization failed: {reason}")
+        denied = error == "access_denied"
+        raise LinkError(
+            status.HTTP_400_BAD_REQUEST,
+            f"Strava authorization failed: {reason}",
+            "strava_denied" if denied else "strava_failed",
+        )
     try:
         user_id = decode_token(state, "strava_state")
     except InvalidTokenError:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired state") from None
+        raise LinkError(
+            status.HTTP_400_BAD_REQUEST, "Invalid or expired state", "strava_expired"
+        ) from None
     granted = set((scope or "").split(","))
     if not granted & ACTIVITY_SCOPES:
-        raise HTTPException(
+        raise LinkError(
             status.HTTP_400_BAD_REQUEST,
             "Activity access was not granted. Reconnect and leave the activity permission checked.",
+            "strava_scope",
         )
 
-    token, athlete = await run_in_threadpool(strava.exchange_code, code)
+    try:
+        token, athlete = await run_in_threadpool(strava.exchange_code, code)
+    except Exception:
+        log.warning("strava.code_exchange_failed", user_id=str(user_id), exc_info=True)
+        raise LinkError(
+            status.HTTP_502_BAD_GATEWAY, "Could not complete the link with Strava", "strava_failed"
+        ) from None
 
     # Lock the rows we may change before touching activities, so a running sync job
     # either finishes first or sees the change and discards its writes.
@@ -76,7 +162,9 @@ async def callback(
         )
     ).first()
     if existing and existing.user_id != user_id:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Athlete is linked to another user")
+        raise LinkError(
+            status.HTTP_409_CONFLICT, "Athlete is linked to another user", "strava_taken"
+        )
     account = (
         existing
         or (
@@ -93,7 +181,10 @@ async def callback(
             refresh_token_enc="",
             expires_at=datetime.now(UTC),
         )
-    if account.athlete_id != athlete.id or account.last_synced_at is None:
+    # The same athlete linked again by the same user, after a sync: new consent (such as
+    # allowing edits), not new data. Their activities are already here.
+    relinked = account.athlete_id == athlete.id and account.last_synced_at is not None
+    if not relinked:
         # A different athlete (or a fresh link): drop activities and gear this user kept
         # from any other athlete, and make the queued sync a full backfill.
         await session.exec(
@@ -119,21 +210,23 @@ async def callback(
 
     # A new link always backfills, even if an older sync is still queued for this user.
     # If the athlete changed, that older sync stops itself; if not, both run harmlessly
-    # (writes are upserts keyed on strava_id).
+    # (writes are upserts keyed on strava_id). A relink only catches up, like POST /sync.
     job = enqueue_once(
         queue,
         jobs.strava_sync_key(user_id),
         jobs.sync_strava_activities,
         str(user_id),
-        True,
+        not relinked,
         user_id=user_id,
-        replace=True,
+        replace=not relinked,
         rate_limit=jobs.strava_sync_limit(),
     )
-    redirect = get_settings().strava_post_connect_redirect
-    if redirect:
-        return RedirectResponse(redirect, status_code=status.HTTP_303_SEE_OTHER)
-    return {"linked": True, "athlete_id": athlete.id, "sync_job_id": job.job_id}
+    return {
+        "linked": True,
+        "relinked": relinked,
+        "athlete_id": athlete.id,
+        "sync_job_id": job.job_id,
+    }
 
 
 @router.get("/account", response_model=StravaAccountPublic)

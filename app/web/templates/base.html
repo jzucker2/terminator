@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
+  <title>{% block title %}{% endblock %} · {{ project_name }}</title>
+  <link rel="icon" href="/static/favicon.svg?v={{ version }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/htmx.min.js?v={{ version }}" defer></script>
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+<body hx-headers='{{ {csrf_header: csrf} | tojson }}'>
+  <header class="top">
+    <a class="brand" href="/">{{ project_name }}</a>
+    {% if user %}
+    <nav>
+      {% set here = request.url.path %}
+      <a href="/" {% if here == '/' %}aria-current="page"{% endif %}>Home</a>
+      <a href="/activities" {% if here.startswith('/activities') %}aria-current="page"{% endif %}>Activities</a>
+      <a href="/totals" {% if here.startswith('/totals') %}aria-current="page"{% endif %}>Totals</a>
+      <a href="/gear" {% if here.startswith('/gear') %}aria-current="page"{% endif %}>Gear</a>
+      <a href="/account" {% if here.startswith('/account') %}aria-current="page"{% endif %}>Account</a>
+      <a href="/settings" {% if here.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
+    </nav>
+    <form method="post" action="/logout" class="logout">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="link">Log out</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% if msg %}<p class="flash {{ msg[0] }}" role="status">{{ msg[1] }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <div id="modal"></div>
+  <footer>
+    {{ project_name }} {{ version }} · <a href="/settings#about">About and bug reports</a>
+  </footer>
+</body>
+</html>

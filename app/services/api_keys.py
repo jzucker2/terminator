@@ -12,14 +12,15 @@ with its own session.
 import hashlib
 import hmac
 import secrets
+import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import ApiKey, User
-from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
+from app.models.api_key import SUPERUSER_SCOPES, ApiKeyPublic, ApiKeyScope
 
 KEY_PREFIX = "tk"
 # last_used_at is written at most this often, so a scrape every few seconds doesn't mean a
@@ -97,3 +98,38 @@ async def authenticate(session: AsyncSession, key: str, scope: ApiKeyScope) -> A
         session.add(row)
         await session.commit()
     return row
+
+
+async def list_keys(
+    session: AsyncSession, *, name: str | None = None, include_revoked: bool = False
+) -> list[ApiKeyPublic]:
+    """Every user's keys, newest first, with each owner's email. Never the keys themselves.
+    `name` keeps keys whose name contains it, in any case."""
+    query = (
+        select(ApiKey, User.email)
+        .join(User, col(User.id) == col(ApiKey.user_id))
+        .order_by(col(ApiKey.created_at).desc())
+    )
+    if not include_revoked:
+        query = query.where(col(ApiKey.revoked_at).is_(None))
+    if name:
+        # Escape LIKE's wildcards so "_" and "%" in the filter match themselves.
+        pattern = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(col(ApiKey.name).ilike(f"%{pattern}%", escape="\\"))
+    return [
+        ApiKeyPublic.model_validate(key, update={"owner_email": email})
+        for key, email in await session.exec(query)
+    ]
+
+
+async def revoke(session: AsyncSession, key_id: uuid.UUID) -> bool:
+    """Revoke a key (it stops working at once; the row is kept). False if there's no such key.
+    Revoking twice is harmless."""
+    row = await session.get(ApiKey, key_id)
+    if row is None:
+        return False
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(UTC)
+        session.add(row)
+        await session.commit()
+    return True

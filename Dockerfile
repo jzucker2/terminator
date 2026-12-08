@@ -22,6 +22,11 @@ RUN groupadd --system app && useradd --system --gid app --home /app app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
 USER app
+# Shown on the GUI's settings page and in bug reports. Last, so a new commit doesn't
+# invalidate the layers above. CI passes them; `make up` passes the local commit.
+ARG BUILD_SHA=""
+ARG BUILD_DATE=""
+ENV BUILD_SHA=${BUILD_SHA} BUILD_DATE=${BUILD_DATE}
 EXPOSE 8847
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8847/health/live')" || exit 1

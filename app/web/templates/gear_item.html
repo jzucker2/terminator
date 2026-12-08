@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name or item.strava_id }}{% endblock %}
+{% block content %}
+<p><a href="/gear">← Gear</a></p>
+<h1>{{ item.name or item.strava_id }}</h1>
+<p class="muted">{{ item.kind }}{% if item.brand_name or item.model_name %} · {{ [item.brand_name, item.model_name] | select | join(" ") }}{% endif %}{% if item.primary %} · default{% endif %}{% if item.deleted_in_strava %} · removed from Strava{% endif %}</p>
+{% if item.description %}<p>{{ item.description }}</p>{% endif %}
+<dl class="stats">
+  <div><dt>Strava distance</dt><dd>{{ item.distance_m | km(0) }}</dd></div>
+  <div><dt>Synced activities</dt><dd>{{ item.activity_count }}</dd></div>
+  <div><dt>Their distance</dt><dd>{{ item.activity_distance_m | km(0) }}</dd></div>
+  <div><dt>First used</dt><dd>{{ item.first_used_at | local }}</dd></div>
+  <div><dt>Last used</dt><dd>{{ item.last_used_at | local }}</dd></div>
+</dl>
+<p class="muted">Strava's distance includes activities logged before they were synced here, and any it was adjusted by.</p>
+{% if recent.items %}
+<h2>Recent activities</h2>
+<table>
+  <thead><tr><th>Date</th><th>Name</th><th class="num">Distance</th><th class="num">Time</th></tr></thead>
+  <tbody>
+  {% for a in recent.items %}
+  <tr>
+    <td class="nowrap">{{ a.start_date_local | when }}</td>
+    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a></td>
+    <td class="num">{{ a.distance_m | km }}</td>
+    <td class="num">{{ a.moving_time_s | duration }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if recent.total > recent.items | length %}<p><a href="/activities?gear={{ item.strava_id | urlencode }}">All {{ recent.total }} activities with this gear →</a></p>{% endif %}
+{% endif %}
+{% endblock %}

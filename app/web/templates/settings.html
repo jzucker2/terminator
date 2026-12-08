@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<section class="card" id="profile">
+  <h2>Profile</h2>
+  {% if profile_error %}<p class="flash error">{{ profile_error }}</p>{% endif %}
+  <form method="post" action="/settings/profile" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Email <input type="email" value="{{ user.email }}" disabled></label>
+    <label>Name <input type="text" name="full_name" value="{{ user.full_name or '' }}" maxlength="255" autocomplete="name"></label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
+<section class="card" id="preferences">
+  <h2>Preferences</h2>
+  <form method="post" action="/settings/preferences" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <fieldset>
+      <legend>Week starts on</legend>
+      <label class="check"><input type="radio" name="week_start" value="monday" {% if user.week_start == "monday" %}checked{% endif %}> Monday</label>
+      <label class="check"><input type="radio" name="week_start" value="sunday" {% if user.week_start == "sunday" %}checked{% endif %}> Sunday</label>
+      <p class="hint muted">For the weekly totals on the home page.</p>
+    </fieldset>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
+<section class="card" id="password">
+  <h2>Password</h2>
+  {% if password_error %}<p class="flash error">{{ password_error }}</p>{% endif %}
+  <form method="post" action="/settings/password" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="text" name="username" value="{{ user.email }}" autocomplete="username" hidden>
+    <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+    <label>New password <input type="password" name="new" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+    <label>Confirm new password <input type="password" name="confirm" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+    <button type="submit">Change password</button>
+  </form>
+</section>
+
+<section class="card" id="presets">
+  <h2>Name presets</h2>
+  <p class="muted">Quick names offered when you rename an activity of that sport type, one per line. Other sport types just take a custom name.{% if presets.defaults %} These are the defaults until you change them.{% endif %}</p>
+  {% if presets_error %}<p class="flash error">{{ presets_error }}</p>{% endif %}
+  {% for sport, names in presets.presets.items() %}
+  <form method="post" action="/settings/presets" class="preset-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="sport" value="{{ sport }}">
+    <label>{{ sport }}
+      <textarea name="names" rows="{{ [names | length + 1, 8] | min }}">{{ names | join("\n") }}</textarea>
+    </label>
+    <button type="submit">Save {{ sport }}</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="/settings/presets" class="preset-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Add presets for
+      <input type="text" name="sport" list="sport-types" placeholder="e.g. Ride" maxlength="100" required>
+      <datalist id="sport-types">{% for s in sport_types if s not in presets.presets %}<option value="{{ s }}">{% endfor %}</datalist>
+    </label>
+    <label>Names, one per line <textarea name="names" rows="3" required></textarea></label>
+    <button type="submit">Add</button>
+  </form>
+  {% if not presets.defaults %}
+  <form method="post" action="/settings/presets/reset">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="link">Reset to the defaults</button>
+  </form>
+  {% endif %}
+  <p class="muted">Clear a sport type's names and save to remove it. Sport types are Strava's, such as Workout, WeightTraining, Run or Ride.</p>
+</section>
+
+{% if user.is_superuser %}
+<section class="card" id="api-keys">
+  <h2>API keys</h2>
+  <p class="muted">For machines, such as Prometheus scraping <code>/metrics</code>. Only superusers see this.</p>
+  {% if new_key %}
+  <div class="flash ok">
+    <p>New key <strong>{{ new_key_name }}</strong>. Copy it now: it won't be shown again.</p>
+    <input class="key" type="text" value="{{ new_key }}" readonly>
+  </div>
+  {% endif %}
+  {% if key_error %}<p class="flash error">{{ key_error }}</p>{% endif %}
+  <form method="post" action="/settings/api-keys" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Name <input type="text" name="name" maxlength="100" placeholder="prometheus" required></label>
+    {% for s in scopes %}<label class="check"><input type="checkbox" name="scopes" value="{{ s }}" checked> {{ s }}</label>{% endfor %}
+    <label>Expires after <input type="number" name="days" min="1" placeholder="never" class="short"> days</label>
+    <button type="submit">Create key</button>
+  </form>
+  {% if keys %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Name</th><th>Prefix</th><th>Owner</th><th>Scopes</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {% for k in keys %}
+    <tr>
+      <td>{{ k.name }}</td>
+      <td><code>{{ k.prefix }}</code></td>
+      <td>{{ k.owner_email }}</td>
+      <td>{{ k.scopes | join(", ") }}</td>
+      <td class="nowrap">{{ k.created_at | local }}</td>
+      <td class="nowrap">{{ k.expires_at | local if k.expires_at else "never" }}</td>
+      <td class="nowrap">{{ k.last_used_at | local if k.last_used_at else "never" }}</td>
+      <td>
+        <form method="post" action="/settings/api-keys/{{ k.id }}/revoke">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="danger small">Revoke</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No active keys.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card" id="server">
+  <h2>Server</h2>
+  <dl class="pairs">
+    {% for k, v in server.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+  </dl>
+</section>
+
+<section class="card" id="about">
+  <h2>About</h2>
+  <dl class="pairs">
+    {% for k, v in build.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+  </dl>
+  <p>
+    <a class="button" href="{{ bug_url }}" target="_blank" rel="noopener">Report a bug</a>
+    <a href="{{ repo_url }}" target="_blank" rel="noopener">Source code</a>
+  </p>
+  <p class="muted">The bug report opens a new GitHub issue with this version{% if build.Commit != "unknown" %} and commit{% endif %} filled in. Please don't include passwords, tokens or API keys.</p>
+</section>
+{% endblock %}

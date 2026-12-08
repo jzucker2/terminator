@@ -62,6 +62,7 @@ class FakeStrava:
         self.gear: dict[str, dict[str, Any]] = {}  # get_gear 404s for ids not in here
         self.gear_error: Exception | None = None  # get_gear raises this, if set
         self.detail_extra: dict[str, Any] = {}  # extra fields for get_activity
+        self.update_error: Exception | None = None  # update_activity raises this, if set
 
     def __call__(self, access_token: str | None = None) -> "FakeStrava":
         self.access_token = access_token
@@ -112,6 +113,18 @@ class FakeStrava:
                 **{"name": "From webhook", "athlete": {"id": self.athlete_id}, **self.detail_extra},
             )
         )
+
+    def update_activity(self, activity_id: int, **changes: Any) -> DetailedActivity:
+        self.calls.append(("update_activity", {"id": activity_id, **changes}))
+        if self.update_error is not None:
+            raise self.update_error
+        current = {
+            "name": "From webhook",
+            "athlete": {"id": self.athlete_id},
+            **self.detail_extra,
+            **{k: v for k, v in changes.items() if v is not None},
+        }
+        return DetailedActivity.model_validate(make_activity(activity_id, **current))
 
     def get_gear(self, gear_id: str) -> DetailedGear:
         self.calls.append(("get_gear", gear_id))

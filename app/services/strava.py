@@ -4,6 +4,7 @@ stravalib is synchronous (requests), so everything here is sync. The API calls
 these helpers through a threadpool; the RQ worker calls them directly.
 """
 
+import re
 import uuid
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
@@ -14,13 +15,15 @@ import requests
 import structlog
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, select, update
 from stravalib import Client, exc
 from stravalib.model import SummaryActivity, SummaryAthlete
 from stravalib.strava_model import DetailedGear
 
 from app.core.config import get_settings
+from app.core.db import sync_session
 from app.core.security import decrypt, encrypt
+from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import gear_kind
 
@@ -44,14 +47,28 @@ def new_client(access_token: str | None = None) -> Client:
     return client
 
 
-def authorization_url(state: str) -> str:
+# Lets us change activities on Strava (renaming from the GUI). Not asked for by default:
+# a user grants it when they first want to edit, by connecting again.
+WRITE_SCOPE = "activity:write"
+
+
+def authorization_url(state: str, write: bool = False) -> str:
+    """Strava's consent page. `write` also asks for WRITE_SCOPE."""
     settings = get_settings()
+    scopes: list[Any] = list(settings.strava_scopes)
+    if write and WRITE_SCOPE not in scopes:
+        scopes.append(WRITE_SCOPE)
     return new_client().authorization_url(
         client_id=settings.strava_client_id,
         redirect_uri=settings.strava_redirect_uri,
-        scope=settings.strava_scopes,
+        scope=scopes,
         state=state,
     )
+
+
+def can_write(account: StravaAccount) -> bool:
+    """Whether the athlete granted WRITE_SCOPE when linking."""
+    return WRITE_SCOPE in (account.scope or "").split(",")
 
 
 def exchange_code(code: str) -> tuple[dict[str, Any], SummaryAthlete]:
@@ -490,3 +507,92 @@ def unlink_if_revoked(session: Session, athlete_id: int) -> bool:
         return True
     log.warning("strava.webhook_deauth_not_confirmed", athlete_id=athlete_id)
     return False
+
+
+# --- Editing activities on Strava ---------------------------------------------------
+
+NOTE_PREFIX = "Updated by terminator"
+# Our note, at the end of a description, with whatever version wrote it.
+_NOTE = re.compile(rf"\s*{re.escape(NOTE_PREFIX)} v\S+\s*$")
+
+
+def with_note(description: str | None, version: str) -> str:
+    """The description with our note at the end, replacing an earlier one, so renaming
+    twice doesn't stack notes."""
+    base = _NOTE.sub("", description or "").rstrip()
+    note = f"{NOTE_PREFIX} v{version}"
+    return f"{base}\n\n{note}" if base else note
+
+
+class EditError(Exception):
+    """An edit on Strava didn't happen. `code` says why (the GUI's message code)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+# How the API reports each EditError code.
+EDIT_ERROR_STATUS = {
+    "not_linked": (409, "No Strava account linked"),
+    "edit_scope": (403, "Strava hasn't allowed edits: link again with the activity:write scope"),
+    "edit_refused": (403, "Strava refused the change: link again with the activity:write scope"),
+    "edit_not_found": (404, "Strava doesn't have that activity any more"),
+    "edit_rate_limited": (429, "Strava's rate limit is used up; try again later"),
+    "edit_failed": (502, "Renaming on Strava failed; nothing changed"),
+}
+
+
+def tidy_name(name: str) -> str:
+    """Single spaces, no line breaks, no padding."""
+    return " ".join(name.split())
+
+
+def rename_activity_now(user_id: uuid.UUID, strava_id: int, name: str) -> None:
+    """`rename_activity` with its own session, for routes (run it in a threadpool)."""
+    with sync_session() as session:
+        rename_activity(session, user_id, strava_id, name)
+
+
+def rename_activity(session: Session, user_id: uuid.UUID, strava_id: int, name: str) -> None:
+    """Rename an activity on Strava, add our note to its description, then store what Strava
+    returns, clearing any local-only name. Nothing changes here if Strava refuses."""
+    account = get_account(session, user_id)
+    if account is None:
+        raise EditError("not_linked")
+    if not can_write(account):
+        raise EditError("edit_scope")
+    link = (account.user_id, account.athlete_id)
+    try:
+        client = authed_client(session, account)
+        # The summary we store has no description; fetch it so ours is added, not swapped in.
+        current = client.get_activity(strava_id)
+        session.commit()  # hold nothing open across Strava calls
+        if current.athlete is None or current.athlete.id != account.athlete_id:
+            raise EditError("edit_not_found")
+        updated = client.update_activity(
+            strava_id, name=name, description=with_note(current.description, get_version())
+        )
+    except EditError:
+        raise
+    except exc.ObjectNotFound:
+        raise EditError("edit_not_found") from None
+    except exc.RateLimitExceeded:
+        raise EditError("edit_rate_limited") from None
+    except Exception as error:
+        log.warning("strava.rename_failed", strava_id=strava_id, exc_info=True)
+        raise EditError("edit_refused" if grant_revoked(error) else "edit_failed") from None
+    log.info("strava.activity_renamed", strava_id=strava_id, user_id=str(user_id))
+    try:
+        with still_linked(session, account, link) as row:
+            upsert_activity(session, row, updated)
+            session.exec(
+                update(StravaActivity)
+                .where(
+                    col(StravaActivity.strava_id) == strava_id,
+                    col(StravaActivity.user_id) == row.user_id,
+                )
+                .values(local_name=None)
+            )
+    except LinkChangedError:
+        pass  # renamed on Strava; the account was relinked meanwhile, so keep nothing here

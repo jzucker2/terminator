@@ -1,0 +1,106 @@
+# Deploying terminator on another machine
+
+This folder runs terminator from the published image, `ghcr.io/jzucker2/terminator`.
+The server needs only Docker with the Compose plugin: no source checkout, no `uv`, no build.
+
+| File | What it is |
+| --- | --- |
+| [`compose.yaml`](compose.yaml) | Postgres, Redis, a one-off migration, the API (with the web GUI) and the worker |
+| [`env.example`](env.example) | Settings for a server: copy it to `.env` and fill it in |
+
+The [`compose.yaml` at the repo root](../../compose.yaml) is for development: it builds the
+image from source and publishes the Postgres and Redis ports. This one does neither.
+
+## 1. Set up
+
+```sh
+mkdir terminator && cd terminator
+curl -fsSLO https://raw.githubusercontent.com/jzucker2/terminator/master/docs/deploy/compose.yaml
+curl -fsSL -o .env https://raw.githubusercontent.com/jzucker2/terminator/master/docs/deploy/env.example
+chmod 600 .env
+```
+
+(Or copy the two files over by hand. If the repository is private, `curl` can't fetch them
+and `docker` needs a login to pull: `docker login ghcr.io` with a GitHub token that has
+`read:packages`.)
+
+Fill in `.env`:
+
+- `TERMINATOR_VERSION`: a release, such as `0.6.0`. Releases are listed on the repository's
+  Releases page. `latest` follows `master`, so it changes under you.
+- `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `POSTGRES_PASSWORD`: generate them with the
+  commands in the file. Back up `TOKEN_ENCRYPTION_KEY`: without it the stored Strava tokens
+  can't be read, and everyone has to link Strava again.
+- `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` and `STRAVA_REDIRECT_URI`: from your Strava API
+  application. Its "Authorization Callback Domain" must be the host in `STRAVA_REDIRECT_URI`.
+- `TIMEZONE`: your zone, so weekly and monthly totals split where you expect.
+
+## 2. Start
+
+```sh
+docker compose up -d
+docker compose ps          # migrate exits 0; db, redis, api, worker are up
+docker compose logs -f api worker
+```
+
+Then open `http://<server>:8847/` (the GUI) or `/docs` (the API).
+
+## 3. HTTPS (optional)
+
+Everything works over plain `http://<server>:8847`: signing up, the GUI, the API, linking
+Strava and syncing. Set `STRAVA_REDIRECT_URI` to `http://<server>:8847/api/v1/strava/callback`
+and the Strava app's "Authorization Callback Domain" to `<server>` (no port).
+
+Without HTTPS, passwords and the login cookie cross the network unencrypted, so keep it to
+a network you trust. The only feature that needs more is the Strava webhook (push updates),
+because Strava must reach the server from the internet. Without it, syncs run when you
+start them.
+
+To add HTTPS later, put a reverse proxy in front, for example [Caddy](https://caddyserver.com),
+which gets certificates by itself:
+
+```
+terminator.example.com {
+    reverse_proxy 127.0.0.1:8847
+}
+```
+
+Then:
+
+- publish the API only on localhost, in `compose.yaml`: `"127.0.0.1:8847:8847"`;
+- update `STRAVA_REDIRECT_URI` and the Strava app's callback domain;
+- set `SECURE_COOKIES=true`, so browsers send the login cookie only over HTTPS;
+- run `docker compose up -d`.
+
+## 4. First user and admin commands
+
+Sign up in the GUI (anyone who can reach it can), then make yourself a superuser:
+
+```sh
+docker compose exec api python -m app.cli superuser you@example.com
+```
+
+The other admin commands work the same way: `python -m app.cli --help`. Superusers manage
+API keys (for Prometheus) under Settings in the GUI, or with
+`python -m app.cli api-key you@example.com --name prometheus`.
+
+## 5. Upgrading
+
+```sh
+# set TERMINATOR_VERSION in .env to the new release, then:
+docker compose pull
+docker compose up -d
+```
+
+`migrate` runs first and the API and worker start only once it succeeds. Read the release
+notes before skipping several versions.
+
+## 6. Backups
+
+Everything worth keeping is in Postgres (Redis holds only jobs, which are safe to lose):
+
+```sh
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > terminator-$(date +%F).sql.gz
+```
+
+Keep a copy of `.env` with the backups; `TOKEN_ENCRYPTION_KEY` and `SECRET_KEY` are in it.

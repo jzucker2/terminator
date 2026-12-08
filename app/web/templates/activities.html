@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Activities{% endblock %}
+{% block content %}
+<h1>Activities</h1>
+{% if not linked and result.total == 0 and not query %}
+<p class="card">No activities yet. <a href="/account">Link your Strava account</a> to sync them.</p>
+{% endif %}
+<form class="filters" method="get" action="/activities"
+      hx-get="/activities" hx-target="#results" hx-push-url="true" hx-trigger="change, submit">
+  <label>Sport
+    <select name="sport">
+      <option value="">All</option>
+      {% for name, n in sports.items() %}
+      <option value="{{ name }}" {% if filters.sport == name %}selected{% endif %}>{{ name }} ({{ n }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Gear
+    <select name="gear">
+      <option value="">All</option>
+      <option value="{{ no_gear }}" {% if filters.gear == no_gear %}selected{% endif %}>No gear</option>
+      {% for g in gear_list %}
+      <option value="{{ g.strava_id }}" {% if filters.gear == g.strava_id %}selected{% endif %}>{{ g.name or g.strava_id }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>From <input type="date" name="after" value="{{ filters.after or '' }}"></label>
+  <label>To <input type="date" name="before" value="{{ filters.before or '' }}"></label>
+  <noscript><button type="submit">Filter</button></noscript>
+  <a href="/activities" class="muted">Clear</a>
+</form>
+<div id="results">
+  {% include "_activity_rows.html" %}
+</div>
+{% endblock %}
