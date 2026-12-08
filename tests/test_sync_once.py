@@ -14,7 +14,7 @@ from rq.job import Job
 from app.core.config import get_settings
 from app.services import strava
 from app.worker import jobs
-from app.worker.queue import CLAIM_TTL_S, enqueue, enqueue_once, get_queue
+from app.worker.queue import CLAIM_GRACE_S, enqueue, enqueue_once, get_queue
 from tests.fakes import FakeStrava, make_activity
 from tests.test_strava import _link, _register
 
@@ -76,18 +76,37 @@ def test_failed_job_frees_the_claim(async_queue):
 
 def test_fresh_claim_without_job_counts_as_being_enqueued(async_queue):
     # Another request claimed the key and hasn't enqueued its job yet.
-    async_queue.connection.set("k", "in-flight", ex=CLAIM_TTL_S)
+    async_queue.connection.set("k", "in-flight", ex=CLAIM_GRACE_S)
     result = enqueue_once(async_queue, "k", noop)
     assert not result.created
     assert (result.job_id, result.status) == ("in-flight", "queued")
 
 
-def test_old_claim_without_job_is_replaced(async_queue):
-    # The job expired or was lost long ago; the claim must not block forever.
-    async_queue.connection.set("k", "lost", ex=CLAIM_TTL_S - 60)
+@pytest.mark.parametrize("expiry", [None, 12 * 3600], ids=["no-expiry", "old-12h-claim"])
+def test_claim_whose_job_is_gone_is_replaced(async_queue, expiry):
+    # The job expired or was lost; the claim must not block forever. (Claims made before
+    # claims lost their expiry had a 12 h one; those must not count as "being enqueued".)
+    async_queue.connection.set("k", "lost", ex=expiry)
     result = enqueue_once(async_queue, "k", noop)
     assert result.created and result.job_id != "lost"
     assert async_queue.connection.get("k").decode() == result.job_id
+
+
+def test_claim_lasts_as_long_as_its_job(async_queue):
+    first = enqueue_once(async_queue, "k", noop)
+    assert async_queue.connection.ttl("k") == -1  # no expiry once the job exists
+    replaced = enqueue_once(async_queue, "k", noop, replace=True)
+    assert async_queue.connection.ttl("k") == -1
+    assert replaced.job_id != first.job_id
+
+
+def test_claim_of_a_caller_that_died_before_enqueueing_expires(async_queue):
+    # The claim was taken but the job never enqueued: it only has the grace expiry...
+    async_queue.connection.set("k", "never-enqueued", ex=CLAIM_GRACE_S)
+    assert not enqueue_once(async_queue, "k", noop).created
+    # ...so once that passes (simulated), a new job can be queued.
+    async_queue.connection.delete("k")
+    assert enqueue_once(async_queue, "k", noop).created
 
 
 def test_replace_always_enqueues_and_takes_the_claim(async_queue):
@@ -157,7 +176,7 @@ async def test_users_sync_independently(client, auth_headers, fake, async_queue)
     await _link(client, auth_headers, fake)
     key = jobs.strava_sync_key
     # Another user's claim doesn't affect this one.
-    async_queue.connection.set(key("someone-else"), "x", ex=CLAIM_TTL_S)
+    async_queue.connection.set(key("someone-else"), "x")
     r = await client.post(SYNC_URL, headers=auth_headers)
     assert r.json()["job_id"] != "x"
 
@@ -202,6 +221,21 @@ async def test_second_users_sync_waits_its_turn(client, auth_headers, fake, asyn
         job = Job.fetch(linked["sync_job_id"], connection=async_queue.connection)
         assert job.is_finished
         assert job.return_value()["synced"] == 2
+
+
+async def test_waiting_sync_keeps_its_claim(client, auth_headers, fake, async_queue):
+    # A sync can wait for a slot longer than any fixed expiry, so its claim has none, and
+    # the user still gets the waiting job back rather than a second sync.
+    await _link(client, auth_headers, fake)
+    other, second = await _link_second_user(client, fake)
+    claim = jobs.strava_sync_key(
+        Job.fetch(second["sync_job_id"], connection=async_queue.connection).args[0]
+    )
+    assert async_queue.connection.ttl(claim) == -1
+    for _ in range(3):
+        r = await client.post(SYNC_URL, headers=other)
+        assert r.json()["job_id"] == second["sync_job_id"]
+    assert len(async_queue.get_job_ids()) == 1  # still only the first user's sync queued
 
 
 async def test_failed_sync_frees_its_slot(client, auth_headers, fake, async_queue, monkeypatch):
