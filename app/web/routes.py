@@ -33,8 +33,8 @@ from app.core.security import create_token, hash_password, verify_password
 from app.core.version import get_version
 from app.models import StravaAccount, User
 from app.models.api_key import ApiKeyScope
-from app.models.strava import GearKind, Period
-from app.models.user import UserCreate
+from app.models.strava import ActivitySums, GearKind, Period
+from app.models.user import UserCreate, WeekStart
 from app.services import activities, api_keys, gear, presets, strava
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
@@ -65,6 +65,8 @@ templates = Jinja2Templates(directory=WEB_DIR / "templates")
 router = APIRouter(include_in_schema=False)
 
 PAGE_SIZE = 50
+# date.weekday() of each choice of first day.
+WEEK_START_DAY = {WeekStart.monday: 0, WeekStart.sunday: 6}
 STRAVA_ACTIVITY_URL = "https://www.strava.com/activities/{}"
 
 # What `?msg=` codes say: (kind, text). kind is "ok" or "error".
@@ -92,6 +94,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "key_revoked": ("ok", "API key revoked."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "presets_saved": ("ok", "Name presets saved."),
+    "preferences_saved": ("ok", "Preferences saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
@@ -240,14 +243,18 @@ async def home(
     week: str | None = None,
 ) -> Response:
     """The main page: one week's totals per sport type, and its activities. `week` is any
-    day of the week to show (yyyy-mm-dd); weeks start Monday, in TIMEZONE."""
+    day of the week to show (yyyy-mm-dd). Weeks start on the user's chosen day (Monday by
+    default), in TIMEZONE."""
     if user is None:
         return redirect("/login")
-    this_week = charts.period_start(datetime.now(get_settings().timezone).date(), "week")
+    first_day = WEEK_START_DAY[user.week_start]
+    today = datetime.now(get_settings().timezone).date()
+    this_week = charts.period_start(today, "week", first_day)
     start = this_week
     if week:
         try:
-            start = min(charts.period_start(date.fromisoformat(week), "week"), this_week)
+            day = date.fromisoformat(week)
+            start = min(charts.period_start(day, "week", first_day), this_week)
         except ValueError:
             start = this_week
     end = start + timedelta(weeks=1)
@@ -255,11 +262,15 @@ async def home(
         after=datetime.combine(start, datetime.min.time()),
         before=datetime.combine(end, datetime.min.time()),
     )
-    totals = await activities.activity_totals(
-        session, user.id, Period.week, by_sport=True, filters=filters
+    # Summed directly over the chosen days: Postgres's weeks always start on Monday.
+    sports = await activities.sums_by_sport(session, user.id, filters)
+    total = ActivitySums(
+        count=sum(b.count for b in sports),
+        distance_m=sum(b.distance_m for b in sports),
+        moving_time_s=sum(b.moving_time_s for b in sports),
+        elapsed_time_s=sum(b.elapsed_time_s for b in sports),
+        total_elevation_gain_m=sum(b.total_elevation_gain_m for b in sports),
     )
-    # Most activities first, then most time.
-    sports = sorted(totals.buckets, key=lambda b: (-b.count, -b.moving_time_s))
     listed = await activities.list_activities(
         session, user.id, limit=100, offset=0, filters=filters
     )
@@ -271,7 +282,7 @@ async def home(
         "prev_week": (start - timedelta(weeks=1)).isoformat(),
         "next_week": end.isoformat() if start < this_week else None,
         "sports": sports,
-        "total": totals.total,
+        "total": total,
         # For _activity_rows.html: one page, and Rename returns to this week.
         "result": listed,
         "page": 1,
@@ -815,6 +826,18 @@ async def save_profile(
     session.add(user)
     await session.commit()
     return redirect("/settings", "profile_saved")
+
+
+@router.post("/settings/preferences", dependencies=[CSRFChecked])
+async def save_preferences(
+    session: SessionDep,
+    user: WebUser,
+    week_start: Annotated[WeekStart, Form()] = WeekStart.monday,
+) -> Response:
+    user.week_start = week_start
+    session.add(user)
+    await session.commit()
+    return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 
 @router.post("/settings/password", dependencies=[CSRFChecked])

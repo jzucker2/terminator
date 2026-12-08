@@ -122,13 +122,14 @@ def bar_chart(
     )
 
 
-def period_start(day: date, period: str) -> date:
-    """The first day of `day`'s period, as Postgres's date_trunc gives it (weeks start Monday)."""
+def period_start(day: date, period: str, week_start: int = 0) -> date:
+    """The first day of `day`'s period. Weeks start on `week_start` (0 Monday ... 6 Sunday);
+    the default, Monday, is what Postgres's date_trunc gives."""
     if period == "year":
         return date(day.year, 1, 1)
     if period == "month":
         return date(day.year, day.month, 1)
-    return day - timedelta(days=day.weekday())
+    return day - timedelta(days=(day.weekday() - week_start) % 7)
 
 
 def next_period(start: date, period: str) -> date:

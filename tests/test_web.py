@@ -559,3 +559,63 @@ async def test_favicon(client):
     r = await client.get("/favicon.ico")
     assert r.status_code == 301 and r.headers["location"] == "/static/favicon.svg"
     assert 'rel="icon" href="/static/favicon.svg' in (await client.get("/login")).text
+
+
+def _add_activity(strava_id: int, when: str, sport: str, minutes: int) -> None:
+    from datetime import datetime
+
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        s.add(
+            StravaActivity(
+                user_id=user.id,
+                strava_id=strava_id,
+                name=f"{sport} {strava_id}",
+                sport_type=sport,
+                start_date=datetime.fromisoformat(when),
+                moving_time_s=minutes * 60,
+                raw={},
+            )
+        )
+        s.commit()
+
+
+async def test_week_start_is_a_preference(client):
+    await signup(client)
+    _add_activity(1, "2026-11-29T12:00:00+00:00", "Yoga", 30)  # a Sunday
+    _add_activity(2, "2026-11-30T12:00:00+00:00", "Workout", 45)  # the Monday after
+    _add_activity(3, "2026-12-06T12:00:00+00:00", "Yoga", 20)  # the next Sunday
+
+    # Monday (the default): Mon 30 Nov to Sun 6 Dec has the workout and the second yoga.
+    r = await client.get("/?week=2026-12-02")
+    assert "Mon 30 Nov" in r.text and "Sun 6 Dec" in r.text
+    assert "Workout 2" in r.text and "Yoga 3" in r.text and "Yoga 1" not in r.text
+    assert "1:05:00" in r.text  # 45 + 20 minutes
+
+    r = await client.post(
+        "/settings/preferences", data={"week_start": "sunday", "csrf": csrf(client)}
+    )
+    assert r.headers["location"] == "/settings?msg=preferences_saved#preferences"
+    assert 'value="sunday" checked' in (await client.get("/settings")).text
+
+    # Sunday: Sun 29 Nov to Sat 5 Dec has the first yoga and the workout.
+    r = await client.get("/?week=2026-12-02")
+    assert "Sun 29 Nov" in r.text and "Sat 5 Dec" in r.text
+    assert "Yoga 1" in r.text and "Workout 2" in r.text and "Yoga 3" not in r.text
+    assert "1:15:00" in r.text  # 30 + 45 minutes
+    assert 'hx-get="/?week=2026-11-22"' in r.text  # the previous Sunday
+
+    r = await client.post(
+        "/settings/preferences",
+        data={"week_start": "friday", "csrf": csrf(client)},
+        headers={"accept": "text/html"},
+    )
+    assert r.status_code == 400 and "<html" in r.text  # the GUI's error page
+
+
+def test_period_start_with_a_week_start():
+    sunday, monday = date(2026, 11, 29), date(2026, 11, 30)
+    assert charts.period_start(sunday, "week") == date(2026, 11, 23)
+    assert charts.period_start(sunday, "week", 6) == sunday
+    assert charts.period_start(monday, "week", 6) == sunday
+    assert charts.period_start(date(2026, 12, 5), "week", 6) == sunday  # Saturday

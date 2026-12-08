@@ -213,3 +213,47 @@ async def rename_locally(session: AsyncSession, activity: StravaActivity, name: 
     activity.local_name = None if name == activity.name else name
     session.add(activity)
     await session.commit()
+
+
+async def sums_by_sport(
+    session: AsyncSession, user_id: uuid.UUID, filters: ActivityFilters
+) -> list[ActivityTotalsBucket]:
+    """Sums per sport type over everything matching `filters` (no periods), most activities
+    first. Each bucket's `start` is the earliest activity's day; activities without a start
+    time are left out, as in activity_totals."""
+    rows = await session.exec(
+        select(  # type: ignore[call-overload]
+            col(StravaActivity.sport_type),
+            func.min(col(StravaActivity.start_date)),
+            func.count(),
+            func.coalesce(func.sum(StravaActivity.distance_m), 0.0),
+            func.coalesce(func.sum(StravaActivity.moving_time_s), 0),
+            func.coalesce(func.sum(StravaActivity.elapsed_time_s), 0),
+            func.coalesce(func.sum(StravaActivity.total_elevation_gain_m), 0.0),
+        )
+        .where(*_conditions(user_id, filters), col(StravaActivity.start_date).is_not(None))
+        .group_by(col(StravaActivity.sport_type))
+    )
+    # NULL and "" are both "unknown", so merge them here rather than in SQL.
+    merged: dict[str, ActivityTotalsBucket] = {}
+    for sport, first, n, dist, moving, elapsed, gain in rows:
+        key = sport or UNKNOWN_SPORT
+        bucket = merged.get(key)
+        if bucket is None:
+            merged[key] = ActivityTotalsBucket(
+                start=first.date(),
+                sport_type=key,
+                count=n,
+                distance_m=float(dist),
+                moving_time_s=int(moving),
+                elapsed_time_s=int(elapsed),
+                total_elevation_gain_m=float(gain),
+            )
+        else:
+            bucket.start = min(bucket.start, first.date())
+            bucket.count += n
+            bucket.distance_m += float(dist)
+            bucket.moving_time_s += int(moving)
+            bucket.elapsed_time_s += int(elapsed)
+            bucket.total_elevation_gain_m += float(gain)
+    return sorted(merged.values(), key=lambda b: (-b.count, -b.moving_time_s, b.sport_type or ""))

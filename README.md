@@ -53,12 +53,12 @@ works either way). Anyone who can reach it can sign up.
 
 | Page | What's there |
 | --- | --- |
-| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings |
 | Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, and Rename |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
-| Settings | Name, password, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, week start, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 

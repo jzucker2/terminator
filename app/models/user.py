@@ -1,12 +1,18 @@
 import uuid
+from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr
-from sqlalchemy import Column
+from sqlalchemy import Column, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
+
+
+class WeekStart(StrEnum):
+    monday = "monday"
+    sunday = "sunday"
 
 
 class UserBase(SQLModel):
@@ -20,6 +26,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     hashed_password: str
     is_active: bool = True
     is_superuser: bool = False
+    # First day of the week on the GUI's home page.
+    week_start: WeekStart = Field(
+        default=WeekStart.monday,
+        sa_column=Column(String(10), nullable=False, server_default=WeekStart.monday.value),
+    )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
