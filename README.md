@@ -96,6 +96,23 @@ For local development, set a longer lifetime in `.env`, e.g. `ACCESS_TOKEN_EXPIR
 (a day), then `make up`. Keep it short in production: a leaked access token works until it
 expires.
 
+### Syncing
+
+`POST /strava/sync` queues a job that copies your activities from Strava into Postgres. Writes
+are upserts keyed on Strava's id, so syncing the same activity twice just updates it.
+
+- **Incremental (default):** fetches activities that started up to **7 days before the last
+  completed sync**, not only those after it. The overlap picks up activities uploaded late
+  (e.g. a watch that synced days after the workout) and edits to recent ones (a new name, a
+  changed sport type or gear). Edits to anything older than that window aren't seen; run a
+  full sync, or turn on the webhook, to catch them.
+- **Full (`full=true`):** fetches every activity again. Linking Strava always runs one. Until
+  a sync has completed, every sync is a full one, so a backfill that failed partway is
+  finished by the next run instead of leaving a gap.
+
+The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also fetches gear
+(see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](#jobs)).
+
 ### Reading activities
 
 `/activities` only returns what's already in Postgres. It never calls Strava, so it's
@@ -168,7 +185,7 @@ reads them from there:
 
 **When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
 them, so each sync fetches the gear used by the activities it saw (an incremental sync looks
-back a week before the last one), plus any gear your activities reference that hasn't been
+back 7 days before the last one; see [Syncing](#syncing)), plus any gear your activities reference that hasn't been
 fetched yet. A webhook update fetches that activity's gear. `fetched_at` says when each item
 was last fetched. Gear you don't use keeps its last details until a full sync
 (`POST /strava/sync?full=true`) sees all your activities and fetches every item again: use

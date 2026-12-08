@@ -71,6 +71,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).
+- **Incremental syncs** re-fetch from 7 days before the last completed sync
+  (`INCREMENTAL_OVERLAP`), so late uploads and recent edits are picked up. Anything a sync
+  derives from the activities it sees (such as which gear to re-fetch) inherits that window.
 - **Strava tokens**: only `authed_client` refreshes them, under a row lock, and stores the new
   refresh token (Strava issues a new one on every refresh and the old one stops working). Get
   every client from `new_client`, which turns off stravalib's own auto-refresh, and never give
