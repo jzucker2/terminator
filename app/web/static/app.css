@@ -76,11 +76,12 @@ footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1
 .top nav a.admin-link[aria-current="page"] { background: var(--admin); color: var(--card); border-bottom-width: 1px; }
 .logout { margin: 0; }
 /* Outlined in red, so it doesn't read as just another page link. */
-button.logout-btn {
+button.logout-btn, button.clear-rotation {
   background: none; color: var(--danger); border: 1px solid var(--danger);
   padding: 0.25rem 0.75rem; font-size: 0.9rem; font-weight: 600; border-radius: 999px;
 }
-button.logout-btn:hover, button.logout-btn:focus-visible { background: var(--danger); color: #fff; }
+button.logout-btn:hover, button.logout-btn:focus-visible,
+button.clear-rotation:hover, button.clear-rotation:focus-visible { background: var(--danger); color: #fff; }
 
 .card {
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
@@ -137,6 +138,7 @@ td form { margin: 0; }
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;
   border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
 }
+.tag.preset-tag { border-color: var(--accent); color: var(--accent); }
 .pager { display: flex; gap: 1rem; justify-content: center; align-items: center; margin: 1rem 0; }
 
 .stats { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 0 0 1.25rem; }
@@ -207,6 +209,24 @@ textarea { font: inherit; color: inherit; background: var(--card); border: 1px s
 .week-nav .button { padding: 0.2rem 0.7rem; line-height: 1.4; }
 .week-head h1 .muted { font-size: 0.95rem; font-weight: 400; }
 .button.disabled { opacity: 0.4; cursor: default; }
+.about-links { display: flex; align-items: center; gap: 1rem; }
+.github-link { display: inline-flex; color: var(--text); }
+.github-link:hover, .github-link:focus-visible { color: var(--accent); }
+.api-docs { margin-bottom: 0; }
+.rotation-head { font-size: 1.1rem; margin: 0 0 0.6rem; }
+.rotation-head a { color: inherit; text-decoration: none; }
+.rotation-head a:hover { color: var(--accent); }
+.rotation-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.rotation-day { margin: 0; }
+.rotation-table { margin-bottom: 1rem; }
+.rotation-table tr.chosen td:first-child { font-weight: 600; }
+.clear-rotation-form { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px dashed var(--border); }
+.rotation-day.today { border-color: var(--accent); }
+.rotation-day h2 { font-size: 1.05rem; margin-bottom: 0.5rem; }
+.rotation-day .workouts { list-style: none; margin: 0; padding: 0; }
+.rotation-day .workouts li { padding: 0.15rem 0; }
+.rotation-day .workouts li.done { color: var(--ok-text); }
+.rotation-day .also { font-size: 0.85rem; margin: 0.5rem 0 0; }
 .sport-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
 .sport-card { display: block; text-decoration: none; color: inherit; margin: 0; }
 .sport-card:hover { border-color: var(--accent); }

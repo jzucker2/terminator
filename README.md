@@ -18,6 +18,7 @@ the GUI, uv, Docker Compose.
   - [Reading activities](#reading-activities)
   - [Totals](#totals)
   - [Gear](#gear)
+  - [Workout rotation](#workout-rotation)
   - [Timezone](#timezone)
   - [Jobs](#jobs)
   - [Superusers](#superusers)
@@ -26,6 +27,7 @@ the GUI, uv, Docker Compose.
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
+- [Follow-up jobs (planned)](#follow-up-jobs-planned)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -57,9 +59,10 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear and dates, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
+| Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
 | Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
@@ -98,6 +101,16 @@ How it works:
   The API: `GET /api/v1/users/me/name-presets`, `PUT .../name-presets/{sport_type}` with
   `{"names": [...]}`, `DELETE .../name-presets/{sport_type}`, and `DELETE .../name-presets` to
   go back to the defaults. Settings uses the same code (`services/presets.py`).
+  Renaming with a preset also **links** the activity to it (`preset_name`, tagged "Preset"), so
+  it's known to be that workout, not just named like it; a custom name drops the link, and
+  syncs never change it. In the API, rename with `"preset": true` (422 if the name isn't one
+  of your presets).
+- **Generic names**: Strava names new activities "<time of day> <sport>", such as "Morning
+  Run" or "Lunch Activity". Activities still named like that are tagged "Not renamed", and the
+  Activities page's Name filter (or `generic_name=true` on the API) finds them;
+  `generic_name=false` finds the renamed ones. A local rename counts as renamed. The sport
+  labels are Strava's English ones (`GENERIC_SPORTS` in `app/models/strava.py`); a name with
+  one not listed there counts as renamed.
 - Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
   the browser back to Account with a message (instead of answering with JSON).
 - The commit and build date on the settings page come from the image: CI and `make up` pass
@@ -155,6 +168,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
+| `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
+| `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts; `DELETE` clears them |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -220,6 +235,7 @@ combined with AND:
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+| `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
   the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
@@ -251,6 +267,35 @@ combined with AND:
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
   they can't be placed in a period (`/activities/count` still includes them).
 - Missing values count as zero in the sums; units are metres and seconds.
+
+### Workout rotation
+
+For workouts you cycle through, such as "Back & Bis" and "Planks & Abs" one day, then
+"Chest & Tris" and "Leg Day" the next. The workouts are your name presets: on the Rotation
+page each preset gets a day (or none), or with the API:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $API/rotation/rules \
+  -d '{"days": [["Back & Bis", "Planks & Abs"], ["Chest & Tris", "Leg Day"]], "show_on_home": true}'
+curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and tomorrow
+```
+
+- What's next follows what you did, not the calendar. An activity counts as the workout it's
+  linked to by renaming it with that preset. One without a link (renamed before links existed,
+  or on Strava) counts when its name (a local rename if it has one) matches, ignoring case and
+  spacing. So `PUT` accepts only your presets (of any sport type) and workouts already in the
+  rotation, which stay if you remove the preset later. The day after the last one you did is
+  next, so a missed day shifts the rotation instead of skipping workouts. With nothing done in
+  the last 60 days, it starts again from the first day.
+- Activities that count as no workout are listed under "Also"; those still named generically
+  ("Morning Activity") get a rename link, to pick the preset.
+- A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
+  its workouts as `done` and `remaining`; until you start one, `today` is the next day and
+  `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,
+  today becomes that day and tomorrow follows it.
+- Two to 7 days, at most 10 workouts a day, and each workout in only one day.
+  `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
+  rotation. Dates are in `TIMEZONE`, as for weekly totals.
 
 ### Gear
 
@@ -607,6 +652,59 @@ Bigger features, roughly in order:
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
+- [ ] **Follow-up jobs for new activities**: weather and air quality for outdoor ones, a
+  webhook, and later others (see the next section). The hook they start from is built.
+
+## Follow-up jobs (planned)
+
+New activities will be able to start more work, such as looking up the weather (from the
+National Weather Service) and air quality (from the EPA's AirNow) for an outdoor run.
+
+**Built so far**: syncs and webhook events tell `app/worker/followups.py` the ids of activities
+stored for the first time, once they're committed (`new_activities(user_id, ids)`; one call per
+batch, so a full sync makes several). Updates to activities already stored don't count, and an
+activity is reported once however often it's synced again. Sync job results count them
+(`"new": 3`) and the log has `activities.new`. Nothing follows up yet.
+
+**The plan**:
+
+1. `new_activities` decides which activities get which follow-ups. Outdoor, for instance:
+   not `trainer`, has a start location (`start_latlng` in `raw`), and an outdoor sport type
+   (Run, Ride, Walk, Hike, ...). It enqueues one job per follow-up and activity, with
+   `enqueue_once` and a per-activity key (`weather:<activity id>`), so none is queued twice.
+2. Each follow-up is its own job and table, as Strava is a source of its own: for example
+   `fetch_weather` writes `activity_weather` and `fetch_air_quality` writes
+   `activity_air_quality`, with the values worth showing in columns (temperature, wind,
+   humidity; AQI and its category) and the full response in JSONB. They run independently, so
+   one failing or waiting on a rate limit doesn't hold up another. Tests use fake clients.
+3. The activity page shows what they found.
+4. Optionally, a **webhook**: a `send_webhook` job POSTs JSON about the activity to a URL you
+   set. To include the weather and air quality, it waits for those jobs (RQ's `depends_on`,
+   with `allow_dependency_failures=True`, so it still goes, without them, if one fails or is
+   skipped). Each webhook gets a secret, and every request is signed with it (an HMAC header),
+   so the receiver can tell it's really from here; it has a timeout and retries with backoff.
+   If users other than superusers can set one, private addresses (localhost, 192.168.x.x, the
+   Compose services) are refused unless a server setting allows them, so it can't be used to
+   reach the server's own network.
+
+**The two sources** (both US only, so activities elsewhere are skipped, not retried):
+
+- **NWS** (`api.weather.gov`): no key, but every request must send a `User-Agent` naming the
+  app and a contact (a setting, such as `NWS_USER_AGENT`). It takes a few calls:
+  `/points/{lat},{lon}` gives the nearby observation stations, then
+  `/stations/{id}/observations` gives readings, and the one closest to the start time wins.
+  Points rarely change stations, so that lookup is worth caching. NWS keeps only recent
+  observations (about a week), so it works for new activities but can't fill in history: the
+  job skips activities older than a few days.
+- **AirNow** (`airnowapi.org`): needs a free API key (a secret setting, such as
+  `AIRNOW_API_KEY`; air quality stays off until it's set). It has current and historical
+  observations by latitude and longitude; the historical ones are daily AQI per pollutant
+  (PM2.5, ozone), so older activities can be filled in too. Keys have an hourly request limit,
+  so its jobs get an RQ `RateLimit`, which matters most for a backfill.
+
+**To decide when building it**: a full sync brings in years of activities, so follow-ups
+probably run only for recent ones, with a separate, rate-limited backfill for the rest. And
+since start coordinates go to these services, lookups could be a per-user setting.
 
 ## Strava webhook (optional, off by default)
 

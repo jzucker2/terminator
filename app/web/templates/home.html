@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Home{% endblock %}
 {% block content %}
+{% if rotation %}
+<h2 class="rotation-head"><a href="/rotation">Workout rotation</a></h2>
+{% include "_rotation.html" %}
+{% endif %}
 <div id="week">
   {% include "_week.html" %}
 </div>

@@ -28,6 +28,13 @@
       {% endfor %}
     </select>
   </label>
+  <label>Name
+    <select name="named">
+      <option value="">Any</option>
+      <option value="generic" {% if filters.named == "generic" %}selected{% endif %}>Not renamed (Strava's “Morning Run” and such)</option>
+      <option value="renamed" {% if filters.named == "renamed" %}selected{% endif %}>Renamed</option>
+    </select>
+  </label>
   <label>From <input type="date" name="after" value="{{ filters.after or '' }}"></label>
   <label>To <input type="date" name="before" value="{{ filters.before or '' }}"></label>
   <noscript><button type="submit">Filter</button></noscript>

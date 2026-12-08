@@ -19,7 +19,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, strava
+from app.services import activities, presets, strava
 from app.services.activities import ActivityFilters
 
 router = APIRouter(prefix="/activities", tags=["activities"])
@@ -52,6 +52,13 @@ def activity_filters(
     trainer: Annotated[bool | None, Query(description="Indoor / trainer activities")] = None,
     manual: Annotated[bool | None, Query(description="Entered by hand, not recorded")] = None,
     private: bool | None = None,
+    generic_name: Annotated[
+        bool | None,
+        Query(
+            description='true: only activities still named as Strava names new ones ("Morning '
+            'Run", "Lunch Activity"), so not renamed yet. false: only renamed ones.'
+        ),
+    ] = None,
 ) -> ActivityFilters:
     """Query filters shared by the list, count and totals endpoints."""
     return ActivityFilters(
@@ -63,6 +70,7 @@ def activity_filters(
         trainer=trainer,
         manual=manual,
         private=private,
+        generic_name=generic_name,
     )
 
 
@@ -140,6 +148,9 @@ async def rename_activity(
     with it (`GET /strava/connect?write=true`), or you get 403. If Strava refuses, nothing
     changes here. A rename here only is kept in `local_name`, which syncs never change;
     renaming on Strava (or giving Strava's own name back) clears it.
+
+    With `preset: true` the name must be one of your name presets (of any sport type; 422
+    otherwise), and the activity is linked to it (`preset_name`); without, any link is cleared.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
@@ -147,12 +158,21 @@ async def rename_activity(
     name = strava.tidy_name(body.name)
     if not name:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The name is blank")
+    if body.preset:
+        preset = presets.find(user, name)
+        if preset is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "That isn't one of your name presets."
+            )
+        name = preset
     if not body.strava:
-        await activities.rename_locally(session, activity, name)
+        await activities.rename_locally(session, activity, name, body.preset)
     else:
         strava_id = activity.strava_id
         try:
-            await run_in_threadpool(strava.rename_activity_now, user.id, strava_id, name)
+            await run_in_threadpool(
+                strava.rename_activity_now, user.id, strava_id, name, body.preset
+            )
         except strava.EditError as error:
             code, detail = strava.EDIT_ERROR_STATUS[error.code]
             raise HTTPException(code, detail) from None

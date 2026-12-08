@@ -34,6 +34,17 @@ def state(user: User) -> NamePresets:
     return NamePresets(presets=presets(user), defaults=user.name_presets is None)
 
 
+def find(user: User, name: str) -> str | None:
+    """The preset (of any sport type) `name` is, ignoring case and spacing, as spelled in the
+    presets; None if it's not one."""
+    key = " ".join(name.split()).casefold()
+    for names in presets(user).values():
+        for preset in names:
+            if " ".join(preset.split()).casefold() == key:
+                return preset
+    return None
+
+
 def for_sport(user: User, sport_type: str | None) -> list[str]:
     return presets(user).get(sport_type or "", [])
 

@@ -1,0 +1,255 @@
+"""The workout rotation: rules, what's next (following what was done), the page and home."""
+
+import itertools
+from datetime import date, datetime, time, timedelta
+
+import pytest
+from sqlmodel import select
+
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import StravaActivity, User
+from tests.test_web import csrf, signup
+
+API = "/api/v1/rotation"
+DAYS = [["Back & Bis", "Planks & Abs"], ["Chest & Tris", "Leg Day"]]
+_ids = itertools.count(1000)
+
+
+def _today() -> date:
+    return datetime.now(get_settings().timezone).date()
+
+
+def _add(days_ago: int, name: str, local_name: str | None = None, hour: int = 7) -> None:
+    """An activity at `hour` o'clock server time, `days_ago` days ago."""
+    tz = get_settings().timezone
+    when = datetime.combine(_today() - timedelta(days=days_ago), time(hour), tz)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        s.add(
+            StravaActivity(
+                strava_id=next(_ids),
+                user_id=user.id,
+                name=name,
+                local_name=local_name,
+                sport_type="Workout",
+                start_date=when,
+                raw={},
+            )
+        )
+        s.commit()
+
+
+async def _set(client, headers, days, **extra) -> None:
+    r = await client.put(f"{API}/rules", headers=headers, json={"days": days, **extra})
+    assert r.status_code == 200, r.text
+
+
+async def test_no_rotation_lists_only_activities(client, auth_headers):
+    _add(1, "Morning Run")
+    r = await client.get(API, headers=auth_headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["days"] == []
+    assert body["today"]["rotation_day"] is None and body["today"]["workouts"] == []
+    assert [a["name"] for a in body["yesterday"]["activities"]] == ["Morning Run"]
+
+
+async def test_starts_on_the_first_day(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    body = (await client.get(API, headers=auth_headers)).json()
+    assert body["yesterday"]["rotation_day"] is None
+    assert (body["today"]["rotation_day"], body["today"]["remaining"]) == (1, DAYS[0])
+    assert (body["tomorrow"]["rotation_day"], body["tomorrow"]["workouts"]) == (2, DAYS[1])
+    assert body["today"]["date"] == _today().isoformat()
+
+
+async def test_follows_what_was_done_not_the_calendar(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    _add(4, "Back & Bis")  # day 1
+    _add(4, "Planks & Abs")
+    # Nothing 3 and 2 days ago: missed days shift the rotation instead of skipping day 2.
+    _add(1, "Chest & Tris")  # day 2, partly
+    _add(1, "Morning Run", hour=9)
+    body = (await client.get(API, headers=auth_headers)).json()
+    y = body["yesterday"]
+    assert (y["rotation_day"], y["done"], y["remaining"]) == (2, ["Chest & Tris"], ["Leg Day"])
+    assert [(a["name"], a["workout"]) for a in y["activities"]] == [
+        ("Chest & Tris", "Chest & Tris"),
+        ("Morning Run", None),
+    ]
+    assert (body["today"]["rotation_day"], body["tomorrow"]["rotation_day"]) == (1, 2)
+
+
+async def test_today_counts_what_is_done_so_far(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    _add(1, "Back & Bis")  # day 1 yesterday, so day 2 is on...
+    _add(0, "Strava name", local_name="  leg   DAY ")  # ...and started: local name, any case
+    body = (await client.get(API, headers=auth_headers)).json()
+    t = body["today"]
+    assert (t["rotation_day"], t["done"], t["remaining"]) == (2, ["Leg Day"], ["Chest & Tris"])
+    assert t["activities"][0]["workout"] == "Leg Day"
+    assert body["tomorrow"]["rotation_day"] == 1  # after the last day comes the first
+
+
+async def _presets(client, headers, sport: str, names: list[str]) -> None:
+    r = await client.put(
+        f"/api/v1/users/me/name-presets/{sport}", headers=headers, json={"names": names}
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_doing_another_day_today_moves_the_rotation(client, auth_headers):
+    await _presets(client, auth_headers, "Run", ["Long Run"])  # any sport type's presets
+    await _set(client, auth_headers, [*DAYS, ["Long Run"]])
+    _add(1, "Back & Bis")  # day 2 would be next...
+    _add(0, "Long Run")  # ...but day 3 was done today
+    body = (await client.get(API, headers=auth_headers)).json()
+    assert (body["today"]["rotation_day"], body["tomorrow"]["rotation_day"]) == (3, 1)
+
+
+MANY = [f"W{n}" for n in range(12)]
+
+
+@pytest.mark.parametrize(
+    ("days", "detail"),
+    [
+        ([["W1"]], "at least two days"),
+        ([["W1"], ["W2", "w1"]], "w1 is in more than one day"),
+        ([[w] for w in MANY[:8]], "at most 7 days"),
+        ([MANY[:11], ["W11"]], "At most 10 workouts"),
+        ([["A" * 256], ["W1"]], "255 characters"),
+        ([["W1", "Yoga"], ["W2", "Swim"]], "Not one of your name presets: Yoga, Swim."),
+    ],
+)
+async def test_rules_are_checked(client, auth_headers, days, detail):
+    await _presets(client, auth_headers, "Workout", MANY)
+    r = await client.put(f"{API}/rules", headers=auth_headers, json={"days": days})
+    assert r.status_code == 422 and detail in r.json()["detail"]
+
+
+async def test_rules_are_tidied_and_can_be_removed(client, auth_headers):
+    days = [[" back  & BIS ", "", "Planks & Abs", "Back & Bis"], [], ["Leg Day"]]
+    await _set(client, auth_headers, days, show_on_home=False)
+    r = await client.get(f"{API}/rules", headers=auth_headers)
+    # Spelled as the presets are.
+    assert r.json() == {
+        "days": [["Back & Bis", "Planks & Abs"], ["Leg Day"]],
+        "show_on_home": False,
+    }
+    await _set(client, auth_headers, [])
+    assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["days"] == []
+    with sync_session() as s:
+        assert s.exec(select(User)).one().workout_rotation is None
+
+
+async def test_workouts_stay_when_their_preset_goes(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    await _presets(client, auth_headers, "Workout", ["Back & Bis", "Chest & Tris"])
+    await _set(client, auth_headers, DAYS)  # Planks & Abs and Leg Day are kept
+    await _set(client, auth_headers, [["Back & Bis"], ["Chest & Tris"]])
+    r = await client.put(f"{API}/rules", headers=auth_headers, json={"days": DAYS})
+    assert r.status_code == 422  # once dropped, they're gone
+
+
+async def test_needs_a_login(client):
+    assert (await client.get(API)).status_code == 401
+
+
+# The default Workout presets, in the order the page lists them.
+DEFAULTS = ["Planks & Abs", "Back & Bis", "Chest & Tris", "Leg Day", "Post Run Stretch"]
+
+
+def _form(token: str, numbers: list[str], **extra: str) -> dict:
+    return {"workout": DEFAULTS, "day": numbers, "csrf": token, **extra}
+
+
+async def test_gui_page_picks_days_for_presets(client):
+    await signup(client)
+    r = await client.get("/rotation")
+    assert r.status_code == 200 and "Choose the days" in r.text
+    assert r.text.count('name="workout"') == len(DEFAULTS)
+    assert 'aria-label="Day for Leg Day"' in r.text
+    r = await client.post(
+        "/rotation", data=_form(csrf(client), ["1", "1", "2", "2", ""], show_on_home="true")
+    )
+    assert (r.status_code, r.headers["location"]) == (303, "/rotation?msg=rotation_saved")
+    _add(1, "Back & Bis")
+    _add(1, "Leg Day", hour=9)  # day 2's, on a day 1 day: listed under "Also"
+    r = await client.get("/rotation")
+    assert 'aria-label="Today"' in r.text and "Chest &amp; Tris" in r.text
+    assert "✓" in r.text  # yesterday's Back & Bis
+    assert "Also: <a" in r.text and ">Leg Day</a>" in r.text
+    assert '<option value="2" selected>Day 2</option>' in r.text
+    home = await client.get("/")
+    assert 'aria-label="Tomorrow"' in home.text and 'href="/rotation"' in home.text
+
+
+@pytest.mark.parametrize(
+    ("numbers", "detail"),
+    [
+        (["1", "", "3", "", ""], "Day 2 has no workouts"),
+        (["1", "1", "1", "1", ""], "at least two days"),
+        (["9", "1", "", "", ""], "Choose a day"),
+    ],
+)
+async def test_gui_reports_errors_as_given(client, numbers, detail):
+    await signup(client)
+    r = await client.post("/rotation", data=_form(csrf(client), numbers))
+    assert r.status_code == 400 and detail in r.text
+    if numbers[0] == "1":
+        assert '<option value="1" selected>Day 1</option>' in r.text  # as given, to fix
+
+
+async def test_gui_hides_it_from_home_and_no_csrf_is_refused(client):
+    await signup(client)
+    token = csrf(client)
+    r = await client.post("/rotation", data=_form(token, ["1", "2", "", "", ""]))
+    assert r.status_code == 303
+    assert 'aria-label="Today"' not in (await client.get("/")).text  # show_on_home unticked
+    r = await client.post("/rotation", data=_form(token, [""] * 5))
+    assert r.headers["location"] == "/rotation?msg=rotation_removed"
+    r = await client.post("/rotation", data={"workout": DEFAULTS, "day": ["1", "2", "", "", ""]})
+    assert r.status_code == 403
+
+
+async def test_gui_without_presets_points_to_settings(client):
+    await signup(client)
+    for sport in ("Workout",):
+        await client.post(
+            "/settings/presets", data={"sport": sport, "names": "", "csrf": csrf(client)}
+        )
+    r = await client.get("/rotation")
+    assert "You have no name presets yet" in r.text and 'name="workout"' not in r.text
+
+
+async def test_clear_asks_first_and_removes_it(client, auth_headers):
+    await signup(client, "walker@example.com")
+    token = csrf(client)
+    assert "Clear rotation" not in (await client.get("/rotation")).text  # nothing to clear
+    await client.post("/rotation", data=_form(token, ["1", "2", "", "", ""]))
+    page = (await client.get("/rotation")).text
+    assert 'class="clear-rotation" data-confirm="Clear your rotation?"' in page
+    assert (await client.post("/rotation/clear")).status_code == 403  # no CSRF token
+    r = await client.post("/rotation/clear", data={"csrf": token})
+    assert r.headers["location"] == "/rotation?msg=rotation_removed"
+    assert "Clear rotation" not in (await client.get("/rotation")).text
+    # The API's user (auth_headers) is someone else: theirs is cleared with DELETE.
+    await _set(client, auth_headers, DAYS)
+    r = await client.delete(f"{API}/rules", headers=auth_headers)
+    assert r.status_code == 204
+    assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["days"] == []
+
+
+async def test_another_days_workout_is_listed_not_dropped(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    _add(1, "Back & Bis")  # day 1 wins yesterday (two of its workouts)...
+    _add(1, "Planks & Abs", hour=8)
+    _add(1, "Leg Day", hour=9)  # ...so day 2's Leg Day isn't on its checklist
+    y = (await client.get(API, headers=auth_headers)).json()["yesterday"]
+    assert (y["rotation_day"], y["done"]) == (1, DAYS[0])
+    assert [(a["name"], a["workout"]) for a in y["activities"]] == [
+        ("Back & Bis", "Back & Bis"),
+        ("Planks & Abs", "Planks & Abs"),
+        ("Leg Day", None),
+    ]

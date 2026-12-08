@@ -37,7 +37,8 @@ from app.core.security import create_token, hash_password, verify_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
-from app.models.strava import ActivitySums, GearKind, Period
+from app.models.rotation import RotationRules
+from app.models.strava import ActivitySums, GearKind, Period, is_generic_name
 from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
 from app.services import (
     activities,
@@ -46,6 +47,7 @@ from app.services import (
     gear,
     presets,
     rate_limit,
+    rotation,
     strava,
     users,
 )
@@ -112,6 +114,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
+    "rotation_saved": ("ok", "Rotation saved."),
+    "rotation_removed": ("ok", "Rotation removed."),
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
         "error",
@@ -189,6 +193,7 @@ templates.env.filters.update(
     local=_local,
 )
 templates.env.globals.update(
+    is_generic_name=is_generic_name,
     pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
@@ -346,6 +351,9 @@ async def home(
     }
     if _is_htmx(request):
         return render(request, "_week.html", user, **context)
+    rules = rotation.rules(user)
+    if rules.days and rules.show_on_home:
+        context["rotation"] = await rotation.status(session, user)
     return render(request, "home.html", user, **context)
 
 
@@ -501,6 +509,7 @@ async def activities_page(
     gear_id: Annotated[str | None, Query(alias="gear")] = None,
     after: str | None = None,
     before: str | None = None,
+    named: Annotated[str | None, Query(pattern="^(generic|renamed)?$")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
     before_day = _parse_day(before)
@@ -510,6 +519,7 @@ async def activities_page(
         after=_parse_day(after),
         # The form's "to" date is inclusive; the filter's `before` isn't.
         before=before_day + timedelta(days=1) if before_day else None,
+        generic_name={"generic": True, "renamed": False}.get(named or ""),
     )
     result = await activities.list_activities(
         session, user.id, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE, filters=filters
@@ -517,7 +527,13 @@ async def activities_page(
     pages = max(1, -(-result.total // PAGE_SIZE))
     query = {
         k: v
-        for k, v in {"sport": sport, "gear": gear_id, "after": after, "before": before}.items()
+        for k, v in {
+            "sport": sport,
+            "gear": gear_id,
+            "after": after,
+            "before": before,
+            "named": named,
+        }.items()
         if v
     }
     context: dict[str, Any] = {
@@ -537,7 +553,13 @@ async def activities_page(
         sports=sports.by_sport_type,
         gear_list=await gear.list_gear(session, user.id),
         no_gear=NO_GEAR,
-        filters={"sport": sport, "gear": gear_id, "after": after, "before": before},
+        filters={
+            "sport": sport,
+            "gear": gear_id,
+            "after": after,
+            "before": before,
+            "named": named,
+        },
         linked=await _account(session, user) is not None,
         **context,
     )
@@ -610,7 +632,9 @@ async def rename(
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    name = strava.tidy_name(preset or name)
+    # A preset button links the activity to that preset (when it still is one).
+    linked_preset = presets.find(user, preset) if preset else None
+    name = linked_preset or strava.tidy_name(preset or name)
     page = safe_next(next, f"/activities/{activity.id}")
     if not name or len(name) > NAME_MAX:
         account = await _account(session, user)
@@ -627,12 +651,15 @@ async def rename(
             next=page,
             error=f"The name must be 1 to {NAME_MAX} characters.",
         )
+    is_preset = linked_preset is not None
     if where == "local":
-        await activities.rename_locally(session, activity, name)
+        await activities.rename_locally(session, activity, name, is_preset)
         return redirect(page, "renamed_here")
 
     try:
-        await run_in_threadpool(strava.rename_activity_now, user.id, activity.strava_id, name)
+        await run_in_threadpool(
+            strava.rename_activity_now, user.id, activity.strava_id, name, is_preset
+        )
     except strava.EditError as error:
         return redirect(page, error.code)
     return redirect(page, "renamed")
@@ -790,6 +817,67 @@ def _bar_width(period: Period) -> float:
 
 
 # --- Gear ---------------------------------------------------------------------------
+
+
+async def _rotation_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    chosen: dict[str, str] | None = None,
+    show_on_home: bool | None = None,
+    error: str | None = None,
+) -> Response:
+    """The rotation page: yesterday, today and tomorrow, then a day for each name preset
+    (`chosen`, workout -> day number, as given on an error)."""
+    rules = rotation.rules(user)
+    if chosen is None:
+        chosen = {w: str(n) for n, day in enumerate(rules.days, 1) for w in day}
+    return render(
+        request,
+        "rotation.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        rotation=await rotation.status(session, user),
+        rules=rules,
+        choices=rotation.choices(user),
+        chosen=chosen,
+        show_on_home=rules.show_on_home if show_on_home is None else show_on_home,
+        day_numbers=range(1, rotation.MAX_DAYS + 1),
+        rotation_error=error,
+    )
+
+
+@router.get("/rotation")
+async def rotation_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    return await _rotation_page(request, session, user)
+
+
+@router.post("/rotation", dependencies=[CSRFChecked])
+async def save_rotation(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout: Annotated[list[str] | None, Form()] = None,
+    day: Annotated[list[str] | None, Form()] = None,
+    show_on_home: Annotated[bool, Form()] = False,
+) -> Response:
+    """Replace the rotation: a `day` number ("" for none) for each `workout`, in pairs."""
+    workouts, numbers = workout or [], day or []
+    try:
+        days = rotation.days_from_choices(workouts, numbers)
+        saved = await rotation.set_rules(
+            session, user, RotationRules(days=days, show_on_home=show_on_home)
+        )
+    except rotation.RotationError as error:
+        chosen = dict(zip(workouts, numbers, strict=False))
+        return await _rotation_page(request, session, user, chosen, show_on_home, str(error))
+    return redirect("/rotation", "rotation_saved" if saved.days else "rotation_removed")
+
+
+@router.post("/rotation/clear", dependencies=[CSRFChecked])
+async def clear_rotation(session: SessionDep, user: WebUser) -> Response:
+    await rotation.clear(session, user)
+    return redirect("/rotation", "rotation_removed")
 
 
 @router.get("/gear")
@@ -966,6 +1054,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Python": platform.python_version(),
         },
         "repo_url": settings.repo_url,
+        "openapi_url": f"{settings.api_v1_prefix}/openapi.json",
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
         "devices": await devices.list_devices(session, user.id),
