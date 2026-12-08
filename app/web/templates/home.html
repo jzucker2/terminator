@@ -1,9 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Home{% endblock %}
 {% block content %}
-{% if not linked and total.count == 0 and is_current %}
-<p class="card">Welcome! <a href="/account">Link your Strava account</a> to sync your activities.</p>
-{% endif %}
 <div id="week">
   {% include "_week.html" %}
 </div>

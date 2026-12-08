@@ -25,6 +25,7 @@ from fastapi.responses import RedirectResponse
 from app.api.deps import SessionDep
 from app.core.config import get_settings
 from app.core.security import InvalidTokenError, create_token, decode_token
+from app.core.urls import safe_path
 from app.models import User
 
 SESSION_COOKIE = "terminator_session"
@@ -129,9 +130,7 @@ WebSuperuser = Annotated[User, Depends(required_superuser)]
 
 def safe_next(value: str | None, default: str = "/") -> str:
     """Only follow `next` to a path on this site: never another host (open redirect)."""
-    if not value or not value.startswith("/") or value.startswith(("//", "/\\")):
-        return default
-    return value
+    return safe_path(value, default)
 
 
 def login_redirect(request: Request, exc: LoginRequired) -> Response:

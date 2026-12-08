@@ -635,3 +635,63 @@ async def test_totals_page_weeks_follow_the_preference(client):
 def test_fill_periods_with_sunday_weeks():
     weeks = charts.fill_periods({}, "week", date(2026, 12, 2), date(2026, 12, 14), 6)
     assert [d for d, _ in weeks] == [date(2026, 11, 29), date(2026, 12, 6), date(2026, 12, 13)]
+
+
+async def test_welcome_card_pages_with_the_week(client):
+    await signup(client)
+    welcome = "Link your Strava account</a> to sync"
+    assert welcome in (await client.get("/")).text
+    r = await client.get("/?week=2026-01-05", headers={"HX-Request": "true"})
+    assert welcome not in r.text  # an earlier week
+    r = await client.get("/", headers={"HX-Request": "true"})
+    assert welcome in r.text  # back to this week, in place
+
+
+@pytest.mark.parametrize(
+    "evil",
+    [
+        "https://evil.example",
+        "//evil.example",
+        "/\\evil.example",
+        "/\t\\evil.example",
+        "/\r\n\\evil.example",
+        "/\n/evil.example",
+        "\\\\evil.example",
+        "/x\\..\\\\evil.example",
+        " /evil",
+        "javascript:alert(1)",
+        "/\x7f/evil.example",
+    ],
+)
+def test_safe_path_refuses_other_sites(evil):
+    from app.core.urls import safe_path
+
+    assert safe_path(evil, "/home") == "/home"
+
+
+@pytest.mark.parametrize(
+    "ok", ["/", "/activities?sport=Run&page=2", "/activities/abc", "/%5Cnot-a-backslash"]
+)
+def test_safe_path_keeps_our_paths(ok):
+    from app.core.urls import safe_path
+
+    assert safe_path(ok) == ok
+
+
+async def test_rename_return_path_with_control_characters(client, fake):
+    await signup(client)
+    await link_strava(client)
+    with sync_session() as s:
+        activity = s.exec(select(StravaActivity)).first()
+    assert activity is not None
+    for evil in ("/\t\\evil.example", "/\r\n\\evil.example"):
+        r = await client.post(
+            f"/activities/{activity.id}/rename",
+            data={"name": "X", "where": "local", "next": evil, "csrf": csrf(client)},
+        )
+        assert r.headers["location"] == f"/activities/{activity.id}?msg=renamed_here"
+        r = await client.get(f"/activities/{activity.id}/rename", params={"next": evil})
+        assert "evil.example" not in r.text
+    client.cookies.set("terminator_after_connect", "/\t\\evil.example")
+    r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
+    assert r.status_code == 400  # ignored: answered as JSON, no redirect

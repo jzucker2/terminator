@@ -12,6 +12,7 @@ from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
+from app.core.urls import safe_path
 from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
 from app.services import activities, strava
@@ -61,11 +62,8 @@ class LinkError(HTTPException):
 
 
 def _gui_return(request: Request) -> str | None:
-    value = request.cookies.get(RETURN_COOKIE)
     # Only a path on this site, never another host (an open redirect).
-    if not value or not value.startswith("/") or value.startswith(("//", "/\\")):
-        return None
-    return value
+    return safe_path(request.cookies.get(RETURN_COOKIE), "") or None
 
 
 def _clear_return_cookie(response: RedirectResponse) -> None:

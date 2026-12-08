@@ -286,12 +286,11 @@ async def home(
         "page": 1,
         "pages": 1,
         "page_url": lambda _n: week_url,
+        "linked": await _account(session, user) is not None,
     }
     if _is_htmx(request):
         return render(request, "_week.html", user, **context)
-    return render(
-        request, "home.html", user, linked=await _account(session, user) is not None, **context
-    )
+    return render(request, "home.html", user, **context)
 
 
 @router.get("/login")
