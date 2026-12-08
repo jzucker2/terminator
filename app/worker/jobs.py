@@ -12,6 +12,7 @@ from rq import RateLimit
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.services import strava
+from app.worker import followups
 
 log = structlog.get_logger(__name__)
 
@@ -28,7 +29,9 @@ def strava_sync_limit() -> RateLimit:
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
     with sync_session() as session:
-        return strava.sync_activities(session, uuid.UUID(user_id), full=full)
+        return strava.sync_activities(
+            session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
+        )
 
 
 def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -39,7 +42,9 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
     object_id = int(event["object_id"])
     with sync_session() as session:
         if object_type == "activity" and aspect in ("create", "update"):
-            strava.sync_one_activity(session, owner_id, object_id)
+            strava.sync_one_activity(
+                session, owner_id, object_id, on_new=followups.new_activities
+            )
         elif object_type == "activity" and aspect == "delete":
             strava.delete_activity(session, owner_id, object_id)
         elif object_type == "athlete" and (event.get("updates") or {}).get("authorized") == "false":

@@ -409,3 +409,34 @@ def test_new_client_turns_off_stravalib_auto_refresh(monkeypatch):
     assert client.protocol.client_id is None
     assert client.protocol.client_secret is None
     assert client.protocol.refresh_token is None
+
+
+async def test_new_activities_are_reported_once(client, auth_headers, fake, monkeypatch):
+    from app.worker import followups, jobs
+
+    heard: list[tuple] = []
+    monkeypatch.setattr(followups, "new_activities", lambda u, ids: heard.append((u, ids)))
+    body = await _link(client, auth_headers, fake)  # the first (full) sync: both are new
+    r = await client.get(f"/api/v1/jobs/{body['sync_job_id']}", headers=auth_headers)
+    assert r.json()["result"]["new"] == 2
+    with sync_session() as s:
+        rows = {a.strava_id: a for a in s.exec(select(StravaActivity))}
+        user_id = s.exec(select(StravaAccount)).one().user_id
+    assert heard == [(user_id, [rows[1].id, rows[2].id])]
+
+    # Seen again by the next sync (the overlap), they aren't new; a third one is.
+    heard.clear()
+    fake.activities.append(make_activity(3, days_ago=0))
+    result = jobs.sync_strava_activities(str(user_id))
+    assert (result["synced"], result["new"]) == (3, 1)
+    with sync_session() as s:
+        third = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 3)).one()
+    assert heard == [(user_id, [third.id])]
+
+    # A webhook "create" stores a new one; an "update" of it isn't new.
+    heard.clear()
+    event = {"object_type": "activity", "owner_id": ATHLETE_ID, "object_id": 4}
+    jobs.handle_strava_event({**event, "aspect_type": "create"})
+    jobs.handle_strava_event({**event, "aspect_type": "update"})
+    assert len(heard) == 1 and len(heard[0][1]) == 1
+    assert jobs.sync_strava_activities(str(user_id), full=True)["new"] == 0

@@ -244,10 +244,10 @@ async def test_failed_sync_frees_its_slot(client, auth_headers, fake, async_queu
     failing_user = Job.fetch(first["sync_job_id"], connection=async_queue.connection).args[0]
     real_sync = strava.sync_activities
 
-    def sync_failing_for_first(session, user_id, full=False):
+    def sync_failing_for_first(session, user_id, full=False, on_new=None):
         if str(user_id) == failing_user:
             raise RuntimeError("Strava is down")
-        return real_sync(session, user_id, full=full)
+        return real_sync(session, user_id, full=full, on_new=on_new)
 
     monkeypatch.setattr(strava, "sync_activities", sync_failing_for_first)
     run_jobs(async_queue)

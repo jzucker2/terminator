@@ -175,14 +175,22 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
     }
 
 
-def upsert_activity(session: Session, account: StravaAccount, activity: SummaryActivity) -> None:
+def upsert_activity(
+    session: Session, account: StravaAccount, activity: SummaryActivity
+) -> uuid.UUID | None:
     """Insert or update by `strava_id`. Ownership follows the athlete's current link, so
-    if the athlete was relinked to another user, existing rows move to that user."""
+    if the athlete was relinked to another user, existing rows move to that user.
+
+    Returns the row's id if it's new (inserted), or None if it was already here."""
     values = activity_values(account, activity)
-    stmt = insert(StravaActivity).values(id=uuid.uuid4(), **values)
+    new_id = uuid.uuid4()
+    stmt = insert(StravaActivity).values(id=new_id, **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
     update_cols["updated_at"] = func.now()
-    session.exec(stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols))
+    upsert = stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols)
+    # An update keeps the row's own id, so only an insert returns the one made here.
+    row_id = session.exec(upsert.returning(col(StravaActivity.id))).scalar_one()
+    return new_id if row_id == new_id else None
 
 
 def get_account(session: Session, user_id: uuid.UUID) -> StravaAccount | None:
@@ -231,15 +239,19 @@ def write_if_still_linked(
     link: tuple[Any, Any],
     activities: list[SummaryActivity],
     completed_at: datetime | None = None,
-) -> None:
+) -> list[uuid.UUID]:
     """Write a batch of activities if the link is unchanged (see `still_linked`). Sets
-    `last_synced_at` if `completed_at` is given."""
+    `last_synced_at` if `completed_at` is given. Returns the ids of the new ones, once
+    committed."""
+    new: list[uuid.UUID] = []
     with still_linked(session, account, link) as row:
         for activity in activities:
-            upsert_activity(session, row, activity)
+            if (new_id := upsert_activity(session, row, activity)) is not None:
+                new.append(new_id)
         if completed_at is not None:
             row.last_synced_at = completed_at
             session.add(row)
+    return new
 
 
 # --- Gear -----------------------------------------------------------------------------
@@ -372,8 +384,15 @@ def _stop_fetching(error: Exception) -> bool:
     return getattr(response, "status_code", None) == 429
 
 
-def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) -> dict[str, Any]:
-    """Pull activities from Strava into Postgres.
+# Told the ids of new activities (and their user) after each batch of them is committed:
+# the place follow-up work for new activities starts from (see app/worker/followups.py).
+OnNew = Callable[[uuid.UUID, list[uuid.UUID]], None]
+
+
+def sync_activities(
+    session: Session, user_id: uuid.UUID, full: bool = False, on_new: OnNew | None = None
+) -> dict[str, Any]:
+    """Pull activities from Strava into Postgres. `on_new` hears about the new ones.
 
     Incremental syncs start from the last *completed* sync (minus an overlap). Until a
     sync has completed, every sync is a full one, so a backfill that failed partway is
@@ -394,28 +413,45 @@ def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) ->
 
     client = authed_client(session, account)
     session.commit()  # hold no locks or snapshot while paging through Strava
-    count = gear_count = 0
+    count = gear_count = new_count = 0
     batch: list[SummaryActivity] = []
+
+    def written(new: list[uuid.UUID]) -> None:
+        nonlocal new_count
+        new_count += len(new)
+        if new and on_new is not None:
+            on_new(user_id, new)
+
     try:
         for activity in client.get_activities(after=after):
             batch.append(activity)
             if len(batch) == BATCH_SIZE:
-                write_if_still_linked(session, account, link, batch)
+                written(write_if_still_linked(session, account, link, batch))
                 count += len(batch)
                 batch = []
-        write_if_still_linked(session, account, link, batch, completed_at=started_at)
+        written(write_if_still_linked(session, account, link, batch, completed_at=started_at))
         count += len(batch)
         to_fetch = gear_to_fetch(session, user_id)
         session.commit()  # hold nothing open across the Strava calls
         gear_count = sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         log.info("strava.sync_aborted_link_changed", user_id=str(user_id))
-        return {"synced": count, "aborted": "account was relinked or unlinked during sync"}
+        return {
+            "synced": count,
+            "new": new_count,
+            "aborted": "account was relinked or unlinked during sync",
+        }
     log.info(
-        "strava.sync_done", user_id=str(user_id), count=count, gear=gear_count, full=after is None
+        "strava.sync_done",
+        user_id=str(user_id),
+        count=count,
+        new=new_count,
+        gear=gear_count,
+        full=after is None,
     )
     return {
         "synced": count,
+        "new": new_count,
         "gear": gear_count,
         "full": after is None,
         "after": after.isoformat() if after else None,
@@ -450,7 +486,10 @@ def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
 # anything.
 
 
-def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bool:
+def sync_one_activity(
+    session: Session, athlete_id: int, activity_id: int, on_new: OnNew | None = None
+) -> bool:
+    """Store one activity from Strava (a webhook event). `on_new` hears about it if it's new."""
     account = get_account_by_athlete(session, athlete_id)
     if account is None:
         return False
@@ -462,7 +501,9 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
         log.warning("strava.webhook_owner_mismatch", activity_id=activity_id)
         return False
     try:
-        write_if_still_linked(session, account, link, [activity])
+        new = write_if_still_linked(session, account, link, [activity])
+        if new and on_new is not None:
+            on_new(account.user_id, new)
         if activity.gear_id:  # only this activity's gear; syncs retry anything else
             to_fetch = gear_to_fetch(session, account.user_id, only=[activity.gear_id])
             session.commit()

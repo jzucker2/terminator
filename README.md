@@ -27,6 +27,7 @@ the GUI, uv, Docker Compose.
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
+- [Follow-up jobs (planned)](#follow-up-jobs-planned)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -651,6 +652,59 @@ Bigger features, roughly in order:
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
+- [ ] **Follow-up jobs for new activities**: weather and air quality for outdoor ones, a
+  webhook, and later others (see the next section). The hook they start from is built.
+
+## Follow-up jobs (planned)
+
+New activities will be able to start more work, such as looking up the weather (from the
+National Weather Service) and air quality (from the EPA's AirNow) for an outdoor run.
+
+**Built so far**: syncs and webhook events tell `app/worker/followups.py` the ids of activities
+stored for the first time, once they're committed (`new_activities(user_id, ids)`; one call per
+batch, so a full sync makes several). Updates to activities already stored don't count, and an
+activity is reported once however often it's synced again. Sync job results count them
+(`"new": 3`) and the log has `activities.new`. Nothing follows up yet.
+
+**The plan**:
+
+1. `new_activities` decides which activities get which follow-ups. Outdoor, for instance:
+   not `trainer`, has a start location (`start_latlng` in `raw`), and an outdoor sport type
+   (Run, Ride, Walk, Hike, ...). It enqueues one job per follow-up and activity, with
+   `enqueue_once` and a per-activity key (`weather:<activity id>`), so none is queued twice.
+2. Each follow-up is its own job and table, as Strava is a source of its own: for example
+   `fetch_weather` writes `activity_weather` and `fetch_air_quality` writes
+   `activity_air_quality`, with the values worth showing in columns (temperature, wind,
+   humidity; AQI and its category) and the full response in JSONB. They run independently, so
+   one failing or waiting on a rate limit doesn't hold up another. Tests use fake clients.
+3. The activity page shows what they found.
+4. Optionally, a **webhook**: a `send_webhook` job POSTs JSON about the activity to a URL you
+   set. To include the weather and air quality, it waits for those jobs (RQ's `depends_on`,
+   with `allow_dependency_failures=True`, so it still goes, without them, if one fails or is
+   skipped). Each webhook gets a secret, and every request is signed with it (an HMAC header),
+   so the receiver can tell it's really from here; it has a timeout and retries with backoff.
+   If users other than superusers can set one, private addresses (localhost, 192.168.x.x, the
+   Compose services) are refused unless a server setting allows them, so it can't be used to
+   reach the server's own network.
+
+**The two sources** (both US only, so activities elsewhere are skipped, not retried):
+
+- **NWS** (`api.weather.gov`): no key, but every request must send a `User-Agent` naming the
+  app and a contact (a setting, such as `NWS_USER_AGENT`). It takes a few calls:
+  `/points/{lat},{lon}` gives the nearby observation stations, then
+  `/stations/{id}/observations` gives readings, and the one closest to the start time wins.
+  Points rarely change stations, so that lookup is worth caching. NWS keeps only recent
+  observations (about a week), so it works for new activities but can't fill in history: the
+  job skips activities older than a few days.
+- **AirNow** (`airnowapi.org`): needs a free API key (a secret setting, such as
+  `AIRNOW_API_KEY`; air quality stays off until it's set). It has current and historical
+  observations by latitude and longitude; the historical ones are daily AQI per pollutant
+  (PM2.5, ozone), so older activities can be filled in too. Keys have an hourly request limit,
+  so its jobs get an RQ `RateLimit`, which matters most for a backfill.
+
+**To decide when building it**: a full sync brings in years of activities, so follow-ups
+probably run only for recent ones, with a separate, rate-limited backfill for the rest. And
+since start coordinates go to these services, lookups could be a per-user setting.
 
 ## Strava webhook (optional, off by default)
 
