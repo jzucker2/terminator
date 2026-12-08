@@ -62,6 +62,10 @@ async def set_for_sport(
         raise PresetError("Choose a sport type.")
     current = presets(user)
     cleaned = clean(names)
+    if cleaned == current.get(sport, []):
+        # Nothing changes (such as removing a sport type that has no names). Don't write, so
+        # a user still on the defaults stays on them and gets later changes to them.
+        return
     if cleaned:
         current[sport] = cleaned
     else:

@@ -382,3 +382,31 @@ async def test_settings_and_api_share_presets(client, auth_headers):
     )
     page = await client.get("/settings")
     assert "Coffee ride" in page.text and "Save Ride" in page.text
+
+
+async def test_no_op_preset_changes_keep_the_defaults(client, auth_headers):
+    url = "/api/v1/users/me/name-presets"
+    r = await client.delete(f"{url}/Yoga", headers=auth_headers)
+    assert r.json()["defaults"] is True
+    r = await client.put(f"{url}/Yoga", json={"names": ["", " "]}, headers=auth_headers)
+    assert r.json()["defaults"] is True
+    same = presets.DEFAULT_PRESETS["Workout"]
+    r = await client.put(f"{url}/Workout", json={"names": same}, headers=auth_headers)
+    assert r.json()["defaults"] is True
+    with sync_session() as s:
+        assert s.exec(select(User)).one().name_presets is None
+
+
+async def test_delete_preset_with_a_blank_sport_type_is_422(client, auth_headers):
+    r = await client.delete("/api/v1/users/me/name-presets/%20", headers=auth_headers)
+    assert r.status_code == 422
+
+
+async def test_enter_in_the_name_field_renames_with_the_typed_name(linked, fake):
+    """Enter submits with the form's first submit button, which must be Rename, not a
+    quick name."""
+    r = await linked.get(f"/activities/{_activity(1).id}/rename")
+    form = r.text[r.text.index('<form method="post"') :]
+    first_submit = form[form.index('type="submit"') - 40 : form.index('type="submit"') + 60]
+    assert 'name="preset"' not in first_submit
+    assert form.index(">Rename</button>") < form.index('name="preset"')

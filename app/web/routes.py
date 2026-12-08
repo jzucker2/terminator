@@ -163,6 +163,10 @@ SECURITY_HEADERS = {
 }
 
 
+# Request headers that decide between a page and a fragment (see _is_htmx).
+FRAGMENT_HEADERS = ("HX-Request", "HX-Boosted", "HX-History-Restore-Request")
+
+
 def _is_htmx(request: Request) -> bool:
     """A request HTMX made for a fragment. Not a boosted navigation, and not a history
     restore (HTMX asks for the whole page when its history cache misses)."""
@@ -201,7 +205,7 @@ def render(
         set_csrf_cookie(response, token)
     response.headers.update(SECURITY_HEADERS)
     # The same URL answers with a page or a fragment; caches must keep them apart.
-    response.headers["Vary"] = "HX-Request"
+    response.headers["Vary"] = ", ".join(FRAGMENT_HEADERS)
     return response
 
 

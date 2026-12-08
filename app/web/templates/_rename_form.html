@@ -1,13 +1,7 @@
 <form method="post" action="/activities/{{ activity.id }}/rename" class="stack">
   <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
   {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
-  {% if quick_names %}
-  <div class="presets">
-    <span class="muted">Quick names</span>
-    {% for q in quick_names %}<button type="submit" name="preset" value="{{ q }}" class="chip" formnovalidate>{{ q }}</button>{% endfor %}
-  </div>
-  {% endif %}
-  <label>{% if quick_names %}Or a custom name{% else %}Name{% endif %}
+  <label>Name
     <input type="text" name="name" value="{{ activity.local_name or activity.name or '' }}" maxlength="{{ name_max }}" required autofocus>
   </label>
   <fieldset>
@@ -36,4 +30,11 @@
     <a href="/activities/{{ activity.id }}">Cancel</a>
     {% endif %}
   </div>
+  {#- After the Rename button: Enter in the name field uses the form's first submit button. #}
+  {% if quick_names %}
+  <div class="presets">
+    <span class="muted">Or rename in one click (using the choice above)</span>
+    {% for q in quick_names %}<button type="submit" name="preset" value="{{ q }}" class="chip" formnovalidate>{{ q }}</button>{% endfor %}
+  </div>
+  {% endif %}
 </form>

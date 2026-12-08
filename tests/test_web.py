@@ -1,6 +1,7 @@
 """The web GUI: cookie login, CSRF, pages, Strava linking from the browser, settings."""
 
-from datetime import date
+from datetime import date, timedelta
+from itertools import pairwise
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -205,7 +206,7 @@ async def test_security_headers(client):
     r = await client.get("/login")
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-frame-options"] == "DENY"
-    assert r.headers["vary"] == "HX-Request"
+    assert r.headers["vary"] == "HX-Request, HX-Boosted, HX-History-Restore-Request"
 
 
 async def test_static_and_api_errors_stay_as_they_were(client):
@@ -470,3 +471,28 @@ async def test_secure_cookies_are_opt_in(client, monkeypatch):
     r = await client.get("/register")  # no cookies yet, so it sets the CSRF cookie
     cookie = next(v for k, v in r.headers.multi_items() if v.startswith(CSRF_COOKIE + "="))
     assert "Secure" in cookie
+
+
+def test_bar_labels_are_about_70px_apart():
+    points = [(date(2020, 1, 1) + timedelta(weeks=i), 1.0) for i in range(104)]
+    for width in (10.0, 18.0, 36.0):
+        chart = charts.bar_chart(points, "week", str, bar_width=width)
+        assert chart is not None
+        xs = [b.x for b in chart.bars if b.show_label]
+        gaps = {round(b - a, 1) for a, b in pairwise(xs)}
+        assert len(gaps) == 1
+        assert 70 <= gaps.pop() < 70 + width * 1.25 + 0.1
+    wide = charts.bar_chart(points[:3], "year", str, bar_width=80.0)
+    assert wide is not None and all(b.show_label for b in wide.bars)
+
+
+async def test_return_cookie_is_cleared_with_the_secure_flag(client, monkeypatch, fake):
+    await signup(client)  # first: httpx won't send Secure cookies over http
+    monkeypatch.setattr(get_settings(), "secure_cookies", True)
+    r = await client.get("/account/strava/connect")
+    set_cookie = next(v for k, v in r.headers.multi_items() if "terminator_after_connect=" in v)
+    assert "Secure" in set_cookie
+    client.cookies.set("terminator_after_connect", "/account")  # httpx drops Secure on http
+    r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
+    cleared = next(v for k, v in r.headers.multi_items() if "terminator_after_connect=" in v)
+    assert "Secure" in cleared and "Max-Age=0" in cleared

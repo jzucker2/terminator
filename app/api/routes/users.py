@@ -38,7 +38,10 @@ async def delete_name_presets(
     sport_type: str, session: SessionDep, user: CurrentUser
 ) -> NamePresets:
     """Remove one sport type's names."""
-    await presets.set_for_sport(session, user, sport_type, [])
+    try:
+        await presets.set_for_sport(session, user, sport_type, [])
+    except presets.PresetError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
     return presets.state(user)
 
 

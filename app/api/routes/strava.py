@@ -68,6 +68,13 @@ def _gui_return(request: Request) -> str | None:
     return value
 
 
+def _clear_return_cookie(response: RedirectResponse) -> None:
+    # The same flags it was set with: browsers ignore a non-Secure overwrite of a Secure cookie.
+    response.delete_cookie(
+        RETURN_COOKIE, httponly=True, secure=get_settings().secure_cookies, samesite="lax"
+    )
+
+
 def _with_msg(path: str, code: str) -> str:
     return f"{path}{'&' if '?' in path else '?'}msg={code}"
 
@@ -96,14 +103,14 @@ async def callback(
         response = RedirectResponse(
             _with_msg(gui_return, exc.code), status_code=status.HTTP_303_SEE_OTHER
         )
-        response.delete_cookie(RETURN_COOKIE)
+        _clear_return_cookie(response)
         return response
     if gui_return is not None:
         msg = "strava_relinked" if body["relinked"] else "strava_linked"
         response = RedirectResponse(
             _with_msg(gui_return, msg), status_code=status.HTTP_303_SEE_OTHER
         )
-        response.delete_cookie(RETURN_COOKIE)
+        _clear_return_cookie(response)
         return response
     redirect = get_settings().strava_post_connect_redirect
     if redirect:

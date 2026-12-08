@@ -77,6 +77,7 @@ class BarChart:
 CHART_HEIGHT = 220.0
 LABEL_SPACE = 24.0
 MIN_WIDTH = 640.0
+LABEL_EVERY_PX = 70.0  # roughly how far apart the period labels under the bars are
 
 
 def bar_chart(
@@ -92,7 +93,7 @@ def bar_chart(
     gap = bar_width * 0.25
     width = max(MIN_WIDTH, len(points) * (bar_width + gap) + gap)
     baseline = CHART_HEIGHT - LABEL_SPACE
-    every = max(1, math.ceil(len(points) * (bar_width + gap) / 70))  # a label every ~70 px
+    every = max(1, math.ceil(LABEL_EVERY_PX / (bar_width + gap)))  # bars between labels
     bars = []
     for i, (start, value) in enumerate(points):
         h = (value / top) * (baseline - 8)
