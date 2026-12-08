@@ -43,6 +43,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # o
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/totals?period=week&sport_type=Run&after=2026-01-01"
+curl -H "Authorization: Bearer $TOKEN" "$API/gear?kind=shoe"                 # shoes, with usage
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?gear_id=g28416614" # runs in one pair
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
@@ -62,6 +64,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
+| `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -98,11 +102,13 @@ expires.
 fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
 the webhook) and read again once the job finishes.
 
-`GET /activities` and `GET /activities/count` take the same filters, combined with AND:
+`GET /activities`, `/activities/count` and `/activities/totals` take the same filters,
+combined with AND:
 
 | Filter | Example | Matches |
 | --- | --- | --- |
 | `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names; `unknown` matches activities with no sport type) |
+| `gear_id` | `gear_id=g28416614&gear_id=none` | Any of the listed Strava gear ids (`none` matches activities with no gear) |
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
@@ -137,6 +143,38 @@ the webhook) and read again once the job finishes.
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
   they can't be placed in a period (`/activities/count` still includes them).
 - Missing values count as zero in the sums; units are metres and seconds.
+
+### Gear
+
+Each activity carries Strava's `gear_id`: `g…` for shoes, `b…` for bikes, `null` for none.
+The sync job also fetches each item's details from Strava into `strava_gear`, and `GET /gear`
+reads them from there:
+
+```json
+[{"strava_id": "g28416614", "kind": "shoe", "name": "Altra Escalante 3 White Green 2nd",
+  "brand_name": "Altra", "model_name": "Escalante 3", "description": null, "primary": false,
+  "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z",
+  "activity_count": 96, "activity_distance_m": 702113.4,
+  "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z"}]
+```
+
+- `distance_m` is Strava's own total for the gear. It includes distance added by hand in
+  Strava, so it can differ from `activity_distance_m`, the sum of your synced activities
+  that use the gear. The `activity_*` and `*_used_at` fields are computed from your activities.
+- The list is most recently used first; gear never used on a synced activity comes last.
+  `kind` filters it to `shoe`, `bike` or `other`.
+- Filter activities, counts and totals by gear with `gear_id` (see the filter table above).
+- Strava doesn't report whether gear is retired, so there's no such field.
+
+**When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
+them, so each sync fetches the gear used by the activities it saw (an incremental sync looks
+back a week before the last one), plus any gear your activities reference that hasn't been
+fetched yet. A webhook update fetches that activity's gear. `fetched_at` says when each item
+was last fetched. Gear you don't use keeps its last details until a full sync
+(`POST /strava/sync?full=true`) sees all your activities and fetches every item again: use
+that to refresh everything, e.g. after renaming gear in Strava. Gear fetches never fail a sync:
+gear that Strava no longer has is skipped, and any other error is logged and retried on the next
+sync. Fetching gear needs no extra Strava permission beyond what linking asks for.
 
 ### Timezone
 

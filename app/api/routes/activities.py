@@ -23,6 +23,13 @@ def activity_filters(
             '"unknown" matches activities with no sport type.'
         ),
     ] = None,
+    gear_id: Annotated[
+        list[str] | None,
+        Query(
+            description='Strava gear id, e.g. g28416614. Repeat for several. "none" matches '
+            "activities with no gear."
+        ),
+    ] = None,
     after: Annotated[
         datetime | None,
         Query(description="Start time at or after this (ISO 8601; server TIMEZONE if no offset)"),
@@ -36,9 +43,10 @@ def activity_filters(
     manual: Annotated[bool | None, Query(description="Entered by hand, not recorded")] = None,
     private: bool | None = None,
 ) -> ActivityFilters:
-    """Query filters shared by the list and count endpoints."""
+    """Query filters shared by the list, count and totals endpoints."""
     return ActivityFilters(
         sport_types=tuple(sport_type or ()),
+        gear_ids=tuple(gear_id or ()),
         after=after,
         before=before,
         commute=commute,

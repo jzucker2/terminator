@@ -23,6 +23,8 @@ from app.models.strava import (
 
 # Key for activities with no sport type in ActivityCount.by_sport_type.
 UNKNOWN_SPORT = "unknown"
+# gear_id filter value for activities with no gear.
+NO_GEAR = "none"
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,8 @@ class ActivityFilters:
     # Any of these sport types (exact match). "unknown" matches activities with none.
     # Empty means all.
     sport_types: tuple[str, ...] = ()
+    # Any of these Strava gear ids. "none" matches activities without gear. Empty means all.
+    gear_ids: tuple[str, ...] = ()
     # Bounds on start_date: `after` is inclusive, `before` exclusive. Naive values use TIMEZONE.
     after: datetime | None = None
     before: datetime | None = None
@@ -52,6 +56,14 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
             matches.append(col(StravaActivity.sport_type).is_(None))
             matches.append(col(StravaActivity.sport_type) == "")
         conds.append(or_(*matches))
+    if f.gear_ids:
+        gear = [g for g in f.gear_ids if g != NO_GEAR]
+        gear_matches: list[ColumnElement[bool]] = []
+        if gear:
+            gear_matches.append(col(StravaActivity.gear_id).in_(gear))
+        if NO_GEAR in f.gear_ids:
+            gear_matches.append(col(StravaActivity.gear_id).is_(None))
+        conds.append(or_(*gear_matches))
     if after := with_server_tz(f.after):
         conds.append(col(StravaActivity.start_date) >= after)
     if before := with_server_tz(f.before):

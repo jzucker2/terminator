@@ -12,7 +12,7 @@ from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
-from app.models import StravaAccount, StravaActivity
+from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
 from app.services import activities, strava
 from app.services.activities import ActivityFilters
@@ -94,12 +94,18 @@ async def callback(
             expires_at=datetime.now(UTC),
         )
     if account.athlete_id != athlete.id or account.last_synced_at is None:
-        # A different athlete (or a fresh link): drop activities this user kept from any
-        # other athlete, and make the queued sync a full backfill.
+        # A different athlete (or a fresh link): drop activities and gear this user kept
+        # from any other athlete, and make the queued sync a full backfill.
         await session.exec(
             delete(StravaActivity).where(
                 col(StravaActivity.user_id) == user_id,
                 col(StravaActivity.athlete_id).is_distinct_from(athlete.id),
+            )
+        )
+        await session.exec(
+            delete(StravaGear).where(
+                col(StravaGear.user_id) == user_id,
+                col(StravaGear.athlete_id) != athlete.id,
             )
         )
         account.last_synced_at = None

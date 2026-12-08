@@ -4,6 +4,7 @@ from typing import Any
 
 from stravalib import exc
 from stravalib.model import DetailedActivity, DetailedAthlete, SummaryActivity, SummaryAthlete
+from stravalib.strava_model import DetailedGear
 
 ATHLETE_ID = 987654
 
@@ -30,6 +31,19 @@ def make_activity(activity_id: int, days_ago: int = 1, **extra: Any) -> dict[str
     }
 
 
+def make_gear(gear_id: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": gear_id,
+        "name": f"Shoe {gear_id}",
+        "brand_name": "Altra",
+        "model_name": "Escalante 3",
+        "primary": False,
+        "distance": 719053.0,
+        "resource_state": 3,
+        **extra,
+    }
+
+
 class FakeStrava:
     """Stands in for stravalib.Client and records calls."""
 
@@ -45,6 +59,9 @@ class FakeStrava:
         self.fail_after: int | None = None  # get_activities raises after N items
         self.missing: set[int] = set()  # get_activity 404s for these ids
         self.on_activity: Any = None  # called once, after the first activity is yielded
+        self.gear: dict[str, dict[str, Any]] = {}  # get_gear 404s for ids not in here
+        self.gear_error: Exception | None = None  # get_gear raises this, if set
+        self.detail_extra: dict[str, Any] = {}  # extra fields for get_activity
 
     def __call__(self, access_token: str | None = None) -> "FakeStrava":
         self.access_token = access_token
@@ -90,8 +107,19 @@ class FakeStrava:
         if activity_id in self.missing:
             raise exc.ObjectNotFound("Not Found")
         return DetailedActivity.model_validate(
-            make_activity(activity_id, name="From webhook", athlete={"id": self.athlete_id})
+            make_activity(
+                activity_id,
+                **{"name": "From webhook", "athlete": {"id": self.athlete_id}, **self.detail_extra},
+            )
         )
+
+    def get_gear(self, gear_id: str) -> DetailedGear:
+        self.calls.append(("get_gear", gear_id))
+        if self.gear_error is not None:
+            raise self.gear_error
+        if gear_id not in self.gear:
+            raise exc.ObjectNotFound("Not Found")
+        return DetailedGear.model_validate(self.gear[gear_id])
 
     def get_athlete(self):
         self.calls.append(("get_athlete", None))

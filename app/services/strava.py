@@ -5,18 +5,24 @@ these helpers through a threadpool; the RQ worker calls them directly.
 """
 
 import uuid
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import requests
 import structlog
+from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, func, select
 from stravalib import Client, exc
 from stravalib.model import SummaryActivity, SummaryAthlete
+from stravalib.strava_model import DetailedGear
 
 from app.core.config import get_settings
 from app.core.security import decrypt, encrypt
-from app.models import StravaAccount, StravaActivity
+from app.models import StravaAccount, StravaActivity, StravaGear
+from app.models.strava import gear_kind
 
 log = structlog.get_logger(__name__)
 
@@ -28,7 +34,14 @@ INCREMENTAL_OVERLAP = timedelta(days=7)
 
 
 def new_client(access_token: str | None = None) -> Client:
-    return Client(access_token=access_token)
+    client = Client(access_token=access_token)
+    # stravalib turns on its own token auto-refresh when STRAVA_CLIENT_ID and
+    # STRAVA_CLIENT_SECRET are in the environment (as they are here), then warns on every
+    # request that no refresh token was given. We refresh in authed_client instead, under a
+    # row lock, and store the rotated refresh token, so turn its auto-refresh off.
+    client.protocol.client_id = None
+    client.protocol.client_secret = None
+    return client
 
 
 def authorization_url(state: str) -> str:
@@ -139,6 +152,7 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
         "manual": a.manual,
         "private": a.private,
         "summary_polyline": a.map.summary_polyline if a.map else None,
+        "gear_id": a.gear_id or None,
         "raw": a.model_dump(mode="json", exclude_none=True),
     }
 
@@ -168,20 +182,17 @@ class LinkChangedError(Exception):
 BATCH_SIZE = 100
 
 
-def write_if_still_linked(
-    session: Session,
-    account: StravaAccount,
-    link: tuple[Any, Any],
-    activities: list[SummaryActivity],
-    completed_at: datetime | None = None,
-) -> None:
-    """Write a batch of activities, but only if the account still links the same user and
-    athlete as when the job started. Sets `last_synced_at` if `completed_at` is given.
+@contextmanager
+def still_linked(
+    session: Session, account: StravaAccount, link: tuple[Any, Any]
+) -> Iterator[StravaAccount]:
+    """Lock the account row and check it still links the same user and athlete as when the
+    job started; commit on exit. Raises LinkChangedError (writing nothing) if not.
 
-    Lock order is always account row first, then activity rows, matching the OAuth
-    callback and unlink. So a relink either waits for this batch and then cleans it up,
-    or this sees the relink and writes nothing. Strava is never called while the lock
-    is held: activities are fetched first and written here in one short transaction.
+    Lock order is always account row first, then activity and gear rows, matching the OAuth
+    callback and unlink. So a relink either waits for this write and then cleans it up, or
+    this sees the relink and writes nothing. Never call Strava while the lock is held: fetch
+    first, then write in one short transaction.
     """
     row = session.exec(
         select(StravaAccount)
@@ -192,12 +203,100 @@ def write_if_still_linked(
     if row is None or (row.user_id, row.athlete_id) != link:
         session.rollback()
         raise LinkChangedError(str(account.id))
-    for activity in activities:
-        upsert_activity(session, row, activity)
-    if completed_at is not None:
-        row.last_synced_at = completed_at
-        session.add(row)
+    yield row
     session.commit()
+
+
+def write_if_still_linked(
+    session: Session,
+    account: StravaAccount,
+    link: tuple[Any, Any],
+    activities: list[SummaryActivity],
+    completed_at: datetime | None = None,
+) -> None:
+    """Write a batch of activities if the link is unchanged (see `still_linked`). Sets
+    `last_synced_at` if `completed_at` is given."""
+    with still_linked(session, account, link) as row:
+        for activity in activities:
+            upsert_activity(session, row, activity)
+        if completed_at is not None:
+            row.last_synced_at = completed_at
+            session.add(row)
+
+
+# --- Gear -----------------------------------------------------------------------------
+
+
+def gear_values(account: StravaAccount, g: DetailedGear, fetched_at: datetime) -> dict[str, Any]:
+    gear_id = str(g.id)
+    return {
+        "user_id": account.user_id,
+        "athlete_id": account.athlete_id,
+        "strava_id": gear_id,
+        "kind": gear_kind(gear_id).value,
+        "name": g.name,
+        "brand_name": g.brand_name,
+        "model_name": g.model_name,
+        "description": g.description,
+        "primary": g.primary,
+        "distance_m": float(g.distance) if g.distance is not None else None,
+        "fetched_at": fetched_at,
+        "raw": g.model_dump(mode="json", exclude_none=True),
+    }
+
+
+def upsert_gear(
+    session: Session, account: StravaAccount, gear: DetailedGear, fetched_at: datetime
+) -> None:
+    values = gear_values(account, gear, fetched_at)
+    stmt = insert(StravaGear).values(id=uuid.uuid4(), **values)
+    update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
+    update_cols["updated_at"] = func.now()
+    session.exec(stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols))
+
+
+def unfetched_gear_ids(session: Session, user_id: uuid.UUID) -> set[str]:
+    """Gear ids the user's stored activities use that strava_gear has no row for."""
+    rows = session.exec(
+        select(StravaActivity.gear_id)
+        .distinct()
+        .outerjoin(StravaGear, col(StravaGear.strava_id) == col(StravaActivity.gear_id))
+        .where(
+            col(StravaActivity.user_id) == user_id,
+            col(StravaActivity.gear_id).is_not(None),
+            col(StravaGear.id).is_(None),
+        )
+    )
+    return {g for g in rows if g}
+
+
+def sync_gear(
+    session: Session,
+    client: Client,
+    account: StravaAccount,
+    link: tuple[Any, Any],
+    gear_ids: Iterable[str],
+) -> int:
+    """Fetch these gear ids from Strava and store them. Returns how many were stored.
+
+    Gear is extra detail, so a failure here never fails the activity sync: gear Strava no
+    longer has (deleted) is skipped, and any other error is logged and the rest are tried.
+    Missing gear is fetched again on the next sync.
+    """
+    fetched: list[DetailedGear] = []
+    for gear_id in sorted(gear_ids):
+        try:
+            fetched.append(client.get_gear(gear_id))
+        except exc.ObjectNotFound:
+            log.info("strava.gear_not_found", gear_id=gear_id)
+        except (requests.RequestException, exc.RateLimitExceeded, ValidationError) as error:
+            log.warning("strava.gear_fetch_failed", gear_id=gear_id, error=type(error).__name__)
+    if fetched:
+        now = datetime.now(UTC)
+        with still_linked(session, account, link) as row:
+            for gear in fetched:
+                upsert_gear(session, row, gear, now)
+    return len(fetched)
 
 
 def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) -> dict[str, Any]:
@@ -222,22 +321,37 @@ def sync_activities(session: Session, user_id: uuid.UUID, full: bool = False) ->
 
     client = authed_client(session, account)
     session.commit()  # hold no locks or snapshot while paging through Strava
-    count = 0
+    count = gear_count = 0
     batch: list[SummaryActivity] = []
+    # Gear used by the activities this sync sees: their Strava distance totals changed.
+    seen_gear: set[str] = set()
     try:
         for activity in client.get_activities(after=after):
             batch.append(activity)
+            if activity.gear_id:
+                seen_gear.add(activity.gear_id)
             if len(batch) == BATCH_SIZE:
                 write_if_still_linked(session, account, link, batch)
                 count += len(batch)
                 batch = []
         write_if_still_linked(session, account, link, batch, completed_at=started_at)
         count += len(batch)
+        # Plus gear never fetched (e.g. activities stored before gear existed here).
+        to_fetch = seen_gear | unfetched_gear_ids(session, user_id)
+        session.commit()
+        gear_count = sync_gear(session, client, account, link, to_fetch)
     except LinkChangedError:
         log.info("strava.sync_aborted_link_changed", user_id=str(user_id))
         return {"synced": count, "aborted": "account was relinked or unlinked during sync"}
-    log.info("strava.sync_done", user_id=str(user_id), count=count, full=after is None)
-    return {"synced": count, "full": after is None, "after": after.isoformat() if after else None}
+    log.info(
+        "strava.sync_done", user_id=str(user_id), count=count, gear=gear_count, full=after is None
+    )
+    return {
+        "synced": count,
+        "gear": gear_count,
+        "full": after is None,
+        "after": after.isoformat() if after else None,
+    }
 
 
 def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
@@ -273,13 +387,16 @@ def sync_one_activity(session: Session, athlete_id: int, activity_id: int) -> bo
     if account is None:
         return False
     link = (account.user_id, account.athlete_id)
-    activity = authed_client(session, account).get_activity(activity_id)
+    client = authed_client(session, account)
+    activity = client.get_activity(activity_id)
     session.commit()  # hold nothing open across the Strava call
     if activity.athlete is None or activity.athlete.id != athlete_id:
         log.warning("strava.webhook_owner_mismatch", activity_id=activity_id)
         return False
     try:
         write_if_still_linked(session, account, link, [activity])
+        if activity.gear_id:  # its distance total just changed
+            sync_gear(session, client, account, link, [activity.gear_id])
     except LinkChangedError:
         return False
     return True

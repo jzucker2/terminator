@@ -41,6 +41,7 @@ app/
   api/routes/           One router per area. Webhook router only mounts if enabled.
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
   services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
+  services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
   cli.py                Admin commands: token, superuser (wrapped by `make token`, `make superuser`)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint
@@ -76,6 +77,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `app.core.time.with_server_tz`, so values without an offset use the `TIMEZONE` setting.
 - **Units**: store SI units with the unit in the column name (`distance_m`,
   `moving_time_s`, `average_speed_mps`). Keep Strava's full payload in `raw` (JSONB).
+- **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
+  migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
+  `activity_values`, rather than re-syncing from Strava.
 - **Logging**: `structlog.get_logger(__name__)`, event names like `strava.sync_done`
   with key/value context.
 - **Style**: ruff (line length 100) and strict mypy. Type everything in `app/`.
@@ -95,7 +99,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 Mirror Strava: `models/<source>.py`, `services/<source>.py`, `api/routes/<source>.py`,
 jobs in `worker/jobs.py`, a migration, and tests with a fake client.
 
-Each source keeps its own tables, named after it (`strava_accounts`, `strava_activities`;
+Each source keeps its own tables, named after it (`strava_accounts`, `strava_activities`, `strava_gear`;
 e.g. `apple_health_workouts`). There's no shared activities table. `/activities`, `/count`
 and `/totals` (in `services/activities.py`) currently read only `strava_activities`, so a new
 source must decide how it joins them: combine the tables in those queries, or add its own
