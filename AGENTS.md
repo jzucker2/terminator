@@ -140,6 +140,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   requests (`_is_htmx`) get a `_partial.html` template. No inline scripts or styles: the CSP
   forbids them, and htmx runs with `allowEval: false`. Only `safe_next` decides redirect
   targets from user input. Keep the GUI working without JavaScript where it's cheap.
+- **Service worker** (`/sw.js`, from `templates/sw.js`): never cache pages or anything
+  per-user in it; pages are network-only with `/offline` as the fallback. Reference static
+  files through `static_url` (content-hashed), and list a new file every page needs in
+  `PRECACHE_STATIC`.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through

@@ -430,6 +430,35 @@ async def home(
     return render(request, "home.html", user, **context)
 
 
+# What the service worker (/sw.js) caches when it installs, besides the offline page.
+PRECACHE_STATIC = ("app.css", "app.js", "htmx.min.js", "favicon.svg")
+OFFLINE_URL = "/offline"
+
+
+@router.get("/sw.js")
+async def service_worker() -> Response:
+    """The service worker, at the root so it controls every page. Its cache list carries the
+    files' content hashes, so the script changes, and browsers install it again, whenever one
+    of them does. Never cached by HTTP: browsers check it on each visit (at most daily anyway)."""
+    precache = [static_url(name) for name in PRECACHE_STATIC]
+    cache_key = hashlib.sha256("\n".join(precache).encode()).hexdigest()[:10]
+    script = templates.get_template("sw.js").render(
+        cache_key=cache_key, offline_url=OFFLINE_URL, precache=[*precache, OFFLINE_URL]
+    )
+    return Response(
+        script,
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache", **SECURITY_HEADERS},
+    )
+
+
+@router.get(OFFLINE_URL)
+async def offline_page(request: Request) -> Response:
+    """What the service worker shows when a page can't be loaded. Cached as it is when the
+    worker installs, so it shows no one's data (and needs no login)."""
+    return render(request, "offline.html", None)
+
+
 @router.get("/login")
 async def login_page(request: Request, user: OptionalUser, next: str | None = None) -> Response:
     if user is not None:

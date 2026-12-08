@@ -1,5 +1,6 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
-// modals, the "Are you sure?" step, banners that go away and "select all" checkboxes.
+// modals, the "Are you sure?" step, banners that go away, "select all" checkboxes and the
+// offline page.
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -95,4 +96,12 @@ for (const all of document.querySelectorAll("input.select-all")) {
   });
   table.querySelector("tbody").addEventListener("change", sync);
   sync(); // the browser may restore row checks on Back
+}
+
+// The service worker (/sw.js, from templates/sw.js): it shows an offline page when a page can't
+// load, and keeps scripts and styles for next time. It needs HTTPS, or localhost.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {}); // the site works without it
+  });
 }

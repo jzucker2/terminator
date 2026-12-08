@@ -9,13 +9,17 @@
   <link rel="apple-touch-icon" href="{{ static_url("apple-touch-icon.png") }}">
   <link rel="manifest" href="{{ static_url("manifest.webmanifest") }}">
   <meta name="theme-color" content="#14171c">
+  {#- iOS: the name under the home screen icon, and a full-screen app (the manifest does the
+      same for Android). #}
+  <meta name="apple-mobile-web-app-title" content="{{ project_name }}">
+  <meta name="mobile-web-app-capable" content="yes">
   <link rel="stylesheet" href="{{ static_url("app.css") }}">
   <script src="{{ static_url("htmx.min.js") }}" defer></script>
   <script src="{{ static_url("app.js") }}" defer></script>
 </head>
 <body hx-headers='{{ {csrf_header: csrf} | tojson }}'>
   <header class="top">
-    <a class="brand" href="/">{{ project_name }}</a>
+    <a class="brand" href="/"><img class="brand-icon" src="{{ static_url("favicon.svg") }}" alt="" width="28" height="28"><span class="brand-name">{{ project_name }}</span></a>
     {% if user %}
     <nav>
       {% set here = request.url.path %}
