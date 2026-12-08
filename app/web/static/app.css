@@ -268,6 +268,9 @@ td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .filter-box { margin-bottom: 1rem; }
 .filter-box summary { cursor: pointer; color: var(--muted); padding: 0.3rem 0; width: max-content; }
 .filter-box[open] summary { margin-bottom: 0.5rem; }
+.column-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.3rem 1rem; margin: 0 0 0.75rem; }
+.column-picker .row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.column-picker p { margin: 0 0 0.5rem; font-size: 0.9rem; }
 
 /* Phones: the top bar becomes two rows (brand and Log out, then the pages in one row that
    scrolls sideways if it must), filters sit in a two-column grid, and inputs use 16px text so

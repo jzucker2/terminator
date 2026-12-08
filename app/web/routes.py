@@ -45,7 +45,15 @@ from app.models.strava import (
     Period,
     is_generic_name,
 )
-from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
+from app.models.user import (
+    ActivityColumn,
+    Preferences,
+    TimeFormat,
+    Units,
+    UserCreate,
+    WeekStart,
+    activity_columns,
+)
 from app.services import (
     activities,
     api_keys,
@@ -60,7 +68,7 @@ from app.services import (
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.jobs import JobFilters
-from app.web import charts
+from app.web import charts, columns
 from app.web.session import (
     CSRF_FIELD,
     CSRF_HEADER,
@@ -120,6 +128,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "details_fetched": ("ok", "Got its full details from Strava."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
+    "columns_saved": ("ok", "Columns saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
@@ -213,6 +222,8 @@ templates.env.globals.update(
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
     strava_activity_url=STRAVA_ACTIVITY_URL.format,
+    column_info=columns.COLUMNS,
+    column_hints=columns.HINTS,
 )
 
 # Pages only load what we serve: no inline scripts, no other sites. htmx is configured (in
@@ -260,6 +271,9 @@ def render(
             "user": user,
             "units": Units(user.units) if user else Units.metric,
             "time_format": TimeFormat(user.time_format) if user else TimeFormat.h24,
+            # For _activity_rows.html.
+            "activity_columns": activity_columns(user.activity_columns if user else None),
+            "gear_names": {},
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -361,6 +375,7 @@ async def home(
         "page": 1,
         "pages": 1,
         "page_url": lambda _n: week_url,
+        "gear_names": await _gear_names(session, user),
         "linked": await _account(session, user) is not None,
     }
     if _is_htmx(request):
@@ -514,6 +529,28 @@ def _parse_day(value: str | None) -> datetime | None:
         return None
 
 
+async def _gear_names(session: SessionDep, user: User) -> dict[str, str]:
+    """Gear names by id, for activity lists showing the gear column (none needed otherwise)."""
+    if ActivityColumn.gear not in activity_columns(user.activity_columns):
+        return {}
+    return {g.strava_id: g.name for g in await gear.list_gear(session, user.id) if g.name}
+
+
+@router.post("/activities/columns", dependencies=[CSRFChecked])
+async def save_activity_columns(
+    session: SessionDep,
+    user: WebUser,
+    column: Annotated[list[ActivityColumn] | None, Form()] = None,
+    reset: Annotated[bool, Form()] = False,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """The activity lists' columns, from the picker's checkboxes (in the order shown). None
+    checked, or `reset`, restores the defaults."""
+    chosen = [] if reset else column or []
+    await users.set_preferences(session, user, Preferences(activity_columns=chosen))
+    return redirect(safe_next(next, "/activities"), "columns_saved")
+
+
 @router.get("/activities")
 async def activities_page(
     request: Request,
@@ -556,6 +593,7 @@ async def activities_page(
         "pages": pages,
         "query": query,
         "page_url": lambda n: "/activities?" + urlencode({**query, "page": n}),
+        "gear_names": await _gear_names(session, user),
     }
     if _is_htmx(request):
         return render(request, "_activity_rows.html", user, **context)

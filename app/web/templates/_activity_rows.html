@@ -1,20 +1,53 @@
 <p class="muted">{{ "{:,}".format(result.total) }} activit{{ "y" if result.total == 1 else "ies" }}</p>
+{#- Columns follow the user's choice (activity_columns, see web/columns.py); the name and the
+    Rename button are always there. #}
+{% macro cell(column, a) -%}
+  {%- if column == "date" %}{{ a.start_date_local | when }}
+  {%- elif column == "sport" %}{{ a.sport_type or "–" }}
+  {%- elif column == "distance" %}{{ a.distance_m | distance }}
+  {%- elif column == "moving_time" %}{{ a.moving_time_s | duration }}
+  {%- elif column == "elapsed_time" %}{{ a.elapsed_time_s | duration }}
+  {%- elif column == "pace" %}{{ pace_or_speed(a.sport_type, a.distance_m, a.moving_time_s) }}
+  {%- elif column == "elevation_gain" %}{{ a.total_elevation_gain_m | elevation }}
+  {%- elif column == "average_heartrate" %}{{ "%.0f bpm" | format(a.average_heartrate) if a.average_heartrate else "–" }}
+  {%- elif column == "max_heartrate" %}{{ "%.0f bpm" | format(a.max_heartrate) if a.max_heartrate else "–" }}
+  {%- elif column == "average_watts" %}{{ "%.0f W" | format(a.average_watts) if a.average_watts else "–" }}
+  {%- elif column == "kilojoules" %}{{ "{:,.0f} kJ".format(a.kilojoules) if a.kilojoules else "–" }}
+  {%- elif column == "calories" %}{{ "{:,.0f} kcal".format(a.calories_kcal) if a.calories_kcal else "–" }}
+  {%- elif column == "temperature" %}{{ a.average_temp_c | temperature if a.average_temp_c is not none else "–" }}
+  {%- elif column == "perceived_exertion" %}{{ "%.0f / 10" | format(a.perceived_exertion) if a.perceived_exertion else "–" }}
+  {%- elif column == "elev_high" %}{{ a.elev_high_m | elevation if a.elev_high_m is not none else "–" }}
+  {%- elif column == "gear" %}{% if a.gear_id %}<a href="/gear/{{ a.gear_id }}">{{ gear_names.get(a.gear_id) or a.gear_id }}</a>{% else %}–{% endif %}
+  {%- elif column == "device" %}{{ a.device_name or "–" }}
+  {%- elif column == "workout_type" %}{{ workout_types.get(a.workout_type, "–") }}
+  {%- elif column == "kudos" %}{{ a.kudos_count if a.kudos_count is not none else "–" }}
+  {%- elif column == "achievements" %}{{ a.achievement_count if a.achievement_count is not none else "–" }}
+  {%- elif column == "flags" %}{% set flags = [] %}{% for flag in ["commute", "trainer", "manual", "private"] %}{% if a[flag] %}{% set _ = flags.append(flag) %}{% endif %}{% endfor %}{{ flags | join(", ") or "–" }}
+  {%- endif %}
+{%- endmacro %}
+{#- A date chosen first goes before the name, as dates lead lists. #}
+{% set lead = activity_columns[:1] if activity_columns[:1] == ["date"] else [] %}
+{% set rest = activity_columns[lead | length:] %}
 {% if result.items %}
 <div class="scroll">
 <table>
-  <thead><tr><th>Date</th><th>Name</th><th>Sport</th><th class="num">Distance</th><th class="num">Time</th><th class="num">Pace / speed</th><th class="num">Elevation</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+  <thead><tr>
+    {%- for column in lead %}<th>{{ column_info[column][0] }}</th>{% endfor -%}
+    <th>Name</th>
+    {%- for column in rest %}<th{% if column_info[column][1] %} class="num"{% endif %}>{{ column_info[column][0] }}</th>{% endfor -%}
+    <th><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   {% for a in result.items %}
   <tr>
-    <td class="nowrap">{{ a.start_date_local | when }}</td>
+    {%- for column in lead %}
+    <td class="nowrap">{{ cell(column, a) }}</td>
+    {%- endfor %}
     <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a>
       {%- if a.preset_name %} <span class="tag preset-tag" title="Renamed with this name preset">Preset</span>
       {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}</td>
-    <td>{{ a.sport_type or "–" }}</td>
-    <td class="num">{{ a.distance_m | distance }}</td>
-    <td class="num">{{ a.moving_time_s | duration }}</td>
-    <td class="num">{{ pace_or_speed(a.sport_type, a.distance_m, a.moving_time_s) }}</td>
-    <td class="num">{{ a.total_elevation_gain_m | elevation }}</td>
+    {%- for column in rest %}
+    <td class="{{ 'num' if column_info[column][1] else 'nowrap' if column == 'date' }}">{{ cell(column, a) }}</td>
+    {%- endfor %}
     <td>
       {%- set rename_url = "/activities/%s/rename?%s" | format(a.id, {"next": page_url(page)} | urlencode) %}
       <a class="button secondary small" href="{{ rename_url }}" hx-get="{{ rename_url }}" hx-target="#modal"
