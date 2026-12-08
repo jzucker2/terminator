@@ -138,8 +138,29 @@ jobs, newest first:
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
-- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`. There's no
-  endpoint to make a superuser yet; set `users.is_superuser` in the database (`make psql`).
+- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
+  (see [Superusers](#superusers)).
+
+### Superusers
+
+A superuser is an ordinary user with the `is_superuser` flag set. Today the flag allows exactly
+one thing: `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs
+such as Strava webhook events. Everyone else gets `403` for `all_users=true`. Superusers have no
+other extra access.
+
+There's no API for this, on purpose: only someone who can run commands on the server can grant
+it. With the stack up:
+
+```bash
+make superuser email=me@example.com            # grant
+make superuser email=me@example.com remove=1   # take it away
+```
+
+- The email must belong to an existing user; register first. It's case-insensitive.
+- Inactive users can't be made superusers, but the flag can be removed from them.
+- It takes effect on the next request; no new token is needed, because the flag is read from the
+  database each time.
+- To see who has it: `make psql`, then `SELECT email FROM users WHERE is_superuser;`.
 
 ## Strava webhook (optional, off by default)
 

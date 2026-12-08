@@ -74,6 +74,11 @@ psql: ## psql into the database
 token: ## Print an access token (stack up): TOKEN=$$(make token) [email=me@x.com] [minutes=N]
 	@$(COMPOSE) exec -T api python -m app.cli token $(if $(email),"$(email)") $(if $(minutes),--minutes $(minutes))
 
+.PHONY: superuser
+superuser: ## Grant superuser (stack up): make superuser email=me@x.com [remove=1 to take it away]
+	@test -n "$(email)" || (echo 'usage: make superuser email=me@example.com [remove=1]' && exit 1)
+	@$(COMPOSE) exec -T api python -m app.cli superuser "$(email)" $(if $(remove),--remove)
+
 ##@ Database
 .PHONY: migrate
 migrate: ## Apply migrations (in Docker)
