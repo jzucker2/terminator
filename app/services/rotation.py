@@ -152,9 +152,11 @@ def _day(
     index: int | None,
     days: Sequence[Sequence[str]],
     activities: Sequence[StravaActivity],
-    workouts_by_key: dict[str, str],
 ) -> RotationDay:
     planned = list(days[index]) if index is not None else []
+    # Only this date's rotation day's workouts: an activity that's another day's workout is
+    # listed with the rest ("Also"), not dropped.
+    planned_by_key = {_key(w): w for w in planned}
     done_keys = {_workout_key(a) for a in activities}
     return RotationDay(
         date=on,
@@ -168,7 +170,7 @@ def _day(
                 name=a.local_name or a.name,
                 sport_type=a.sport_type,
                 start_date=a.start_date,
-                workout=workouts_by_key.get(_workout_key(a)),
+                workout=planned_by_key.get(_workout_key(a)),
                 preset_name=a.preset_name,
                 generic_name=is_generic_name(a.local_name or a.name),
             )
@@ -211,10 +213,9 @@ async def status(session: AsyncSession, user: User, today: date | None = None) -
             last = next((i for i in done_before if i is not None), None)
             today_index = 0 if last is None else (last + 1) % len(days)
         tomorrow_index = (today_index + 1) % len(days)
-    workouts_by_key = {_key(w): w for day in days for w in day}
 
     def show(on: date, index: int | None) -> RotationDay:
-        return _day(on, index, days, by_date.get(on, []), workouts_by_key)
+        return _day(on, index, days, by_date.get(on, []))
 
     return RotationStatus(
         days=days,

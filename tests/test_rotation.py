@@ -175,9 +175,11 @@ async def test_gui_page_picks_days_for_presets(client):
     )
     assert (r.status_code, r.headers["location"]) == (303, "/rotation?msg=rotation_saved")
     _add(1, "Back & Bis")
+    _add(1, "Leg Day", hour=9)  # day 2's, on a day 1 day: listed under "Also"
     r = await client.get("/rotation")
     assert 'aria-label="Today"' in r.text and "Chest &amp; Tris" in r.text
     assert "✓" in r.text  # yesterday's Back & Bis
+    assert "Also: <a" in r.text and ">Leg Day</a>" in r.text
     assert '<option value="2" selected>Day 2</option>' in r.text
     home = await client.get("/")
     assert 'aria-label="Tomorrow"' in home.text and 'href="/rotation"' in home.text
@@ -237,3 +239,17 @@ async def test_clear_asks_first_and_removes_it(client, auth_headers):
     r = await client.delete(f"{API}/rules", headers=auth_headers)
     assert r.status_code == 204
     assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["days"] == []
+
+
+async def test_another_days_workout_is_listed_not_dropped(client, auth_headers):
+    await _set(client, auth_headers, DAYS)
+    _add(1, "Back & Bis")  # day 1 wins yesterday (two of its workouts)...
+    _add(1, "Planks & Abs", hour=8)
+    _add(1, "Leg Day", hour=9)  # ...so day 2's Leg Day isn't on its checklist
+    y = (await client.get(API, headers=auth_headers)).json()["yesterday"]
+    assert (y["rotation_day"], y["done"]) == (1, DAYS[0])
+    assert [(a["name"], a["workout"]) for a in y["activities"]] == [
+        ("Back & Bis", "Back & Bis"),
+        ("Planks & Abs", "Planks & Abs"),
+        ("Leg Day", None),
+    ]
