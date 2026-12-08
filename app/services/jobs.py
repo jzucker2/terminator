@@ -12,6 +12,7 @@ from itertools import batched
 
 from rq import Queue
 from rq.job import Job
+from rq.rate_limit import RateLimitRegistry
 
 from app.core.config import get_settings
 from app.core.time import with_server_tz
@@ -51,6 +52,10 @@ def _job_ids(queue: Queue) -> list[str]:
     ids = list(queue.get_job_ids())
     for attr in _REGISTRIES:
         ids.extend(getattr(queue, attr).get_job_ids())
+    # Jobs waiting for a RateLimit slot are in no queue or registry above. (A rate limit can
+    # span queues; jobs from other queues are dropped in summarize.)
+    for limit in RateLimitRegistry.all(queue.connection):
+        ids.extend(limit.get_rate_limited_job_ids())
     return list(dict.fromkeys(ids))  # de-duplicate, keep order
 
 
@@ -86,7 +91,7 @@ def summarize(queue: Queue, filters: JobFilters, limit: int) -> JobSummary:
     for batch in batched(_job_ids(queue), _FETCH_BATCH, strict=False):
         jobs = Job.fetch_many(batch, connection=queue.connection, serializer=queue.serializer)
         for job in jobs:
-            if job is None:  # expired between listing and fetching
+            if job is None or job.origin != queue.name:  # expired, or from another queue
                 continue
             info = _info(job)
             if _matches(info, filters, since):

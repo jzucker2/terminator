@@ -294,3 +294,36 @@ def test_cli_list_and_revoke(_migrated_db):
         assert "revoked" in list_api_keys(s, include_revoked=True)
         with pytest.raises(CliError, match="no API key"):
             revoke_api_key(s, "missing")
+
+
+async def test_list_shows_owner_email_and_filters_by_name(client, auth_headers):
+    _update_user("runner@example.com", is_superuser=True)
+    make_key("other-admin@example.com")  # named "prometheus", owned by someone else
+    for name in ("Prometheus staging", "grafana", "100%_real"):
+        body = {"name": name, "scopes": ["metrics"]}
+        r = await client.post(KEYS, headers=auth_headers, json=body)
+        assert r.status_code == 201
+        assert r.json()["owner_email"] == "runner@example.com"
+
+    r = await client.get(KEYS, headers=auth_headers)
+    owners = {k["name"]: k["owner_email"] for k in r.json()}
+    assert owners == {
+        "prometheus": "other-admin@example.com",
+        "Prometheus staging": "runner@example.com",
+        "grafana": "runner@example.com",
+        "100%_real": "runner@example.com",
+    }
+
+    async def names(**params) -> list[str]:
+        r = await client.get(KEYS, headers=auth_headers, params=params)
+        assert r.status_code == 200, r.text
+        return sorted(k["name"] for k in r.json())
+
+    assert await names(name="prom") == ["Prometheus staging", "prometheus"]  # any case
+    assert await names(name="GRAFANA") == ["grafana"]
+    assert await names(name="nothing") == []
+    # LIKE wildcards in the filter match only themselves.
+    assert await names(name="%") == ["100%_real"]
+    assert await names(name="_") == ["100%_real"]
+    r = await client.get(KEYS, headers=auth_headers, params={"name": ""})
+    assert r.status_code == 422

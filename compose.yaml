@@ -1,8 +1,8 @@
-name: strava-app
+name: terminator
 
 x-app: &app
   build: .
-  image: ${IMAGE:-strava-app:local}
+  image: ${IMAGE:-terminator:local}
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}
