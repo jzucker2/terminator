@@ -38,8 +38,22 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
 from app.models.rotation import RotationRules
-from app.models.strava import ActivitySums, GearKind, Period, is_generic_name
-from app.models.user import Preferences, TimeFormat, Units, UserCreate, WeekStart
+from app.models.strava import (
+    WORKOUT_TYPES,
+    ActivitySums,
+    GearKind,
+    Period,
+    is_generic_name,
+)
+from app.models.user import (
+    ActivityColumn,
+    Preferences,
+    TimeFormat,
+    Units,
+    UserCreate,
+    WeekStart,
+    activity_columns,
+)
 from app.services import (
     activities,
     api_keys,
@@ -54,7 +68,7 @@ from app.services import (
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.jobs import JobFilters
-from app.web import charts
+from app.web import charts, columns
 from app.web.session import (
     CSRF_FIELD,
     CSRF_HEADER,
@@ -111,8 +125,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "invite_withdrawn": ("ok", "Invite withdrawn."),
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
+    "details_fetched": ("ok", "Got its full details from Strava."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
+    "columns_saved": ("ok", "Columns saved."),
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
@@ -178,6 +194,11 @@ def _elevation(ctx: Context, metres: float | None) -> str:
 
 
 @pass_context
+def _temperature(ctx: Context, celsius: float | None) -> str:
+    return charts.temperature(celsius, ctx.get("units", Units.metric))
+
+
+@pass_context
 def _pace_or_speed(
     ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
 ) -> str:
@@ -189,16 +210,20 @@ templates.env.filters.update(
     duration=charts.duration,
     hours=charts.hours,
     elevation=_elevation,
+    temperature=_temperature,
     when=_when,
     local=_local,
 )
 templates.env.globals.update(
     is_generic_name=is_generic_name,
+    workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
     strava_activity_url=STRAVA_ACTIVITY_URL.format,
+    column_info=columns.COLUMNS,
+    column_hints=columns.HINTS,
 )
 
 # Pages only load what we serve: no inline scripts, no other sites. htmx is configured (in
@@ -246,6 +271,9 @@ def render(
             "user": user,
             "units": Units(user.units) if user else Units.metric,
             "time_format": TimeFormat(user.time_format) if user else TimeFormat.h24,
+            # For _activity_rows.html.
+            "activity_columns": activity_columns(user.activity_columns if user else None),
+            "gear_names": {},
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -347,6 +375,7 @@ async def home(
         "page": 1,
         "pages": 1,
         "page_url": lambda _n: week_url,
+        "gear_names": await _gear_names(session, user),
         "linked": await _account(session, user) is not None,
     }
     if _is_htmx(request):
@@ -500,6 +529,28 @@ def _parse_day(value: str | None) -> datetime | None:
         return None
 
 
+async def _gear_names(session: SessionDep, user: User) -> dict[str, str]:
+    """Gear names by id, for activity lists showing the gear column (none needed otherwise)."""
+    if ActivityColumn.gear not in activity_columns(user.activity_columns):
+        return {}
+    return {g.strava_id: g.name for g in await gear.list_gear(session, user.id) if g.name}
+
+
+@router.post("/activities/columns", dependencies=[CSRFChecked])
+async def save_activity_columns(
+    session: SessionDep,
+    user: WebUser,
+    column: Annotated[list[ActivityColumn] | None, Form()] = None,
+    reset: Annotated[bool, Form()] = False,
+    next: Annotated[str | None, Form()] = None,
+) -> Response:
+    """The activity lists' columns, from the picker's checkboxes (in the order shown). None
+    checked, or `reset`, restores the defaults."""
+    chosen = [] if reset else column or []
+    await users.set_preferences(session, user, Preferences(activity_columns=chosen))
+    return redirect(safe_next(next, "/activities"), "columns_saved")
+
+
 @router.get("/activities")
 async def activities_page(
     request: Request,
@@ -542,6 +593,7 @@ async def activities_page(
         "pages": pages,
         "query": query,
         "page_url": lambda n: "/activities?" + urlencode({**query, "page": n}),
+        "gear_names": await _gear_names(session, user),
     }
     if _is_htmx(request):
         return render(request, "_activity_rows.html", user, **context)
@@ -581,7 +633,23 @@ async def activity_page(
         description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
+        linked=await _account(session, user) is not None,
     )
+
+
+@router.post("/activities/{activity_id}/details", dependencies=[CSRFChecked])
+async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UUID) -> Response:
+    """Get an activity's full details from Strava (calories, temperature, perceived exertion,
+    description, laps, splits, ...) and store them."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    page = f"/activities/{activity.id}"
+    try:
+        await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
+    except strava.EditError as error:
+        return redirect(page, error.code)
+    return redirect(page, "details_fetched")
 
 
 NAME_MAX = presets.NAME_MAX
@@ -782,21 +850,59 @@ async def totals_page(
     )
     label, field = METRICS[metric]
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
-    chart = None
+    sports = await activities.count_activities(session, user.id)
+    chart = stacked = None
+    legend: list[tuple[str, str]] = []
+    by_sport_rows: list[tuple[date, list[float], float]] = []
     if values:
         first = after.date() if after else min(values)
         first_day = WeekStart(user.week_start).weekday
         points = charts.fill_periods(values, period.value, first, today, first_day)
-        chart = charts.bar_chart(
-            points,
-            period.value,
-            lambda v: _metric_fmt(metric, v, user.units),
-            bar_width=_bar_width(period),
-        )
-    sports = await activities.count_activities(session, user.id)
+
+        def fmt(v: float) -> str:
+            return _metric_fmt(metric, v, user.units)
+
+        if sport:
+            chart = charts.bar_chart(points, period.value, fmt, bar_width=_bar_width(period))
+        else:
+            # All sports: each bar split by sport. Colours follow each sport's all-time
+            # activity count, so a sport keeps its colour whatever the period or metric.
+            ranked = [s for s in sports.by_sport_type if s != activities.UNKNOWN_SPORT]
+            ranked = ranked[: charts.SERIES_SLOTS]
+            names = [charts.sport_label(s) for s in ranked] + [charts.OTHER]
+            split = await activities.activity_totals(
+                session,
+                user.id,
+                period,
+                by_sport=True,
+                filters=filters,
+                week_start=user.week_start,
+            )
+            per: dict[date, list[float]] = {}
+            for b in split.buckets:
+                n = ranked.index(b.sport_type) if b.sport_type in ranked else len(ranked)
+                per.setdefault(b.start, [0.0] * len(names))[n] += float(getattr(b, field))
+            series_points = [(d, per.get(d, [0.0] * len(names))) for d, _ in points]
+            stacked = charts.stacked_bar_chart(
+                series_points, names, period.value, fmt, bar_width=_bar_width(period)
+            )
+            present = [any(v[n] for v in per.values()) for n in range(len(names))]
+            legend = [
+                (charts.series_class(n, name), name) for n, name in enumerate(names) if present[n]
+            ]
+            # The chart as a table (newest first), for exact values and for readers who
+            # can't tell the colours apart.
+            by_sport_rows = [
+                (d, [v[n] for n in range(len(names)) if present[n]], sum(v))
+                for d, v in sorted(per.items(), reverse=True)
+            ]
     context: dict[str, Any] = {
         "totals": totals,
         "chart": chart,
+        "stacked": stacked,
+        "legend": legend,
+        "by_sport_rows": by_sport_rows,
+        "metric_fmt": lambda v: _metric_fmt(metric, v, user.units),
         "metric": metric,
         "metric_label": label,
         "metrics": {k: v[0] for k, v in METRICS.items()},

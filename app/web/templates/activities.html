@@ -41,6 +41,24 @@
   <a href="/activities" class="muted">Clear</a>
 </form>
 </details>
+<details class="filter-box" id="columns">
+<summary>Columns</summary>
+<form method="post" action="/activities/columns" class="column-picker">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ page_url(page) }}">
+  <p class="muted">Name is always shown. Columns appear in this order.</p>
+  <div class="column-options">
+  {%- for column in activity_columns + (column_info.keys() | reject("in", activity_columns) | list) %}
+    <label class="check"><input type="checkbox" name="column" value="{{ column.value }}" {% if column in activity_columns %}checked{% endif %}>
+      {{ column_info[column][0] }}{% if column_hints.get(column) %} <span class="muted">({{ column_hints[column] }})</span>{% endif %}</label>
+  {%- endfor %}
+  </div>
+  <div class="row">
+    <button type="submit">Save columns</button>
+    <button type="submit" name="reset" value="true" class="secondary-btn">Reset to defaults</button>
+  </div>
+</form>
+</details>
 <div id="results">
   {% include "_activity_rows.html" %}
 </div>

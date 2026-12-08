@@ -11,6 +11,10 @@ from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
 
+# Strava's workout_type codes worth showing (the rest are the defaults: 0 runs, 10 rides).
+WORKOUT_TYPES = {1: "Race", 2: "Long run", 3: "Workout", 11: "Race", 12: "Workout"}
+
+
 # Strava names new activities "<time of day> <sport>", such as "Morning Run" or "Evening Weight
 # Training". An activity still named like that hasn't been renamed. The sports are Strava's
 # English labels; a name with a label not listed here counts as renamed.
@@ -84,8 +88,31 @@ class ActivityBase(SQLModel):
     max_speed_mps: float | None = None
     average_heartrate: float | None = None
     max_heartrate: float | None = None
+    elev_high_m: float | None = None  # highest and lowest points, metres above sea level
+    elev_low_m: float | None = None
+    # Where it started and finished (none for indoor or manual activities).
+    start_lat: float | None = None
+    start_lng: float | None = None
+    end_lat: float | None = None
+    end_lng: float | None = None
+    achievement_count: int | None = None
+    kudos_count: int | None = None
+    # Strava's code for runs and rides: 1 race, 2 long run, 3 workout (runs); 11 race,
+    # 12 workout (rides); 0 and 10 are the defaults. See WORKOUT_TYPES.
+    workout_type: int | None = None
+    # The recording device ("Garmin Forerunner 265"). Full details always have it; a sync sets
+    # it only when the summary does, and never clears it.
+    device_name: str | None = None
     average_watts: float | None = None
     kilojoules: float | None = None
+    # From an activity's full details only (syncs page through summaries, which lack them),
+    # so syncs never set or clear these. See `detail_values` in services/strava.py.
+    description: str | None = None  # also in `raw`, with our edit note
+    calories_kcal: float | None = None  # Strava's estimate; 0 means it had none
+    average_temp_c: float | None = None  # from the recording device's sensor
+    perceived_exertion: float | None = None  # the athlete's own rating, 1 (easy) to 10
+    # When its full details were last fetched; None if only its summary has been stored.
+    details_fetched_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     trainer: bool | None = None
     commute: bool | None = None
     manual: bool | None = None

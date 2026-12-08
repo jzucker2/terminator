@@ -129,9 +129,14 @@ async def log_out_everywhere(session: AsyncSession, user: User) -> None:
 
 
 async def set_preferences(session: AsyncSession, user: User, prefs: Preferences) -> None:
-    """Display preferences (week start, units). Fields left None stay as they are."""
-    for field, value in prefs.model_dump(exclude_none=True).items():
+    """Display preferences (week start, units, ...). Fields left None stay as they are."""
+    for field, value in prefs.model_dump(exclude_none=True, exclude={"activity_columns"}).items():
         setattr(user, field, value)
+    if prefs.activity_columns is not None:
+        # Stored as plain names; [] means the defaults (stored as None, so they follow any
+        # change to the defaults).
+        chosen = list(dict.fromkeys(c.value for c in prefs.activity_columns))
+        user.activity_columns = chosen or None
     session.add(user)
     await session.commit()
 

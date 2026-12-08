@@ -27,7 +27,7 @@ the GUI, uv, Docker Compose.
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
-- [Follow-up jobs (planned)](#follow-up-jobs-planned)
+  - [Follow-up jobs for new activities](#follow-up-jobs-for-new-activities)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -59,8 +59,8 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row; each one with its stats, route shape, a link to Strava, Rename and Edit |
-| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
+| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
 | Gear | Bikes and shoes with Strava's distance and their synced activities |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
@@ -166,6 +166,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
@@ -646,16 +647,59 @@ Bigger features, roughly in order:
 - [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
   and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
   `/totals` combine sources.
-- [ ] **Totals split by sport**: stacked bars on the Totals page (running and workouts in the same
-  week), from the `by_sport` totals the API already has.
+- [x] **Totals split by sport** (0.10.0): with all sports shown, the Totals page stacks each bar by
+  sport, with a legend and the same numbers as a table.
+- [x] **Activity list columns** (0.10.0): pick which columns the activity lists show, and their
+  order ("Columns" on the Activities page, or `activity_columns` in
+  `PATCH /users/me/preferences`), starting from date, sport, distance, time, pace and elevation.
+- [ ] **Activity breakdowns**: laps, splits (per km and per mile) and best efforts, from an
+  activity's full details. They're stored in `raw` today ("Get full details from Strava") but
+  not shown or queryable. Likely tables of their own (`strava_activity_laps`,
+  `strava_activity_splits`, `strava_activity_best_efforts`), keyed to the activity and
+  replaced whole whenever full details are stored, filled from `raw` in the migration; then
+  tables on the activity page, and best efforts across activities (fastest 5k this year).
+  Segment efforts could follow the same way.
+- [ ] **Local gear fields**: columns of ours on `strava_gear` that syncs never change (like an
+  activity's `local_name`), set in the GUI:
+  - `is_running` and `is_active`, shown on the Gear page, filterable there and in
+    `GET /gear`, and editable in the GUI, including selecting several at once to mark them
+    not active (for a big backfill of old shoes).
+  - The activity edit dialog offers only active gear, so the list stays short (the
+    activity's current gear stays selectable even if it isn't active). `is_running` could
+    narrow it further by sport (running shoes for runs).
+  - Show Strava's default gear (`primary`, already stored per kind), filter on it, and an
+    endpoint for the default gear. Strava's API can't change which gear is primary, so a
+    default set in the GUI would be a local override: decide whether that's wanted.
+  - Check whether Strava's gear payload (`raw`) says retired, to fill in `is_active`.
+  - Know all the gear, not just what activities use. Today a gear item is fetched only once a
+    synced activity uses it, so unworn new shoes, and old gear with no synced activities,
+    are missing (and couldn't be offered in the edit dialog). The athlete profile
+    (`get_athlete`, already called when linking) lists every bike and pair of shoes as
+    summaries: store those ids at each sync and fetch each in full like the rest. Check
+    whether those summaries say which gear is retired.
+- [ ] **Icons by type**: a small icon beside each activity's sport type (run, ride, walk, hike,
+  swim, workout, weight training, yoga, ...) and each gear's kind (shoe, bike, other), in the
+  activity lists, the activity page, the Gear page, the rotation cards and the Totals legend.
+  Our own simple line icons, not Strava's, as one SVG sprite in `app/web/static` (no icon
+  font or CDN; fine under the CSP), drawn in `currentColor` so they follow light and dark.
+  One shared lookup from sport type to icon, with a generic fallback for the many types
+  without one; decorative (`aria-hidden`), since the type's name is always shown too.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
+- [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
+  429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
+  `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
+  the requests session `new_client` gives stravalib catches them all. Most calls run in the
+  worker, which has no `/metrics` and never loads prometheus_client, so both processes add to
+  counters in Redis and the API's `/metrics` reads them at scrape time (as it does the user
+  gauge). Strava's calls to our webhook are already counted by the HTTP metrics, by route
+  and status.
 - [ ] **Follow-up jobs for new activities**: weather and air quality for outdoor ones, a
-  webhook, and later others (see the next section). The hook they start from is built.
+  webhook, and later others (planned below). The hook they start from is built.
 
-## Follow-up jobs (planned)
+### Follow-up jobs for new activities
 
 New activities will be able to start more work, such as looking up the weather (from the
 National Weather Service) and air quality (from the EPA's AirNow) for an outdoor run.

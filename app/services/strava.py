@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, func, select, update
 from stravalib import Client, exc
-from stravalib.model import SummaryActivity, SummaryAthlete
+from stravalib.model import DetailedActivity, SummaryActivity, SummaryAthlete
 from stravalib.strava_model import DetailedGear, SportType
 
 from app.core.config import get_settings
@@ -142,6 +142,10 @@ def _str(value: Any) -> str | None:
     return str(getattr(value, "root", value))
 
 
+def _float(value: Any) -> float | None:
+    return float(value) if value is not None else None
+
+
 def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any]:
     """Map a stravalib activity onto our columns. Units: metres, seconds, m/s."""
     return {
@@ -163,6 +167,15 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
         "max_speed_mps": float(a.max_speed) if a.max_speed is not None else None,
         "average_heartrate": a.average_heartrate,
         "max_heartrate": a.max_heartrate,
+        "elev_high_m": _float(a.elev_high),
+        "elev_low_m": _float(a.elev_low),
+        "start_lat": a.start_latlng.lat if a.start_latlng else None,
+        "start_lng": a.start_latlng.lon if a.start_latlng else None,
+        "end_lat": a.end_latlng.lat if a.end_latlng else None,
+        "end_lng": a.end_latlng.lon if a.end_latlng else None,
+        "achievement_count": a.achievement_count,
+        "kudos_count": a.kudos_count,
+        "workout_type": a.workout_type,
         "average_watts": a.average_watts,
         "kilojoules": a.kilojoules,
         "trainer": a.trainer,
@@ -172,6 +185,24 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
         "summary_polyline": a.map.summary_polyline if a.map else None,
         "gear_id": a.gear_id or None,
         "raw": a.model_dump(mode="json", exclude_none=True),
+        # Only when the summary has it, so a sync never clears what full details stored.
+        **({"device_name": a.device_name} if a.device_name else {}),
+    }
+
+
+def detail_values(a: SummaryActivity) -> dict[str, Any]:
+    """Columns only an activity's full details fill (`get_activity`, edits, webhook events).
+    Left out for summaries, so a sync doesn't clear what full details stored. Full details
+    set every one of them, None included: they're the latest word."""
+    if not isinstance(a, DetailedActivity):
+        return {}
+    return {
+        "device_name": a.device_name,
+        "description": a.description,
+        "calories_kcal": _float(a.calories),
+        "average_temp_c": _float(a.average_temp),
+        "perceived_exertion": _float(a.perceived_exertion),
+        "details_fetched_at": datetime.now(UTC),
     }
 
 
@@ -181,11 +212,17 @@ def upsert_activity(
     """Insert or update by `strava_id`. Ownership follows the athlete's current link, so
     if the athlete was relinked to another user, existing rows move to that user.
 
+    A summary (from a sync) is merged into the stored payload (`raw`), so what full details
+    added (description, laps, splits, ...) stays; full details replace it.
+
     Returns the row's id if it's new (inserted), or None if it was already here."""
-    values = activity_values(account, activity)
+    detailed = isinstance(activity, DetailedActivity)
+    values = activity_values(account, activity) | detail_values(activity)
     new_id = uuid.uuid4()
     stmt = insert(StravaActivity).values(id=new_id, **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
+    if not detailed:
+        update_cols["raw"] = col(StravaActivity.raw).op("||")(stmt.excluded.raw)
     update_cols["updated_at"] = func.now()
     upsert = stmt.on_conflict_do_update(index_elements=["strava_id"], set_=update_cols)
     # An update keeps the row's own id, so only an insert returns the one made here.
@@ -662,6 +699,23 @@ def edit_activity(
     _write(session, user_id, strava_id, fields)
 
 
+def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> DetailedActivity:
+    """One of this athlete's activities, in full, from Strava. Raises EditError for errors."""
+    try:
+        current = authed_client(session, account).get_activity(strava_id)
+        session.commit()  # hold nothing open after the Strava call
+    except exc.ObjectNotFound:
+        raise EditError("edit_not_found") from None
+    except exc.RateLimitExceeded:
+        raise EditError("edit_rate_limited") from None
+    except Exception:
+        log.warning("strava.activity_fetch_failed", strava_id=strava_id, exc_info=True)
+        raise EditError("edit_failed") from None
+    if current.athlete is None or current.athlete.id != account.athlete_id:
+        raise EditError("edit_not_found")
+    return current
+
+
 def fetch_description_now(user_id: uuid.UUID, strava_id: int) -> str | None:
     """An activity's description from Strava (the summaries syncs store have none), for the
     edit form. Raises EditError like an edit would. Run it in a threadpool."""
@@ -669,19 +723,23 @@ def fetch_description_now(user_id: uuid.UUID, strava_id: int) -> str | None:
         account = get_account(session, user_id)
         if account is None:
             raise EditError("not_linked")
+        return _fetch_detail(session, account, strava_id).description
+
+
+def fetch_details_now(user_id: uuid.UUID, strava_id: int) -> None:
+    """Fetch an activity's full details from Strava and store them, filling what summaries
+    lack (calories, the description). Needs no write permission. Raises EditError (the
+    `edit_*` codes) if Strava can't be asked. Run it in a threadpool."""
+    with sync_session() as session:
+        account = get_account(session, user_id)
+        if account is None:
+            raise EditError("not_linked")
+        link = (account.user_id, account.athlete_id)
+        detail = _fetch_detail(session, account, strava_id)
         try:
-            current = authed_client(session, account).get_activity(strava_id)
-            session.commit()
-        except exc.ObjectNotFound:
-            raise EditError("edit_not_found") from None
-        except exc.RateLimitExceeded:
-            raise EditError("edit_rate_limited") from None
-        except Exception:
-            log.warning("strava.description_fetch_failed", strava_id=strava_id, exc_info=True)
-            raise EditError("edit_failed") from None
-        if current.athlete is None or current.athlete.id != account.athlete_id:
-            raise EditError("edit_not_found")
-        return current.description
+            write_if_still_linked(session, account, link, [detail])
+        except LinkChangedError:
+            raise EditError("not_linked") from None
 
 
 def without_note(description: str | None) -> str:

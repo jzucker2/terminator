@@ -150,6 +150,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   only: GUI templates format with the `distance` and `elevation` filters and `pace_or_speed`,
   which read it from the page context, never with fixed km or m. Times likewise go through
   the `local` and `when` filters, which follow the `time_format` preference (24h or 12h).
+- **Detail-only columns**: some values come only in an activity's full details
+  (`get_activity`, edits, webhook events), never in the summaries syncs page through:
+  `description`, `calories_kcal`, `average_temp_c`, `perceived_exertion`,
+  `details_fetched_at` (and `device_name`, which `activity_values` sets only when a summary
+  has it). Set them in `detail_values`, not `activity_values`, so `upsert_activity` updates
+  them only from full details and a sync can't clear them. Likewise a summary is merged into `raw` (keeping the
+  description, laps, splits, ...) while full details replace it.
 - **New columns from `raw`**: when a new column's value is already in `raw`, fill it in the
   migration (`UPDATE ... SET col = raw->>'field'`, as for `gear_id`) and set it in
   `activity_values`, rather than re-syncing from Strava.

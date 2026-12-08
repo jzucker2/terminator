@@ -8,6 +8,14 @@
   --accent: #2563eb;
   --accent-text: #ffffff;
   --bar: #3b82f6;
+  /* Sports in stacked bars: the validated categorical order (blue, orange, aqua, yellow,
+     magenta), then a neutral for everything else. Checked for colour-blind readers. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-other: #9aa3ae;
   --ok-bg: #e7f6ec;
   --ok-text: #135c2c;
   --error-bg: #fdecec;
@@ -32,6 +40,12 @@
     --accent: #60a5fa;
     --accent-text: #0b1220;
     --bar: #60a5fa;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-other: #5d6774;
     --ok-bg: #12301e;
     --ok-text: #9be3b4;
     --error-bg: #3a1717;
@@ -96,6 +110,11 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .flash.ok { background: var(--ok-bg); color: var(--ok-text); }
 .flash.error { background: var(--error-bg); color: var(--error-text); }
 .flash ul { margin: 0; padding-left: 1.2rem; }
+.page-flash { display: flex; align-items: center; justify-content: space-between; gap: 1rem; transition: opacity 0.4s; }
+.page-flash.leaving { opacity: 0; }
+button.flash-close { background: none; border: none; color: inherit; padding: 0 0.25rem; font-size: 1.25rem; line-height: 1; font-weight: 400; opacity: 0.7; }
+button.flash-close:hover, button.flash-close:focus-visible { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .page-flash { transition: none; } }
 .flash p { margin: 0 0 0.5rem; }
 
 form.stack { display: grid; gap: 0.8rem; }
@@ -138,6 +157,7 @@ td form { margin: 0; }
   display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.45rem; margin-right: 0.3rem;
   border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
 }
+.fetch-details { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 1.25rem; font-size: 0.9rem; }
 .tag.preset-tag { border-color: var(--accent); color: var(--accent); }
 .pager { display: flex; gap: 1rem; justify-content: center; align-items: center; margin: 1rem 0; }
 
@@ -165,6 +185,19 @@ svg.chart rect:hover { opacity: 0.75; }
 svg.chart .axis { fill: var(--muted); font-size: 11px; }
 svg.chart .base { stroke: var(--border); }
 svg.chart .grid { stroke: var(--border); stroke-dasharray: 3 3; }
+svg.chart .s1, .swatch.s1 { fill: var(--series-1); background: var(--series-1); }
+svg.chart .s2, .swatch.s2 { fill: var(--series-2); background: var(--series-2); }
+svg.chart .s3, .swatch.s3 { fill: var(--series-3); background: var(--series-3); }
+svg.chart .s4, .swatch.s4 { fill: var(--series-4); background: var(--series-4); }
+svg.chart .s5, .swatch.s5 { fill: var(--series-5); background: var(--series-5); }
+svg.chart .s-other, .swatch.s-other { fill: var(--series-other); background: var(--series-other); }
+svg.chart g.stack:hover path { opacity: 0.8; }
+svg.chart g.stack path:hover { opacity: 1; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; list-style: none; padding: 0; margin: -0.5rem 0 1rem; font-size: 0.9rem; }
+.legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
+.swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; }
+details.by-sport { margin-bottom: 1.25rem; }
+details.by-sport summary { cursor: pointer; color: var(--muted); }
 
 .job { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 .status { font-size: 0.8rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--border); white-space: nowrap; }
@@ -240,6 +273,9 @@ td.actions form { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .filter-box { margin-bottom: 1rem; }
 .filter-box summary { cursor: pointer; color: var(--muted); padding: 0.3rem 0; width: max-content; }
 .filter-box[open] summary { margin-bottom: 0.5rem; }
+.column-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.3rem 1rem; margin: 0 0 0.75rem; }
+.column-picker .row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.column-picker p { margin: 0 0 0.5rem; font-size: 0.9rem; }
 
 /* Phones: the top bar becomes two rows (brand and Log out, then the pages in one row that
    scrolls sideways if it must), filters sit in a two-column grid, and inputs use 16px text so

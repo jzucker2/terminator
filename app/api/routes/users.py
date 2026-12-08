@@ -15,8 +15,10 @@ async def read_me(user: CurrentUser) -> User:
 
 @router.patch("/me/preferences", response_model=UserPublic)
 async def update_preferences(body: Preferences, session: SessionDep, user: CurrentUser) -> User:
-    """Change your display preferences: `week_start` (weekly totals, here and in the GUI) and
-    `units` (how the GUI shows distances). Omitted fields stay as they are. The API always
+    """Change your display preferences: `week_start` (weekly totals, here and in the GUI),
+    `units` (how the GUI shows distances), `time_format`, and `activity_columns` (the GUI's
+    activity list columns, in order; `[]` restores the defaults). Omitted fields stay as they
+    are. The API always
     returns SI units (metres, seconds, m/s) whatever `units` says."""
     await users.set_preferences(session, user, body)
     return user

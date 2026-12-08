@@ -45,6 +45,15 @@ def hours(seconds: float | None) -> str:
     return DASH if seconds is None else f"{seconds / 3600:,.1f} h"
 
 
+def temperature(celsius: float | None, units: str = METRIC) -> str:
+    """18 °C, or 64 °F."""
+    if celsius is None:
+        return DASH
+    if units == IMPERIAL:
+        return f"{celsius * 9 / 5 + 32:.0f} °F"
+    return f"{celsius:.0f} °C"
+
+
 def elevation(metres: float | None, units: str = METRIC) -> str:
     """Climbing: 120 m, or 394 ft."""
     if metres is None:
@@ -143,6 +152,109 @@ def bar_chart(
             )
         )
     return BarChart(
+        width=width, height=CHART_HEIGHT, bars=bars, max_label=fmt(top), baseline=baseline
+    )
+
+
+# Stacked bars: one colour per sport, from the categorical palette in app.css (--series-1 ...
+# --series-5, validated for colour-blind readers on the light and dark card), then "Other".
+SERIES_SLOTS = 5
+OTHER = "Other"
+GAP = 2.0  # surface-coloured gap between the segments of a bar
+RADIUS = 4.0  # rounded top of a bar; square at the baseline
+
+
+@dataclass(frozen=True)
+class Segment:
+    path: str  # SVG path
+    css: str  # class choosing its colour: s1 ... s5, or s-other
+    title: str  # tooltip
+
+
+@dataclass(frozen=True)
+class StackedBar:
+    x: float
+    width: float
+    label: str
+    title: str  # tooltip for the whole bar: its total
+    show_label: bool
+    segments: list[Segment]
+
+
+@dataclass(frozen=True)
+class StackedChart:
+    width: float
+    height: float
+    bars: list[StackedBar]
+    max_label: str
+    baseline: float
+
+
+def series_class(index: int, name: str) -> str:
+    return "s-other" if name == OTHER else f"s{index + 1}"
+
+
+def _bar_path(x: float, top: float, width: float, bottom: float, rounded: bool) -> str:
+    """A bar from `bottom` up to `top`, with rounded top corners if `rounded`."""
+    r = min(RADIUS, (bottom - top), width / 2) if rounded else 0.0
+    if r <= 0:
+        return f"M{x:.1f},{bottom:.1f}V{top:.1f}H{x + width:.1f}V{bottom:.1f}Z"
+    return (
+        f"M{x:.1f},{bottom:.1f}V{top + r:.1f}Q{x:.1f},{top:.1f} {x + r:.1f},{top:.1f}"
+        f"H{x + width - r:.1f}Q{x + width:.1f},{top:.1f} {x + width:.1f},{top + r:.1f}"
+        f"V{bottom:.1f}Z"
+    )
+
+
+def stacked_bar_chart(
+    points: Sequence[tuple[date, Sequence[float]]],
+    series: Sequence[str],
+    period: str,
+    fmt: Callable[[float], str],
+    bar_width: float = 18.0,
+) -> StackedChart | None:
+    """Bars for (period start, one value per series) points, oldest first, each split into
+    segments stacked in `series` order from the baseline up."""
+    if not points:
+        return None
+    top = max(sum(values) for _, values in points) or 1.0
+    gap = bar_width * 0.25
+    width = max(MIN_WIDTH, len(points) * (bar_width + gap) + gap)
+    baseline = CHART_HEIGHT - LABEL_SPACE
+    scale = (baseline - 8) / top
+    every = max(1, math.ceil(LABEL_EVERY_PX / (bar_width + gap)))
+    bars = []
+    for i, (start, values) in enumerate(points):
+        x = gap + i * (bar_width + gap)
+        label = _period_label(start, period)
+        shown = [(n, name, v) for n, (name, v) in enumerate(zip(series, values, strict=True)) if v]
+        segments = []
+        bottom = baseline
+        for k, (n, name, value) in enumerate(shown):
+            height = value * scale
+            is_top = k == len(shown) - 1
+            # A gap above every segment but the top one, so neighbours read apart.
+            drawn = height if is_top else height - GAP
+            if drawn > 0.5:
+                segments.append(
+                    Segment(
+                        path=_bar_path(x, bottom - drawn, bar_width, bottom, rounded=is_top),
+                        css=series_class(n, name),
+                        title=f"{label}, {name}: {fmt(value)}",
+                    )
+                )
+            bottom -= height
+        bars.append(
+            StackedBar(
+                x=x,
+                width=bar_width,
+                label=label,
+                title=f"{label}: {fmt(sum(values))}",
+                show_label=i % every == 0,
+                segments=segments,
+            )
+        )
+    return StackedChart(
         width=width, height=CHART_HEIGHT, bars=bars, max_label=fmt(top), baseline=baseline
     )
 

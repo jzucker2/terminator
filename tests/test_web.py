@@ -825,3 +825,61 @@ async def test_settings_links_the_api_docs_and_github(client):
     assert ">Source code<" not in r.text
     for path in ("/docs", "/redoc", "/api/v1/openapi.json"):
         assert (await client.get(path)).status_code == 200
+
+
+def test_stacked_bar_chart_segments():
+    chart = charts.stacked_bar_chart(
+        [(date(2026, 1, 1), [60.0, 0.0, 40.0]), (date(2026, 2, 1), [0.0, 0.0, 0.0])],
+        ["Run", "Workout", charts.OTHER],
+        "month",
+        lambda v: f"{v:.0f} min",
+    )
+    assert chart is not None and chart.max_label == "100 min"
+    full, empty = chart.bars
+    assert empty.segments == [] and empty.title == "Feb 2026: 0 min"
+    assert full.title == "Jan 2026: 100 min"
+    bottom, top = full.segments  # Workout is 0, so it has no segment
+    assert (bottom.css, top.css) == ("s1", "s-other")
+    assert (bottom.title, top.title) == ("Jan 2026, Run: 60 min", "Jan 2026, Other: 40 min")
+    assert "Q" not in bottom.path and "Q" in top.path  # only the top of a bar is rounded
+    # The bottom segment stops GAP short of the one above it.
+    scale = (chart.baseline - 8) / 100
+    bottom_top = float(bottom.path.split("V")[1].split("H")[0])
+    assert bottom_top == pytest.approx(chart.baseline - (60 * scale - charts.GAP), abs=0.1)
+    assert charts.stacked_bar_chart([], ["Run"], "month", str) is None
+
+
+async def test_totals_split_by_sport(client):
+    await signup(client)
+    # By all-time count: Run 4, Workout 3, Ride 2, then one each; "unknown" is always Other.
+    sports = ["Run"] * 4 + ["Workout"] * 3 + ["Ride"] * 2 + ["Yoga", "Hike", "Swim", "Walk", ""]
+    for n, sport in enumerate(sports, 1):
+        _add_activity(n, f"2026-0{1 + n % 3}-10T12:00:00+00:00", sport, 10 * n)
+    r = await client.get("/totals?period=month&metric=time&span=all")
+    assert r.status_code == 200
+    assert "Moving time per month, by sport" in r.text
+    legend = r.text.split('<ul class="legend"')[1].split("</ul>")[0]
+    names = [part.split("</li>")[0] for part in legend.split("</span>")[1:]]
+    assert names == ["Run", "Workout", "Ride", "Hike", "Swim", "Other"]  # ties by name
+    assert '<span class="swatch s1" aria-hidden="true"></span>Run' in legend
+    assert 'class="s-other"' in r.text and "<title>Feb 2026, Run: " in r.text
+    assert "Moving time by sport, as a table" in r.text
+    # A sport keeps its colour whatever the metric.
+    r = await client.get("/totals?period=year&metric=count&span=all")
+    assert '<span class="swatch s1" aria-hidden="true"></span>Run' in r.text
+    # One sport: plain bars, no legend.
+    r = await client.get("/totals?period=month&metric=time&span=all&sport=Yoga")
+    assert "Yoga only" in r.text and 'class="legend"' not in r.text and "<rect" in r.text
+
+
+async def test_page_banner_can_go_away(client):
+    """The ?msg= banner: green is a status, red an alert; both get a close button that app.js
+    shows (hidden without JavaScript, where the banner simply stays)."""
+    await signup(client)
+    page = (await client.get("/activities?msg=columns_saved")).text
+    assert '<p class="flash ok page-flash" role="status"><span>Columns saved.</span>' in page
+    assert '<button type="button" class="flash-close" aria-label="Dismiss" hidden>' in page
+    assert (
+        'class="flash error page-flash" role="alert"'
+        in (await client.get("/activities?msg=strava_denied")).text
+    )

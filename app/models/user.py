@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import EmailStr
+from pydantic import EmailStr, field_validator
 from sqlalchemy import Boolean, Column, Integer, String, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -34,6 +34,51 @@ class TimeFormat(StrEnum):
 
     h24 = "24h"  # 18:14
     h12 = "12h"  # 6:14 PM
+
+
+class ActivityColumn(StrEnum):
+    """Columns the GUI's activity lists can show (display only). The name and the Rename
+    button are always there."""
+
+    date = "date"
+    sport = "sport"
+    distance = "distance"
+    moving_time = "moving_time"
+    elapsed_time = "elapsed_time"
+    pace = "pace"  # pace or speed, by sport
+    elevation_gain = "elevation_gain"
+    average_heartrate = "average_heartrate"
+    max_heartrate = "max_heartrate"
+    average_watts = "average_watts"
+    kilojoules = "kilojoules"
+    calories = "calories"  # from full details only
+    temperature = "temperature"  # from full details only
+    perceived_exertion = "perceived_exertion"  # from full details only
+    elev_high = "elev_high"
+    gear = "gear"
+    device = "device"
+    workout_type = "workout_type"
+    kudos = "kudos"
+    achievements = "achievements"
+    flags = "flags"  # commute, trainer, manual, private
+
+
+DEFAULT_ACTIVITY_COLUMNS = (
+    ActivityColumn.date,
+    ActivityColumn.sport,
+    ActivityColumn.distance,
+    ActivityColumn.moving_time,
+    ActivityColumn.pace,
+    ActivityColumn.elevation_gain,
+)
+
+
+def activity_columns(stored: list[str] | None) -> list[ActivityColumn]:
+    """The columns to show, in order, from what's stored: the defaults when nothing (or
+    nothing still known) is. Unknown names, such as a column since removed, are skipped."""
+    names = {c.value for c in ActivityColumn}
+    known = [ActivityColumn(c) for c in stored or () if c in names]
+    return list(dict.fromkeys(known)) or list(DEFAULT_ACTIVITY_COLUMNS)
 
 
 class UserBase(SQLModel):
@@ -82,6 +127,9 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     workout_rotation: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB, nullable=True)
     )
+    # Columns of the GUI's activity lists, in order (ActivityColumn values). None until the
+    # user picks: until then they get DEFAULT_ACTIVITY_COLUMNS. Read with activity_columns().
+    activity_columns: list[str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
 
 
 class UserCreate(UserBase):
@@ -116,6 +164,13 @@ class UserPublic(UserBase):
     units: Units
     time_format: TimeFormat
     allow_gear_removal: bool  # set in the GUI's settings only
+    # The GUI's activity list columns, in order (the defaults until changed).
+    activity_columns: list[ActivityColumn]
+
+    @field_validator("activity_columns", mode="before")
+    @classmethod
+    def _columns(cls, stored: list[str] | None) -> list[ActivityColumn]:
+        return activity_columns(stored)
 
 
 class Preferences(SQLModel):
@@ -124,6 +179,9 @@ class Preferences(SQLModel):
     week_start: WeekStart | None = None  # first day of a week, for weekly totals
     units: Units | None = None  # how the GUI shows distances (the API always returns SI)
     time_format: TimeFormat | None = None  # 24h or 12h clock in the GUI (the API returns ISO)
+    # Columns of the GUI's activity lists, in order; repeats are dropped. [] restores the
+    # defaults.
+    activity_columns: list[ActivityColumn] | None = Field(default=None, max_length=50)
 
 
 class TokenPair(SQLModel):

@@ -35,7 +35,9 @@
     {% endif %}
   </header>
   <main>
-    {% if msg %}<p class="flash {{ msg[0] }}" role="status">{{ msg[1] }}</p>{% endif %}
+    {#- app.js fades out a green one after a few seconds, gives a red one a close button, and
+        takes msg out of the address so a reload doesn't bring it back. #}
+    {% if msg %}<p class="flash {{ msg[0] }} page-flash" role="{{ 'alert' if msg[0] == 'error' else 'status' }}"><span>{{ msg[1] }}</span><button type="button" class="flash-close" aria-label="Dismiss" hidden>×</button></p>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <div id="modal"></div>
