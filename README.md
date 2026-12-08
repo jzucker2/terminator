@@ -43,6 +43,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # o
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/totals?period=week&sport_type=Run&after=2026-01-01"
+curl -H "Authorization: Bearer $TOKEN" "$API/gear?kind=shoe"                 # shoes, with usage
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?gear_id=g28416614" # runs in one pair
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
@@ -62,6 +64,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
+| `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -92,17 +96,36 @@ For local development, set a longer lifetime in `.env`, e.g. `ACCESS_TOKEN_EXPIR
 (a day), then `make up`. Keep it short in production: a leaked access token works until it
 expires.
 
+### Syncing
+
+`POST /strava/sync` queues a job that copies your activities from Strava into Postgres. Writes
+are upserts keyed on Strava's id, so syncing the same activity twice just updates it.
+
+- **Incremental (default):** fetches activities that started up to **7 days before the last
+  completed sync**, not only those after it. The overlap picks up activities uploaded late
+  (e.g. a watch that synced days after the workout) and edits to recent ones (a new name, a
+  changed sport type or gear). Edits to anything older than that window aren't seen; run a
+  full sync, or turn on the webhook, to catch them.
+- **Full (`full=true`):** fetches every activity again. Linking Strava always runs one. Until
+  a sync has completed, every sync is a full one, so a backfill that failed partway is
+  finished by the next run instead of leaving a gap.
+
+The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also fetches gear
+(see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](#jobs)).
+
 ### Reading activities
 
 `/activities` only returns what's already in Postgres. It never calls Strava, so it's
 fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
 the webhook) and read again once the job finishes.
 
-`GET /activities` and `GET /activities/count` take the same filters, combined with AND:
+`GET /activities`, `/activities/count` and `/activities/totals` take the same filters,
+combined with AND:
 
 | Filter | Example | Matches |
 | --- | --- | --- |
 | `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names; `unknown` matches activities with no sport type) |
+| `gear_id` | `gear_id=g28416614&gear_id=none` | Any of the listed Strava gear ids (`none` matches activities with no gear) |
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
@@ -137,6 +160,48 @@ the webhook) and read again once the job finishes.
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
   they can't be placed in a period (`/activities/count` still includes them).
 - Missing values count as zero in the sums; units are metres and seconds.
+
+### Gear
+
+Each activity carries Strava's `gear_id`: `g…` for shoes, `b…` for bikes, `null` for none.
+The sync job also fetches each item's details from Strava into `strava_gear`, and `GET /gear`
+reads them from there:
+
+```json
+[{"strava_id": "g28416614", "kind": "shoe", "name": "Altra Escalante 3 White Green 2nd",
+  "brand_name": "Altra", "model_name": "Escalante 3", "description": null, "primary": false,
+  "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z", "deleted_in_strava": false,
+  "activity_count": 96, "activity_distance_m": 702113.4,
+  "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z"}]
+```
+
+- `distance_m` is Strava's own total for the gear. It includes distance added by hand in
+  Strava, so it can differ from `activity_distance_m`, the sum of your synced activities
+  that use the gear. The `activity_*` and `*_used_at` fields are computed from your activities.
+- The list is most recently used first; gear never used on a synced activity comes last.
+  `kind` filters it to `shoe`, `bike` or `other`.
+- Filter activities, counts and totals by gear with `gear_id` (see the filter table above).
+- `deleted_in_strava` is `true` when Strava last said the gear doesn't exist (you deleted it
+  there). It stays listed, with whatever details were fetched before (`null` if none), because
+  activities still reference it.
+- Strava doesn't report whether gear is retired, so there's no such field.
+
+**When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
+them. So after each sync, the job fetches any gear an activity was written for since that
+gear was last fetched, plus gear your activities reference that hasn't been fetched yet. An
+incremental sync rewrites the last 7 days of activities (see [Syncing](#syncing)), so it
+refreshes the gear you've used lately; a webhook update refreshes that activity's gear; a full
+sync (`POST /strava/sync?full=true`) rewrites every activity, so it refreshes all gear. Use a
+full sync to pick up changes to gear you haven't used since, e.g. renaming it in Strava.
+`fetched_at` says when each item was last fetched.
+
+Gear fetches never fail a sync. If a fetch fails, the error is logged and the gear keeps its
+old details, and since it's still behind its activities, the next sync tries again. A webhook
+update fetches only its own activity's gear, and leaves other retries to syncs. Gear Strava
+no longer has is marked `deleted_in_strava` and not asked for again until one of its
+activities changes. If Strava says the app's rate limit is reached, or rejects the token, the
+sync stops fetching gear (the rest would fail too) and leaves it for the next sync. Fetching
+gear needs no extra Strava permission beyond what linking asks for.
 
 ### Timezone
 
@@ -259,7 +324,9 @@ See [AGENTS.md](AGENTS.md) for layout and conventions.
 - `.github/workflows/ci.yml`: `make lint`, `make test-cov`, and an `alembic check` that
   fails if models changed without a migration.
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
-  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver) with provenance.
+  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver). It also attaches a
+  build provenance attestation, but only when the repo is public: GitHub doesn't offer them for
+  private repos on personal accounts.
 - `.github/workflows/release.yml`: when `VERSION` changes on `master`, creates the GitHub
   release (see below) and starts the Docker build for its tag.
 - Dependabot keeps Actions, Python deps and the base image current.

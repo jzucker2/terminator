@@ -3,7 +3,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -59,6 +59,8 @@ class ActivityBase(SQLModel):
     manual: bool | None = None
     private: bool | None = None
     summary_polyline: str | None = None
+    # Strava gear id (e.g. "g123" for shoes, "b123" for bikes); details in strava_gear.
+    gear_id: str | None = Field(default=None, index=True)
 
 
 class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
@@ -73,6 +75,59 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     athlete_id: int | None = Field(default=None, sa_type=BigInteger, index=True)
     # Full Strava payload, so new fields can be backfilled without re-fetching.
     raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+
+
+class GearKind(StrEnum):
+    shoe = "shoe"
+    bike = "bike"
+    other = "other"
+
+
+def gear_kind(gear_id: str) -> GearKind:
+    """Strava gear ids start with "g" for shoes and "b" for bikes."""
+    return {"g": GearKind.shoe, "b": GearKind.bike}.get(gear_id[:1], GearKind.other)
+
+
+class GearBase(SQLModel):
+    strava_id: str = Field(unique=True, index=True)  # e.g. "g28416614"
+    kind: GearKind = Field(sa_type=String)
+    name: str | None = None
+    brand_name: str | None = None
+    model_name: str | None = None
+    description: str | None = None
+    primary: bool | None = None  # the athlete's default gear of its kind
+    # Strava's running total for this gear, including distance added by hand in Strava.
+    distance_m: float | None = None
+    # When these details were last fetched (or found missing) from Strava.
+    fetched_at: datetime = Field(sa_type=DateTime(timezone=True))
+    # Strava returned 404 at fetched_at (the athlete deleted the gear). Earlier details, if
+    # any, are kept.
+    deleted_in_strava: bool = False
+
+
+class StravaGear(GearBase, UUIDPrimaryKey, Timestamps, table=True):
+    """Shoes and bikes, fetched from Strava for the gear ids seen on activities."""
+
+    __tablename__ = "strava_gear"
+
+    user_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    athlete_id: int = Field(sa_type=BigInteger, index=True)
+    raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+
+
+class GearUsage(SQLModel):
+    """Computed from the stored activities that use this gear."""
+
+    activity_count: int
+    activity_distance_m: float
+    first_used_at: datetime | None
+    last_used_at: datetime | None
+
+
+class GearPublic(GearBase, GearUsage):
+    pass
 
 
 class ActivityPublic(ActivityBase):
