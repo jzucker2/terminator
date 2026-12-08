@@ -10,3 +10,5 @@
 .ruff_cache
 tests
 docs
+# For python -m app.envgen, which starts from it.
+!docs/deploy/env.example

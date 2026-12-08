@@ -15,15 +15,19 @@ export BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 install: ## Install deps (incl. dev) into .venv
 	uv sync --locked
 
+# Same generator as env-json (app/envgen.py), keeping .env.example's comments. Written to a
+# temporary file first, so a failure doesn't leave a half-made .env that make thinks is done.
 .env:
-	cp .env.example .env
-	@sed -i.bak "s|^SECRET_KEY=.*|SECRET_KEY=$$(openssl rand -hex 32)|" .env
-	@sed -i.bak "s|^TOKEN_ENCRYPTION_KEY=.*|TOKEN_ENCRYPTION_KEY=$$($(RUN) python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')|" .env
-	@rm -f .env.bak
+	@(umask 077 && $(RUN) python -m app.envgen --from .env.example --format env > .env.tmp)
+	@mv .env.tmp .env
 	@echo "Created .env with fresh secrets. Add your STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET."
 
 .PHONY: env
 env: .env ## Create .env from .env.example with generated secrets
+
+.PHONY: env-json
+env-json: ## Print a server's settings as JSON with fresh secrets (from=FILE, format=env)
+	@$(RUN) python -m app.envgen --format $(or $(format),json) $(if $(from),--from $(from))
 
 ##@ Quality
 .PHONY: lint

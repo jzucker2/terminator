@@ -35,6 +35,23 @@ Fill in `.env`:
   application. Its "Authorization Callback Domain" must be the host in `STRAVA_REDIRECT_URI`.
 - `TIMEZONE`: your zone, so weekly and monthly totals split where you expect.
 
+### Without a `.env` file
+
+If the settings go somewhere else, such as a container platform's environment form or a
+secrets manager, the image can print them for you, with fresh secrets and
+`TERMINATOR_VERSION` set to that release:
+
+```sh
+docker run --rm ghcr.io/jzucker2/terminator:<version> python -m app.envgen > settings.json
+docker run --rm ghcr.io/jzucker2/terminator:<version> python -m app.envgen --format env
+```
+
+It prints the settings in `env.example` as JSON (or, with `--format env`, a filled-in copy
+of `env.example`).
+`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `POSTGRES_PASSWORD` are filled in, and the Strava
+values are left for you. From a checkout, `make env-json` does the same. Every run makes new
+secrets, so generate them once and keep the output safe, as you would `.env`.
+
 ## 2. Start
 
 ```sh
@@ -59,7 +76,7 @@ start them.
 To add HTTPS later, put a reverse proxy in front, for example [Caddy](https://caddyserver.com),
 which gets certificates by itself:
 
-```
+```caddyfile
 terminator.example.com {
     reverse_proxy 127.0.0.1:8847
 }
