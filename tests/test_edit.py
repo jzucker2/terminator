@@ -105,6 +105,24 @@ async def test_api_edit_removes_gear_and_replaces_the_description(linked, fake):
     assert _activity(2).gear_id is None
 
 
+async def test_api_edits_an_activity_without_gear(linked, fake):
+    _allow_edits()
+    _allow_gear_removal()
+    with sync_session() as s:  # gear_id not sent and none stored must not count as "unchanged"
+        row = s.get(type(_activity(2)), _activity(2).id)
+        assert row is not None
+        row.gear_id = None
+        s.add(row)
+        s.commit()
+    url, headers = f"{API}/activities/{_activity(2).id}", await _headers(linked)
+    r = await linked.patch(url, headers=headers, json={"commute": True})
+    assert r.status_code == 200, r.text
+    assert _updates(fake)[-1] == {"id": 2, "commute": True, "description": NOTE}
+    r = await linked.patch(url, headers=headers, json={"remove_gear": True})
+    assert r.status_code == 200, r.text
+    assert "gear_id" not in _updates(fake)[-1]  # none on Strava either: nothing to remove
+
+
 @pytest.mark.parametrize(
     ("body", "detail"),
     [

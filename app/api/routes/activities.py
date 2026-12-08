@@ -184,7 +184,7 @@ async def edit_activity(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "To remove the gear send remove_gear: true (without gear_id).",
         )
-    if sent.get("gear_id") == activity.gear_id:
+    if "gear_id" in sent and sent["gear_id"] == activity.gear_id:
         del sent["gear_id"]  # its gear already: nothing to change (even if not stored here)
     if remove_gear:
         sent["gear_id"] = strava.NO_GEAR
