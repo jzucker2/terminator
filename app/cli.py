@@ -3,23 +3,32 @@ wrap them.
 
     python -m app.cli token [EMAIL] [--minutes N]
     python -m app.cli superuser EMAIL [--remove]
+    python -m app.cli api-key EMAIL --name NAME [--scope metrics] [--days N]
+    python -m app.cli api-keys [--all]
+    python -m app.cli revoke-api-key PREFIX
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
 
 `superuser` grants (or with --remove, takes away) superuser rights. It needs an explicit
 email, unlike `token`, so a privilege is never granted by default.
+
+`api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
+works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
+one by the prefix those listings show.
 """
 
 import argparse
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlmodel import Session, col, func, select
 
 from app.core.config import get_settings
 from app.core.db import get_sync_engine, sync_session
 from app.core.security import create_token
-from app.models import User
+from app.models import ApiKey, User
+from app.models.api_key import ApiKeyScope
+from app.services.api_keys import ApiKeyError, new_api_key
 
 
 class CliError(Exception):
@@ -69,6 +78,58 @@ def set_superuser(session: Session, email: str, enabled: bool) -> str:
     return f"{user.email} {'is now' if enabled else 'is no longer'} a superuser"
 
 
+def create_api_key(
+    session: Session, email: str, name: str, scopes: list[ApiKeyScope], days: int | None
+) -> str:
+    """Create a key owned by `email`. Returns the plain key."""
+    owner = _by_email(session, email)
+    try:
+        row, key = new_api_key(owner, name, scopes, days)
+    except ApiKeyError as exc:
+        raise CliError(str(exc)) from None
+    session.add(row)
+    session.commit()
+    return key
+
+
+def list_api_keys(session: Session, include_revoked: bool = False) -> str:
+    query = (
+        select(ApiKey, User.email)
+        .join(User, col(User.id) == col(ApiKey.user_id))
+        .order_by(col(ApiKey.created_at))
+    )
+    if not include_revoked:
+        query = query.where(col(ApiKey.revoked_at).is_(None))
+    now = datetime.now(UTC)
+
+    def describe(key: ApiKey, email: str) -> str:
+        if key.revoked_at:
+            state = "revoked"
+        elif key.expires_at and key.expires_at <= now:
+            state = "expired"
+        else:
+            state = f"expires {key.expires_at:%Y-%m-%d}" if key.expires_at else "active"
+        used = "never used"
+        if key.last_used_at:
+            used = f"last used {key.last_used_at:%Y-%m-%d %H:%M} UTC"
+        return "  ".join([key.prefix, key.name, email, ",".join(key.scopes), state, used])
+
+    lines = [describe(key, email) for key, email in session.exec(query)]
+    return "\n".join(lines) or "no API keys"
+
+
+def revoke_api_key(session: Session, prefix: str) -> str:
+    key = session.exec(select(ApiKey).where(ApiKey.prefix == prefix)).first()
+    if key is None:
+        raise CliError(f"no API key with prefix {prefix}")
+    if key.revoked_at is not None:
+        return f"{prefix} ({key.name}) was already revoked"
+    key.revoked_at = datetime.now(UTC)
+    session.add(key)
+    session.commit()
+    return f"{prefix} ({key.name}) is revoked"
+
+
 def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -87,6 +148,21 @@ def main(argv: list[str] | None = None) -> None:
     p_super = sub.add_parser("superuser", help="Grant or remove superuser rights")
     p_super.add_argument("email")
     p_super.add_argument("--remove", action="store_true", help="Take superuser rights away")
+    p_key = sub.add_parser("api-key", help="Create an API key and print it (shown only once)")
+    p_key.add_argument("email", help="Owner. Metrics keys need a superuser")
+    p_key.add_argument("--name", required=True, help='Label, e.g. "prometheus"')
+    p_key.add_argument(
+        "--scope",
+        action="append",
+        type=ApiKeyScope,
+        choices=list(ApiKeyScope),
+        help="Repeat for several (default: metrics)",
+    )
+    p_key.add_argument("--days", type=_positive, help="Expire after N days (default: never)")
+    p_keys = sub.add_parser("api-keys", help="List API keys (not the keys themselves)")
+    p_keys.add_argument("--all", action="store_true", help="Include revoked keys")
+    p_revoke = sub.add_parser("revoke-api-key", help="Revoke an API key by its prefix")
+    p_revoke.add_argument("prefix")
     args = parser.parse_args(argv)
 
     try:
@@ -94,8 +170,15 @@ def main(argv: list[str] | None = None) -> None:
             if args.cmd == "token":
                 # stdout carries only the token, so TOKEN=$(make token) works
                 output = mint_access_token(session, args.email, args.minutes)
-            else:
+            elif args.cmd == "superuser":
                 output = set_superuser(session, args.email, enabled=not args.remove)
+            elif args.cmd == "api-key":
+                scopes = args.scope or [ApiKeyScope.metrics]
+                output = create_api_key(session, args.email, args.name, scopes, args.days)
+            elif args.cmd == "api-keys":
+                output = list_api_keys(session, include_revoked=args.all)
+            else:
+                output = revoke_api_key(session, args.prefix)
     except CliError as exc:
         raise SystemExit(f"error: {exc}") from None
     finally:

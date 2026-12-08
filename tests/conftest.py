@@ -79,9 +79,8 @@ def _clean_tables(_migrated_db: None) -> Iterator[None]:
     from app.core.db import get_sync_engine
 
     with get_sync_engine().begin() as conn:
-        conn.execute(
-            text("TRUNCATE strava_activities, strava_gear, strava_accounts, users CASCADE")
-        )
+        tables = "api_keys, strava_activities, strava_gear, strava_accounts, users"
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
 
 
 @pytest.fixture

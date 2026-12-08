@@ -11,5 +11,8 @@ __pycache__/
 .coverage
 htmlcov/
 
+# readme app example
+terminator-api-key
+
 # Written by .github/scripts/prepare-release.sh
 release-notes.md

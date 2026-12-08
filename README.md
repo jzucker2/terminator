@@ -6,6 +6,26 @@ Postgres, with background jobs on Redis.
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
 Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), uv, Docker Compose.
 
+## Contents
+
+- [Quick start](#quick-start)
+- [Using the API](#using-the-api)
+  - [Access tokens](#access-tokens)
+  - [Syncing](#syncing)
+  - [Reading activities](#reading-activities)
+  - [Totals](#totals)
+  - [Gear](#gear)
+  - [Timezone](#timezone)
+  - [Jobs](#jobs)
+  - [Superusers](#superusers)
+  - [API keys](#api-keys)
+  - [Metrics](#metrics)
+- [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
+- [Development](#development)
+- [CI / images](#ci--images)
+- [Versioning and releases](#versioning-and-releases)
+- [Security notes](#security-notes)
+
 ## Quick start
 
 1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
@@ -71,6 +91,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs/{id}` | Status of your job |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
+| `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](#metrics)) |
+| `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only) |
 
 ### Access tokens
 
@@ -273,10 +295,13 @@ For API clients:
 
 ### Superusers
 
-A superuser is an ordinary user with the `is_superuser` flag set. Today the flag allows exactly
-one thing: `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs
-such as Strava webhook events. Everyone else gets `403` for `all_users=true`. Superusers have no
-other extra access.
+A superuser is an ordinary user with the `is_superuser` flag set. It allows:
+
+- `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs such as
+  Strava webhook events. Everyone else gets `403` for `all_users=true`.
+- Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
+
+Superusers have no other extra access.
 
 There's no API for this, on purpose: only someone who can run commands on the server can grant
 it. With the stack up:
@@ -291,6 +316,128 @@ make superuser email=me@example.com remove=1   # take it away
 - It takes effect on the next request; no new token is needed, because the flag is read from the
   database each time.
 - To see who has it: `make psql`, then `SELECT email FROM users WHERE is_superuser;`.
+
+### API keys
+
+API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only
+where their scope is accepted; they never stand in for a user's login. The only scope today is
+`metrics` (scrape `GET /metrics`), and only a superuser can own a key with it.
+
+```bash
+make api-key email=me@example.com name=prometheus            # prints the key, once
+make api-key email=me@example.com name=prometheus days=365   # one that expires
+make api-keys                                                 # list (add all=1 for revoked)
+make revoke-api-key prefix=3f9a1c0b7e42                       # stop one
+```
+
+Superusers can do the same over HTTP, with their login token:
+
+```bash
+TOKEN=$(make -s token email=me@example.com)   # a superuser's login token
+
+# Create: the response is the only time the key is shown. It's owned by you.
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "prometheus", "scopes": ["metrics"], "expires_in_days": 365}' \
+  localhost:8847/api/v1/api-keys
+
+# List every user's keys, newest first (add ?include_revoked=true for revoked ones)
+curl -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys
+
+# Revoke one, by the id from the list
+curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys/<id>
+```
+
+The list never includes the key or its hash. Each entry has:
+
+| Field | What it is |
+| --- | --- |
+| `id` | The key's id; revoke with `DELETE /api-keys/{id}` |
+| `name` | Its label, e.g. `"prometheus"` |
+| `prefix` | The visible middle part of the key (`tk_<prefix>_…`), to tell keys apart |
+| `scopes` | e.g. `["metrics"]` |
+| `user_id` | The owner |
+| `created_at` | When it was created |
+| `last_used_at` | Last successful use (updated at most once a minute); `null` if never used |
+| `expires_at` | When it stops working; `null` if it never expires |
+| `revoked_at` | When it was revoked; `null` if it wasn't |
+
+Revoking takes effect on the key's next request. The key stays in the database, so it still
+shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
+`404`. `make api-keys` shows the same information, with the owner's email, and
+`make revoke-api-key prefix=...` revokes by prefix.
+
+- A key looks like `tk_3f9a1c0b7e42_…`. The middle part is its prefix: it identifies the key in
+  listings and isn't secret. The whole key is shown only when it's created; the database keeps
+  only its SHA-256 hash. If it's lost, revoke it and make a new one.
+- Send it as `Authorization: Bearer <key>`.
+- A key stops working when it's revoked, when it expires, or when its owner is deactivated,
+  deleted, or (for `metrics`) is no longer a superuser.
+- `last_used_at` is updated at most once a minute, so frequent scrapes don't write to the
+  database on every request.
+- Web and mobile apps shouldn't use API keys: anything shipped inside a browser page or an app
+  can be extracted from it. They log in as the user (access token plus refresh token, see
+  [Access tokens](#access-tokens)).
+
+### Metrics
+
+The API serves Prometheus metrics at `GET /metrics` (not under `/api/v1`, and not in `/docs`).
+It needs an API key with the `metrics` scope; anything else gets `401`. Turn metrics off with
+`METRICS_ENABLED=false`.
+
+**Setting up Prometheus**, with the stack up:
+
+```bash
+# 1. Only a superuser can own a metrics key (skip if you already are one).
+make superuser email=me@example.com
+
+# 2. Create the key straight into a file only you can read. It's shown only this once, and
+#    this keeps it out of your terminal and shell history.
+(umask 077 && make api-key email=me@example.com name=prometheus > terminator-api-key)
+
+# 3. Check it works: this should print metrics, not {"detail": ...}.
+curl -s -H "Authorization: Bearer $(cat terminator-api-key)" localhost:8847/metrics | head
+
+# 4. Give the file to Prometheus (e.g. /etc/prometheus/terminator-api-key, readable by the
+#    prometheus user) and add the scrape config below.
+```
+
+On a server without the Makefile, run the same commands inside the API container:
+`python -m app.cli superuser me@example.com`, then
+`python -m app.cli api-key me@example.com --name prometheus` (add `--days N` for a key that
+expires). For example `docker compose exec -T api python -m app.cli api-key ...`. Use a
+separate key per Prometheus server, so each can be revoked on its own (`make api-keys`,
+`make revoke-api-key prefix=...`).
+
+- `http_requests_total{method, handler, status}` and
+  `http_request_duration_seconds{method, handler}`: `handler` is the route template, such as
+  `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
+  bounded. Requests that match no route share `handler="none"`, and methods other than the
+  standard ones share `method="other"`. A trailing-slash redirect (`/x/` answered with `307`
+  to `/x`) is labelled with the template it redirects to. `status` is the exact code (`200`, `401`). Scrapes of
+  `/metrics` itself aren't counted.
+- `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
+
+The requests are instrumented by
+[prometheus-fastapi-instrumentator](https://github.com/trallnag/prometheus-fastapi-instrumentator),
+recording into the app's own metrics (see `app/core/metrics.py`). Its in-progress gauge is off,
+because it always registers on prometheus_client's global registry.
+
+Only the API container has metrics. The worker and the migrate container never load them,
+whatever `METRICS_ENABLED` says. The API runs as a single process, so its numbers are complete; if
+it's ever run with several uvicorn workers, each would report only its own counts.
+
+A scrape config for Prometheus:
+
+```yaml
+scrape_configs:
+  - job_name: terminator
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/terminator-api-key   # the key from `make api-key`
+    static_configs:
+      - targets: ["api.example.com:8847"]
+```
 
 ## Strava webhook (optional, off by default)
 
@@ -373,3 +520,6 @@ notes locally: `GITHUB_OUTPUT=/dev/stdout .github/scripts/prepare-release.sh`, t
 - Strava access and refresh tokens are Fernet-encrypted at rest (`TOKEN_ENCRYPTION_KEY`).
   Rotating that key makes stored tokens unreadable, so users would need to reconnect.
 - Change `SECRET_KEY` and the Postgres password for any non-local deployment.
+- API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
+  key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
+  `make revoke-api-key`.
