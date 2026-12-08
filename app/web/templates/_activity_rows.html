@@ -2,7 +2,7 @@
 {% if result.items %}
 <div class="scroll">
 <table>
-  <thead><tr><th>Date</th><th>Name</th><th>Sport</th><th class="num">Distance</th><th class="num">Time</th><th class="num">Pace / speed</th><th class="num">Elevation</th></tr></thead>
+  <thead><tr><th>Date</th><th>Name</th><th>Sport</th><th class="num">Distance</th><th class="num">Time</th><th class="num">Pace / speed</th><th class="num">Elevation</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   {% for a in result.items %}
   <tr>
@@ -13,6 +13,11 @@
     <td class="num">{{ a.moving_time_s | duration }}</td>
     <td class="num">{{ pace_or_speed(a.sport_type, a.distance_m, a.moving_time_s) }}</td>
     <td class="num">{{ a.total_elevation_gain_m | metres }}</td>
+    <td>
+      {%- set rename_url = "/activities/%s/rename?%s" | format(a.id, {"next": page_url(page)} | urlencode) %}
+      <a class="button secondary small" href="{{ rename_url }}" hx-get="{{ rename_url }}" hx-target="#modal"
+         aria-label="Rename {{ a.local_name or a.name or 'activity' }}">Rename</a>
+    </td>
   </tr>
   {% endfor %}
   </tbody>

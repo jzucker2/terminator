@@ -13,7 +13,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import structlog
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
@@ -212,8 +212,11 @@ def render(
 def redirect(
     path: str, msg: str | None = None, _anchor: str | None = None, **params: str
 ) -> RedirectResponse:
-    query = {**params, **({"msg": msg} if msg else {})}
-    target = f"{path}?{urlencode(query)}" if query else path
+    """A 303 to `path`, which may already have a query (an earlier `msg` in it is replaced)."""
+    parts = urlsplit(path)
+    kept = [(k, v) for k, v in parse_qsl(parts.query) if k != "msg"]
+    query = kept + list(params.items()) + ([("msg", msg)] if msg else [])
+    target = f"{parts.path}?{urlencode(query)}" if query else parts.path
     if _anchor:
         target += f"#{_anchor}"
     return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
@@ -423,9 +426,15 @@ NAME_MAX = presets.NAME_MAX
 
 @router.get("/activities/{activity_id}/rename")
 async def rename_page(
-    request: Request, session: SessionDep, user: WebUser, activity_id: uuid.UUID
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    activity_id: uuid.UUID,
+    next: str | None = None,
 ) -> Response:
-    """The rename form: a dialog for HTMX, or a page of its own without JavaScript."""
+    """The rename form: a dialog for HTMX, or a page of its own without JavaScript.
+    Afterwards the browser goes to `next` (such as the activities list it came from), or
+    the activity's page."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
@@ -440,6 +449,7 @@ async def rename_page(
         can_write=account is not None and strava.can_write(account),
         name_max=NAME_MAX,
         quick_names=presets.for_sport(user, activity.sport_type),
+        next=safe_next(next, f"/activities/{activity.id}"),
     )
 
 
@@ -452,6 +462,7 @@ async def rename(
     name: Annotated[str, Form()] = "",
     preset: Annotated[str | None, Form()] = None,
     where: Annotated[str, Form(pattern="^(strava|local)$")] = "strava",
+    next: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Rename on Strava and here (the default), or here only. A `preset` button's name wins
     over the text field."""
@@ -459,7 +470,7 @@ async def rename(
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     name = strava.tidy_name(preset or name)
-    page = f"/activities/{activity.id}"
+    page = safe_next(next, f"/activities/{activity.id}")
     if not name or len(name) > NAME_MAX:
         account = await _account(session, user)
         return render(
@@ -472,6 +483,7 @@ async def rename(
             can_write=account is not None and strava.can_write(account),
             name_max=NAME_MAX,
             quick_names=presets.for_sport(user, activity.sport_type),
+            next=page,
             error=f"The name must be 1 to {NAME_MAX} characters.",
         )
     if where == "local":

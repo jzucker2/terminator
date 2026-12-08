@@ -165,3 +165,8 @@ button.chip:hover { border-color: var(--accent); color: var(--accent); }
 .preset-form label { display: grid; gap: 0.25rem; }
 textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 0.45rem 0.6rem; }
 .preset-form button { justify-self: start; }
+.button.small { padding: 0.15rem 0.55rem; font-size: 0.8rem; font-weight: 500; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}

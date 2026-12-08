@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Rename {{ activity.local_name or activity.name or "activity" }}{% endblock %}
 {% block content %}
-<p><a href="/activities/{{ activity.id }}">← {{ activity.local_name or activity.name or "Activity" }}</a></p>
+<p><a href="{{ next }}">← Back</a></p>
 <section class="narrow card">
   <h1>Rename activity</h1>
   {% include "_rename_form.html" %}

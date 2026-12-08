@@ -1,5 +1,6 @@
 <form method="post" action="/activities/{{ activity.id }}/rename" class="stack">
   <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ next }}">
   {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
   <label>Name
     <input type="text" name="name" value="{{ activity.local_name or activity.name or '' }}" maxlength="{{ name_max }}" required autofocus>
@@ -27,7 +28,7 @@
     {% if in_dialog %}
     <button type="submit" class="link" formmethod="dialog" formnovalidate>Cancel</button>
     {% else %}
-    <a href="/activities/{{ activity.id }}">Cancel</a>
+    <a href="{{ next }}">Cancel</a>
     {% endif %}
   </div>
   {#- After the Rename button: Enter in the name field uses the form's first submit button. #}

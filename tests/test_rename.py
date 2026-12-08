@@ -410,3 +410,40 @@ async def test_enter_in_the_name_field_renames_with_the_typed_name(linked, fake)
     first_submit = form[form.index('type="submit"') - 40 : form.index('type="submit"') + 60]
     assert 'name="preset"' not in first_submit
     assert form.index(">Rename</button>") < form.index('name="preset"')
+
+
+async def test_quick_rename_from_the_activities_list(linked, fake):
+    activity = _activity(2)
+    r = await linked.get("/activities?sport=Run")
+    rename_url = f"/activities/{activity.id}/rename?next=%2Factivities%3Fsport%3DRun%26page%3D1"
+    assert f'hx-get="{rename_url}"' in r.text.replace("&amp;", "&")
+
+    r = await linked.get(rename_url, headers={"HX-Request": "true"})
+    assert r.text.lstrip().startswith("<dialog")
+    assert 'name="next" value="/activities?sport=Run&amp;page=1"' in r.text
+
+    # Back to the same list page, with the message (an older one is replaced).
+    r = await linked.post(
+        f"/activities/{activity.id}/rename",
+        data={
+            "name": "Tempo",
+            "where": "local",
+            "next": "/activities?sport=Run&page=1&msg=renamed",
+            "csrf": csrf(linked),
+        },
+    )
+    assert r.headers["location"] == "/activities?sport=Run&page=1&msg=renamed_here"
+    page = await linked.get(r.headers["location"])
+    assert "Tempo" in page.text and "Renamed here only" in page.text
+
+
+@pytest.mark.parametrize("evil", ["https://evil.example", "//evil.example", "/\\evil.example"])
+async def test_rename_never_returns_to_another_site(linked, fake, evil):
+    activity = _activity(2)
+    r = await linked.post(
+        f"/activities/{activity.id}/rename",
+        data={"name": "X", "where": "local", "next": evil, "csrf": csrf(linked)},
+    )
+    assert r.headers["location"] == f"/activities/{activity.id}?msg=renamed_here"
+    r = await linked.get(f"/activities/{activity.id}/rename?next={evil}")
+    assert "evil.example" not in r.text
