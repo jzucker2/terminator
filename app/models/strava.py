@@ -160,6 +160,10 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     # When a details job found Strava doesn't have it (deleted, or no longer this athlete's),
     # so backfills stop choosing it; fetching its full details clears it.
     details_gone_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # Which `DETAILS_VERSION` (services/strava.py) stored its full details. Older than the
+    # current one counts as missing, so backfills and the nightly trickle fetch them again.
+    # Internal, like details_gone_at: not in the API.
+    details_version: int | None = None
 
 
 class GearKind(StrEnum):

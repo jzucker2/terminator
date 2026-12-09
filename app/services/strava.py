@@ -197,6 +197,25 @@ def activity_values(account: StravaAccount, a: SummaryActivity) -> dict[str, Any
     }
 
 
+# What the stored full details hold. Bump it whenever what's taken from full details changes
+# (detail_values, or anything read from `raw` that only full details have): activities whose
+# `details_version` is older then count as missing them, so backfills and the nightly trickle
+# fetch them again. tests/test_details_version.py fails until a change to detail_values
+# comes with a bump (or a deliberate update of the test).
+DETAILS_VERSION = 1
+
+
+def needs_details(row: StravaActivity) -> bool:
+    """Whether an activity has no full details yet, or ones from an older DETAILS_VERSION.
+    `needs_details_clause` is the same rule in SQL: change the two together."""
+    return (row.details_version or 0) < DETAILS_VERSION
+
+
+def needs_details_clause() -> Any:
+    """`needs_details` as a SQL condition on strava_activities."""
+    return func.coalesce(col(StravaActivity.details_version), 0) < DETAILS_VERSION
+
+
 def detail_values(a: SummaryActivity) -> dict[str, Any]:
     """Columns only an activity's full details fill (`get_activity`, edits, webhook events).
     Left out for summaries, so a sync doesn't clear what full details stored. Full details
@@ -210,6 +229,7 @@ def detail_values(a: SummaryActivity) -> dict[str, Any]:
         "average_temp_c": _float(a.average_temp),
         "perceived_exertion": _float(a.perceived_exertion),
         "details_fetched_at": datetime.now(UTC),
+        "details_version": DETAILS_VERSION,
         "details_gone_at": None,
     }
 
@@ -891,16 +911,16 @@ class DetailsFailedError(Exception):
 
 def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: bool) -> str:
     """Fetch one stored activity's full details from Strava and store them, for a details
-    job. With `only_missing`, an activity that has them already is left alone (no Strava
-    call). Returns what happened: "fetched", "had_details", "gone" (not stored, or Strava no
-    longer has it), "inactive" (its owner was deactivated), "not_linked" (its athlete isn't
-    linked any more) or "revoked" (Strava refuses our tokens: the athlete took back access;
-    retrying wouldn't help). Raises
+    job. With `only_missing`, an activity that has them already (from the current
+    DETAILS_VERSION) is left alone (no Strava call). Returns what happened: "fetched",
+    "had_details", "gone" (not stored, or Strava no longer has it), "inactive" (its owner was
+    deactivated), "not_linked" (its athlete isn't linked any more) or "revoked" (Strava
+    refuses our tokens: the athlete took back access; retrying wouldn't help). Raises
     DetailsRateLimitedError or DetailsFailedError when trying again later could work."""
     row = session.get(StravaActivity, activity_id)
     if row is None:
         return "gone"
-    if only_missing and row.details_fetched_at is not None:
+    if only_missing and not needs_details(row):
         return "had_details"
     owner = session.get(User, row.user_id)
     if owner is None or not owner.is_active:
@@ -934,9 +954,10 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
 
 
 def missing_details_query(user_id: uuid.UUID | None) -> Any:
-    """Stored activities without full details (`details_fetched_at`), as (activity id, user
-    id), for one user or everyone: only those of the athlete their owner has linked now, of
-    active users, and not ones a details job found Strava doesn't have (`details_gone_at`)."""
+    """Stored activities without full details, or with ones from an older DETAILS_VERSION
+    (`needs_details`), as (activity id, user id), for one user or everyone: only those of the
+    athlete their owner has linked now, of active users, and not ones a details job found
+    Strava doesn't have (`details_gone_at`)."""
     query = (
         select(StravaActivity.id, StravaActivity.user_id)
         .join(
@@ -947,7 +968,7 @@ def missing_details_query(user_id: uuid.UUID | None) -> Any:
         .join(User, col(User.id) == col(StravaActivity.user_id))
         .where(
             col(User.is_active),
-            col(StravaActivity.details_fetched_at).is_(None),
+            needs_details_clause(),
             col(StravaActivity.details_gone_at).is_(None),
         )
     )

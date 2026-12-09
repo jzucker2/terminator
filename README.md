@@ -567,7 +567,7 @@ code never runs against an old schema.
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
-| No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. |
+| No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. If queueing it fails, the next maintenance run (a minute later) tries again; if the trickle job itself fails, it's retried like a follow-up (after 1, 10 and 60 minutes). Each run claims its share of the night's number in Redis before queueing (atomically) and gives back what it didn't queue, so a retry, or a second run that night, only queues what's left; a worker killed partway leaves that night short, never over. |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
@@ -904,9 +904,9 @@ app) is what shapes how they're fetched:
   Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which
   takes the newest activities without them whoever they belong to. Either queues one
   `backfill_details` job (one per user, or one for everyone, at a time; asking again returns
-  it with `"already_queued": true`), which chooses the newest activities with no
-  `details_fetched_at` **from what's stored, without calling Strava** (only those of a linked
-  athlete), passing over ones with a details job pending (however many an earlier backfill
+  it with `"already_queued": true`), which chooses the newest activities without full details,
+  or with outdated ones (below), **from what's stored, without calling Strava** (only those of
+  a linked athlete), passing over ones with a details job pending (however many an earlier backfill
   still has scheduled), so asking again takes the next ones. At most 100 a run. An activity
   Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
   API) and never chosen again, so it can't keep spending Strava calls; fetching its details
@@ -934,6 +934,15 @@ app) is what shapes how they're fetched:
 
 Once stored, full details stay: later syncs (summaries) never clear them, and
 `details_fetched_at` says when they were fetched.
+
+**Details versions.** `details_version` says which version of what we take from full details
+stored them (`DETAILS_VERSION` in `app/services/strava.py`, now 1). When a release starts
+taking more from them (a new column, say), it bumps that number, and every activity whose
+details are older counts as missing again: Settings' count includes them, the activity page
+says they'll be fetched again, and backfills and the nightly trickle fetch them like ones that
+never had any (newest first), at the same spaced, capped pace. Nothing is fetched just because
+of the upgrade: turn on the trickle, or run a backfill, to catch up. Details fetched before
+versions existed are version 1.
 
 **Known limits:**
 
@@ -964,6 +973,10 @@ Once stored, full details stay: later syncs (summaries) never clear them, and
 - **The overnight trickle shares the day's start times.** It counts towards
   `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave
   people's own backfills waiting for the next day; nothing is set aside for them.
+- **A night can come up short, never over.** Each trickle run claims its share of the night's
+  number before queueing and gives back what it didn't queue. If it can't give it back (the
+  worker killed partway, or Redis failing at that moment), the rest of that night's number
+  stays claimed and isn't queued; the next night starts afresh.
 
 ### Weather (National Weather Service)
 
@@ -1332,10 +1345,13 @@ Bigger features, roughly in order:
      100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
      without `details_fetched_at` from what's stored (no Strava calls to choose), then one
      details job each. Capped per run, so one press can't use up the day's quota.
-- [x] **An automatic full details trickle** (0.18.0): Admin › Full details overnight, see
+- [x] **An automatic full details trickle** (0.19.0): Admin › Full details overnight, see
   [Full details](#full-details). Still open: reading what's really left of Strava's quota
   (`X-ReadRateLimit-Usage`) rather than trusting our own count, and keeping some of each day's
   start times for people's own backfills.
+- [x] **Details versions** (0.19.0): `details_version` and `DETAILS_VERSION`, so a release that
+  takes more from full details gets them fetched again by backfills and the trickle, see
+  [Full details](#full-details).
 - [ ] **A dedicated docs site, on GitHub Pages.** This README has outgrown one page. Build a
   docs site from the repo, published by a GitHub Actions workflow on each release. Options to
   compare: [Docusaurus](https://docusaurus.io) (React and MDX, versioned docs, but a Node
@@ -1353,6 +1369,40 @@ Bigger features, roughly in order:
     ...) from the modules that define them.
   - A CI check that the site builds, with no broken links, so a change that breaks the docs
     fails like a failing test. Keep the README as a short start, linking to the site.
+- [ ] **Hosting on Google Cloud, with a guide and deploy scripts.** Today's guide
+  ([docs/deploy](docs/deploy/README.md)) runs the compose stack on one machine. Work out and
+  document the GCP options, then pick one to support end to end:
+  - **A Compute Engine VM running the compose stack** (closest to today: Postgres and Redis in
+    containers, persistent disk, the same `.env`). Cheapest to start, nothing to change in the
+    app.
+  - **Managed services**: the API on Cloud Run, Postgres on Cloud SQL, Redis on Memorystore,
+    secrets in Secret Manager. The worker doesn't fit Cloud Run's request model (it runs
+    continuously, holds a scheduler and runs maintenance every minute): it needs a small VM,
+    GKE, or Cloud Run with always-on CPU and one instance. Migrations would run as a Cloud
+    Run job before each deploy instead of at startup.
+  - **App changes it may need**: connecting to Cloud SQL (the Cloud SQL connector, or a unix
+    socket in `DATABASE_URL`); Redis with TLS and AUTH for Memorystore; reading secrets from
+    Secret Manager or env vars it fills in; logs as JSON that Cloud Logging reads with the
+    right severity (structlog already writes JSON); health checks for the load balancer;
+    `FORWARDED_ALLOW_IPS` for Google's load balancer; and checking nothing assumes one
+    long-lived API process (the API keeps nothing per process now, but confirm).
+  - **Helper scripts** (say `scripts/gcp/`, or `make gcp-*` targets): create the project's
+    resources (`gcloud`, or Terraform/OpenTofu if it grows), push the image to Artifact
+    Registry (or use ghcr.io's), deploy a release, run migrations, create the first superuser,
+    and tear it all down. They take names and regions as arguments and never hold secrets.
+  - **The docs**: costs at small scale, backups (Cloud SQL's, or `pg_dump` to a bucket),
+    upgrades, and setting `STRAVA_REDIRECT_URI` and the Strava webhook URL to the public
+    address.
+- [ ] **Running behind a reverse proxy, properly documented.** The deploy guide has a short
+  Caddy example; give it its own section, with working configs for **Caddy** (automatic
+  HTTPS), **nginx** (with certbot) and **Nginx Proxy Manager** (its GUI, for people who'd
+  rather not write config), each covering: HTTPS, forwarding `X-Forwarded-For` and
+  `X-Forwarded-Proto` (and setting `FORWARDED_ALLOW_IPS` to the proxy's address so the app
+  trusts them), `SECURE_COOKIES=true`, request size and timeouts, keeping `/metrics` private,
+  and the compose changes for running the proxy beside the stack (a shared network, the app's
+  port no longer published). Check whether the app needs anything for it (a root path setting
+  for serving under a sub-path such as `/terminator/`, say), and test each config once for
+  real before documenting it.
 
 ## Strava webhook (optional, off by default)
 
@@ -1373,7 +1423,7 @@ activity or unlinks an athlete after the Strava API confirms it.
 ## Development
 
 ```bash
-make install   # uv sync
+make install   # uv sync, and the git hooks (no commits to or pushes to master; use a branch)
 make check     # lint + tests (tests need Docker for testcontainers)
 make watch     # stack with live code sync into containers
 make migration m="add something"   # autogenerate a migration (stack must be up)

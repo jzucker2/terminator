@@ -101,7 +101,26 @@ async def test_it_starts_once_a_night_after_3am_server_time(admin, async_queue, 
     assert not followups.maybe_start_trickle(async_queue, after.replace(hour=20))  # done today
     [job] = async_queue.get_jobs()
     assert job.func_name == "app.worker.followups.trickle_details"
+    assert job.retries_left == followups.RETRY.max  # a failed night is tried again
+    assert tuple(job.args) == ("2026-12-09",)  # its night, which its tally is kept by
     assert followups.maybe_start_trickle(async_queue, after.replace(day=10))  # the next night
+
+
+async def test_if_queueing_fails_the_next_run_tries_again(admin, async_queue, monkeypatch):
+    await _set(admin, 3)
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    at = datetime(2026, 12, 9, 8, 30, tzinfo=UTC)  # 03:30 in New York
+    real = followups.enqueue
+
+    def broken(*args, **kwargs):
+        raise ConnectionError("redis went away")
+
+    monkeypatch.setattr(followups, "enqueue", broken)
+    with pytest.raises(ConnectionError):
+        followups.maybe_start_trickle(async_queue, at)
+    assert not async_queue.connection.exists(followups.trickle_key("2026-12-09"))
+    monkeypatch.setattr(followups, "enqueue", real)
+    assert followups.maybe_start_trickle(async_queue, at)
 
 
 async def test_worker_maintenance_starts_it(admin, async_queue, monkeypatch):
@@ -127,13 +146,91 @@ async def test_a_failing_trickle_doesnt_stop_maintenance(async_queue, monkeypatc
 
 async def test_it_fetches_the_nights_number_newest_first(admin, fake):
     await _set(admin, 2)
-    assert followups.trickle_details() == {"queued": 2, "no_slot": 0}
+    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}
     assert _without_details() == {12, 13, 14}
+
+
+async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake, monkeypatch):
+    """A retry after a failure partway queues only what's left of the night's number, and
+    running it again once that's done queues nothing; the next night starts afresh."""
+    await _set(admin, 3)
+    real = followups.queue_details
+    calls = 0
+
+    def fails_on_the_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ConnectionError("redis blinked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(followups, "queue_details", fails_on_the_second)
+    redis = followups.get_queue().connection
+    with pytest.raises(ConnectionError):
+        followups.trickle_details("2026-12-09")
+    # The start times after the failure went back; the queued job's stays charged, and so does
+    # the failed one's (its job may have been stored before the error). Both count towards
+    # the night's number too.
+    assert sum(int(n) for n in redis.hvals(followups.DETAILS_PER_DAY_KEY)) == 2
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 2
+    assert _without_details() == {11, 12, 13, 14}  # one queued (and, inline, run) first
+    monkeypatch.setattr(followups, "queue_details", real)
+    assert followups.trickle_details("2026-12-09") == {"queued": 1, "no_slot": 0}  # the retry
+    assert len(_without_details()) == 3
+    assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
+    assert len(_without_details()) == 3
+    assert followups.trickle_details("2026-12-10") == {"queued": 3, "no_slot": 0}
+
+
+async def test_a_failure_before_queueing_gives_the_whole_claim_back(admin, fake, monkeypatch):
+    """Failing while choosing activities or reserving start times can't have stored a job, so
+    none of the night's number stays claimed: a retry queues all of it."""
+    await _set(admin, 3)
+    real = followups.reserve_slots
+
+    def down(*args, **kwargs):
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(followups, "reserve_slots", down)
+    redis = followups.get_queue().connection
+    for _ in range(2):  # repeated early failures don't use the night up either
+        with pytest.raises(ConnectionError):
+            followups.trickle_details("2026-12-09")
+        assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 0
+    monkeypatch.setattr(followups, "reserve_slots", real)
+    assert followups.trickle_details("2026-12-09") == {"queued": 3, "no_slot": 0}
+
+
+async def test_a_job_queued_without_its_night_still_runs(admin, fake, monkeypatch):
+    """Jobs queued before trickle_details took `day` call it with no arguments: today's
+    night (in the server's TIMEZONE) is used, and counted like any other run."""
+    await _set(admin, 2)
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    monkeypatch.setattr("app.core.time.now", lambda: datetime(2026, 12, 9, 8, 30, tzinfo=UTC))
+    assert followups.trickle_details() == {"queued": 2, "no_slot": 0}
+    redis = followups.get_queue().connection
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 2
+
+
+async def test_overlapping_runs_share_the_nights_number(admin, fake):
+    """Each run claims its share before queueing (one atomic INCRBY), so a run that overlaps
+    another (say 2 of 3 claimed and still being queued) gets only what's left; and a claim
+    a killed worker never gave back means that night queues fewer, never more."""
+    await _set(admin, 3)
+    redis = followups.get_queue().connection
+    redis.set(followups.trickle_tally_key("2026-12-09"), 2)  # another run is queueing 2
+    assert followups.trickle_details("2026-12-09") == {"queued": 1, "no_slot": 0}
+    assert _without_details() == {11, 12, 13, 14}
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 3
+
+    redis.set(followups.trickle_tally_key("2026-12-10"), 3)  # a run killed before giving back
+    assert followups.trickle_details("2026-12-10") == {"queued": 0, "no_slot": 0}
+    assert int(redis.get(followups.trickle_tally_key("2026-12-10"))) == 3
 
 
 async def test_turned_off_before_it_runs_it_does_nothing(admin, fake):
     await _set(admin, 0)
-    assert followups.trickle_details() == {"queued": 0, "no_slot": 0}
+    assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
     assert _without_details() == {10, 11, 12, 13, 14}
 
 

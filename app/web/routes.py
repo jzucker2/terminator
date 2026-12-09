@@ -785,6 +785,7 @@ async def activity_page(
         gear_item=used,
         linked=await _account(session, user) is not None,
         details_pending=await run_in_threadpool(followups.details_pending, queue, activity.id),
+        details_outdated=activity.details_fetched_at is not None and strava.needs_details(activity),
     )
 
 

@@ -271,8 +271,20 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False)
 
 
-def _backfill(owner_id: uuid.UUID | None, count: int, *, in_turn: bool) -> dict[str, int]:
+@dataclass
+class Progress:
+    """How far a backfill got, readable if it raises partway: how many details jobs it queued,
+    and whether it raised while queueing one (that job may have been stored anyway)."""
+
+    queued: int = 0
+    queueing: bool = False
+
+
+def _backfill(
+    owner_id: uuid.UUID | None, count: int, *, in_turn: bool, progress: Progress | None = None
+) -> dict[str, int]:
     queue = get_queue()
+    progress = progress or Progress()
     user_id = str(owner_id) if owner_id else None
     chosen: list[tuple[uuid.UUID, uuid.UUID]] = []
     offset = 0
@@ -288,13 +300,22 @@ def _backfill(owner_id: uuid.UUID | None, count: int, *, in_turn: bool) -> dict[
             offset += BACKFILL_PAGE
     chosen = chosen[:count]
     slots = reserve_slots(queue.connection, len(chosen)) if chosen else []
-    queued, unused = 0, []
-    for (activity_id, owner), t in zip(chosen, slots, strict=False):
-        if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
-            queued += 1
-        else:  # one was queued for it meanwhile
-            unused.append(t)
-    release_slots(queue.connection, unused)
+    queued, unused, done = 0, [], 0
+    try:
+        for (activity_id, owner), t in zip(chosen, slots, strict=False):
+            progress.queueing = True
+            if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
+                queued += 1
+                progress.queued = queued
+            else:  # one was queued for it meanwhile
+                unused.append(t)
+            progress.queueing = False
+            done += 1
+    finally:
+        # Unused start times go back, and so, if queueing failed partway, do the ones after
+        # it. Not the failed one's: its job may have been stored before the error (a Redis
+        # timeout), and a running job must count towards the day. At worst one goes unused.
+        release_slots(queue.connection, unused + slots[done + 1 :])
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
     log.info(
@@ -320,6 +341,11 @@ def trickle_key(day: str) -> str:
     return f"strava:details-trickle:{day}"
 
 
+def trickle_tally_key(day: str) -> str:
+    """How much of that night's number its trickle has claimed, over all its runs."""
+    return f"strava:details-trickle:{day}:claimed"
+
+
 def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     """From worker maintenance: queue today's trickle, if it's on, past TRICKLE_HOUR, and not
     queued yet today. Returns whether it queued it. Cheap when there's nothing to do (one Redis
@@ -337,19 +363,67 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
         return False
     if not redis.set(key, "1", nx=True, ex=3 * 86400):  # another worker just did
         return False
-    enqueue(queue, trickle_details)
+    try:
+        enqueue(queue, trickle_details, local.date().isoformat(), retry=RETRY)
+    except Exception:
+        redis.delete(key)  # not queued: the next maintenance run tries again
+        raise
     log.info("strava.details_trickle_started", day=local.date().isoformat(), per_night=per_night)
     return True
 
 
-def trickle_details() -> dict[str, int]:
-    """Tonight's full details for older activities: DETAILS_PER_NIGHT of them (read now, so
-    turning it off stops one not yet started), users taking turns."""
+def claim_trickle(redis: Redis, tally: str, per_night: int) -> int:
+    """Claim what's left of the night's number (per_night less what `tally` says is claimed),
+    in one transaction: nothing is added that has to be given back. Returns the claim."""
+    for _ in range(10):
+        with redis.pipeline() as pipe:
+            try:
+                pipe.watch(tally)  # type: ignore[no-untyped-call]
+                claim = max(0, per_night - int(pipe.get(tally) or 0))
+                if claim == 0:
+                    pipe.unwatch()
+                    return 0
+                pipe.multi()
+                pipe.incrby(tally, claim)
+                pipe.expire(tally, 3 * 86400)
+                pipe.execute()
+                return claim
+            except WatchError:
+                continue  # another run claimed meanwhile: read again
+    return 0  # contended ten times over: leave it to the next run
+
+
+def trickle_details(day: str | None = None) -> dict[str, int]:
+    """The night of `day` (local date; today's in the server's TIMEZONE if not given, as for
+    a job queued by a version that didn't pass it): full details for DETAILS_PER_NIGHT older
+    activities (read now, so turning it off stops one not yet started), users taking turns.
+
+    It claims what's left of the night's number before queueing anything (claim_trickle, one
+    Redis transaction), so runs that overlap (a lost start key) can't claim more than that
+    between them, and gives back what it didn't queue when it ends, even by an error, so a
+    retry queues the rest. If it can't give it back (the worker killed, Redis down just then),
+    that night queues fewer, never more."""
     with sync_session() as session:
-        per_night = server_settings.details_per_night(session)
+        per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
     if per_night <= 0:
         return {"queued": 0, "no_slot": 0}
-    return _backfill(None, min(per_night, TRICKLE_MAX), in_turn=True)
+    if day is None:
+        day = server_time.now().astimezone(get_settings().timezone).date().isoformat()
+    tally = trickle_tally_key(day)
+    redis: Redis = get_queue().connection
+    claim = claim_trickle(redis, tally, per_night)
+    if claim == 0:
+        return {"queued": 0, "no_slot": 0}
+    progress = Progress()
+    try:
+        return _backfill(None, claim, in_turn=True, progress=progress)
+    finally:
+        # After an error while queueing a job, that one counts as used too: it may have been
+        # stored before the error (as _backfill keeps its start time), and a retry mustn't
+        # queue one more than the night's number. An error before queueing keeps nothing.
+        used = min(claim, progress.queued + progress.queueing)
+        if used < claim:
+            redis.decrby(tally, claim - used)
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:
@@ -386,7 +460,7 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         recent = [a.id for a in rows]
         outdoors = {a.id for a in rows if conditions.outdoors_and_recent(a, now)}
         # Not for a deactivated user: Strava's limits are shared.
-        no_details = {a.id for a in rows if a.details_fetched_at is None and user.is_active}
+        no_details = {a.id for a in rows if strava.needs_details(a) and user.is_active}
     if not recent:
         return
     queue = get_queue()

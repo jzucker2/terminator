@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Refuse commits on master or main: they change only through pull requests.
+# Installed by `make install` (git config core.hooksPath .githooks).
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+if [[ "$branch" == "master" || "$branch" == "main" ]]; then
+  echo "pre-commit: refusing to commit on $branch. Create a branch (git switch -c <name>) and open a pull request." >&2
+  exit 1
+fi

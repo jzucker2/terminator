@@ -312,7 +312,7 @@ async def test_one_backfill_at_a_time(linked, async_queue):
 
 async def test_settings_offers_a_backfill(linked):
     page = (await linked.get("/settings")).text
-    assert 'id="details"' in page and "5 of yours have none yet." in page
+    assert 'id="details"' in page and "5 of yours have none yet, or ones fetched before" in page
     r = await linked.post("/settings/details/backfill", data={"count": 10, "csrf": csrf(linked)})
     assert r.headers["location"] == "/settings?msg=details_backfill_queued#details"
     page = (await linked.get("/settings")).text

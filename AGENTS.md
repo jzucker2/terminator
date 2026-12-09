@@ -16,7 +16,7 @@ Use the Makefile. Run `make help` for the full list.
 
 | Task | Command |
 | --- | --- |
-| Install deps | `make install` (uses `uv sync --locked`) |
+| Install deps | `make install` (uses `uv sync --locked`, and turns on the git hooks) |
 | Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
 | Auto-fix | `make fmt` |
 | Tests | `make test` (needs Docker: testcontainers starts Postgres) |
@@ -36,6 +36,13 @@ from `make check` itself, never from filtered output:
   (`N passed`) is at the end with no failure after it.
 - Run `make fmt` (or `uv run ruff format .`) after editing, so formatting never fails the check.
 - After any fix, run all of `make check` again before committing, not just the step that failed.
+
+`master` changes only through pull requests: work on a branch, push the branch, open a PR.
+GitHub's branch protection enforces it; locally, git hooks in `.githooks` refuse a commit on
+`master` or `main` (`pre-commit`) and a push to them (`pre-push`), so you find out before
+GitHub refuses. `make install` turns them on (`git config core.hooksPath .githooks`), and so
+does a Claude Code `SessionStart` hook (`.claude/hooks/protect-master.sh`). If one refuses,
+make a branch (`git switch -c <name>`) and commit there; don't skip the hooks.
 
 Never use `pip`; add dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) so `uv.lock`
 updates.
@@ -120,7 +127,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Jobs run in `TerminatorWorker` (`app/worker/worker.py`), whose short heartbeat and
   maintenance every minute, idle or busy (`maintain_heartbeats`), make RQ notice dead jobs
   within about 2½ minutes even while the only worker runs a long sync; don't swap in RQ's
-  `Worker`.
+  `Worker`. It overrides RQ methods (`run_maintenance_tasks`, `maintain_heartbeats`);
+  `tests/test_worker_hooks.py` runs RQ's own loops to check they still call them, so an RQ
+  upgrade that renames or stops calling one fails there instead of silently.
 - **Resumable full syncs**: a full sync stores its place (`backfill_before`, the oldest start
   date stored, and `backfill_started_at`) in `strava_accounts` after each batch, via
   `write_if_still_linked(..., backfill_from=...)`, and resumes from it; completing clears it
@@ -138,8 +147,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   a third party is opt-in per user, off by default.
 - **Full details jobs** (`followups.fetch_details`, id `details-<activity id>`): one Strava
   call each, under `DETAILS_LIMIT` (one at a time) and `DETAILS_RETRY`. New recent activities
-  without `details_fetched_at` get one, and their webhook deliveries wait for it (`after=`).
-  Not for deactivated users (`is_active`), at queue time or run time.
+  without full details (`strava.needs_details`) get one, and their webhook deliveries wait
+  for it (`after=`). Not for deactivated users (`is_active`), at queue time or run time.
   Strava's read quota is shared by every user, so anything that queues many of them goes
   through `reserve_slots` (`at=`, scheduled jobs): 20 s apart, at most
   `STRAVA_DETAILS_PER_DAY` a UTC day, no more than two days ahead; never queue many at once.
@@ -150,8 +159,15 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   job wasn't queued (one appeared meanwhile) goes back with `release_slots`. The nightly
   trickle (`trickle_details`, server setting `details_per_night`, 0 = off) is started by
   `TerminatorWorker.run_maintenance_tasks` via `maybe_start_trickle` (once per local date, a
-  Redis key); it's a backfill for everyone with users in turn (`missing_details(in_turn=True)`).
+  Redis key, removed again if queueing fails; the job has `RETRY`); it's a backfill for
+  everyone with users in turn (`missing_details(in_turn=True)`). Each run claims its share of
+  `details_per_night` first (`trickle_tally_key`, INCRBY) and gives back what it didn't queue,
+  so retries and overlapping runs stay within it.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
+  Maintenance runs in the worker's own process, which forks a work horse per job: anything it
+  does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
+  pools it inherited (`tests/test_db_fork.py`). Keep it that way; never share connections
+  across a fork.
 - **Outbound webhooks** (`services/webhooks.py`): users' own URLs, so every address is
   untrusted. Every request goes through `target()` (refuses non-public addresses unless
   `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked
@@ -258,7 +274,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `details_fetched_at` (and `device_name`, which `activity_values` sets only when a summary
   has it). Set them in `detail_values`, not `activity_values`, so `upsert_activity` updates
   them only from full details and a sync can't clear them. Likewise a summary is merged into `raw` (keeping the
-  description, laps, splits, ...) while full details replace it.
+  description, laps, splits, ...) while full details replace it. `detail_values` also stores
+  `details_version` (`DETAILS_VERSION`): when you change what's taken from full details, bump
+  it, so stored details older than it count as missing (`needs_details`, and
+  `needs_details_clause` in SQL, kept in step) and backfills and the trickle fetch them again.
+  `tests/test_details_version.py` trips when `detail_values` changes, as a reminder.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
   `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
   `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from

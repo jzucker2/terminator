@@ -42,7 +42,7 @@
 <section class="card" id="details">
   <h2>Full details</h2>
   {#- Syncs store Strava's summaries; full details are one Strava call per activity. #}
-  <p class="muted">Syncs fetch summaries, which have no calories, description, temperature or perceived exertion. New activities get their full details by themselves; older ones can get them here, newest first. {% if missing_details %}{{ "{:,}".format(missing_details) }} of yours have none yet.{% else %}All of yours have them.{% endif %}</p>
+  <p class="muted">Syncs fetch summaries, which have no calories, description, temperature or perceived exertion. New activities get their full details by themselves; older ones can get them here, newest first. {% if missing_details %}{{ "{:,}".format(missing_details) }} of yours have none yet, or ones fetched before this version of {{ project_name }} took more from them.{% else %}All of yours have them.{% endif %}</p>
   {% if missing_details %}
   <form method="post" action="/settings/details/backfill" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
