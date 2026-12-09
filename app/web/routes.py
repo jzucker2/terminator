@@ -42,6 +42,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
 from app.models.rotation import RotationRules
+from app.models.server_setting import SourceSwitch
 from app.models.strava import (
     WORKOUT_TYPES,
     ActivitySums,
@@ -65,6 +66,7 @@ from app.models.user import (
 from app.services import (
     activities,
     api_keys,
+    conditions,
     devices,
     gear,
     presets,
@@ -137,6 +139,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "details_fetched": ("ok", "Got its full details from Strava."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
+    "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "columns_saved": ("ok", "Columns saved."),
     "gear_updated": ("ok", "Gear updated."),
     "gear_none_selected": ("error", "Check some gear first, then pick what to do with it."),
@@ -219,6 +222,11 @@ def _temperature(ctx: Context, celsius: float | None) -> str:
 
 
 @pass_context
+def _wind(ctx: Context, mps: float | None, degrees: float | None = None) -> str:
+    return charts.wind(mps, degrees, ctx.get("units", Units.metric))
+
+
+@pass_context
 def _pace_or_speed(
     ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
 ) -> str:
@@ -231,6 +239,7 @@ templates.env.filters.update(
     hours=charts.hours,
     elevation=_elevation,
     temperature=_temperature,
+    wind=_wind,
     when=_when,
     local=_local,
 )
@@ -725,11 +734,14 @@ async def activity_page(
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     used = await gear.get_gear(session, user.id, activity.gear_id) if activity.gear_id else None
+    weather, air_quality = await conditions.for_activity(session, activity.id)
     return render(
         request,
         "activity.html",
         user,
         activity=activity,
+        weather=weather,
+        air_quality=air_quality,
         description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
@@ -1386,8 +1398,15 @@ def bug_report_url() -> str:
     return f"{settings.repo_url.rstrip('/')}/issues/new?{urlencode(params)}"
 
 
+def _switch_state(source: SourceSwitch) -> str:
+    if not source.configured:
+        return "off (not set up)"
+    return "on" if source.enabled else "off (turned off by an admin)"
+
+
 async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
     settings = get_settings()
+    switches = await conditions.aswitches(session)
     return {
         "server": {
             "Environment": settings.environment,
@@ -1396,7 +1415,11 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Strava webhook": "on" if settings.strava_webhook_enabled else "off",
             "Prometheus metrics": "on" if settings.metrics_enabled else "off",
             "Finished jobs kept": f"{settings.job_result_ttl_s // 86400} days",
+            "Weather (NWS)": _switch_state(switches.weather),
+            "Air quality (AirNow)": _switch_state(switches.air_quality),
         },
+        "switches": switches,
+        "followup_max_age_days": settings.followup_max_age_days,
         "build": {
             "Version": get_version(),
             "Commit": settings.build_sha or "unknown",
@@ -1454,6 +1477,19 @@ async def save_strava_edits(
     session.add(user)
     await session.commit()
     return redirect("/settings", "preferences_saved", _anchor="strava-edits")
+
+
+@router.post("/settings/conditions", dependencies=[CSRFChecked])
+async def save_conditions(
+    session: SessionDep,
+    user: WebUser,
+    look_up_weather: Annotated[bool, Form()] = False,
+    look_up_air_quality: Annotated[bool, Form()] = False,
+) -> Response:
+    """Whether new outdoor activities get weather and air quality lookups (each on its own)."""
+    prefs = Preferences(look_up_weather=look_up_weather, look_up_air_quality=look_up_air_quality)
+    await users.set_preferences(session, user, prefs)
+    return redirect("/settings", "preferences_saved", _anchor="conditions")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])
@@ -1625,6 +1661,7 @@ async def _admin_page(
         status_code=status_code,
         users=await users.list_users(session),
         invites=await users.list_invites(session),
+        switches=await conditions.aswitches(session),
         **context,
     )
 
@@ -1663,6 +1700,18 @@ async def admin_user_action(
         )
     log.info("web.admin_user_updated", by=str(user.id), user_id=str(target.id), action=action)
     return redirect("/admin", "user_updated")
+
+
+@router.post("/admin/conditions", dependencies=[CSRFChecked])
+async def admin_conditions(
+    session: SessionDep,
+    user: WebSuperuser,
+    weather: Annotated[bool, Form()] = False,
+    air_quality: Annotated[bool, Form()] = False,
+) -> Response:
+    """Turn weather or air quality lookups on or off for everyone."""
+    await conditions.set_switches(session, user.id, weather, air_quality)
+    return redirect("/admin", "conditions_saved", _anchor="conditions")
 
 
 @router.post("/admin/invites", dependencies=[CSRFChecked])

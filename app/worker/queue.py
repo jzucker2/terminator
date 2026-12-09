@@ -6,7 +6,7 @@ from typing import Any
 
 from redis import Redis
 from redis.exceptions import WatchError
-from rq import Queue, RateLimit
+from rq import Queue, RateLimit, Retry
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
 
@@ -45,6 +45,7 @@ def enqueue(
     user_id: uuid.UUID | str | None = None,
     job_id: str | None = None,
     rate_limit: RateLimit | None = None,
+    retry: Retry | None = None,
 ) -> Job:
     """Enqueue a job the way GET /jobs expects: owner in meta, kept for `job_result_ttl_s`.
 
@@ -52,7 +53,8 @@ def enqueue(
     With `rate_limit`, at most its `concurrency` jobs sharing its key are queued or running at
     once (RQ's RateLimit, kept in Redis, so it holds across workers); the rest wait with
     status "rate_limited" and are queued oldest first as slots free up. A synchronous queue
-    (tests) runs jobs inline, one at a time, so the limit isn't passed there.
+    (tests) runs jobs inline, one at a time, so the limit isn't passed there. With `retry`, a
+    failed job runs again after its intervals.
     """
     meta = {"user_id": str(user_id)} if user_id is not None else {}
     return queue.enqueue(
@@ -62,6 +64,7 @@ def enqueue(
         result_ttl=get_settings().job_result_ttl_s,
         job_id=job_id,
         rate_limit=rate_limit if queue.is_async else None,
+        retry=retry,
     )
 
 

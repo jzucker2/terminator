@@ -14,6 +14,23 @@
   </form>
 </section>
 
+<section class="card" id="conditions">
+  <h2>Weather and air quality</h2>
+  {#- Opt-in, per source: each sends start locations to that service. #}
+  <form method="post" action="/settings/conditions" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    {% for field, label, service, source in [
+      ("look_up_weather", "Look up the weather for new outdoor activities", "the National Weather Service", switches.weather),
+      ("look_up_air_quality", "Look up the air quality for new outdoor activities", "the EPA's AirNow", switches.air_quality),
+    ] %}
+    <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if user[field] %}checked{% endif %}> {{ label }}</label>
+    {% if not source.on %}<p class="hint muted">Unavailable for now: {% if not source.configured %}this server hasn't set up {{ service }}{% else %}an admin turned it off for everyone{% endif %}. Your choice is kept for when it's back.</p>{% endif %}
+    {% endfor %}
+    <p class="hint muted">Both off by default. When one is on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service, or its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to that service. Both cover the US only; older activities, indoor ones and ones without a location are skipped.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="strava-edits">
   <h2>Strava edits</h2>
   <form method="post" action="/settings/strava-edits" class="stack">

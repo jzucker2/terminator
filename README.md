@@ -22,13 +22,21 @@ the GUI, uv, Docker Compose.
   - [Workout rotation](#workout-rotation)
   - [Timezone](#timezone)
   - [Jobs](#jobs)
+  - [How jobs run, and what happens when something fails](#how-jobs-run-and-what-happens-when-something-fails)
   - [Superusers](#superusers)
   - [API keys](#api-keys)
   - [Metrics](#metrics)
+- [Activity follow-ups](#activity-follow-ups)
+  - [Turning follow-ups on and off](#turning-follow-ups-on-and-off)
+  - [How follow-ups run](#how-follow-ups-run)
+  - [Weather (National Weather Service)](#weather-national-weather-service)
+  - [Air quality (EPA AirNow)](#air-quality-epa-airnow)
+  - [Adding a follow-up](#adding-a-follow-up)
+  - [Why our own clients](#why-our-own-clients)
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
-  - [Follow-up jobs for new activities](#follow-up-jobs-for-new-activities)
+  - [Outbound webhook for new activities](#outbound-webhook-for-new-activities)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -470,6 +478,41 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 - Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
   (see [Superusers](#superusers)).
 
+### How jobs run, and what happens when something fails
+
+Three services do the work, and each keeps a different part of it:
+
+- **API** (`api`): answers requests and **queues** jobs (a sync after linking Strava or the
+  Sync button, a webhook event). It never runs them, and it holds nothing a job needs.
+- **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
+  process: Strava syncs (a backfill pages through years of activities), webhook events, and
+  the follow-ups for new activities (weather, air quality), which it queues itself from inside
+  a sync.
+- **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
+  sync per user" claims and the `RateLimit` slots. It saves to disk (`--appendonly yes`, on
+  the `redisdata` volume), so it survives restarts.
+- **Postgres** holds what jobs produce. Syncs write activities in batches, each committed as
+  it goes, and every write is an upsert keyed on Strava's id, so running a job again is safe.
+  An incremental sync starts from the last sync that *completed*; until one has, every sync
+  is full.
+
+Before the API and worker start, the `migrate` service brings the database up to date, so new
+code never runs against an old schema.
+
+| Event | What happens |
+| --- | --- |
+| API dies or updates, worker keeps going | Running jobs aren't affected; the API only queues jobs and reads results. The Jobs page and Sync button come back with the API. |
+| Worker dies or updates during a backfill | Docker asks RQ to stop and waits only 10 seconds (its default), so a long sync gets killed. Batches already saved stay saved. The job looks "started" until RQ notices the worker is gone (its heartbeat stops), then it's marked failed. Until then, the Sync button thinks a sync is still running, and the job holds its `STRAVA_SYNC_CONCURRENCY` slot. Strava syncs aren't retried automatically; the next sync is a full one and catches up. Weather and air quality jobs have retries, so they run again. |
+| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail (untested). The containers restart on their own (`unless-stopped`). |
+| API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
+| Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
+| Database changes | The `migrate` service runs before the API and worker start. |
+
+**Jobs aren't lost.** They live in Redis, not in the API or worker containers. The weak spot is
+a long Strava sync during a worker update: it's cut off, stays "running" for a while, and
+isn't retried (see the to-do below). None of these failures has a test yet: the test queue
+runs jobs immediately, so a job can't be interrupted.
+
 ### Superusers
 
 A superuser is an ordinary user with the `is_superuser` flag set. It allows:
@@ -621,6 +664,148 @@ scrape_configs:
       - targets: ["api.example.com:8847"]
 ```
 
+## Activity follow-ups
+
+Follow-ups are work that starts by itself when a **new** activity arrives (from a sync or a
+Strava webhook event), as background jobs of their own. Each one is optional: every user turns
+on the ones they want, a superuser can turn any off for everyone, and the server has to be set
+up for it.
+
+| Follow-up | What it adds | Server setup | Status |
+| --- | --- | --- | --- |
+| [Weather](#weather-national-weather-service) | The weather at the start: conditions, temperature, humidity, dew point, wind | `NWS_USER_AGENT` | built |
+| [Air quality](#air-quality-epa-airnow) | The AQI at the start, its category and pollutant | `AIRNOW_API_KEY` | built |
+| [Outbound webhook](#outbound-webhook-for-new-activities) | POSTs the activity (with its weather and air quality) to a URL you choose | | planned |
+
+Results show on the activity page under "Conditions at the start", and in the API:
+
+```bash
+curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bearer $TOKEN"
+# {"weather": {"station_id": "KNYC", "temperature_c": 5.0, "wind_speed_mps": 5.0, ...,
+#   "source": "National Weather Service"},
+#  "air_quality": {"aqi": 57, "category": "Moderate", "pollutant": "PM2.5", ...}}
+```
+
+Either is `null` when nothing was found (or that follow-up was off).
+
+### Turning follow-ups on and off
+
+A follow-up runs only when all three of its switches are on:
+
+| Switch | Who | Default |
+| --- | --- | --- |
+| Set up on the server (its setting, below) | whoever runs the server | off until set |
+| On for everyone: Admin › Weather and air quality, or `PATCH /admin/conditions` `{"weather": false}` (`GET /admin/conditions` shows each one's state) | superusers | on |
+| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}` | each user, per follow-up | **off**, because it sends the activity's start location to that service |
+
+So a superuser can turn one off for everyone while its service isn't working, without anyone
+losing their own choice, and each user can have the weather without the air quality (or the
+reverse). Jobs check all three again when they run, so turning one off also stops jobs already
+queued. Settings tells users when one they turned on is unavailable, and why. The admin
+switches live in the `server_settings` table (Postgres, so every process sees them; no row
+means the default).
+
+Server settings, in `.env` (both examples, `.env.example` for development and
+`docs/deploy/env.example` for servers, list them, commented out):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](#weather-national-weather-service). |
+| `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](#air-quality-epa-airnow). |
+| `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
+
+Settings are read when the API and worker start, so after changing `.env` run
+`docker compose up -d` on a server (or `make up` locally) to recreate both. A blank value
+(`AIRNOW_API_KEY=`) counts as unset.
+
+### How follow-ups run
+
+Syncs and webhook events report activities stored for the first time to
+`app/worker/followups.py` (`new_activities`), after they're committed. Each new activity
+that's outdoors (not on a trainer, has a start location, an outdoor sport type such as Run,
+Ride, Hike or Swim) and recent (`FOLLOWUP_MAX_AGE_DAYS`) gets one job per follow-up that's on
+for its owner: `fetch_weather` and `fetch_air_quality`. Each job re-checks the switches, looks
+its data up and stores it in its own table (`activity_weather`, `activity_air_quality`: the
+values in SI columns, the full response in `raw`); running one again just updates the row.
+
+- **Only new, recent activities.** A full sync of years of activities doesn't send thousands
+  of requests, and there's no backfill (NWS keeps only about a week of observations anyway).
+- **One at a time per service.** Each follow-up's jobs run one at a time across all users (an
+  RQ `RateLimit`), which is polite to free services and keeps well inside AirNow's hourly
+  limit.
+- **Retries for outages.** When a service fails (down, 5xx), the job is retried after 1
+  minute, 10 minutes and 1 hour, then shows as failed in `GET /jobs`
+  (`source` `nws` or `airnow`, `kind` `weather` or `air_quality`). Nothing found (outside the
+  US, no station or reporting area nearby) isn't a failure: nothing is stored and nothing is
+  retried.
+- **US only**, for both services so far.
+
+### Weather (National Weather Service)
+
+`api.weather.gov` needs no key or account, but asks every request to say what the app is and
+how to reach whoever runs it. To turn weather on:
+
+1. Set `NWS_USER_AGENT` in `.env` to the app's name and a contact, e.g.
+   `NWS_USER_AGENT=terminator (you@example.com)` (an email or a URL).
+2. Recreate the API and worker (`docker compose up -d`, or `make up`).
+3. Users turn on "Look up the weather" in Settings.
+
+What it finds: the observation nearest the activity's start, from the nearest of up to three
+observation stations (`/points/{lat},{lon}`, then `/stations/{id}/observations` within an hour
+of the start). Which stations serve a point is kept in Redis for 30 days.
+
+### Air quality (EPA AirNow)
+
+AirNow needs a free API key. To turn air quality on:
+
+1. Request an account at https://docs.airnowapi.org/ (Log In › Request an AirNow API Account),
+   then log in: your key is on your account page.
+2. Set `AIRNOW_API_KEY` in `.env` (it's a secret: keep `.env` private).
+3. Recreate the API and worker (`docker compose up -d`, or `make up`).
+4. Users turn on "Look up the air quality" in Settings.
+
+What it finds: AirNow's worst reading near the start (AirNow calls its data preliminary). For
+an activity that started in the last two hours that's the current hour's, from AirNow's 2026
+API (`/aq/observation/current/ziplatlong`, which replaced `/aq/observation/latLong/current/`;
+AirNow picks the closest reading per pollutant within 25 miles). Otherwise it's that day's,
+from `/aq/observation/latLong/historical/` (within 25 miles). AirNow's 2026 change didn't
+mention that endpoint; if it's been retired, those activities just get no air quality (a 404
+or 410 there counts as nothing found, not as an outage to retry). The key travels in the
+request URL, so request URLs are never logged and AirNow's errors never include them.
+
+### Adding a follow-up
+
+1. A service in `app/services/` for the third party (sync httpx, tested with
+   `httpx.MockTransport`, never the real service), and its settings in `Settings`, in **both**
+   env examples and in the server settings table above (`tests/test_env_examples.py` fails
+   when an env example misses a setting).
+2. A job in `app/worker/followups.py`, queued from `new_activities` with a job id per
+   activity, a `RateLimit` and a `Retry`, and registered in `JOB_KINDS`.
+3. Its three switches: configured (its setting), an admin switch (a key in
+   `services/server_settings.py`) and a per-user opt-in on `User`, all checked in
+   `services/conditions.py` when queuing and when running, with
+   `test_every_combination_of_switches` extended to cover it.
+4. Its table, shown on the activity page and in the API, and a row in the table at the top of
+   this section.
+
+### Why our own clients
+
+`app/services/nws.py` and `app/services/airnow.py` are small httpx
+clients (a few GET requests each) rather than libraries from PyPI. These were considered:
+
+| Library | Why not (as of December 2026) |
+| --- | --- |
+| [pyairnow](https://pypi.org/project/pyairnow/) (MIT; Home Assistant uses it) | Async only (aiohttp), and our jobs are sync RQ functions, so each would need its own event loop and the image a second HTTP stack. It wraps current observations and forecasts but **not historical observations**, which most of our lookups use (activities usually sync more than two hours after they start). Its error handling doesn't tell us whether the API key can end up in messages, so we'd still wrap it. It's well kept, though: it followed AirNow's 2026 API, and its code was our reference for the new endpoint and fields. |
+| [pynws](https://pypi.org/project/pynws/) (MIT; Home Assistant uses it) | Async only (aiohttp, plus `metar` and `yarl`), and built for *current* conditions: pick a station, fetch its latest observation. We need the observation nearest an activity's start, possibly days ago (`start`/`end` on `/stations/{id}/observations`). It converts wind to km/h where we store m/s, and caches stations in memory where we keep them in Redis for all workers. |
+| [noaa-sdk](https://pypi.org/project/noaa-sdk/) | Last released in 2022; looks observations up by zip code, with no time range or unit conversion. |
+
+Owning the clients means noticing when an API changes, as AirNow's did in 2026. A failed
+lookup shows in `GET /jobs` as a failed `weather` or `air_quality` job with a message such as
+`AirNowError: AirNow answered 404 for /aq/observation/current/ziplatlong` (never the URL or
+key), and pyairnow's releases are a good early warning for AirNow changes. Revisit a library
+if the jobs become async, or if one covers what we use.
+
+
 ## Accounts and sign-ups
 
 **Who can sign up** is the `SIGNUPS` setting:
@@ -667,6 +852,15 @@ api, device, refresh; `result`: success, failure, inactive, rate_limited), `auth
 `auth_logouts_everywhere_total{by}`, and a `users{state}` gauge (active, inactive, superuser,
 strava_linked) counted at each scrape. There's no count of active sessions: logins aren't
 stored, so there's nothing to count.
+
+Logins and sign-ups refused by the limits above count as `result="rate_limited"`, so they're
+easy to alert on:
+
+```promql
+sum by (via) (increase(auth_logins_total{result="rate_limited"}[15m])) > 0  # a login limit was hit
+sum(rate(auth_logins_total{result="failure"}[5m]))                          # wrong passwords per second
+increase(auth_signups_total{result="rate_limited"}[1h]) > 0                 # the sign-up limit was hit
+```
 
 ## Phone app devices
 
@@ -742,59 +936,73 @@ Bigger features, roughly in order:
   counters in Redis and the API's `/metrics` reads them at scrape time (as it does the user
   gauge). Strava's calls to our webhook are already counted by the HTTP metrics, by route
   and status.
-- [ ] **Follow-up jobs for new activities**: weather and air quality for outdoor ones, a
-  webhook, and later others (planned below). The hook they start from is built.
+  - **Strava rate limiting as its own event**: today a 429 from Strava is only logged
+    (`strava.gear_fetch_failed error=RateLimitExceeded`, after which a sync stops asking), and
+    a rename or edit that hits it answers `429` with `edit_rate_limited`. The HTTP metrics
+    count that response, but not that Strava caused it. With the counter above it's
+    `terminator_strava_responses_total{status="429"}`, by caller, so you can alert on
+    `increase(...{status="429"}[15m]) > 0`.
+  - **How close we are to the limit**: the same hook records Strava's `X-RateLimit-Limit` and
+    `X-RateLimit-Usage` headers (15-minute and daily, both for all requests and for reads) as
+    gauges, e.g. `terminator_strava_rate_limit_usage{window="15m"}` beside
+    `terminator_strava_rate_limit{window="15m"}`, so an alert can fire before the limit is hit.
+  - **Syncs waiting on our own limit**: syncs held by `STRAVA_SYNC_CONCURRENCY` show as
+    `rate_limited` in `GET /jobs` only. A gauge of jobs by status and kind, counted at scrape
+    time like the user gauge, would put them in `/metrics` too (and show a stuck "started"
+    sync; see "Interrupted jobs").
+- [ ] **Interrupted jobs**: today an interrupted Strava sync isn't retried and keeps looking
+  "started" until RQ cleans it up (see
+  [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)). Give sync jobs a
+  `Retry`, so RQ's cleanup runs an abandoned one again (safe: writes are upserts); give the
+  worker a longer `stop_grace_period` in both compose files, so an update lets a batch
+  finish; and add tests that simulate an abandoned job (a worker that stops mid-job, then
+  StartedJobRegistry cleanup) and a Redis restart.
+- [ ] **Look up missing weather and air quality, without Strava**: follow-ups start only
+  when an activity is stored for the first time, so a full Strava sync never fills gaps (it
+  would spend Strava calls and queue nothing). Gaps happen when a user turns a source on after
+  activities synced, a superuser turns one back on or sets up `AIRNOW_API_KEY`, or a job fails
+  after its retries. Everything a lookup needs is already stored (start location and time,
+  sport, trainer), so: a "Look up missing weather and air quality" action in Settings and the
+  API (and maybe per activity), which finds the user's eligible activities with no
+  `activity_weather` / `activity_air_quality` row and queues the same jobs (same job ids,
+  rate limits, retries and three switches), once per user at a time (`enqueue_once`). Limits:
+  NWS keeps about a week of observations, so weather can't go further back; AirNow's daily
+  historical endpoint could reach further (if it survived the 2026 change; check with a real
+  key), which would need its own age limit beyond `FOLLOWUP_MAX_AGE_DAYS`, still rate
+  limited for AirNow's hourly cap.
+- [ ] **Job queue overhaul**: the queue grew one feature at a time and is due a rethink as a
+  whole, rather than more patches. Known problems and wants, so far:
+  - interrupted Strava syncs aren't retried and look "started" until RQ's cleanup (see
+    "Interrupted jobs" above), holding the user's one-sync claim and a
+    `STRAVA_SYNC_CONCURRENCY` slot meanwhile;
+  - the `enqueue_once` claims and `RateLimit` slots live beside RQ's own state in Redis, so
+    a dead job can leave either held; there's no tool to see or clear a stuck one;
+  - no visibility in `/metrics`: jobs by status and kind, waits, failures (see "Strava
+    response metrics");
+  - work that should be triggerable on its own isn't: follow-up backfills (above), re-fetching
+    one activity's details or gear, without a Strava sync;
+  - long syncs are one job: splitting them into resumable pages (keeping their place) would
+    make interruptions cheap and progress visible;
+  - no tests of failure modes (a worker stopping mid-job, Redis restarting).
 
-### Follow-up jobs for new activities
+  Options to weigh: keep RQ and add a small layer of our own (resumable jobs, a sweeper for
+  stuck claims, metrics), or move to a queue with these built in. Update "How jobs run, and
+  what happens when something fails" with whatever changes.
+- [ ] **Outbound webhook for new activities** (planned below). Weather and air quality, the
+  first follow-ups, are built (see [Activity follow-ups](#activity-follow-ups)).
 
-New activities will be able to start more work, such as looking up the weather (from the
-National Weather Service) and air quality (from the EPA's AirNow) for an outdoor run.
+### Outbound webhook for new activities
 
-**Built so far**: syncs and webhook events tell `app/worker/followups.py` the ids of activities
-stored for the first time, once they're committed (`new_activities(user_id, ids)`; one call per
-batch, so a full sync makes several). Updates to activities already stored don't count, and an
-activity is reported once however often it's synced again. Sync job results count them
-(`"new": 3`) and the log has `activities.new`. Nothing follows up yet.
-
-**The plan**:
-
-1. `new_activities` decides which activities get which follow-ups. Outdoor, for instance:
-   not `trainer`, has a start location (`start_latlng` in `raw`), and an outdoor sport type
-   (Run, Ride, Walk, Hike, ...). It enqueues one job per follow-up and activity, with
-   `enqueue_once` and a per-activity key (`weather:<activity id>`), so none is queued twice.
-2. Each follow-up is its own job and table, as Strava is a source of its own: for example
-   `fetch_weather` writes `activity_weather` and `fetch_air_quality` writes
-   `activity_air_quality`, with the values worth showing in columns (temperature, wind,
-   humidity; AQI and its category) and the full response in JSONB. They run independently, so
-   one failing or waiting on a rate limit doesn't hold up another. Tests use fake clients.
-3. The activity page shows what they found.
-4. Optionally, a **webhook**: a `send_webhook` job POSTs JSON about the activity to a URL you
-   set. To include the weather and air quality, it waits for those jobs (RQ's `depends_on`,
-   with `allow_dependency_failures=True`, so it still goes, without them, if one fails or is
-   skipped). Each webhook gets a secret, and every request is signed with it (an HMAC header),
-   so the receiver can tell it's really from here; it has a timeout and retries with backoff.
-   If users other than superusers can set one, private addresses (localhost, 192.168.x.x, the
-   Compose services) are refused unless a server setting allows them, so it can't be used to
-   reach the server's own network.
-
-**The two sources** (both US only, so activities elsewhere are skipped, not retried):
-
-- **NWS** (`api.weather.gov`): no key, but every request must send a `User-Agent` naming the
-  app and a contact (a setting, such as `NWS_USER_AGENT`). It takes a few calls:
-  `/points/{lat},{lon}` gives the nearby observation stations, then
-  `/stations/{id}/observations` gives readings, and the one closest to the start time wins.
-  Points rarely change stations, so that lookup is worth caching. NWS keeps only recent
-  observations (about a week), so it works for new activities but can't fill in history: the
-  job skips activities older than a few days.
-- **AirNow** (`airnowapi.org`): needs a free API key (a secret setting, such as
-  `AIRNOW_API_KEY`; air quality stays off until it's set). It has current and historical
-  observations by latitude and longitude; the historical ones are daily AQI per pollutant
-  (PM2.5, ozone), so older activities can be filled in too. Keys have an hourly request limit,
-  so its jobs get an RQ `RateLimit`, which matters most for a backfill.
-
-**To decide when building it**: a full sync brings in years of activities, so follow-ups
-probably run only for recent ones, with a separate, rate-limited backfill for the rest. And
-since start coordinates go to these services, lookups could be a per-user setting.
+Follow-ups for new activities start in `app/worker/followups.py` (`new_activities`), which
+already queues the weather and air quality lookups. The next would be a **webhook**: a
+`send_webhook` job POSTs JSON about the activity to a URL you set. To include the weather and
+air quality, it waits for those jobs (RQ's `depends_on`, with
+`allow_dependency_failures=True`, so it still goes, without them, if one fails or is skipped).
+Each webhook gets a secret, and every request is signed with it (an HMAC header), so the
+receiver can tell it's really from here; it has a timeout and retries with backoff. If users
+other than superusers can set one, private addresses (localhost, 192.168.x.x, the Compose
+services) are refused unless a server setting allows them, so it can't be used to reach the
+server's own network.
 
 ## Strava webhook (optional, off by default)
 

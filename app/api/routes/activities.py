@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import StravaActivity
+from app.models.conditions import ActivityConditions
 from app.models.strava import (
     ActivityCount,
     ActivityDetail,
@@ -19,7 +20,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, presets, strava
+from app.services import activities, conditions, presets, strava
 from app.services.activities import ActivityFilters
 
 router = APIRouter(prefix="/activities", tags=["activities"])
@@ -162,6 +163,21 @@ async def get_activity(
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     return activity
+
+
+@router.get("/{activity_id}/conditions")
+async def get_conditions(
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> ActivityConditions:
+    """Weather (National Weather Service) and air quality (AirNow) at the activity's start,
+    looked up after it was first synced if you turned that source on (`look_up_weather`,
+    `look_up_air_quality` in PATCH /users/me/preferences), the server had it on, and it was a
+    recent outdoor activity. SI units."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    weather, air_quality = await conditions.for_activity(session, activity_id)
+    return ActivityConditions(weather=weather, air_quality=air_quality)
 
 
 @router.post("/{activity_id}/fetch-details", response_model=ActivityDetail)

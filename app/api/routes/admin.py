@@ -8,8 +8,9 @@ from app.api.deps import SessionDep, SuperUser
 from app.core import auth_events
 from app.models import User
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
+from app.models.server_setting import ConditionsSwitches, ConditionsSwitchesUpdate
 from app.models.user import AdminUser, AdminUserUpdate
-from app.services import users
+from app.services import conditions, users
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -71,3 +72,21 @@ async def delete_invite(invite_id: uuid.UUID, session: SessionDep, admin: SuperU
     """Withdraw an invite (an unused code stops working)."""
     if not await users.delete_invite(session, invite_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found")
+
+
+@router.get("/conditions")
+async def get_conditions_switches(session: SessionDep, admin: SuperUser) -> ConditionsSwitches:
+    """Weather (NWS) and air quality (AirNow) lookups for everyone. A source is `on` when the
+    server set it up (`configured`: NWS_USER_AGENT / AIRNOW_API_KEY) and no superuser turned
+    it off (`enabled`, on by default). Users still turn each on for themselves."""
+    return await conditions.aswitches(session)
+
+
+@router.patch("/conditions")
+async def set_conditions_switches(
+    body: ConditionsSwitchesUpdate, session: SessionDep, admin: SuperUser
+) -> ConditionsSwitches:
+    """Turn weather or air quality lookups off (or back on) for everyone, e.g. while a source
+    isn't working. Fields left out stay as they are. Jobs already queued check again when they
+    run, so they skip too."""
+    return await conditions.set_switches(session, admin.id, body.weather, body.air_quality)

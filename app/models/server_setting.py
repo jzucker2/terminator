@@ -1,0 +1,45 @@
+"""Server-wide switches that superusers change at runtime (Admin page, /admin API), as opposed
+to Settings, which come from the environment at startup. One row per key, the value as JSON;
+a missing row means the default (see services/server_settings.py). Postgres, not Redis, so a
+switch is kept like any other data and every API and worker process sees it.
+"""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import Column, ForeignKey, String
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlmodel import Field, SQLModel
+
+from app.models.base import Timestamps
+
+
+class ServerSetting(Timestamps, table=True):
+    __tablename__ = "server_settings"
+
+    key: str = Field(sa_column=Column(String(64), primary_key=True))
+    value: Any = Field(sa_column=Column(JSONB, nullable=False))
+    # Who last changed it (None once that account is gone).
+    updated_by: uuid.UUID | None = Field(
+        default=None, sa_column=Column(ForeignKey("users.id", ondelete="SET NULL"))
+    )
+
+
+class SourceSwitch(SQLModel):
+    """One lookup source, server-wide."""
+
+    configured: bool  # the server has its setting (NWS_USER_AGENT / AIRNOW_API_KEY)
+    enabled: bool  # a superuser's switch (on unless turned off)
+    on: bool  # both: lookups happen, for users who turned them on
+
+
+class ConditionsSwitches(SQLModel):
+    """Weather and air quality lookups, server-wide (GET/PATCH /admin/conditions)."""
+
+    weather: SourceSwitch
+    air_quality: SourceSwitch
+
+
+class ConditionsSwitchesUpdate(SQLModel):
+    weather: bool | None = None
+    air_quality: bool | None = None

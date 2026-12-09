@@ -25,3 +25,5 @@ def configure_logging() -> None:
         wrapper_class=structlog.make_filtering_bound_logger(level),
     )
     logging.basicConfig(level=level, format="%(message)s")
+    # httpx logs every request's URL at INFO, and AirNow takes its API key in the URL.
+    logging.getLogger("httpx").setLevel(max(level, logging.WARNING))

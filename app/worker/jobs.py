@@ -58,6 +58,8 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     for func, kind in (
         (sync_strava_activities, ("strava", "strava_sync")),
         (handle_strava_event, ("strava", "strava_webhook")),
+        (followups.fetch_weather, ("nws", "weather")),
+        (followups.fetch_air_quality, ("airnow", "air_quality")),
     )
 }
 
