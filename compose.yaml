@@ -70,6 +70,10 @@ services:
   worker:
     <<: *terminator
     command: ["python", "-m", "app.worker"]
+    # On SIGTERM (an update, `docker compose down`) RQ lets the running job finish; Docker
+    # waits this long before SIGKILL (10 s by default). Short jobs finish; a long sync that
+    # doesn't is retried, and resumes where it stopped (README "How jobs run").
+    stop_grace_period: 60s
     healthcheck:
       disable: true
     depends_on:

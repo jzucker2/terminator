@@ -1,0 +1,389 @@
+"""Looking up missing weather and air quality (without Strava), and the admin Jobs page and
+API: counts by kind, retrying failed jobs, checking for stuck ones."""
+
+from datetime import timedelta
+
+import fakeredis
+import pytest
+from rq import Queue, SimpleWorker
+from rq.job import Job
+
+from app.models import ActivityAirQuality, ActivityWeather
+from app.services import jobs as job_service
+from app.services import strava
+from app.worker import followups, jobs
+from app.worker.queue import enqueue, enqueue_once, enqueue_unless_active, get_queue
+from tests.test_activities import _add, _user_id
+from tests.test_conditions import (  # noqa: F401 (fixtures)
+    NOW,
+    START,
+    WHERE,
+    _admin_switches,
+    _opt_in,
+    _rows,
+    redis,
+    sources,
+)
+from tests.test_web import csrf, make_superuser, signup
+
+MISSING = "/api/v1/activities/conditions/lookup-missing"
+ADMIN_MISSING = "/api/v1/admin/conditions/lookup-missing"
+
+
+@pytest.fixture(autouse=True)
+def no_strava(monkeypatch):
+    """None of this may call Strava."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("Strava was called")
+
+    monkeypatch.setattr(strava, "new_client", refuse)
+
+
+async def _headers(client) -> dict[str, str]:
+    """runner@example.com's API token."""
+    from tests.test_web import _api_headers
+
+    return await _api_headers(client)
+
+
+def _activities(uid):
+    """One with both already, one with neither, one with only the weather, and three that
+    don't qualify (too old, on a trainer, indoors)."""
+    done = _add(uid, 1, START, **WHERE)
+    neither = _add(uid, 2, START - timedelta(hours=3), **WHERE)
+    half = _add(uid, 3, START - timedelta(hours=5), **WHERE)
+    _add(uid, 4, NOW - timedelta(days=10), **WHERE)
+    _add(uid, 5, START, trainer=True, **WHERE)
+    _add(uid, 6, START, sport_type="Workout", **WHERE)
+    followups.fetch_weather(str(done))
+    followups.fetch_air_quality(str(done))
+    followups.fetch_weather(str(half))
+    return done, neither, half
+
+
+async def test_your_missing_lookups(client, sources, queue):
+    await signup(client)
+    _opt_in()
+    uid = _user_id()
+    done, neither, half = _activities(uid)
+    sources.requests.clear()
+
+    r = await client.post(MISSING, headers=await _headers(client))
+    assert r.status_code == 202 and r.json()["already_queued"] is False
+    result = Job.fetch(r.json()["job_id"], connection=queue.connection).return_value()
+    assert result == {"activities": 2, "queued": 3}  # neither: both; half: air quality
+    weather = {w.activity_id for w in _rows(ActivityWeather)}
+    air = {a.activity_id for a in _rows(ActivityAirQuality)}
+    assert weather == {done, neither, half} and air == {done, neither, half}
+    # Nothing asked again for what was already there.
+    assert sum(p.startswith("/stations/") for p in sources.paths()) == 1
+    assert sum(p.startswith("/aq/") for p in sources.paths()) == 2
+
+
+@pytest.mark.parametrize(
+    ("user_weather", "user_air", "admin_weather", "expect_weather", "expect_air"),
+    [
+        (True, True, None, True, True),
+        (True, False, None, True, False),
+        (False, True, None, False, True),
+        (True, True, False, False, True),  # turned off for everyone
+        (False, False, None, False, False),
+    ],
+)
+async def test_only_the_sources_that_are_on(
+    client, sources, user_weather, user_air, admin_weather, expect_weather, expect_air
+):
+    await signup(client)
+    _opt_in(weather=user_weather, air_quality=user_air)
+    _admin_switches(weather=admin_weather)
+    run = _add(_user_id(), 1, START, **WHERE)
+    await client.post(MISSING, headers=await _headers(client))
+    assert len(_rows(ActivityWeather)) == int(expect_weather)
+    assert len(_rows(ActivityAirQuality)) == int(expect_air)
+    assert any(p.startswith("/stations/") for p in sources.paths()) is expect_weather
+    assert run is not None
+
+
+async def test_yours_only_and_everyones_from_admin(client, sources):
+    await signup(client)
+    await signup(client, "other@example.com")
+    for email in ("runner@example.com", "other@example.com"):
+        _opt_in(email=email)
+    mine = _add(_user_id(), 1, START, **WHERE)
+    theirs = _add(_user_id("other@example.com"), 2, START, **WHERE)
+    headers = await _headers(client)  # runner@example.com
+    await client.post(MISSING, headers=headers)
+    assert {w.activity_id for w in _rows(ActivityWeather)} == {mine}
+
+    assert (await client.post(ADMIN_MISSING, headers=headers)).status_code == 403
+    make_superuser()
+    r = await client.post(ADMIN_MISSING, headers=headers)
+    assert r.status_code == 202
+    assert {w.activity_id for w in _rows(ActivityWeather)} == {mine, theirs}
+
+
+async def test_from_settings(client, sources):
+    await signup(client)
+    page = (await client.get("/settings")).text
+    assert "/settings/conditions/missing" not in page  # nothing turned on
+    _opt_in()
+    page = (await client.get("/settings")).text
+    assert "Look up missing weather and air quality" in page
+    _add(_user_id(), 1, START, **WHERE)
+    r = await client.post("/settings/conditions/missing", data={"csrf": csrf(client)})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/settings?msg=lookups_queued#conditions"
+    assert len(_rows(ActivityWeather)) == len(_rows(ActivityAirQuality)) == 1
+    r = await client.post("/settings/conditions/missing", data={})  # no CSRF token
+    assert r.status_code == 403
+
+
+# --- One at a time ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def async_queue(app, queue) -> Queue:
+    q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    return q
+
+
+async def test_one_look_up_at_a_time(client, sources, async_queue):
+    await signup(client)
+    headers = await _headers(client)
+    first = (await client.post(MISSING, headers=headers)).json()
+    second = (await client.post(MISSING, headers=headers)).json()
+    assert second == {**first, "already_queued": True}
+    r = await client.post("/settings/conditions/missing", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=lookups_running#conditions"
+
+
+def noop(*args) -> str:
+    return "ok"
+
+
+def boom(*args) -> None:
+    raise RuntimeError("boom")
+
+
+def test_a_pending_lookup_isnt_queued_twice():
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    assert enqueue_unless_active(q, "weather-a1", noop) is not None
+    assert enqueue_unless_active(q, "weather-a1", noop) is None  # still queued
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert enqueue_unless_active(q, "weather-a1", noop) is not None  # finished: again
+
+
+def test_a_failed_lookup_runs_again_and_leaves_the_failed_list():
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue_unless_active(q, "weather-a1", boom)
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert "weather-a1" in q.failed_job_registry.get_job_ids()
+    assert enqueue_unless_active(q, "weather-a1", noop) is not None
+    assert "weather-a1" not in q.failed_job_registry.get_job_ids()
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert Job.fetch("weather-a1", connection=q.connection).get_status() == "finished"
+
+
+# --- Admin: Jobs -------------------------------------------------------------------------
+
+
+async def test_admin_jobs_api(client, auth_headers):
+    path = "/api/v1/admin/jobs"
+    assert (await client.get(path, headers=auth_headers)).status_code == 403
+    assert (await client.post(f"{path}/cleanup", headers=auth_headers)).status_code == 403
+    assert (
+        await client.post(f"{path}/weather/retry-failed", headers=auth_headers)
+    ).status_code == 403
+    make_superuser()
+    kinds = {k["kind"]: k for k in (await client.get(path, headers=auth_headers)).json()}
+    # Every kind, even with no jobs yet.
+    assert set(kinds) >= {
+        "strava_sync",
+        "strava_webhook",
+        "weather",
+        "air_quality",
+        "lookup_missing",
+    }
+    assert kinds["weather"] == {
+        "source": "nws",
+        "kind": "weather",
+        "waiting": 0,
+        "running": 0,
+        "failed": 0,
+        "finished": 0,
+    }
+    r = await client.post(f"{path}/cleanup", headers=auth_headers)
+    assert r.json() == {"abandoned": 0}
+    r = await client.post(f"{path}/nonsense/retry-failed", headers=auth_headers)
+    assert r.status_code == 404
+
+
+async def test_admin_clear_failed_api(client, auth_headers, queue):
+    path = "/api/v1/admin/jobs"
+    enqueue(queue, boom)  # the test queue runs it inline: it fails
+    enqueue(queue, boom)
+    assert (await client.post(f"{path}/boom/clear-failed", headers=auth_headers)).status_code == 403
+    make_superuser()
+    # Any kind listed, even one this release doesn't know (it can't be retried).
+    r = await client.post(f"{path}/boom/clear-failed", headers=auth_headers)
+    assert r.json() == {"cleared": 2}
+    assert queue.failed_job_registry.get_job_ids() == []
+    r = await client.post(f"{path}/weather/clear-failed", headers=auth_headers)
+    assert r.json() == {"cleared": 0}
+
+
+def test_kind_counts():
+    q = Queue("counts", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue(q, followups.fetch_weather, "a1")
+    enqueue(q, followups.fetch_weather, "a2")
+    enqueue(q, boom)  # not a registered kind: listed by its function name
+    SimpleWorker([q], connection=q.connection).work(burst=True)  # the weather jobs fail too
+    enqueue(q, followups.fetch_weather, "a3")
+    counts = {k.kind: k for k in job_service.kind_counts(q)}
+    assert (counts["weather"].waiting, counts["weather"].failed) == (1, 2)
+    assert counts["boom"].failed == 1 and counts["boom"].source == "other"
+
+
+def test_retry_failed_lookups():
+    q = Queue("retry", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue(q, boom)
+    job = enqueue(q, followups.fetch_weather, "a1")
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert job_service.retry_failed(q, "weather") == 1
+    assert Job.fetch(job.id, connection=q.connection).get_status() == "queued"
+    assert len(q.failed_job_registry.get_job_ids()) == 1  # the other kind stays failed
+
+
+def test_clear_failed():
+    q = Queue("clear", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue(q, boom)  # not a registered kind
+    weather = [enqueue(q, followups.fetch_weather, a) for a in ("a1", "a2")]
+    SimpleWorker([q], connection=q.connection).work(burst=True)  # all three fail
+    assert len(q.failed_job_registry.get_job_ids()) == 3
+    assert job_service.clear_failed(q, "weather") == 2
+    assert len(q.failed_job_registry.get_job_ids()) == 1  # the other kind stays
+    assert not any(Job.exists(j.id, connection=q.connection) for j in weather)  # deleted
+    assert {k.kind: k.failed for k in job_service.kind_counts(q)}["weather"] == 0
+    assert job_service.clear_failed(q, "boom") == 1  # an old release's kind can be cleared
+    assert job_service.clear_failed(q, "weather") == 0
+
+
+def test_retrying_failed_syncs_keeps_one_per_user(monkeypatch):
+    q = Queue("retry", connection=fakeredis.FakeRedis(), is_async=True)
+    monkeypatch.setattr(strava, "sync_activities", boom)  # Strava is down
+    failed = enqueue(q, jobs.sync_strava_activities, "u1", user_id="u1")  # no retries left
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert q.failed_job_registry.get_job_ids() == [failed.id]
+    # The user has a sync queued already: retrying the failed one doesn't add a second.
+    running = enqueue_once(q, jobs.strava_sync_key("u1"), noop, user_id="u1")
+    assert job_service.retry_failed(q, "strava_sync") == 1
+    assert q.failed_job_registry.get_job_ids() == []
+    assert q.get_job_ids() == [running.job_id]
+    # Without one, the retry is that user's sync (through the same claim).
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    failed = enqueue(q, jobs.sync_strava_activities, "u1", user_id="u1")
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert job_service.retry_failed(q, "strava_sync") == 1
+    claimed = q.connection.get(jobs.strava_sync_key("u1")).decode()
+    assert q.get_job_ids() == [claimed]
+    assert Job.fetch(claimed, connection=q.connection).args == ("u1",)
+
+
+async def test_admin_jobs_page(client, sources):
+    await signup(client)
+    assert (await client.get("/admin/jobs")).status_code == 403
+    make_superuser()
+    page = (await client.get("/admin/jobs")).text
+    for title in ("Strava syncs", "Weather", "Air quality", "Look up missing"):
+        assert f"<h2>{title}</h2>" in page
+    assert "Check for stuck jobs now" in page
+    assert 'aria-current="page">Jobs</a>' in page
+    assert "Retry failed" not in page  # nothing failed
+
+    r = await client.post("/admin/jobs/cleanup", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/admin/jobs?msg=jobs_checked"
+    r = await client.post("/admin/jobs/retry", data={"kind": "weather", "csrf": csrf(client)})
+    assert r.headers["location"] == "/admin/jobs?msg=jobs_retried#weather"
+    r = await client.post("/admin/jobs/retry", data={"kind": "nope", "csrf": csrf(client)})
+    assert r.status_code == 400
+    _opt_in()
+    _add(_user_id(), 1, START, **WHERE)
+    r = await client.post("/admin/conditions/missing", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/admin/jobs?msg=lookups_queued#lookup_missing"
+    assert len(_rows(ActivityWeather)) == 1
+    r = await client.post("/admin/jobs/cleanup", data={})  # no CSRF token
+    assert r.status_code == 403
+
+
+def test_every_kind_of_job_has_a_title_on_the_admin_page():
+    from app.web.routes import JOB_TITLES
+
+    assert set(JOB_TITLES) == {kind for _, kind in jobs.JOB_KINDS.values()}
+
+
+async def test_retry_is_offered_only_for_kinds_this_release_knows(client, sources, monkeypatch):
+    from app.models.job import JobKindCounts
+
+    def counts(kind: str, source: str = "other") -> JobKindCounts:
+        return JobKindCounts(source=source, kind=kind, waiting=0, running=0, failed=2, finished=0)
+
+    # A failed job of an old release's kind can't be retried (POST answers 400): no button.
+    rows = [counts("weather", "nws"), counts("app.worker.jobs.renamed_long_ago")]
+    monkeypatch.setattr(job_service, "kind_counts", lambda q: rows)
+    await signup(client)
+    make_superuser()
+    page = (await client.get("/admin/jobs")).text
+    assert page.count("Retry failed") == 1
+    assert 'name="kind" value="weather"' in page
+    # Clearing works for any kind, the old one included.
+    assert page.count("Clear failed") == 2
+    assert 'name="kind" value="app.worker.jobs.renamed_long_ago"' in page
+    assert 'data-confirm="Retry 2 failed jobs (Weather)?"' in page
+    assert 'data-confirm="Clear 2 failed jobs (app.worker.jobs.renamed_long_ago)?"' in page
+    rows[0] = counts("weather", "nws").model_copy(update={"failed": 1})
+    page = (await client.get("/admin/jobs")).text
+    assert 'data-confirm="Clear 1 failed job (Weather)?"' in page
+
+
+async def test_clear_failed_from_the_admin_page(client, sources, queue):
+    enqueue(queue, boom)  # fails inline
+    await signup(client)
+    data = {"kind": "boom", "csrf": csrf(client)}
+    assert (await client.post("/admin/jobs/clear", data=data)).status_code == 403
+    make_superuser()
+    assert (await client.post("/admin/jobs/clear", data={"kind": "boom"})).status_code == 403
+    r = await client.post("/admin/jobs/clear", data=data)
+    assert r.headers["location"] == "/admin/jobs?msg=jobs_cleared#boom"
+    assert queue.failed_job_registry.get_job_ids() == []
+    assert "Failed jobs cleared." in (await client.get(r.headers["location"])).text
+
+
+def test_a_lookup_queued_again_doesnt_inherit_the_old_results_expiry():
+    """RQ keeps an existing key's expiry when a job id is reused: a lookup queued over a
+    finished one would vanish from Redis when the old result expired, maybe before it ran."""
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue_unless_active(q, "weather-a1", noop)
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    key = Job.fetch("weather-a1", connection=q.connection).key
+    assert q.connection.ttl(key) > 0  # the finished result's expiry
+    assert enqueue_unless_active(q, "weather-a1", noop) is not None
+    assert q.connection.ttl(key) == -1  # a queued job never expires
+    assert "weather-a1" not in q.finished_job_registry.get_job_ids()
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (7 * 86400, "7 days"),
+        (86400, "1 day"),
+        (12 * 3600, "12 hours"),
+        (3600, "1 hour"),
+        (60, "1 hour"),
+    ],
+)
+def test_retention_reads_well(seconds, text):
+    from app.web.routes import _retention
+
+    assert _retention(seconds) == text

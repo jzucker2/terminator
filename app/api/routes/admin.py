@@ -1,16 +1,31 @@
-"""Superusers manage accounts and invites."""
+"""Superusers manage accounts, invites, server switches and background jobs."""
 
 import uuid
 
+import structlog
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 
-from app.api.deps import SessionDep, SuperUser
+from app.api.deps import QueueDep, SessionDep, SuperUser
 from app.core import auth_events
 from app.models import User
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
+from app.models.job import (
+    CleanupResult,
+    ClearResult,
+    JobKindCounts,
+    LookupQueued,
+    RetryResult,
+)
 from app.models.server_setting import ConditionsSwitches, ConditionsSwitchesUpdate
 from app.models.user import AdminUser, AdminUserUpdate
 from app.services import conditions, users
+from app.services import jobs as job_service
+from app.worker import followups
+from app.worker.jobs import JOB_KINDS
+from app.worker.queue import enqueue_once
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -90,3 +105,50 @@ async def set_conditions_switches(
     isn't working. Fields left out stay as they are. Jobs already queued check again when they
     run, so they skip too."""
     return await conditions.set_switches(session, admin.id, body.weather, body.air_quality)
+
+
+@router.get("/jobs")
+async def job_kinds(queue: QueueDep, admin: SuperUser) -> list[JobKindCounts]:
+    """Every kind of background job, across all users, with how many are waiting (queued,
+    waiting for a rate limit slot, or scheduled to be retried), running, failed and finished
+    (within JOB_RESULT_TTL_S)."""
+    return await run_in_threadpool(job_service.kind_counts, queue)
+
+
+@router.post("/jobs/cleanup")
+async def clean_up_jobs(queue: QueueDep, admin: SuperUser) -> CleanupResult:
+    """Check for jobs whose worker died now, rather than at the worker's next maintenance
+    (every minute): each is retried if it has retries left, otherwise moved to failed, and its
+    claims and rate limit slots are freed."""
+    return CleanupResult(abandoned=await run_in_threadpool(job_service.clean_up, queue))
+
+
+@router.post("/jobs/{kind}/retry-failed")
+async def retry_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> RetryResult:
+    """Run every failed job of this kind (e.g. `weather`) again. Strava syncs go back through
+    the one-sync-per-user rule."""
+    if kind not in {k for _, k in JOB_KINDS.values()}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown kind of job")
+    return RetryResult(requeued=await run_in_threadpool(job_service.retry_failed, queue, kind))
+
+
+@router.post("/jobs/{kind}/clear-failed")
+async def clear_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> ClearResult:
+    """Delete every failed job of this kind, and its error (failed jobs are otherwise kept a
+    year). Any kind `GET /admin/jobs` lists, including an old release's, which can't be
+    retried; a kind with no failed jobs clears nothing."""
+    cleared = await run_in_threadpool(job_service.clear_failed, queue, kind)
+    log.info("admin.jobs_cleared", by=str(admin.id), kind=kind, count=cleared)
+    return ClearResult(cleared=cleared)
+
+
+@router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)
+async def lookup_missing_for_everyone(queue: QueueDep, admin: SuperUser) -> LookupQueued:
+    """Queue weather and air quality lookups for every user's recent outdoor activities that
+    don't have them yet (only users who turned a source on). Never calls Strava."""
+    queued = await run_in_threadpool(
+        enqueue_once, queue, followups.missing_key(None), followups.lookup_missing, None
+    )
+    return LookupQueued(
+        job_id=queued.job_id, status=queued.status, already_queued=not queued.created
+    )

@@ -294,6 +294,18 @@ async def test_webhook_delete_needs_strava_confirmation(client, auth_headers, fa
     assert r.json()["total"] == 1
 
 
+async def test_webhook_event_for_an_activity_strava_no_longer_has(client, auth_headers, fake):
+    """Deleted (or made private) right after the event: done, not failed, so not retried."""
+    from app.worker import jobs
+
+    await _link(client, auth_headers, fake)
+    fake.missing.add(777)
+    result = jobs.handle_strava_event(_event(aspect_type="create", object_id=777))
+    assert result["object_id"] == 777
+    with sync_session() as s:
+        assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 777)).first() is None
+
+
 async def test_webhook_deauth_needs_strava_confirmation(client, auth_headers, fake):
     await _link(client, auth_headers, fake)
     deauth = _event(
@@ -422,7 +434,7 @@ async def test_new_activities_are_reported_once(client, auth_headers, fake, monk
     with sync_session() as s:
         rows = {a.strava_id: a for a in s.exec(select(StravaActivity))}
         user_id = s.exec(select(StravaAccount)).one().user_id
-    assert heard == [(user_id, [rows[1].id, rows[2].id])]
+    assert heard == [(user_id, [rows[2].id, rows[1].id])]  # a full sync lists newest first
 
     # Seen again by the next sync (the overlap), they aren't new; a third one is.
     heard.clear()

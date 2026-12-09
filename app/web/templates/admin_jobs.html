@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Jobs · Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "_admin_tabs.html" %}
+
+<section class="card" id="stuck">
+  <h2>Background jobs</h2>
+  <p class="muted">Every user's jobs, by kind. Waiting includes jobs queued, waiting for a free slot under a rate limit, and failed jobs scheduled to be retried. Finished jobs are counted for {{ retention }}, failed ones for a year.</p>
+  <p class="muted">A job whose worker died (a deploy, a crash) is noticed within a couple of minutes and retried if it has retries left, otherwise counted as failed. To check now:</p>
+  <form method="post" action="/admin/jobs/cleanup">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="secondary-btn">Check for stuck jobs now</button>
+  </form>
+</section>
+
+{% for row in kinds %}
+{% set title, description = titles.get(row.kind, (row.kind, "")) %}
+<section class="card job-kind" id="{{ row.kind }}">
+  <h2>{{ title }}</h2>
+  {% if description %}<p class="muted">{{ description }}</p>{% endif %}
+  <dl class="stats">
+    <div><dt>Waiting</dt><dd>{{ "{:,}".format(row.waiting) }}</dd></div>
+    <div><dt>Running</dt><dd>{{ "{:,}".format(row.running) }}</dd></div>
+    <div><dt>Failed</dt><dd>{{ "{:,}".format(row.failed) }}</dd></div>
+    <div><dt>Finished</dt><dd>{{ "{:,}".format(row.finished) }}</dd></div>
+  </dl>
+  {% if row.failed or row.kind == "lookup_missing" %}
+  <div class="job-actions">
+    {% if row.failed and row.kind in titles %}{# only kinds this release knows can be retried #}
+    <form method="post" action="/admin/jobs/retry">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="kind" value="{{ row.kind }}">
+      <button type="submit" class="small secondary-btn" data-confirm="Retry {{ row.failed }} failed job{{ 's' if row.failed != 1 else '' }} ({{ title }})?">Retry failed</button>
+    </form>
+    {% endif %}
+    {% if row.failed %}
+    <form method="post" action="/admin/jobs/clear">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="kind" value="{{ row.kind }}">
+      <button type="submit" class="small danger" data-confirm="Clear {{ row.failed }} failed job{{ 's' if row.failed != 1 else '' }} ({{ title }})?" data-confirm-detail="They won't be retried, and their errors are deleted." data-confirm-button="Clear">Clear failed</button>
+    </form>
+    {% endif %}
+    {% if row.kind == "lookup_missing" %}
+    {% if switches.weather.on or switches.air_quality.on %}
+    <form method="post" action="/admin/conditions/missing">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="small">Look up missing for everyone</button>
+    </form>
+    {% else %}
+    <p class="hint muted">Weather and air quality are both off for the server (see <a href="/admin#conditions">Users and invites › Weather and air quality</a>).</p>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

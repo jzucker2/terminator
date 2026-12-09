@@ -29,6 +29,13 @@
     <p class="hint muted">Both off by default. When one is on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service, or its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to that service. Both cover the US only; older activities, indoor ones and ones without a location are skipped.</p>
     <button type="submit">Save</button>
   </form>
+  {% if (switches.weather.on and user.look_up_weather) or (switches.air_quality.on and user.look_up_air_quality) %}
+  <form method="post" action="/settings/conditions/missing" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <p class="hint muted">Recent activities without them (synced before you turned a source on, or a lookup that failed) can be looked up now, from what's already stored: no Strava calls.</p>
+    <button type="submit" class="secondary-btn">Look up missing weather and air quality</button>
+  </form>
+  {% endif %}
 </section>
 
 <section class="card" id="strava-edits">

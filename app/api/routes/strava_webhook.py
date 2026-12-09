@@ -48,5 +48,5 @@ async def receive(event: StravaEvent, queue: QueueDep) -> dict[str, bool]:
     if expected is not None and event.subscription_id != expected:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown subscription")
     # Strava expects a 200 within 2 seconds, so just enqueue and return.
-    enqueue(queue, jobs.handle_strava_event, event.model_dump())
+    enqueue(queue, jobs.handle_strava_event, event.model_dump(), retry=jobs.WEBHOOK_RETRY)
     return {"ok": True}

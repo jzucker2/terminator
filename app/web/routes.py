@@ -93,7 +93,7 @@ from app.web.session import (
     set_csrf_cookie,
     start_session,
 )
-from app.worker import jobs
+from app.worker import followups, jobs
 from app.worker.queue import ACTIVE_STATUSES, enqueue_once
 
 log = structlog.get_logger(__name__)
@@ -140,6 +140,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
+    "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
+    "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
+    "jobs_retried": ("ok", "Failed jobs queued again."),
+    "jobs_cleared": ("ok", "Failed jobs cleared."),
+    "jobs_checked": (
+        "ok",
+        "Checked for stuck jobs: any whose worker had died were retried or failed.",
+    ),
     "columns_saved": ("ok", "Columns saved."),
     "gear_updated": ("ok", "Gear updated."),
     "gear_none_selected": ("error", "Check some gear first, then pick what to do with it."),
@@ -1335,6 +1343,7 @@ async def strava_sync(
         full,
         user_id=user.id,
         rate_limit=jobs.strava_sync_limit(),
+        retry=jobs.SYNC_RETRY,
     )
     msg = "sync_queued" if queued.created else "sync_running"
     return redirect("/account", msg, job=queued.job_id)
@@ -1490,6 +1499,21 @@ async def save_conditions(
     prefs = Preferences(look_up_weather=look_up_weather, look_up_air_quality=look_up_air_quality)
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="conditions")
+
+
+@router.post("/settings/conditions/missing", dependencies=[CSRFChecked])
+async def lookup_missing_conditions(user: WebUser, queue: QueueDep) -> Response:
+    """Look up weather and air quality for recent outdoor activities that don't have them."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.missing_key(user.id),
+        followups.lookup_missing,
+        str(user.id),
+        user_id=user.id,
+    )
+    msg = "lookups_queued" if queued.created else "lookups_running"
+    return redirect("/settings", msg, _anchor="conditions")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])
@@ -1712,6 +1736,87 @@ async def admin_conditions(
     """Turn weather or air quality lookups on or off for everyone."""
     await conditions.set_switches(session, user.id, weather, air_quality)
     return redirect("/admin", "conditions_saved", _anchor="conditions")
+
+
+# What each kind of job is, for the admin Jobs page (kinds from app.worker.jobs.JOB_KINDS).
+JOB_TITLES: dict[str, tuple[str, str]] = {
+    "strava_sync": (
+        "Strava syncs",
+        "Pull activities and gear from Strava, one per user at a time.",
+    ),
+    "strava_webhook": ("Strava webhook events", "One activity created, changed or deleted."),
+    "weather": (
+        "Weather",
+        "The weather at an activity's start, from the National Weather Service.",
+    ),
+    "air_quality": (
+        "Air quality",
+        "The air quality at an activity's start, from the EPA's AirNow.",
+    ),
+    "lookup_missing": (
+        "Look up missing",
+        "Queues weather and air quality for recent activities without them. No Strava calls.",
+    ),
+}
+
+
+def _retention(seconds: int) -> str:
+    """How long finished jobs are kept, for people: "7 days", "12 hours", "1 hour"."""
+    days, hours = seconds // 86400, max(1, round(seconds / 3600))
+    return f"{days} day{'s' * (days != 1)}" if days else f"{hours} hour{'s' * (hours != 1)}"
+
+
+@router.get("/admin/jobs")
+async def admin_jobs(
+    request: Request, session: SessionDep, user: WebSuperuser, queue: QueueDep
+) -> Response:
+    kinds = await run_in_threadpool(job_service.kind_counts, queue)
+    return render(
+        request,
+        "admin_jobs.html",
+        user,
+        kinds=kinds,
+        titles=JOB_TITLES,
+        switches=await conditions.aswitches(session),
+        retention=_retention(get_settings().job_result_ttl_s),
+    )
+
+
+@router.post("/admin/jobs/retry", dependencies=[CSRFChecked])
+async def admin_retry_jobs(
+    user: WebSuperuser, queue: QueueDep, kind: Annotated[str, Form()]
+) -> Response:
+    if kind not in JOB_TITLES:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown kind of job")
+    n = await run_in_threadpool(job_service.retry_failed, queue, kind)
+    log.info("web.jobs_retried", by=str(user.id), kind=kind, count=n)
+    return redirect("/admin/jobs", "jobs_retried", _anchor=kind)
+
+
+@router.post("/admin/jobs/clear", dependencies=[CSRFChecked])
+async def admin_clear_jobs(
+    user: WebSuperuser, queue: QueueDep, kind: Annotated[str, Form()]
+) -> Response:
+    # Any kind the page lists, including an old release's (which can't be retried).
+    n = await run_in_threadpool(job_service.clear_failed, queue, kind)
+    log.info("web.jobs_cleared", by=str(user.id), kind=kind, count=n)
+    return redirect("/admin/jobs", "jobs_cleared", _anchor=kind)
+
+
+@router.post("/admin/jobs/cleanup", dependencies=[CSRFChecked])
+async def admin_clean_up_jobs(user: WebSuperuser, queue: QueueDep) -> Response:
+    n = await run_in_threadpool(job_service.clean_up, queue)
+    log.info("web.jobs_cleaned", by=str(user.id), abandoned=n)
+    return redirect("/admin/jobs", "jobs_checked")
+
+
+@router.post("/admin/conditions/missing", dependencies=[CSRFChecked])
+async def admin_lookup_missing(user: WebSuperuser, queue: QueueDep) -> Response:
+    queued = await run_in_threadpool(
+        enqueue_once, queue, followups.missing_key(None), followups.lookup_missing, None
+    )
+    msg = "lookups_queued" if queued.created else "lookups_running"
+    return redirect("/admin/jobs", msg, _anchor="lookup_missing")
 
 
 @router.post("/admin/invites", dependencies=[CSRFChecked])

@@ -44,8 +44,17 @@ async def _client(app: FastAPI, *, raise_app_exceptions: bool = True) -> AsyncCl
 
 @pytest.fixture
 def metrics_app(_migrated_db) -> FastAPI:
-    """A fresh app per test, so counts start at zero."""
-    return _app(metrics_enabled=True)
+    """A fresh app per test, so counts start at zero, with jobs in fakeredis."""
+    import fakeredis
+    from rq import Queue
+
+    from app.worker.queue import get_queue
+
+    app = _app(metrics_enabled=True)
+    fake_queue = Queue("test", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: fake_queue
+    app.state.test_queue = fake_queue
+    return app
 
 
 @pytest.fixture
@@ -83,6 +92,9 @@ async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, s
     body = r.text
     assert f'app_info{{version="{get_version()}"}} 1.0' in body
     assert "http_request_duration_seconds_bucket" in body
+    # Every kind of job, even with none yet.
+    assert 'jobs{kind="weather",source="nws",state="failed"} 0.0' in body
+    assert 'jobs{kind="strava_sync",source="strava",state="waiting"} 0.0' in body
 
     assert any(m.cls is PrometheusInstrumentatorMiddleware for m in metrics_app.user_middleware)
     assert _requests(metrics_app, "/health/live", "200") == 2
@@ -325,7 +337,7 @@ def test_worker_runs_jobs_without_loading_metrics(_migrated_db):
             def work(self, **kwargs):
                 return super().work(**{**kwargs, "burst": True, "with_scheduler": False})
 
-        entry.Worker = BurstWorker
+        entry.TerminatorWorker = BurstWorker
         entry.get_redis = lambda: redis
         entry.get_queue = lambda: queue
         entry.main()
@@ -383,3 +395,56 @@ def test_api_with_metrics_enabled_loads_them(_migrated_db):
         """
     )
     assert out.strip().endswith("ok")
+
+
+async def test_jobs_gauge_counts_by_kind_and_state(metrics_app, mclient, scrape_headers):
+    from app.worker import jobs
+    from app.worker.queue import enqueue
+
+    queue = metrics_app.state.test_queue
+    enqueue(queue, jobs.sync_strava_activities, "u1")
+    enqueue(queue, jobs.sync_strava_activities, "u2")
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'jobs{kind="strava_sync",source="strava",state="waiting"} 2.0' in body
+    assert 'jobs{kind="strava_sync",source="strava",state="running"} 0.0' in body
+
+
+async def test_scrape_works_without_redis(metrics_app, mclient, scrape_headers):
+    """Redis down: the scrape still answers, without the jobs gauge (never stale counts)."""
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.worker.queue import get_queue
+
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'state="waiting"' in body
+
+    class DownQueue:
+        def __getattr__(self, name: str) -> object:
+            raise RedisConnectionError("down")
+
+    metrics_app.dependency_overrides[get_queue] = DownQueue
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert "users{" in r.text
+    assert "jobs{" not in r.text
+
+
+async def test_jobs_gauge_drops_kinds_that_went_away(
+    metrics_app, mclient, scrape_headers, monkeypatch
+):
+    """A kind Redis no longer holds (an old release's job, expired) leaves the gauge."""
+    from app.core import metrics as metrics_module
+    from app.models.job import JobKindCounts
+    from app.services.jobs import kind_counts
+
+    old = JobKindCounts(
+        source="strava", kind="old_kind", waiting=0, running=0, failed=3, finished=0
+    )
+    monkeypatch.setattr(metrics_module, "kind_counts", lambda q: [*kind_counts(q), old])
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'jobs{kind="old_kind",source="strava",state="failed"} 3.0' in body
+
+    monkeypatch.setattr(metrics_module, "kind_counts", kind_counts)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert "old_kind" not in body
+    assert 'jobs{kind="strava_sync",source="strava",state="failed"} 0.0' in body

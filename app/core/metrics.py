@@ -20,6 +20,7 @@ prometheus_client's multiprocess mode would be needed.
 
 from collections.abc import Callable
 
+import structlog
 from fastapi import APIRouter, Depends, FastAPI, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -36,12 +37,16 @@ from prometheus_client.process_collector import ProcessCollector
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
 from prometheus_fastapi_instrumentator.routing import get_route_name
+from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from app.api.deps import SessionDep, require_api_key
+from app.api.deps import QueueDep, SessionDep, require_api_key
 from app.models.api_key import ApiKeyScope
+from app.services.jobs import kind_counts
 from app.services.users import user_counts
+
+log = structlog.get_logger(__name__)
 
 METRICS_PATH = "/metrics"
 AUTH_VIAS = ("web", "api", "device", "refresh")
@@ -118,6 +123,15 @@ class Metrics:
             ["state"],
             registry=self.registry,
         )
+        self.jobs = Gauge(
+            "jobs",
+            "Background jobs by source, kind and state (waiting, running, failed, finished), "
+            "across all users, at scrape time",
+            ["source", "kind", "state"],
+            registry=self.registry,
+        )
+        # The jobs series the last scrape set, so the next can drop any that went away.
+        self.jobs_labels: set[tuple[str, str, str]] = set()
         # Start every series at 0, so rates and alerts work before the first event.
         for via in AUTH_VIAS:
             for result in LOGIN_RESULTS:
@@ -156,9 +170,29 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     scraper = Depends(require_api_key(ApiKeyScope.metrics))
 
     @router.get(METRICS_PATH, include_in_schema=False, dependencies=[scraper])
-    async def get_metrics(session: SessionDep) -> Response:
+    async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
         for state, n in (await user_counts(session)).items():
             metrics.users.labels(state).set(n)
+        # Every registered kind is reported (at 0 too), so alerts work before the first job.
+        # Without Redis the other metrics still matter, so the jobs gauge just goes missing
+        # (rather than showing stale counts) and the scrape succeeds.
+        try:
+            rows = await run_in_threadpool(kind_counts, queue)
+        except RedisError as e:
+            log.warning("metrics.jobs_unavailable", error=type(e).__name__)
+            metrics.jobs.clear()
+            metrics.jobs_labels = set()
+        else:
+            current: set[tuple[str, str, str]] = set()
+            for row in rows:
+                for state in ("waiting", "running", "failed", "finished"):
+                    metrics.jobs.labels(row.source, row.kind, state).set(getattr(row, state))
+                    current.add((row.source, row.kind, state))
+            # A kind no longer reported (an old release's job, now expired from Redis) would
+            # otherwise keep its last count until the API restarts.
+            for labels in metrics.jobs_labels - current:
+                metrics.jobs.remove(*labels)
+            metrics.jobs_labels = current
         # Collecting reads /proc for the process metrics, so do it off the event loop.
         body = await run_in_threadpool(metrics.render)
         return Response(body, media_type=CONTENT_TYPE_LATEST)

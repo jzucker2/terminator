@@ -35,6 +35,10 @@ REFRESH_MARGIN = timedelta(minutes=5)
 # Incremental syncs re-scan this far back from the last completed sync, to pick up
 # edits and activities uploaded late (e.g. a watch synced days after the workout).
 INCREMENTAL_OVERLAP = timedelta(days=7)
+# An unfinished full sync resumes only if it began this recently: long enough for its retries
+# (about 1¼ hours) and a next sync the same day. An older place is dropped and the full sync
+# starts over, so a `full=true` asked for later really re-reads everything.
+RESUME_WITHIN = timedelta(days=1)
 
 
 def new_client(access_token: str | None = None) -> Client:
@@ -276,10 +280,16 @@ def write_if_still_linked(
     link: tuple[Any, Any],
     activities: list[SummaryActivity],
     completed_at: datetime | None = None,
+    backfill_from: datetime | None = None,
 ) -> list[uuid.UUID]:
-    """Write a batch of activities if the link is unchanged (see `still_linked`). Sets
-    `last_synced_at` if `completed_at` is given. Returns the ids of the new ones, once
-    committed."""
+    """Write a batch of activities if the link is unchanged (see `still_linked`). Returns the
+    ids of the new ones, once committed.
+
+    For a full sync, `backfill_from` is when it (or the one it resumes) began: the batch's
+    oldest start is saved as its place, in the same commit, so a sync stopped at any point
+    resumes after the last batch stored. `completed_at` marks the sync finished: it becomes
+    `last_synced_at`, and for a full sync the place is cleared (an incremental sync leaves an
+    unfinished full sync's place for the next full sync)."""
     new: list[uuid.UUID] = []
     with still_linked(session, account, link) as row:
         for activity in activities:
@@ -287,7 +297,16 @@ def write_if_still_linked(
                 new.append(new_id)
         if completed_at is not None:
             row.last_synced_at = completed_at
-            session.add(row)
+            if backfill_from is not None:  # a full sync finished: nothing left to resume
+                row.backfill_before = row.backfill_started_at = None
+        elif backfill_from is not None:
+            starts = [a.start_date for a in activities if a.start_date is not None]
+            if starts:
+                oldest = min(starts)
+                if row.backfill_before is None or oldest < row.backfill_before:
+                    row.backfill_before = oldest
+                row.backfill_started_at = row.backfill_started_at or backfill_from
+        session.add(row)
     return new
 
 
@@ -501,6 +520,12 @@ def sync_activities(
     sync has completed, every sync is a full one, so a backfill that failed partway is
     always finished by the next run instead of leaving a gap in older history.
 
+    A full sync keeps its place (the oldest start stored, committed with each batch), so a
+    full sync that was stopped (a deploy, a crash, a Strava outage) resumes there instead of
+    paging through Strava from the newest activity again, if it began within RESUME_WITHIN.
+    When it finishes, `last_synced_at` is when the *first* attempt began, so anything uploaded
+    meanwhile is still within the next incremental sync's window.
+
     If the account is relinked or unlinked mid-sync, the sync stops and writes nothing
     more, rather than writing the old link's data back.
     """
@@ -513,8 +538,26 @@ def sync_activities(
     after: datetime | None = None
     if not full and account.last_synced_at is not None:
         after = account.last_synced_at - INCREMENTAL_OVERLAP
+    is_full = after is None
+    # Resume an unfinished, recent full sync: Strava lists activities before a time newest
+    # first. A second's overlap re-reads the activities at the boundary (upserts are idempotent).
+    place, place_began = account.backfill_before, account.backfill_started_at
+    resume = (
+        is_full
+        and place is not None
+        and place_began is not None
+        and started_at - place_began <= RESUME_WITHIN
+    )
+    before = place + timedelta(seconds=1) if resume and place is not None else None
+    began = place_began if resume and place_began is not None else started_at
+    backfill_from = began if is_full else None
 
     client = authed_client(session, account)
+    if is_full and not resume and (place is not None or place_began is not None):
+        # A stale place: start over, and forget it (a place only ever moves earlier, so the
+        # new sync's batches couldn't replace it).
+        account.backfill_before = account.backfill_started_at = None
+        session.add(account)
     session.commit()  # hold no locks or snapshot while paging through Strava
     count = gear_count = new_count = 0
     batch: list[SummaryActivity] = []
@@ -526,13 +569,21 @@ def sync_activities(
             on_new(user_id, new)
 
     try:
-        for activity in client.get_activities(after=after):
+        for activity in client.get_activities(after=after, before=before):
             batch.append(activity)
             if len(batch) == BATCH_SIZE:
-                written(write_if_still_linked(session, account, link, batch))
+                written(
+                    write_if_still_linked(
+                        session, account, link, batch, backfill_from=backfill_from
+                    )
+                )
                 count += len(batch)
                 batch = []
-        written(write_if_still_linked(session, account, link, batch, completed_at=started_at))
+        written(
+            write_if_still_linked(
+                session, account, link, batch, completed_at=began, backfill_from=backfill_from
+            )
+        )
         count += len(batch)
         to_fetch = gear_to_fetch(session, user_id)
         session.commit()  # hold nothing open across the Strava calls
@@ -554,14 +605,16 @@ def sync_activities(
         count=count,
         new=new_count,
         gear=gear_count,
-        full=after is None,
+        full=is_full,
+        resumed_before=before.isoformat() if before else None,
     )
     return {
         "synced": count,
         "new": new_count,
         "gear": gear_count,
-        "full": after is None,
+        "full": is_full,
         "after": after.isoformat() if after else None,
+        "resumed_before": before.isoformat() if before else None,
     }
 
 
@@ -602,7 +655,14 @@ def sync_one_activity(
         return False
     link = (account.user_id, account.athlete_id)
     client = authed_client(session, account)
-    activity = client.get_activity(activity_id)
+    try:
+        activity = client.get_activity(activity_id)
+    except exc.ObjectNotFound:
+        # Deleted (or made private) since the event: nothing to store, and nothing a retry
+        # would find. A delete event follows a deletion.
+        session.commit()
+        log.info("strava.webhook_activity_gone", activity_id=activity_id)
+        return False
     session.commit()  # hold nothing open across the Strava call
     if activity.athlete is None or activity.athlete.id != athlete_id:
         log.warning("strava.webhook_owner_mismatch", activity_id=activity_id)

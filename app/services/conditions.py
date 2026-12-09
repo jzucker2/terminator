@@ -23,7 +23,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
@@ -195,6 +195,53 @@ def fetch_air_quality(session: Session, activity_id: uuid.UUID) -> str:
     _upsert(session, ActivityAirQuality, activity_id, dataclasses.asdict(found))
     log.info("conditions.air_quality_stored", activity_id=str(activity_id), aqi=found.aqi)
     return "stored"
+
+
+@dataclass(frozen=True)
+class Missing:
+    activity_id: uuid.UUID
+    user_id: uuid.UUID
+    weather: bool  # needs a weather lookup
+    air_quality: bool  # needs an air quality lookup
+
+
+def missing(session: Session, user_id: uuid.UUID | None = None) -> list[Missing]:
+    """Eligible activities with no weather or air quality stored yet, for one user or (None)
+    everyone: outdoors and recent, owned by someone who turned that source on, while it's on
+    for the server. Read from our database only (no Strava calls): what "Look up missing"
+    queues lookups for."""
+    on = switches(session)
+    if not (on.weather.on or on.air_quality.on):
+        return []
+    now = server_time.now()
+    oldest = now - timedelta(days=get_settings().followup_max_age_days)
+    query = (
+        select(StravaActivity, User, ActivityWeather.id, ActivityAirQuality.id)
+        .join(User, col(User.id) == col(StravaActivity.user_id))
+        .outerjoin(ActivityWeather, col(ActivityWeather.activity_id) == col(StravaActivity.id))
+        .outerjoin(
+            ActivityAirQuality, col(ActivityAirQuality.activity_id) == col(StravaActivity.id)
+        )
+        .where(
+            col(StravaActivity.start_date) >= oldest,
+            col(StravaActivity.sport_type).in_(OUTDOOR_SPORTS),
+            col(StravaActivity.start_lat).is_not(None),
+            (col(User.look_up_weather) & (col(ActivityWeather.id).is_(None)))
+            | (col(User.look_up_air_quality) & (col(ActivityAirQuality.id).is_(None))),
+        )
+        .order_by(col(StravaActivity.start_date).desc())
+    )
+    if user_id is not None:
+        query = query.where(col(StravaActivity.user_id) == user_id)
+    found = []
+    for activity, user, weather_id, air_id in session.exec(query):
+        if not outdoors_and_recent(activity, now):  # trainer, the future: the same rules
+            continue
+        weather = on.weather.on and user.look_up_weather and weather_id is None
+        air = on.air_quality.on and user.look_up_air_quality and air_id is None
+        if weather or air:
+            found.append(Missing(activity.id, user.id, weather, air))
+    return found
 
 
 async def for_activity(

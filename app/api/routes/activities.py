@@ -7,9 +7,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.models import StravaActivity
 from app.models.conditions import ActivityConditions
+from app.models.job import LookupQueued
 from app.models.strava import (
     ActivityCount,
     ActivityDetail,
@@ -22,6 +23,8 @@ from app.models.strava import (
 from app.models.user import WeekStart
 from app.services import activities, conditions, presets, strava
 from app.services.activities import ActivityFilters
+from app.worker import followups
+from app.worker.queue import enqueue_once
 
 router = APIRouter(prefix="/activities", tags=["activities"])
 
@@ -152,6 +155,26 @@ async def activity_totals(
         by_preset=presets.ordered(user) if by_preset else None,
         filters=filters,
         week_start=week_start or user.week_start,
+    )
+
+
+@router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)
+async def lookup_missing_conditions(user: CurrentUser, queue: QueueDep) -> LookupQueued:
+    """Queue weather and air quality lookups for your recent outdoor activities that don't
+    have them yet (e.g. you turned a source on after they synced, or a lookup failed). Uses
+    what's stored, never Strava. Only the sources you turned on (and the server has on), only
+    activities within FOLLOWUP_MAX_AGE_DAYS. One at a time: while one is pending this returns
+    it with `already_queued: true`."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.missing_key(user.id),
+        followups.lookup_missing,
+        str(user.id),
+        user_id=user.id,
+    )
+    return LookupQueued(
+        job_id=queued.job_id, status=queued.status, already_queued=not queued.created
     )
 
 

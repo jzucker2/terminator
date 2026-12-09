@@ -72,6 +72,12 @@ class StravaAccount(UUIDPrimaryKey, Timestamps, table=True):
     refresh_token_enc: str
     expires_at: datetime = Field(sa_type=DateTime(timezone=True))
     last_synced_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # An unfinished full sync's place (strava.sync_activities): Strava lists a full sync
+    # newest first, so `backfill_before` is the start of the oldest activity stored so far, and
+    # `backfill_started_at` when that full sync began (it becomes `last_synced_at` once one
+    # finishes). Both None when no full sync is unfinished.
+    backfill_before: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    backfill_started_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class StravaAccountPublic(SQLModel):

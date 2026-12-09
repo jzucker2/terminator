@@ -27,3 +27,32 @@ class JobSummary(SQLModel):
     # Failed jobs are kept for a year.
     retention_s: int
     items: list[JobInfo]  # newest first, at most `limit`
+
+
+class JobKindCounts(SQLModel):
+    """One kind of job across all users (GET /admin/jobs, the admin Jobs page)."""
+
+    source: str
+    kind: str
+    waiting: int  # queued, waiting for a rate limit slot, or scheduled (e.g. to be retried)
+    running: int
+    failed: int  # kept for a year, until retried or cleared
+    finished: int  # within retention_s
+
+
+class CleanupResult(SQLModel):
+    abandoned: int  # jobs whose worker had died: retried, or moved to failed
+
+
+class RetryResult(SQLModel):
+    requeued: int
+
+
+class ClearResult(SQLModel):
+    cleared: int
+
+
+class LookupQueued(SQLModel):
+    job_id: str
+    status: str
+    already_queued: bool
