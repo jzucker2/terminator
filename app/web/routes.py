@@ -1760,6 +1760,12 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
 }
 
 
+def _retention(seconds: int) -> str:
+    """How long finished jobs are kept, for people: "7 days", "12 hours", "1 hour"."""
+    days, hours = seconds // 86400, max(1, round(seconds / 3600))
+    return f"{days} day{'s' * (days != 1)}" if days else f"{hours} hour{'s' * (hours != 1)}"
+
+
 @router.get("/admin/jobs")
 async def admin_jobs(
     request: Request, session: SessionDep, user: WebSuperuser, queue: QueueDep
@@ -1772,7 +1778,7 @@ async def admin_jobs(
         kinds=kinds,
         titles=JOB_TITLES,
         switches=await conditions.aswitches(session),
-        retention_days=get_settings().job_result_ttl_s // 86400,
+        retention=_retention(get_settings().job_result_ttl_s),
     )
 
 

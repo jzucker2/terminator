@@ -36,7 +36,7 @@ class JobKindCounts(SQLModel):
     kind: str
     waiting: int  # queued, waiting for a rate limit slot, or scheduled (e.g. to be retried)
     running: int
-    failed: int  # kept for a year, until retried
+    failed: int  # kept for a year, until retried or cleared
     finished: int  # within retention_s
 
 

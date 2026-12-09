@@ -366,3 +366,19 @@ def test_a_lookup_queued_again_doesnt_inherit_the_old_results_expiry():
     assert enqueue_unless_active(q, "weather-a1", noop) is not None
     assert q.connection.ttl(key) == -1  # a queued job never expires
     assert "weather-a1" not in q.finished_job_registry.get_job_ids()
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (7 * 86400, "7 days"),
+        (86400, "1 day"),
+        (12 * 3600, "12 hours"),
+        (3600, "1 hour"),
+        (60, "1 hour"),
+    ],
+)
+def test_retention_reads_well(seconds, text):
+    from app.web.routes import _retention
+
+    assert _retention(seconds) == text

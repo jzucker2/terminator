@@ -24,7 +24,7 @@ from rq import Worker
 from rq.executions import Execution
 from rq.job import Job
 
-MAINTENANCE_S = 60  # how often an idle worker cleans registries (abandoned jobs, slots)
+MAINTENANCE_S = 60  # how often a worker, idle or busy, cleans up (abandoned jobs, slots)
 MONITOR_S = 30  # how often a running job's heartbeat is renewed (RQ's default)
 HEARTBEAT_TTL_S = MONITOR_S + 60  # a job with no heartbeat for this long is abandoned
 

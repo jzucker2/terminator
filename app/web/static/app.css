@@ -400,5 +400,4 @@ form.unlink { margin-top: 1rem; }
 .admin-tabs a { text-decoration: none; color: var(--muted); padding: 0.4rem 0; }
 .admin-tabs a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--admin); }
 .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.job-actions:empty { display: none; }
 .job-kind .stats { margin-bottom: 0.75rem; }
