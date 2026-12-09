@@ -14,6 +14,8 @@ htmlcov/
 # readme app example
 terminator-api-key
 settings.json
+# Claude Code project settings (the hook that keeps commits off master)
+!.claude/settings.json
 
 # Written by .github/scripts/prepare-release.sh
 release-notes.md
