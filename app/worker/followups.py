@@ -271,7 +271,11 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False)
 
 
-def _backfill(owner_id: uuid.UUID | None, count: int, *, in_turn: bool) -> dict[str, int]:
+def _backfill(
+    owner_id: uuid.UUID | None, count: int, *, in_turn: bool, tally_key: str | None = None
+) -> dict[str, int]:
+    """With `tally_key`, each job queued adds one to that Redis counter as it's queued, so a
+    retry after a failure partway knows how many the earlier attempt queued."""
     queue = get_queue()
     user_id = str(owner_id) if owner_id else None
     chosen: list[tuple[uuid.UUID, uuid.UUID]] = []
@@ -292,6 +296,8 @@ def _backfill(owner_id: uuid.UUID | None, count: int, *, in_turn: bool) -> dict[
     for (activity_id, owner), t in zip(chosen, slots, strict=False):
         if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
             queued += 1
+            if tally_key:
+                queue.connection.incr(tally_key)
         else:  # one was queued for it meanwhile
             unused.append(t)
     release_slots(queue.connection, unused)
@@ -320,6 +326,11 @@ def trickle_key(day: str) -> str:
     return f"strava:details-trickle:{day}"
 
 
+def trickle_tally_key(day: str) -> str:
+    """How many details jobs that night's trickle has queued, over all its attempts."""
+    return f"strava:details-trickle:{day}:queued"
+
+
 def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     """From worker maintenance: queue today's trickle, if it's on, past TRICKLE_HOUR, and not
     queued yet today. Returns whether it queued it. Cheap when there's nothing to do (one Redis
@@ -338,7 +349,7 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     if not redis.set(key, "1", nx=True, ex=3 * 86400):  # another worker just did
         return False
     try:
-        enqueue(queue, trickle_details, retry=RETRY)
+        enqueue(queue, trickle_details, local.date().isoformat(), retry=RETRY)
     except Exception:
         redis.delete(key)  # not queued: the next maintenance run tries again
         raise
@@ -346,15 +357,20 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     return True
 
 
-def trickle_details() -> dict[str, int]:
-    """Tonight's full details for older activities: DETAILS_PER_NIGHT of them (read now, so
-    turning it off stops one not yet started), users taking turns. Safe to run again (RETRY):
-    activities with a details job pending already are passed over."""
+def trickle_details(day: str) -> dict[str, int]:
+    """The night of `day` (local date): full details for DETAILS_PER_NIGHT older activities
+    (read now, so turning it off stops one not yet started), users taking turns. Each job it
+    queues is counted for the night (trickle_tally_key), so a retry after a failure partway,
+    or a second run, only queues what's left of that night's number."""
     with sync_session() as session:
-        per_night = server_settings.details_per_night(session)
-    if per_night <= 0:
+        per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
+    tally = trickle_tally_key(day)
+    redis: Redis = get_queue().connection
+    left = per_night - int(redis.get(tally) or 0)
+    if left <= 0:
         return {"queued": 0, "no_slot": 0}
-    return _backfill(None, min(per_night, TRICKLE_MAX), in_turn=True)
+    redis.set(tally, 0, nx=True, ex=3 * 86400)  # kept for a while; INCR keeps the expiry
+    return _backfill(None, left, in_turn=True, tally_key=tally)
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:

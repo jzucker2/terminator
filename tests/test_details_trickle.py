@@ -102,6 +102,7 @@ async def test_it_starts_once_a_night_after_3am_server_time(admin, async_queue, 
     [job] = async_queue.get_jobs()
     assert job.func_name == "app.worker.followups.trickle_details"
     assert job.retries_left == followups.RETRY.max  # a failed night is tried again
+    assert tuple(job.args) == ("2026-12-09",)  # its night, which its tally is kept by
     assert followups.maybe_start_trickle(async_queue, after.replace(day=10))  # the next night
 
 
@@ -145,13 +146,39 @@ async def test_a_failing_trickle_doesnt_stop_maintenance(async_queue, monkeypatc
 
 async def test_it_fetches_the_nights_number_newest_first(admin, fake):
     await _set(admin, 2)
-    assert followups.trickle_details() == {"queued": 2, "no_slot": 0}
+    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}
     assert _without_details() == {12, 13, 14}
+
+
+async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake, monkeypatch):
+    """A retry after a failure partway queues only what's left of the night's number, and
+    running it again once that's done queues nothing; the next night starts afresh."""
+    await _set(admin, 3)
+    real = followups.queue_details
+    calls = 0
+
+    def fails_on_the_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ConnectionError("redis blinked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(followups, "queue_details", fails_on_the_second)
+    with pytest.raises(ConnectionError):
+        followups.trickle_details("2026-12-09")
+    assert _without_details() == {11, 12, 13, 14}  # one queued (and, inline, run) first
+    monkeypatch.setattr(followups, "queue_details", real)
+    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}  # the retry
+    assert _without_details() == {13, 14}
+    assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
+    assert _without_details() == {13, 14}
+    assert followups.trickle_details("2026-12-10") == {"queued": 2, "no_slot": 0}
 
 
 async def test_turned_off_before_it_runs_it_does_nothing(admin, fake):
     await _set(admin, 0)
-    assert followups.trickle_details() == {"queued": 0, "no_slot": 0}
+    assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
     assert _without_details() == {10, 11, 12, 13, 14}
 
 

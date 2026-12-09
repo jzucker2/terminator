@@ -129,9 +129,6 @@ class ActivityBase(SQLModel):
     perceived_exertion: float | None = None  # the athlete's own rating, 1 (easy) to 10
     # When its full details were last fetched; None if only its summary has been stored.
     details_fetched_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
-    # Which `DETAILS_VERSION` (services/strava.py) stored them. Older than the current one
-    # counts as missing, so backfills and the nightly trickle fetch them again.
-    details_version: int | None = None
     trainer: bool | None = None
     commute: bool | None = None
     manual: bool | None = None
@@ -163,6 +160,10 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     # When a details job found Strava doesn't have it (deleted, or no longer this athlete's),
     # so backfills stop choosing it; fetching its full details clears it.
     details_gone_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # Which `DETAILS_VERSION` (services/strava.py) stored its full details. Older than the
+    # current one counts as missing, so backfills and the nightly trickle fetch them again.
+    # Internal, like details_gone_at: not in the API.
+    details_version: int | None = None
 
 
 class GearKind(StrEnum):

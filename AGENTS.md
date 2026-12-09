@@ -153,7 +153,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   trickle (`trickle_details`, server setting `details_per_night`, 0 = off) is started by
   `TerminatorWorker.run_maintenance_tasks` via `maybe_start_trickle` (once per local date, a
   Redis key, removed again if queueing fails; the job has `RETRY`); it's a backfill for
-  everyone with users in turn (`missing_details(in_turn=True)`).
+  everyone with users in turn (`missing_details(in_turn=True)`), and counts what each night
+  queued (`trickle_tally_key`) so retries stay within `details_per_night`.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the

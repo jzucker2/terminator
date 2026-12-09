@@ -17,7 +17,7 @@ from app.worker import followups
 from tests.fakes import FakeStrava, make_activity
 from tests.test_activities import _user_id
 from tests.test_rename import _activity
-from tests.test_web import csrf, link_strava, signup
+from tests.test_web import _api_headers, csrf, link_strava, signup
 
 
 @pytest.fixture
@@ -102,6 +102,15 @@ async def test_backfill_fetches_outdated_details_again(linked, monkeypatch):
     assert result["queued"] == 1  # the queue in tests runs jobs inline
     assert _missing(user_id) == set()
     assert _activity(21).details_version == strava.DETAILS_VERSION
+
+
+async def test_its_not_in_the_api(linked):
+    followups.fetch_details(str(_activity(20).id))
+    headers = await _api_headers(linked)
+    item = (await linked.get("/api/v1/activities", headers=headers)).json()["items"][0]
+    assert "details_fetched_at" in item and "details_version" not in item
+    one = (await linked.get(f"/api/v1/activities/{_activity(20).id}", headers=headers)).json()
+    assert "details_version" not in one and "details_gone_at" not in one
 
 
 async def test_activity_page_and_settings_say_so(linked, monkeypatch):
