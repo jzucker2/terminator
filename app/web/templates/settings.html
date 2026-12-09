@@ -53,14 +53,14 @@
     </label>
     <button type="submit" class="secondary-btn">Get full details</button>
   </form>
-  <p class="hint muted">One Strava call each, started {{ details_spacing_s }} seconds apart so syncs keep most of Strava's rate limit: 100 take about {{ (100 * details_spacing_s / 60) | round | int }} minutes, longer while others' are running.</p>
+  <p class="hint muted">One Strava call each, started {{ details_spacing_s }} seconds apart so syncs keep most of Strava's rate limit: 100 take about {{ (100 * details_spacing_s / 60) | round | int }} minutes, longer while others' are running. At most {{ "{:,}".format(details_per_day) }} start in a day, for everyone together; past that they wait for the next day.</p>
   {% endif %}
 </section>
 {% endif %}
 
 <section class="card" id="webhooks">
   <h2>Webhooks</h2>
-  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see <a href="{{ repo_url }}#outbound-webhooks-for-new-activities">Outbound webhooks</a> for what's sent and how to check the signature. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
+  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its full details (calories, the description, ...), and its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see <a href="{{ repo_url }}#outbound-webhooks-for-new-activities">Outbound webhooks</a> for what's sent and how to check the signature. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
   {% if not webhooks_on %}<p class="flash error">An admin turned webhooks off for everyone: nothing is sent to these for now, tests included, and activities that arrive meanwhile won't be sent later. They're kept for when it's back on.</p>{% endif %}
   {% if new_webhook_secret %}
   <div class="flash ok">

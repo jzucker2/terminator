@@ -15,8 +15,9 @@ from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, delete, select
 from stravalib import exc
 
+from app.core.config import get_settings
 from app.core.db import sync_session
-from app.models import StravaAccount, StravaActivity
+from app.models import StravaAccount, StravaActivity, User
 from app.models.job import DetailsBackfill
 from app.services import jobs as job_service
 from app.services import strava
@@ -254,8 +255,8 @@ def test_the_schemas_limit_is_the_jobs():
 
 async def test_backfill_jobs_are_spaced_out_and_pending_ones_passed_over(linked, async_queue):
     uid = str(_user_id())
-    assert followups.backfill_details(uid, 2) == {"queued": 2}
-    assert followups.backfill_details(uid, 2) == {"queued": 2}  # the next two
+    assert followups.backfill_details(uid, 2) == {"queued": 2, "no_slot": 0}
+    assert followups.backfill_details(uid, 2) == {"queued": 2, "no_slot": 0}  # the next two
     registry = ScheduledJobRegistry(queue=async_queue)
     times = sorted(
         registry.get_scheduled_time(followups.details_job_id(_activity(n).id))
@@ -269,9 +270,34 @@ async def test_backfill_jobs_are_spaced_out_and_pending_ones_passed_over(linked,
 def test_slots_follow_on_from_earlier_backfills():
     redis = fakeredis.FakeRedis()
     gap = followups.DETAILS_SPACING_S
-    assert followups.reserve_slots(redis, 3, now=1000.0) == 1000.0
-    assert followups.reserve_slots(redis, 2, now=1001.0) == 1000.0 + 3 * gap
-    assert followups.reserve_slots(redis, 1, now=5000.0) == 5000.0  # long after: starts now
+    assert followups.reserve_slots(redis, 3, now=1000.0) == [1000.0, 1020.0, 1040.0]
+    assert followups.reserve_slots(redis, 2, now=1001.0) == [1000.0 + 3 * gap, 1000.0 + 4 * gap]
+    assert followups.reserve_slots(redis, 1, now=5000.0) == [5000.0]  # long after: starts now
+
+
+def test_slots_keep_to_the_daily_limit_and_the_horizon(monkeypatch):
+    monkeypatch.setattr(get_settings(), "strava_details_per_day", 2)
+    redis = fakeredis.FakeRedis()
+    noon = datetime(2026, 12, 9, 12, tzinfo=UTC).timestamp()
+    day = 86400.0
+    midnight = datetime(2026, 12, 10, tzinfo=UTC).timestamp()
+    gap = followups.DETAILS_SPACING_S
+    slots = followups.reserve_slots(redis, 10, now=noon)
+    # Two today, two tomorrow (from midnight UTC, when Strava's daily limit resets), and two
+    # the day after: the horizon (two days from now) ends it there.
+    assert slots == [
+        noon,
+        noon + gap,
+        midnight,
+        midnight + gap,
+        midnight + day,
+        midnight + day + gap,
+    ]
+    assert followups.reserve_slots(redis, 1, now=noon + 60) == []  # all booked
+    # Two days on, that day's are booked too, so the next is the midnight after; a day later,
+    # one is free at once.
+    assert followups.reserve_slots(redis, 1, now=noon + 2 * day) == [midnight + 2 * day]
+    assert followups.reserve_slots(redis, 1, now=noon + 4 * day) == [noon + 4 * day]
 
 
 async def test_one_backfill_at_a_time(linked, async_queue):
@@ -335,11 +361,12 @@ async def test_a_failed_backfill_is_retried_through_its_claim(linked, async_queu
 async def test_backfill_looks_past_any_number_of_pending_ones(linked, async_queue, monkeypatch):
     monkeypatch.setattr(followups, "BACKFILL_PAGE", 2)
     uid = str(_user_id())
-    assert followups.backfill_details(uid, 4) == {"queued": 4}  # 10 to 13, still scheduled
-    assert followups.backfill_details(uid, 1) == {"queued": 1}  # two pages of pending passed
+    # 10 to 13, still scheduled; then two pages of them are passed over.
+    assert followups.backfill_details(uid, 4) == {"queued": 4, "no_slot": 0}
+    assert followups.backfill_details(uid, 1) == {"queued": 1, "no_slot": 0}
     registry = ScheduledJobRegistry(queue=async_queue)
     assert followups.details_job_id(_activity(14).id) in registry.get_job_ids()
-    assert followups.backfill_details(uid, 1) == {"queued": 0}  # none left
+    assert followups.backfill_details(uid, 1) == {"queued": 0, "no_slot": 0}  # none left
 
 
 async def test_backfills_stop_choosing_what_strava_no_longer_has(linked, fake):
@@ -389,3 +416,57 @@ async def test_retried_details_jobs_are_spaced_out(linked, fake, async_queue, mo
     assert gaps == {followups.DETAILS_SPACING_S}
     job = Job.fetch(ids[0], connection=async_queue.connection)
     assert job.args == (str(_activity(10).id), True) and job.meta["user_id"] == str(uid)
+
+
+async def test_the_api_says_when_background_details_are_booked(linked, monkeypatch):
+    monkeypatch.setattr(followups, "reserve_slots", lambda *a, **k: [])
+    r = await linked.post(
+        f"{API}/activities/{_activity(10).id}/details-job", headers=await _api_headers(linked)
+    )
+    assert r.status_code == 429
+
+
+async def test_a_rate_limited_button_pauses_details_jobs(linked, fake, async_queue):
+    def limited(activity_id, include_all_efforts=False):
+        raise exc.RateLimitExceeded("Rate limit exceeded")
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    url = f"/activities/{_activity(10).id}"
+    await linked.post(f"{url}/details", data={"csrf": csrf(linked)})
+    assert async_queue.connection.ttl(followups.DETAILS_PAUSE_KEY) > 0
+
+
+async def test_deactivated_users_get_no_details(linked, fake, client):
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.is_active = False
+        s.add(user)
+        s.commit()
+    with sync_session() as s:
+        assert strava.missing_details(s, None, limit=100) == []
+    assert followups.fetch_details(str(_activity(10).id)) == "inactive"
+    fake.calls.clear()
+    fake.activities.append(make_activity(2, days_ago=0))
+    jobs.sync_strava_activities(str(_user_id()))
+    assert _details_calls(fake) == []  # synced, but no details job
+    assert _activity(2).details_fetched_at is None
+
+
+def test_past_days_counts_are_dropped():
+    redis = fakeredis.FakeRedis()
+    noon = datetime(2026, 12, 9, 12, tzinfo=UTC).timestamp()
+    followups.reserve_slots(redis, 1, now=noon)
+    followups.reserve_slots(redis, 1, now=noon + 2 * 86400)
+    assert redis.hkeys(followups.DETAILS_PER_DAY_KEY) == [b"2026-12-11"]
+
+
+async def test_a_rate_limited_api_fetch_pauses_details_jobs(linked, fake, queue):
+    def limited(activity_id, include_all_efforts=False):
+        raise exc.RateLimitExceeded("Rate limit exceeded")
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    r = await linked.post(
+        f"{API}/activities/{_activity(10).id}/fetch-details", headers=await _api_headers(linked)
+    )
+    assert r.status_code == 429
+    assert queue.connection.ttl(followups.DETAILS_PAUSE_KEY) > 0

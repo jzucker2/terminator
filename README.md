@@ -543,7 +543,8 @@ Three services do the work, and each keeps a different part of it:
   jobs whose heartbeat has expired (their worker died).
 - **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
   sync per user" claims, the `RateLimit` slots, jobs scheduled for later, and when the next
-  backfill details job may start. It saves to disk (`--appendonly yes`, on
+  backfill details job may start and how many each day has (losing these only means the next
+  backfill starts now, with the day's count from zero). It saves to disk (`--appendonly yes`, on
   the `redisdata` volume), so it survives restarts.
 - **Postgres** holds what jobs produce. Syncs write activities in batches, each committed as
   it goes, and every write is an upsert keyed on Strava's id, so running a job again is safe.
@@ -805,6 +806,7 @@ Server settings, in `.env` (both examples, `.env.example` for development and
 | `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](#weather-national-weather-service). |
 | `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](#air-quality-epa-airnow). |
 | `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
+| `STRAVA_DETAILS_PER_DAY` | `300` | At most this many background details jobs for older activities start in a UTC day (backfills, the API's `details-job`, retries). See [Full details](#full-details). |
 | `WEBHOOKS_ALLOW_PRIVATE` | `false` | Lets outbound webhooks reach private addresses (and use plain `http://` there). See [Outbound webhooks](#outbound-webhooks-for-new-activities). |
 
 Settings are read when the API and worker start, so after changing `.env` run
@@ -872,7 +874,8 @@ app) is what shapes how they're fetched:
   `details-<activity id>`), so a full sync of years of activities doesn't spend thousands of
   calls. One from a [Strava webhook event](#strava-webhook-optional-off-by-default) was
   fetched in full already, so it gets none. [Outbound webhooks](#outbound-webhooks-for-new-activities)
-  wait for it, so they include calories and the description.
+  wait for it, so they include calories and the description. A deactivated user's get none
+  (Strava's limits are shared), and backfills skip their activities.
 - **One at a time.** Details jobs run one at a time across all users (an RQ `RateLimit`).
   When Strava's rate limit is used up, the job is retried after 15 minutes, 30 minutes and
   1 hour, and for the next 15 minutes other details jobs fail without asking Strava (they're
@@ -880,13 +883,16 @@ app) is what shapes how they're fetched:
   activity Strava no longer has, one whose athlete was unlinked, or one whose athlete took
   back the app's access on Strava (`revoked`: link Strava again) isn't a failure, so it isn't
   retried. **Retry failed** in Admin › Jobs puts failed details jobs back spaced out like a
-  backfill's, not all at once.
+  backfill's, not all at once (any it finds no start time for stay failed).
 - **On one activity:** the activity page's "Get full details from Strava" (or "Refresh
   details") fetches them at once; if Strava's rate limit is used up it queues a details job
   instead and says so, and the page says when one is queued. In the API,
   `POST /activities/{id}/fetch-details` waits for them, and
   `POST /activities/{id}/details-job` queues the job (`202`; poll `GET /jobs/{job_id}`,
-  whose result is `fetched`, `had_details`, `gone`, `not_linked` or `revoked`).
+  whose result is `fetched`, `had_details`, `gone`, `inactive`, `not_linked` or `revoked`).
+  The job takes a start time like a backfill's (below), so asking for many one by one can't
+  use up Strava's limits either: it may be `scheduled`, and when every start time for the
+  next two days is taken the answer is `429`.
 - **The last N (a backfill):** Settings › Full details (10, 50 or 100; it says how many of
   yours have none), or `POST /activities/details/backfill` `{"count": 100}`. Superusers:
   Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which
@@ -899,10 +905,16 @@ app) is what shapes how they're fetched:
   Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
   API) and never chosen again, so it can't keep spending Strava calls; fetching its details
   on its page clears the mark.
-- **Backfills are spaced out.** Their details jobs start 20 seconds apart (45 every 15
-  minutes), one after another across every backfill and user, so syncs keep more than half
-  of Strava's 15-minute allowance: 100 take about 35 minutes. They wait as `scheduled` jobs
-  until their time. Full details for new activities and the button don't wait for these.
+- **Backfills are spaced out, and capped by the day.** Their details jobs (and the API's
+  `details-job`, and failed ones put back by **Retry failed**) get start times 20 seconds
+  apart (45 every 15 minutes), one after another across every backfill and user, so syncs
+  keep more than half of Strava's 15-minute allowance: 100 take about 35 minutes. At most
+  `STRAVA_DETAILS_PER_DAY` (default 300) start in a UTC day, the day Strava's daily limit
+  counts; once a day's are given out, the next start at midnight UTC. None is given more than
+  two days ahead: activities a backfill chose that get no start time are left for a later
+  run (its result counts them, `no_slot`). The jobs wait as `scheduled` until their time.
+  Full details for new activities and the button's own fetch don't wait for these or count
+  towards the day's.
 
 Once stored, full details stay: later syncs (summaries) never clear them, and
 `details_fetched_at` says when they were fetched.

@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import decrypt, encrypt
 from app.core.version import get_version
-from app.models import StravaAccount, StravaActivity, StravaGear
+from app.models import StravaAccount, StravaActivity, StravaGear, User
 from app.models.strava import gear_kind
 
 log = structlog.get_logger(__name__)
@@ -890,14 +890,18 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
     """Fetch one stored activity's full details from Strava and store them, for a details
     job. With `only_missing`, an activity that has them already is left alone (no Strava
     call). Returns what happened: "fetched", "had_details", "gone" (not stored, or Strava no
-    longer has it), "not_linked" (its athlete isn't linked any more) or "revoked" (Strava
-    refuses our tokens: the athlete took back access; retrying wouldn't help). Raises
+    longer has it), "inactive" (its owner was deactivated), "not_linked" (its athlete isn't
+    linked any more) or "revoked" (Strava refuses our tokens: the athlete took back access;
+    retrying wouldn't help). Raises
     DetailsRateLimitedError or DetailsFailedError when trying again later could work."""
     row = session.get(StravaActivity, activity_id)
     if row is None:
         return "gone"
     if only_missing and row.details_fetched_at is not None:
         return "had_details"
+    owner = session.get(User, row.user_id)
+    if owner is None or not owner.is_active:
+        return "inactive"  # deactivated: Strava's shared limits aren't spent on them
     account = get_account(session, row.user_id)
     if account is None or account.athlete_id != row.athlete_id:
         return "not_linked"
@@ -928,8 +932,8 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
 
 def missing_details_query(user_id: uuid.UUID | None) -> Any:
     """Stored activities without full details (`details_fetched_at`), as (activity id, user
-    id), for one user or everyone: only those of the athlete their owner has linked now, and
-    not ones a details job found Strava doesn't have (`details_gone_at`)."""
+    id), for one user or everyone: only those of the athlete their owner has linked now, of
+    active users, and not ones a details job found Strava doesn't have (`details_gone_at`)."""
     query = (
         select(StravaActivity.id, StravaActivity.user_id)
         .join(
@@ -937,7 +941,9 @@ def missing_details_query(user_id: uuid.UUID | None) -> Any:
             (col(StravaAccount.user_id) == col(StravaActivity.user_id))
             & (col(StravaAccount.athlete_id) == col(StravaActivity.athlete_id)),
         )
+        .join(User, col(User.id) == col(StravaActivity.user_id))
         .where(
+            col(User.is_active),
             col(StravaActivity.details_fetched_at).is_(None),
             col(StravaActivity.details_gone_at).is_(None),
         )

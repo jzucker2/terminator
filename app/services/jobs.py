@@ -223,18 +223,19 @@ def retry_failed(queue: Queue, kind: str) -> int:
     """Run every failed job of this kind again. Returns how many."""
     failed = _failed(queue, kind)
     if kind == "details":
-        _respace_details(queue, failed)
-        return len(failed)
+        return _respace_details(queue, failed)
     for job in failed:
         _resubmit(queue, job)
     return len(failed)
 
 
-def _respace_details(queue: Queue, failed: list[Job]) -> None:
+def _respace_details(queue: Queue, failed: list[Job]) -> int:
     """Failed details jobs go back spaced out like a backfill's, not all at once: many fail
-    together when Strava's rate limit runs out, and back to back they'd use it up again."""
-    start = followups.reserve_slots(queue.connection, len(failed)) if failed else 0.0
-    for i, job in enumerate(failed):
+    together when Strava's rate limit runs out, and back to back they'd use it up again. Ones
+    without a start time (STRAVA_DETAILS_PER_DAY booked up to the horizon) stay failed.
+    Returns how many went back."""
+    slots = followups.reserve_slots(queue.connection, len(failed)) if failed else []
+    for job, t in zip(failed, slots, strict=False):
         activity_id, only_missing = job.args
         owner = job.meta.get("user_id")
         queue.failed_job_registry.remove(job, delete_job=True)
@@ -243,8 +244,9 @@ def _respace_details(queue: Queue, failed: list[Job]) -> None:
             uuid.UUID(activity_id),
             uuid.UUID(owner) if owner else None,
             only_missing=only_missing,
-            at=datetime.fromtimestamp(start + i * followups.DETAILS_SPACING_S, UTC),
+            at=datetime.fromtimestamp(t, UTC),
         )
+    return len(slots)
 
 
 def clear_failed(queue: Queue, kind: str) -> int:

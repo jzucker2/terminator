@@ -794,7 +794,11 @@ async def fetch_details(
         await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
     except strava.EditError as error:
         if error.code == "edit_rate_limited":
-            await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+            followups.pause_details(queue.connection)  # the job waits instead of asking again
+            try:
+                await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+            except followups.NoDetailsSlotError:
+                return redirect(page, error.code)
             return redirect(page, "details_queued")
         return redirect(page, error.code)
     return redirect(page, "details_fetched")
@@ -1469,6 +1473,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "missing_details": await activities.count_missing_details(session, user.id),
         "backfill_counts": BACKFILL_COUNTS,
         "details_spacing_s": followups.DETAILS_SPACING_S,
+        "details_per_day": settings.strava_details_per_day,
         "build": {
             "Version": get_version(),
             "Commit": settings.build_sha or "unknown",
@@ -1899,7 +1904,8 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     ),
     "webhook": (
         "Webhooks",
-        "POSTs a new activity, with its weather and air quality, to a URL its owner set.",
+        "POSTs a new activity, with its full details, weather and air quality, to a URL its "
+        "owner set.",
     ),
 }
 

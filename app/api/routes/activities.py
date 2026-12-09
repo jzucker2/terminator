@@ -230,7 +230,7 @@ async def get_conditions(
 
 @router.post("/{activity_id}/fetch-details", response_model=ActivityDetail)
 async def fetch_details(
-    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser, queue: QueueDep
 ) -> StravaActivity:
     """Get an activity's full details from Strava and store them. Syncs store summaries,
     which lack `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the
@@ -243,6 +243,8 @@ async def fetch_details(
     try:
         await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
     except strava.EditError as error:
+        if error.code == "edit_rate_limited":
+            followups.pause_details(queue.connection)  # details jobs wait instead of asking
         code, detail = strava.EDIT_ERROR_STATUS[error.code]
         raise HTTPException(code, detail) from None
     await session.refresh(activity)
@@ -254,13 +256,21 @@ async def queue_details(
     activity_id: uuid.UUID, session: SessionDep, user: CurrentUser, queue: QueueDep
 ) -> JobAccepted:
     """Like `fetch-details`, as a background job: returns at once with the job (poll
-    `GET /jobs/{job_id}`). It waits its turn (details jobs run one at a time across all
-    users) and, if Strava's rate limit is used up, tries again after 15 minutes, 30, then an
-    hour. While one is pending for this activity, that one is returned (`already_queued`)."""
+    `GET /jobs/{job_id}`). It takes a start time like a backfill's (20 seconds after the last
+    one given out, within `STRAVA_DETAILS_PER_DAY`), so it may be `scheduled`, and if Strava's
+    rate limit is used up it tries again after 15 minutes, 30, then an hour. While one is
+    pending for this activity, that one is returned (`already_queued`). 429 when every start
+    time for the next two days is taken."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    queued = await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+    try:
+        queued = await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+    except followups.NoDetailsSlotError:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Background full details are booked for the next two days; try again later",
+        ) from None
     return JobAccepted(
         job_id=queued.job_id, status=queued.status, already_queued=not queued.created
     )
