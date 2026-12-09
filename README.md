@@ -19,7 +19,6 @@ the GUI, uv, Docker Compose.
   - [Reading activities](#reading-activities)
   - [Totals](#totals)
   - [Gear](#gear)
-  - [Weather and air quality](#weather-and-air-quality)
   - [Workout rotation](#workout-rotation)
   - [Timezone](#timezone)
   - [Jobs](#jobs)
@@ -27,6 +26,13 @@ the GUI, uv, Docker Compose.
   - [Superusers](#superusers)
   - [API keys](#api-keys)
   - [Metrics](#metrics)
+- [Activity follow-ups](#activity-follow-ups)
+  - [Turning follow-ups on and off](#turning-follow-ups-on-and-off)
+  - [How follow-ups run](#how-follow-ups-run)
+  - [Weather (National Weather Service)](#weather-national-weather-service)
+  - [Air quality (EPA AirNow)](#air-quality-epa-airnow)
+  - [Adding a follow-up](#adding-a-follow-up)
+  - [Why our own clients](#why-our-own-clients)
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
@@ -394,77 +400,6 @@ activities changes. If Strava says the app's rate limit is reached, or rejects t
 sync stops fetching gear (the rest would fail too) and leaves it for the next sync. Fetching
 gear needs no extra Strava permission beyond what linking asks for.
 
-### Weather and air quality
-
-New outdoor activities can get the weather (from the National Weather Service) and the air
-quality (from the EPA's AirNow) where and when they started. A source is looked up only when
-all three switches for it are on:
-
-| Switch | Who | Default |
-| --- | --- | --- |
-| Set up on the server: `NWS_USER_AGENT` for weather, `AIRNOW_API_KEY` for air quality (table below) | whoever runs the server | off until set |
-| On for everyone: Admin › Weather and air quality, or `PATCH /admin/conditions` `{"weather": false}` (superusers; `GET /admin/conditions` shows all three states) | superusers | on |
-| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}` | each user, per source | **off**, because it sends the activity's start location to that service |
-
-So a superuser can turn a source off for everyone while it isn't working, without anyone
-losing their own choice, and each user can have the weather without the air quality (or the
-reverse). Jobs check all three again when they run, so turning a source off also stops jobs
-already queued. Settings tells users when a source they turned on is unavailable, and why. The
-admin switches live in the `server_settings` table (Postgres, so every process sees them; no
-row means the default).
-
-| Setting | Source |
-| --- | --- |
-| `NWS_USER_AGENT` | Weather. No key, but NWS asks every request to name the app and a contact, e.g. `terminator (you@example.com)`. |
-| `AIRNOW_API_KEY` | Air quality. A free key from https://docs.airnowapi.org/. |
-| `FOLLOWUP_MAX_AGE_DAYS` | Only activities that started within this many days are looked up (default 3, at most 6). |
-
-How it works: syncs and webhook events report activities stored for the first time to
-`app/worker/followups.py` (`new_activities`). Each new activity that's outdoors (not on a
-trainer, has a start location, an outdoor sport type such as Run, Ride, Hike or Swim) and
-recent gets a `fetch_weather` job and a `fetch_air_quality` job, for each source that's on
-(the three switches above). Each re-checks the switches when it runs, looks the conditions up and stores them in
-`activity_weather` or `activity_air_quality` (the values in SI columns, the full response in
-`raw`). Weather is the NWS observation nearest the start, from the nearest of up to three
-stations within an hour of it; air quality is AirNow's worst reading nearby (preliminary
-data). For an activity that started in the last two hours that's the current hour's, from
-AirNow's 2026 API (`/aq/observation/current/ziplatlong`, which replaced
-`/aq/observation/latLong/current/`; AirNow picks the closest reading per pollutant within 25
-miles). Otherwise it's that day's, from `/aq/observation/latLong/historical/` (within 25
-miles). AirNow's 2026 change didn't mention that endpoint; if it's been retired, those
-activities just get no air quality (a 404 or 410 there counts as nothing found, not as an
-outage to retry). Both cover the US only: elsewhere, nothing is stored and
-nothing is retried. Each source's jobs run one at a time across all users (an RQ `RateLimit`),
-and failures (the service is down, 5xx) are retried after 1 minute, 10 minutes and 1 hour.
-
-Only new, recent activities get lookups, so a full sync of years of activities doesn't send
-thousands of requests (NWS keeps only about a week of observations anyway).
-
-```bash
-curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bearer $TOKEN"
-# {"weather": {"station_id": "KNYC", "temperature_c": 5.0, "wind_speed_mps": 5.0, ...,
-#   "source": "National Weather Service"},
-#  "air_quality": {"aqi": 57, "category": "Moderate", "pollutant": "PM2.5", ...}}
-```
-
-Either is `null` when nothing was found (or lookups were off). The activity page shows them
-under "Conditions at the start".
-
-**Why our own clients.** `app/services/nws.py` and `app/services/airnow.py` are small httpx
-clients (a few GET requests each) rather than libraries from PyPI. These were considered:
-
-| Library | Why not (as of December 2026) |
-| --- | --- |
-| [pyairnow](https://pypi.org/project/pyairnow/) (MIT; Home Assistant uses it) | Async only (aiohttp), and our jobs are sync RQ functions, so each would need its own event loop and the image a second HTTP stack. It wraps current observations and forecasts but **not historical observations**, which most of our lookups use (activities usually sync more than two hours after they start). Its error handling doesn't tell us whether the API key can end up in messages, so we'd still wrap it. It's well kept, though: it followed AirNow's 2026 API, and its code was our reference for the new endpoint and fields. |
-| [pynws](https://pypi.org/project/pynws/) (MIT; Home Assistant uses it) | Async only (aiohttp, plus `metar` and `yarl`), and built for *current* conditions: pick a station, fetch its latest observation. We need the observation nearest an activity's start, possibly days ago (`start`/`end` on `/stations/{id}/observations`). It converts wind to km/h where we store m/s, and caches stations in memory where we keep them in Redis for all workers. |
-| [noaa-sdk](https://pypi.org/project/noaa-sdk/) | Last released in 2022; looks observations up by zip code, with no time range or unit conversion. |
-
-Owning the clients means noticing when an API changes, as AirNow's did in 2026. A failed
-lookup shows in `GET /jobs` as a failed `weather` or `air_quality` job with a message such as
-`AirNowError: AirNow answered 404 for /aq/observation/current/ziplatlong` (never the URL or
-key), and pyairnow's releases are a good early warning for AirNow changes. Revisit a library
-if the jobs become async, or if one covers what we use.
-
 ### Timezone
 
 Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
@@ -729,6 +664,148 @@ scrape_configs:
       - targets: ["api.example.com:8847"]
 ```
 
+## Activity follow-ups
+
+Follow-ups are work that starts by itself when a **new** activity arrives (from a sync or a
+Strava webhook event), as background jobs of their own. Each one is optional: every user turns
+on the ones they want, a superuser can turn any off for everyone, and the server has to be set
+up for it.
+
+| Follow-up | What it adds | Server setup | Status |
+| --- | --- | --- | --- |
+| [Weather](#weather-national-weather-service) | The weather at the start: conditions, temperature, humidity, dew point, wind | `NWS_USER_AGENT` | built |
+| [Air quality](#air-quality-epa-airnow) | The AQI at the start, its category and pollutant | `AIRNOW_API_KEY` | built |
+| [Outbound webhook](#outbound-webhook-for-new-activities) | POSTs the activity (with its weather and air quality) to a URL you choose | | planned |
+
+Results show on the activity page under "Conditions at the start", and in the API:
+
+```bash
+curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bearer $TOKEN"
+# {"weather": {"station_id": "KNYC", "temperature_c": 5.0, "wind_speed_mps": 5.0, ...,
+#   "source": "National Weather Service"},
+#  "air_quality": {"aqi": 57, "category": "Moderate", "pollutant": "PM2.5", ...}}
+```
+
+Either is `null` when nothing was found (or that follow-up was off).
+
+### Turning follow-ups on and off
+
+A follow-up runs only when all three of its switches are on:
+
+| Switch | Who | Default |
+| --- | --- | --- |
+| Set up on the server (its setting, below) | whoever runs the server | off until set |
+| On for everyone: Admin › Weather and air quality, or `PATCH /admin/conditions` `{"weather": false}` (`GET /admin/conditions` shows each one's state) | superusers | on |
+| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}` | each user, per follow-up | **off**, because it sends the activity's start location to that service |
+
+So a superuser can turn one off for everyone while its service isn't working, without anyone
+losing their own choice, and each user can have the weather without the air quality (or the
+reverse). Jobs check all three again when they run, so turning one off also stops jobs already
+queued. Settings tells users when one they turned on is unavailable, and why. The admin
+switches live in the `server_settings` table (Postgres, so every process sees them; no row
+means the default).
+
+Server settings, in `.env` (both examples, `.env.example` for development and
+`docs/deploy/env.example` for servers, list them, commented out):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](#weather-national-weather-service). |
+| `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](#air-quality-epa-airnow). |
+| `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
+
+Settings are read when the API and worker start, so after changing `.env` run
+`docker compose up -d` on a server (or `make up` locally) to recreate both. A blank value
+(`AIRNOW_API_KEY=`) counts as unset.
+
+### How follow-ups run
+
+Syncs and webhook events report activities stored for the first time to
+`app/worker/followups.py` (`new_activities`), after they're committed. Each new activity
+that's outdoors (not on a trainer, has a start location, an outdoor sport type such as Run,
+Ride, Hike or Swim) and recent (`FOLLOWUP_MAX_AGE_DAYS`) gets one job per follow-up that's on
+for its owner: `fetch_weather` and `fetch_air_quality`. Each job re-checks the switches, looks
+its data up and stores it in its own table (`activity_weather`, `activity_air_quality`: the
+values in SI columns, the full response in `raw`); running one again just updates the row.
+
+- **Only new, recent activities.** A full sync of years of activities doesn't send thousands
+  of requests, and there's no backfill (NWS keeps only about a week of observations anyway).
+- **One at a time per service.** Each follow-up's jobs run one at a time across all users (an
+  RQ `RateLimit`), which is polite to free services and keeps well inside AirNow's hourly
+  limit.
+- **Retries for outages.** When a service fails (down, 5xx), the job is retried after 1
+  minute, 10 minutes and 1 hour, then shows as failed in `GET /jobs`
+  (`source` `nws` or `airnow`, `kind` `weather` or `air_quality`). Nothing found (outside the
+  US, no station or reporting area nearby) isn't a failure: nothing is stored and nothing is
+  retried.
+- **US only**, for both services so far.
+
+### Weather (National Weather Service)
+
+`api.weather.gov` needs no key or account, but asks every request to say what the app is and
+how to reach whoever runs it. To turn weather on:
+
+1. Set `NWS_USER_AGENT` in `.env` to the app's name and a contact, e.g.
+   `NWS_USER_AGENT=terminator (you@example.com)` (an email or a URL).
+2. Recreate the API and worker (`docker compose up -d`, or `make up`).
+3. Users turn on "Look up the weather" in Settings.
+
+What it finds: the observation nearest the activity's start, from the nearest of up to three
+observation stations (`/points/{lat},{lon}`, then `/stations/{id}/observations` within an hour
+of the start). Which stations serve a point is kept in Redis for 30 days.
+
+### Air quality (EPA AirNow)
+
+AirNow needs a free API key. To turn air quality on:
+
+1. Request an account at https://docs.airnowapi.org/ (Log In › Request an AirNow API Account),
+   then log in: your key is on your account page.
+2. Set `AIRNOW_API_KEY` in `.env` (it's a secret: keep `.env` private).
+3. Recreate the API and worker (`docker compose up -d`, or `make up`).
+4. Users turn on "Look up the air quality" in Settings.
+
+What it finds: AirNow's worst reading near the start (AirNow calls its data preliminary). For
+an activity that started in the last two hours that's the current hour's, from AirNow's 2026
+API (`/aq/observation/current/ziplatlong`, which replaced `/aq/observation/latLong/current/`;
+AirNow picks the closest reading per pollutant within 25 miles). Otherwise it's that day's,
+from `/aq/observation/latLong/historical/` (within 25 miles). AirNow's 2026 change didn't
+mention that endpoint; if it's been retired, those activities just get no air quality (a 404
+or 410 there counts as nothing found, not as an outage to retry). The key travels in the
+request URL, so request URLs are never logged and AirNow's errors never include them.
+
+### Adding a follow-up
+
+1. A service in `app/services/` for the third party (sync httpx, tested with
+   `httpx.MockTransport`, never the real service), and its settings in `Settings`, in **both**
+   env examples and in the server settings table above (`tests/test_env_examples.py` fails
+   when an env example misses a setting).
+2. A job in `app/worker/followups.py`, queued from `new_activities` with a job id per
+   activity, a `RateLimit` and a `Retry`, and registered in `JOB_KINDS`.
+3. Its three switches: configured (its setting), an admin switch (a key in
+   `services/server_settings.py`) and a per-user opt-in on `User`, all checked in
+   `services/conditions.py` when queuing and when running, with
+   `test_every_combination_of_switches` extended to cover it.
+4. Its table, shown on the activity page and in the API, and a row in the table at the top of
+   this section.
+
+### Why our own clients
+
+`app/services/nws.py` and `app/services/airnow.py` are small httpx
+clients (a few GET requests each) rather than libraries from PyPI. These were considered:
+
+| Library | Why not (as of December 2026) |
+| --- | --- |
+| [pyairnow](https://pypi.org/project/pyairnow/) (MIT; Home Assistant uses it) | Async only (aiohttp), and our jobs are sync RQ functions, so each would need its own event loop and the image a second HTTP stack. It wraps current observations and forecasts but **not historical observations**, which most of our lookups use (activities usually sync more than two hours after they start). Its error handling doesn't tell us whether the API key can end up in messages, so we'd still wrap it. It's well kept, though: it followed AirNow's 2026 API, and its code was our reference for the new endpoint and fields. |
+| [pynws](https://pypi.org/project/pynws/) (MIT; Home Assistant uses it) | Async only (aiohttp, plus `metar` and `yarl`), and built for *current* conditions: pick a station, fetch its latest observation. We need the observation nearest an activity's start, possibly days ago (`start`/`end` on `/stations/{id}/observations`). It converts wind to km/h where we store m/s, and caches stations in memory where we keep them in Redis for all workers. |
+| [noaa-sdk](https://pypi.org/project/noaa-sdk/) | Last released in 2022; looks observations up by zip code, with no time range or unit conversion. |
+
+Owning the clients means noticing when an API changes, as AirNow's did in 2026. A failed
+lookup shows in `GET /jobs` as a failed `weather` or `air_quality` job with a message such as
+`AirNowError: AirNow answered 404 for /aq/observation/current/ziplatlong` (never the URL or
+key), and pyairnow's releases are a good early warning for AirNow changes. Revisit a library
+if the jobs become async, or if one covers what we use.
+
+
 ## Accounts and sign-ups
 
 **Who can sign up** is the `SIGNUPS` setting:
@@ -881,7 +958,7 @@ Bigger features, roughly in order:
   finish; and add tests that simulate an abandoned job (a worker that stops mid-job, then
   StartedJobRegistry cleanup) and a Redis restart.
 - [ ] **Outbound webhook for new activities** (planned below). Weather and air quality, the
-  first follow-ups, are built (see [Weather and air quality](#weather-and-air-quality)).
+  first follow-ups, are built (see [Activity follow-ups](#activity-follow-ups)).
 
 ### Outbound webhook for new activities
 
