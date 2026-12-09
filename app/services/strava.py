@@ -42,7 +42,10 @@ RESUME_WITHIN = timedelta(days=1)
 
 
 def new_client(access_token: str | None = None) -> Client:
-    client = Client(access_token=access_token)
+    # No rate limiter: stravalib's sleeps inside the request once Strava's limits are reached
+    # (until the 15-minute window or the UTC day is over), which in a job would hold the
+    # worker until RQ's timeout. A 429 raises at once instead, and jobs retry later.
+    client = Client(access_token=access_token, rate_limit_requests=False)
     # stravalib turns on its own token auto-refresh when STRAVA_CLIENT_ID and
     # STRAVA_CLIENT_SECRET are in the environment (as they are here), then warns on every
     # request that no refresh token was given. We refresh in authed_client instead, under a

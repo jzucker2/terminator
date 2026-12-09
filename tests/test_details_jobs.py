@@ -490,3 +490,15 @@ async def test_retrying_says_when_some_details_jobs_stay_failed(
     r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
     assert r.headers["location"] == "/admin/jobs?msg=jobs_retried_some#details"
     assert async_queue.failed_job_registry.count == 1
+
+
+def test_strava_clients_never_sleep_on_rate_limits(monkeypatch):
+    from stravalib.util import limiter
+
+    def no_sleep(seconds):
+        raise AssertionError(f"slept {seconds}s")
+
+    monkeypatch.setattr(limiter.time, "sleep", no_sleep)
+    client = strava.new_client("token")
+    headers = {"X-RateLimit-Limit": "100,1000", "X-RateLimit-Usage": "100,1000"}
+    client.protocol.rate_limiter(headers, "GET")  # at both limits: returns, doesn't wait

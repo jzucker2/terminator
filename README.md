@@ -490,7 +490,9 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
   `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry, or a backfill's details job waiting for its time), `deferred` (a webhook delivery waiting for its activity's details and lookups), `ready_to_enqueue` (on its way to the queue once they've ended), `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
-- Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
+- Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days;
+  each listing scans all of them, and full details jobs can add about 2,100 at the default
+  `STRAVA_DETAILS_PER_DAY`, so lower it if job pages get slow),
   failed jobs for a year.
 - Strava webhook events belong to no user, so only superusers see them, with
   `all_users=true` (see [Superusers](#superusers)). Outbound webhook deliveries (`source`
@@ -559,7 +561,7 @@ code never runs against an old schema.
 | API dies or updates, worker keeps going | Running jobs aren't affected; the API only queues jobs and reads results. The Jobs page and Sync button come back with the API. |
 | Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
 | Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way, and outbound webhook deliveries too (1 minute, 10 minutes, 1 hour, 6 hours). |
-| Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. |
+| Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
@@ -1263,8 +1265,8 @@ Bigger features, roughly in order:
 - [x] **Job queue overhaul** (0.16.0): stayed on RQ with a layer of our own (see
   [Why RQ](#why-rq)): the Admin › Jobs page, retrying failed jobs through the one-per-user
   claims, a stuck-jobs check, the `jobs` metric and failure-mode tests. Still open:
-  re-fetching one activity's details or gear as a job of its own, and testing a real Redis
-  restart.
+  re-fetching one activity's gear as a job of its own (its details have one since 0.18.0),
+  and testing a real Redis restart.
 - [x] **Outbound webhooks for new activities** (0.17.0): see
   [Outbound webhooks](#outbound-webhooks-for-new-activities).
 - [x] **Full details as jobs, for new activities and as a backfill** (0.18.0): see
@@ -1287,13 +1289,15 @@ Bigger features, roughly in order:
      without `details_fetched_at` from what's stored (no Strava calls to choose), then one
      details job each. Capped per run, so one press can't use up the day's quota.
 - [ ] **An automatic full details trickle.** A server setting (superusers, Admin) to backfill
-  N activities a night for everyone, within the day's Strava quota that's left, so older
-  activities fill in without anyone pressing a button. It reuses the backfill
-  (`followups.backfill_details`, spaced-out details jobs), and needs something to start it on
-  a schedule: RQ 3's `CronScheduler` (`rq cron`, a small extra process or part of the
-  worker), or a cron calling `POST /admin/details/backfill` with a superuser's API key. Worth
-  deciding with it: how "the quota left" is known (Strava's `X-ReadRateLimit-Usage` headers,
-  or a count of our own calls), and whether it takes each user's activities in turn.
+  N activities a night for everyone, so older activities fill in without anyone pressing a
+  button. It reuses the backfill (`followups.backfill_details`), whose jobs already keep to
+  the spacing and `STRAVA_DETAILS_PER_DAY`, and needs something to start it on a schedule:
+  RQ 3's `CronScheduler` (`rq cron`, a small extra process or part of the worker), or a cron
+  calling `POST /admin/details/backfill` with a superuser's API key. Worth deciding with it:
+  whether it takes each user's activities in turn (the admin backfill takes the newest,
+  whoever they belong to), whether it should leave room in the day's slots for people's own
+  backfills, and whether to read what's really left of Strava's quota
+  (`X-ReadRateLimit-Usage`) rather than trust our own count.
 
 ## Strava webhook (optional, off by default)
 

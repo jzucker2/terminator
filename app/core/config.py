@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379/0"
     queue_name: str = "default"
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
+    # Every listing of jobs scans all of them, and full details jobs add up to
+    # STRAVA_DETAILS_PER_DAY a day (about 2,100 kept at the default): lower it if that's slow.
     job_result_ttl_s: int = 7 * 24 * 3600
     # Strava syncs (link backfills and POST /strava/sync) queued to run or running at once,
     # across all users. Strava's rate limit is shared by the whole app; more syncs wait in

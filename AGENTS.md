@@ -139,6 +139,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Full details jobs** (`followups.fetch_details`, id `details-<activity id>`): one Strava
   call each, under `DETAILS_LIMIT` (one at a time) and `DETAILS_RETRY`. New recent activities
   without `details_fetched_at` get one, and their webhook deliveries wait for it (`after=`).
+  Not for deactivated users (`is_active`), at queue time or run time.
   Strava's read quota is shared by every user, so anything that queues many of them goes
   through `reserve_slots` (`at=`, scheduled jobs): 20 s apart, at most
   `STRAVA_DETAILS_PER_DAY` a UTC day, no more than two days ahead; never queue many at once.
@@ -185,7 +186,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Strava tokens**: only `authed_client` refreshes them, under a row lock, and stores the new
   refresh token (Strava issues a new one on every refresh and the old one stops working). Get
   every client from `new_client`, which turns off stravalib's own auto-refresh, and never give
-  stravalib the refresh token: it would refresh without storing the new one.
+  stravalib the refresh token: it would refresh without storing the new one. `new_client`
+  also turns off stravalib's rate limiter, which sleeps inside the request (up to the end of
+  Strava's day) once a limit is reached; a 429 must raise so the job can retry later.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
