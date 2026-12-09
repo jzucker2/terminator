@@ -96,7 +96,7 @@ from app.web.session import (
     start_session,
 )
 from app.worker import followups, jobs
-from app.worker.queue import ACTIVE_STATUSES, active_job, enqueue_once
+from app.worker.queue import ACTIVE_STATUSES, enqueue_once
 
 log = structlog.get_logger(__name__)
 
@@ -157,6 +157,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
+    "jobs_retried_some": (
+        "ok",
+        "Some failed jobs are queued again. The rest stay failed: full details' start times "
+        "(STRAVA_DETAILS_PER_DAY) are taken for the next two days.",
+    ),
     "jobs_cleared": ("ok", "Failed jobs cleared."),
     "jobs_checked": (
         "ok",
@@ -772,10 +777,7 @@ async def activity_page(
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
         linked=await _account(session, user) is not None,
-        details_pending=await run_in_threadpool(
-            active_job, queue, followups.details_job_id(activity.id)
-        )
-        is not None,
+        details_pending=await run_in_threadpool(followups.details_pending, queue, activity.id),
     )
 
 
@@ -1941,7 +1943,8 @@ async def admin_retry_jobs(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown kind of job")
     n = await run_in_threadpool(job_service.retry_failed, queue, kind)
     log.info("web.jobs_retried", by=str(user.id), kind=kind, count=n)
-    return redirect("/admin/jobs", "jobs_retried", _anchor=kind)
+    left = await run_in_threadpool(job_service.count_failed, queue, kind)
+    return redirect("/admin/jobs", "jobs_retried_some" if left else "jobs_retried", _anchor=kind)
 
 
 @router.post("/admin/jobs/clear", dependencies=[CSRFChecked])

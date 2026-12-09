@@ -249,6 +249,11 @@ def _respace_details(queue: Queue, failed: list[Job]) -> int:
     return len(slots)
 
 
+def count_failed(queue: Queue, kind: str) -> int:
+    """How many failed jobs of this kind there are."""
+    return len(_failed(queue, kind))
+
+
 def clear_failed(queue: Queue, kind: str) -> int:
     """Delete every failed job of this kind (otherwise kept a year), any kind, including an
     old release's that can't be retried. Returns how many. Their errors go with them."""

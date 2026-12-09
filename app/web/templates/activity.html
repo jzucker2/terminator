@@ -46,7 +46,7 @@
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     {% if details_pending %}
     <button type="submit" class="secondary-btn small">Get full details now</button>
-    <span class="muted">Queued to be fetched in the background.</span>
+    <span class="muted">Queued to be fetched in the background{% if details_pending.at %}, from {{ details_pending.at | local }}{% endif %}.</span>
     {% elif activity.details_fetched_at %}
     <button type="submit" class="secondary-btn small">Refresh details from Strava</button>
     <span class="muted">Last fetched {{ activity.details_fetched_at | local }}.</span>

@@ -200,7 +200,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /activities/conditions/lookup-missing` | Queue weather and air quality lookups for your recent activities that lack them, without calling Strava (see [Looking up missing](#looking-up-missing-weather-and-air-quality)); one per user at a time |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
-| `POST /activities/{id}/details-job` | The same as a background job: returns at once (`202`, poll `GET /jobs/{job_id}`), and waits its turn and for Strava's rate limit (see [Full details](#full-details)) |
+| `POST /activities/{id}/details-job` | The same as a background job: returns at once (`202`, poll `GET /jobs/{job_id}`), and waits its turn, within `STRAVA_DETAILS_PER_DAY` and Strava's rate limit (`429` when nothing is free for two days; see [Full details](#full-details)) |
 | `POST /activities/details/backfill` `{"count": 100}` | Full details for your newest `count` (1 to 100) activities without them, as spaced-out jobs (see [Full details](#full-details)); one per user at a time |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |

@@ -200,7 +200,7 @@ async def test_a_pending_details_job_is_returned_not_doubled(linked, fake, async
     second = (await linked.post(url, headers=headers)).json()
     assert second == {**first, "already_queued": True}
     page = (await linked.get(f"/activities/{_activity(10).id}")).text
-    assert "Queued to be fetched in the background." in page
+    assert "Queued to be fetched in the background, from " in page  # its start time
 
 
 async def test_the_button_queues_a_job_when_strava_is_rate_limited(linked, fake, async_queue):
@@ -470,3 +470,23 @@ async def test_a_rate_limited_api_fetch_pauses_details_jobs(linked, fake, queue)
     )
     assert r.status_code == 429
     assert queue.connection.ttl(followups.DETAILS_PAUSE_KEY) > 0
+
+
+async def test_retrying_says_when_some_details_jobs_stay_failed(
+    linked, fake, async_queue, monkeypatch
+):
+    def down(activity_id, include_all_efforts=False):
+        raise exc.Fault("500 Server Error")
+
+    fake.get_activity = down  # type: ignore[method-assign]
+    monkeypatch.setattr(followups, "DETAILS_RETRY", None)
+    uid = _user_id()
+    for n in (10, 11):
+        followups.queue_details(async_queue, _activity(n).id, uid)
+    SimpleWorker([async_queue], connection=async_queue.connection).work(burst=True)
+    make_superuser()
+    real = followups.reserve_slots
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count: real(redis, 1))
+    r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
+    assert r.headers["location"] == "/admin/jobs?msg=jobs_retried_some#details"
+    assert async_queue.failed_job_registry.count == 1

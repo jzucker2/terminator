@@ -29,13 +29,16 @@ leave most of Strava's rate limit to syncs.
 
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from redis import Redis
 from redis.exceptions import WatchError
 from rq import Queue, RateLimit, Retry, get_current_job
+from rq.exceptions import NoSuchJobError
 from rq.job import Job
+from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, select
 
 from app.core import time as server_time
@@ -164,6 +167,24 @@ def request_details(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) ->
     created = queue_details(queue, activity_id, user_id, only_missing=False, at=at)
     job = Job.fetch(job_id, connection=connection, serializer=serializer)
     return Enqueued(job.id, job.get_status().value, created=created)
+
+
+@dataclass(frozen=True)
+class DetailsPending:
+    at: datetime | None  # when it's due to start, if it's waiting for a time (or a retry)
+
+
+def details_pending(queue: Queue, activity_id: uuid.UUID) -> DetailsPending | None:
+    """The activity's details job, if one is pending, and when it's due if it's scheduled."""
+    job_id = details_job_id(activity_id)
+    if not active_ids(queue, [job_id]):
+        return None
+    try:
+        registry = ScheduledJobRegistry(queue=queue)  # type: ignore[no-untyped-call]
+        at = registry.get_scheduled_time(job_id)
+    except NoSuchJobError:
+        at = None
+    return DetailsPending(at=at)
 
 
 def _day(t: float) -> str:

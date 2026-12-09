@@ -147,7 +147,8 @@ async def clean_up_jobs(queue: QueueDep, admin: SuperUser) -> CleanupResult:
 @router.post("/jobs/{kind}/retry-failed")
 async def retry_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> RetryResult:
     """Run every failed job of this kind (e.g. `weather`) again. Strava syncs go back through
-    the one-sync-per-user rule."""
+    the one-sync-per-user rule. Full details jobs go back spaced out, within
+    STRAVA_DETAILS_PER_DAY; any without a start time stay failed (`requeued` counts the rest)."""
     if kind not in {k for _, k in JOB_KINDS.values()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown kind of job")
     return RetryResult(requeued=await run_in_threadpool(job_service.retry_failed, queue, kind))
