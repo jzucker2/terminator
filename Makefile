@@ -12,8 +12,9 @@ export BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 ##@ Setup
 .PHONY: install
-install: ## Install deps (incl. dev) into .venv
+install: ## Install deps (incl. dev) into .venv, and the git hooks (no commits to master)
 	uv sync --locked
+	git config core.hooksPath .githooks
 
 # Same generator as env-json (app/envgen.py), keeping .env.example's comments. Written to a
 # temporary file first, so a failure doesn't leave a half-made .env that make thinks is done.

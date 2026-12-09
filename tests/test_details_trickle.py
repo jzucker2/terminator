@@ -101,7 +101,25 @@ async def test_it_starts_once_a_night_after_3am_server_time(admin, async_queue, 
     assert not followups.maybe_start_trickle(async_queue, after.replace(hour=20))  # done today
     [job] = async_queue.get_jobs()
     assert job.func_name == "app.worker.followups.trickle_details"
+    assert job.retries_left == followups.RETRY.max  # a failed night is tried again
     assert followups.maybe_start_trickle(async_queue, after.replace(day=10))  # the next night
+
+
+async def test_if_queueing_fails_the_next_run_tries_again(admin, async_queue, monkeypatch):
+    await _set(admin, 3)
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    at = datetime(2026, 12, 9, 8, 30, tzinfo=UTC)  # 03:30 in New York
+    real = followups.enqueue
+
+    def broken(*args, **kwargs):
+        raise ConnectionError("redis went away")
+
+    monkeypatch.setattr(followups, "enqueue", broken)
+    with pytest.raises(ConnectionError):
+        followups.maybe_start_trickle(async_queue, at)
+    assert not async_queue.connection.exists(followups.trickle_key("2026-12-09"))
+    monkeypatch.setattr(followups, "enqueue", real)
+    assert followups.maybe_start_trickle(async_queue, at)
 
 
 async def test_worker_maintenance_starts_it(admin, async_queue, monkeypatch):

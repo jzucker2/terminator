@@ -120,7 +120,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Jobs run in `TerminatorWorker` (`app/worker/worker.py`), whose short heartbeat and
   maintenance every minute, idle or busy (`maintain_heartbeats`), make RQ notice dead jobs
   within about 2½ minutes even while the only worker runs a long sync; don't swap in RQ's
-  `Worker`.
+  `Worker`. It overrides RQ methods (`run_maintenance_tasks`, `maintain_heartbeats`);
+  `tests/test_worker_hooks.py` runs RQ's own loops to check they still call them, so an RQ
+  upgrade that renames or stops calling one fails there instead of silently.
 - **Resumable full syncs**: a full sync stores its place (`backfill_before`, the oldest start
   date stored, and `backfill_started_at`) in `strava_accounts` after each batch, via
   `write_if_still_linked(..., backfill_from=...)`, and resumes from it; completing clears it
@@ -150,8 +152,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   job wasn't queued (one appeared meanwhile) goes back with `release_slots`. The nightly
   trickle (`trickle_details`, server setting `details_per_night`, 0 = off) is started by
   `TerminatorWorker.run_maintenance_tasks` via `maybe_start_trickle` (once per local date, a
-  Redis key); it's a backfill for everyone with users in turn (`missing_details(in_turn=True)`).
+  Redis key, removed again if queueing fails; the job has `RETRY`); it's a backfill for
+  everyone with users in turn (`missing_details(in_turn=True)`).
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
+  Maintenance runs in the worker's own process, which forks a work horse per job: anything it
+  does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
+  pools it inherited (`tests/test_db_fork.py`). Keep it that way; never share connections
+  across a fork.
 - **Outbound webhooks** (`services/webhooks.py`): users' own URLs, so every address is
   untrusted. Every request goes through `target()` (refuses non-public addresses unless
   `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked

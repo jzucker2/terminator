@@ -337,14 +337,19 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
         return False
     if not redis.set(key, "1", nx=True, ex=3 * 86400):  # another worker just did
         return False
-    enqueue(queue, trickle_details)
+    try:
+        enqueue(queue, trickle_details, retry=RETRY)
+    except Exception:
+        redis.delete(key)  # not queued: the next maintenance run tries again
+        raise
     log.info("strava.details_trickle_started", day=local.date().isoformat(), per_night=per_night)
     return True
 
 
 def trickle_details() -> dict[str, int]:
     """Tonight's full details for older activities: DETAILS_PER_NIGHT of them (read now, so
-    turning it off stops one not yet started), users taking turns."""
+    turning it off stops one not yet started), users taking turns. Safe to run again (RETRY):
+    activities with a details job pending already are passed over."""
     with sync_session() as session:
         per_night = server_settings.details_per_night(session)
     if per_night <= 0:

@@ -567,7 +567,7 @@ code never runs against an old schema.
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
-| No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. |
+| No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. If queueing it fails, the next maintenance run (a minute later) tries again; if the trickle job itself fails, it's retried like a follow-up (after 1, 10 and 60 minutes), passing over activities it already queued. |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
@@ -1365,6 +1365,40 @@ Bigger features, roughly in order:
     ...) from the modules that define them.
   - A CI check that the site builds, with no broken links, so a change that breaks the docs
     fails like a failing test. Keep the README as a short start, linking to the site.
+- [ ] **Hosting on Google Cloud, with a guide and deploy scripts.** Today's guide
+  ([docs/deploy](docs/deploy/README.md)) runs the compose stack on one machine. Work out and
+  document the GCP options, then pick one to support end to end:
+  - **A Compute Engine VM running the compose stack** (closest to today: Postgres and Redis in
+    containers, persistent disk, the same `.env`). Cheapest to start, nothing to change in the
+    app.
+  - **Managed services**: the API on Cloud Run, Postgres on Cloud SQL, Redis on Memorystore,
+    secrets in Secret Manager. The worker doesn't fit Cloud Run's request model (it runs
+    continuously, holds a scheduler and runs maintenance every minute): it needs a small VM,
+    GKE, or Cloud Run with always-on CPU and one instance. Migrations would run as a Cloud
+    Run job before each deploy instead of at startup.
+  - **App changes it may need**: connecting to Cloud SQL (the Cloud SQL connector, or a unix
+    socket in `DATABASE_URL`); Redis with TLS and AUTH for Memorystore; reading secrets from
+    Secret Manager or env vars it fills in; logs as JSON that Cloud Logging reads with the
+    right severity (structlog already writes JSON); health checks for the load balancer;
+    `FORWARDED_ALLOW_IPS` for Google's load balancer; and checking nothing assumes one
+    long-lived API process (the API keeps nothing per process now, but confirm).
+  - **Helper scripts** (say `scripts/gcp/`, or `make gcp-*` targets): create the project's
+    resources (`gcloud`, or Terraform/OpenTofu if it grows), push the image to Artifact
+    Registry (or use ghcr.io's), deploy a release, run migrations, create the first superuser,
+    and tear it all down. They take names and regions as arguments and never hold secrets.
+  - **The docs**: costs at small scale, backups (Cloud SQL's, or `pg_dump` to a bucket),
+    upgrades, and setting `STRAVA_REDIRECT_URI` and the Strava webhook URL to the public
+    address.
+- [ ] **Running behind a reverse proxy, properly documented.** The deploy guide has a short
+  Caddy example; give it its own section, with working configs for **Caddy** (automatic
+  HTTPS), **nginx** (with certbot) and **Nginx Proxy Manager** (its GUI, for people who'd
+  rather not write config), each covering: HTTPS, forwarding `X-Forwarded-For` and
+  `X-Forwarded-Proto` (and setting `FORWARDED_ALLOW_IPS` to the proxy's address so the app
+  trusts them), `SECURE_COOKIES=true`, request size and timeouts, keeping `/metrics` private,
+  and the compose changes for running the proxy beside the stack (a shared network, the app's
+  port no longer published). Check whether the app needs anything for it (a root path setting
+  for serving under a sub-path such as `/terminator/`, say), and test each config once for
+  real before documenting it.
 
 ## Strava webhook (optional, off by default)
 
