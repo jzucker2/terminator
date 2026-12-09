@@ -308,9 +308,10 @@ def _backfill(
                 unused.append(t)
             done += 1
     finally:
-        # Unused start times go back, and so, if queueing failed partway, do the ones after it
-        # (the one that failed included: its job wasn't queued).
-        release_slots(queue.connection, unused + slots[done:])
+        # Unused start times go back, and so, if queueing failed partway, do the ones after
+        # it. Not the failed one's: its job may have been stored before the error (a Redis
+        # timeout), and a running job must count towards the day. At worst one goes unused.
+        release_slots(queue.connection, unused + slots[done + 1 :])
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
     log.info(
