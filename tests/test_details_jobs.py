@@ -504,8 +504,15 @@ def test_strava_clients_never_sleep_on_rate_limits(monkeypatch):
 
     monkeypatch.setattr(limiter.time, "sleep", no_sleep)
     client = strava.new_client("token")
-    headers = {"X-RateLimit-Limit": "100,1000", "X-RateLimit-Usage": "100,1000"}
-    client.protocol.rate_limiter(headers, "GET")  # at both limits: returns, doesn't wait
+    # As Strava sends them: overall limits with room left, the read limits used up (what a
+    # GET is judged by). stravalib's own limiter would sleep here until the UTC day is over.
+    headers = {
+        "X-RateLimit-Limit": "200,2000",
+        "X-RateLimit-Usage": "120,1500",
+        "X-ReadRateLimit-Limit": "100,1000",
+        "X-ReadRateLimit-Usage": "100,1000",
+    }
+    client.protocol.rate_limiter(headers, "GET")  # returns, doesn't wait
 
 
 async def test_a_slot_whose_job_wasnt_queued_is_given_back(linked, async_queue, monkeypatch):
