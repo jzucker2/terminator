@@ -921,6 +921,33 @@ app) is what shapes how they're fetched:
 Once stored, full details stay: later syncs (summaries) never clear them, and
 `details_fetched_at` says when they were fetched.
 
+**Known limits:**
+
+- **Retries aren't counted** in `STRAVA_DETAILS_PER_DAY`, only the start times given out. A
+  job that keeps failing for reasons other than Strava's rate limit (which pauses details
+  jobs instead) makes up to 4 calls: its try and 3 retries.
+- **A start time counts even if no call is made.** A backfill's job for an activity that got
+  its details another way meanwhile (the button, say) ends as `had_details` without asking
+  Strava, but its start time still counts towards the day.
+- **Settings' count includes activities already queued.** "N of yours have none yet" drops
+  only as their jobs run, not when a backfill is pressed.
+- **No worker, then a burst.** Jobs that fell due while no worker was running all run back to
+  back once one starts (see the failure modes table in
+  [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)).
+- **Lost Redis data resets the day's count.** If Redis loses its data, the day's count starts
+  again from zero, so that day can go over the cap.
+- **A revoked athlete is chosen again.** An athlete who took back the app's access on Strava
+  stays linked here unless the [Strava webhook](#strava-webhook-optional-off-by-default)
+  tells us (it unlinks them). Until then, backfills keep choosing their activities. Each job
+  ends as `revoked` after one refused token refresh, but still takes a start time.
+- **A webhook can wait on a backfill.** If a backfill runs in the moment a sync stores a new
+  activity, it can book that activity's details for later. The activity's outbound webhooks
+  then wait for that time. This is rare.
+- **The oldest rows are left out.** Activities stored before `athlete_id` existed (it's
+  empty for them) are never chosen by backfills. The button still fetches their details.
+- **Account › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
+  details jobs.
+
 ### Weather (National Weather Service)
 
 `api.weather.gov` needs no key or account, but asks every request to say what the app is and
