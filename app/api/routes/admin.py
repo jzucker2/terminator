@@ -21,10 +21,11 @@ from app.models.job import (
 from app.models.server_setting import (
     ConditionsSwitches,
     ConditionsSwitchesUpdate,
+    DetailsTrickle,
     WebhooksSwitch,
 )
 from app.models.user import AdminUser, AdminUserUpdate
-from app.services import conditions, users, webhooks
+from app.services import conditions, server_settings, users, webhooks
 from app.services import jobs as job_service
 from app.worker import followups
 from app.worker.jobs import JOB_KINDS
@@ -110,6 +111,27 @@ async def set_conditions_switches(
     isn't working. Fields left out stay as they are. Jobs already queued check again when they
     run, so they skip too."""
     return await conditions.set_switches(session, admin.id, body.weather, body.air_quality)
+
+
+@router.get("/details-trickle")
+async def get_details_trickle(session: SessionDep, admin: SuperUser) -> DetailsTrickle:
+    """The nightly full details trickle: how many activities a night (0: off)."""
+    return DetailsTrickle(per_night=await server_settings.adetails_per_night(session))
+
+
+@router.patch("/details-trickle")
+async def set_details_trickle(
+    body: DetailsTrickle, session: SessionDep, admin: SuperUser
+) -> DetailsTrickle:
+    """Get full details for `per_night` older activities a night (0, the default, turns it
+    off), everyone's together, users taking turns, from 3am in the server's TIMEZONE. Turned
+    on after 3am, today's starts within a minute. Its jobs keep to the same spacing and
+    STRAVA_DETAILS_PER_DAY as any backfill, so that caps what a night can do."""
+    await server_settings.write(
+        session, admin.id, {server_settings.DETAILS_PER_NIGHT: body.per_night}
+    )
+    log.info("admin.details_trickle", by=str(admin.id), per_night=body.per_night)
+    return body
 
 
 @router.get("/webhooks")

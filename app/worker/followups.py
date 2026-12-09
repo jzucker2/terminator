@@ -45,8 +45,8 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import StravaActivity, User
-from app.services import conditions, strava, webhooks
-from app.worker.queue import Enqueued, active_ids, enqueue_unless_active, get_queue
+from app.services import conditions, server_settings, strava, webhooks
+from app.worker.queue import Enqueued, active_ids, enqueue, enqueue_unless_active, get_queue
 
 log = structlog.get_logger(__name__)
 
@@ -268,13 +268,19 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     are (an earlier backfill's, still scheduled), so running it again takes the next ones. The
     jobs start DETAILS_SPACING_S apart."""
     count = max(1, min(count, BACKFILL_MAX))
+    return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False)
+
+
+def _backfill(owner_id: uuid.UUID | None, count: int, *, in_turn: bool) -> dict[str, int]:
     queue = get_queue()
-    owner_id = uuid.UUID(user_id) if user_id else None
+    user_id = str(owner_id) if owner_id else None
     chosen: list[tuple[uuid.UUID, uuid.UUID]] = []
     offset = 0
     with sync_session() as session:
         while len(chosen) < count:
-            page = strava.missing_details(session, owner_id, limit=BACKFILL_PAGE, offset=offset)
+            page = strava.missing_details(
+                session, owner_id, limit=BACKFILL_PAGE, offset=offset, in_turn=in_turn
+            )
             pending = active_ids(queue, [details_job_id(a) for a, _ in page])
             chosen += [(a, u) for a, u in page if details_job_id(a) not in pending]
             if len(page) < BACKFILL_PAGE:
@@ -299,6 +305,51 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
         no_slot=booked,
     )
     return {"queued": queued, "no_slot": booked}
+
+
+# The nightly trickle (server setting DETAILS_PER_NIGHT, 0 = off): after TRICKLE_HOUR in the
+# server's TIMEZONE, the first worker maintenance run (every minute, idle or busy) queues one
+# `trickle_details` job a day; a Redis key per local date makes sure it's only once, however
+# many workers there are. It takes users in turn, at most TRICKLE_MAX activities, and its jobs
+# keep to the same spacing, STRAVA_DETAILS_PER_DAY and horizon as any backfill.
+TRICKLE_HOUR = 3
+TRICKLE_MAX = 1000
+
+
+def trickle_key(day: str) -> str:
+    return f"strava:details-trickle:{day}"
+
+
+def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
+    """From worker maintenance: queue today's trickle, if it's on, past TRICKLE_HOUR, and not
+    queued yet today. Returns whether it queued it. Cheap when there's nothing to do (one Redis
+    read; the setting is read only until today's has been queued)."""
+    local = (now or server_time.now()).astimezone(get_settings().timezone)
+    if local.hour < TRICKLE_HOUR:
+        return False
+    key = trickle_key(local.date().isoformat())
+    redis: Redis = queue.connection
+    if redis.exists(key):
+        return False
+    with sync_session() as session:
+        per_night = server_settings.details_per_night(session)
+    if per_night <= 0:
+        return False
+    if not redis.set(key, "1", nx=True, ex=3 * 86400):  # another worker just did
+        return False
+    enqueue(queue, trickle_details)
+    log.info("strava.details_trickle_started", day=local.date().isoformat(), per_night=per_night)
+    return True
+
+
+def trickle_details() -> dict[str, int]:
+    """Tonight's full details for older activities: DETAILS_PER_NIGHT of them (read now, so
+    turning it off stops one not yet started), users taking turns."""
+    with sync_session() as session:
+        per_night = server_settings.details_per_night(session)
+    if per_night <= 0:
+        return {"queued": 0, "no_slot": 0}
+    return _backfill(None, min(per_night, TRICKLE_MAX), in_turn=True)
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:

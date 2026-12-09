@@ -73,6 +73,7 @@ from app.services import (
     presets,
     rate_limit,
     rotation,
+    server_settings,
     strava,
     users,
     webhooks,
@@ -154,6 +155,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
+    "trickle_saved": ("ok", "Nightly full details saved."),
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
@@ -1819,6 +1821,11 @@ async def _admin_page(
         invites=await users.list_invites(session),
         switches=await conditions.aswitches(session),
         webhooks_on=await webhooks.aenabled(session),
+        details_per_night=await server_settings.adetails_per_night(session),
+        details_per_day=get_settings().strava_details_per_day,
+        trickle_hour=followups.TRICKLE_HOUR,
+        trickle_max=followups.TRICKLE_MAX,
+        timezone=get_settings().timezone.key,
         **context,
     )
 
@@ -1880,6 +1887,18 @@ async def admin_webhooks(
     return redirect("/admin", "webhooks_saved", _anchor="webhooks")
 
 
+@router.post("/admin/details-trickle", dependencies=[CSRFChecked])
+async def admin_details_trickle(
+    session: SessionDep,
+    user: WebSuperuser,
+    per_night: Annotated[int, Form(ge=0, le=followups.TRICKLE_MAX)],
+) -> Response:
+    """How many older activities get full details each night (0: off)."""
+    await server_settings.write(session, user.id, {server_settings.DETAILS_PER_NIGHT: per_night})
+    log.info("web.details_trickle", by=str(user.id), per_night=per_night)
+    return redirect("/admin", "trickle_saved", _anchor="details-trickle")
+
+
 # What each kind of job is, for the admin Jobs page (kinds from app.worker.jobs.JOB_KINDS).
 JOB_TITLES: dict[str, tuple[str, str]] = {
     "strava_sync": (
@@ -1908,6 +1927,11 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Full details for the last N",
         "Queues full details for the newest activities without them, spaced out to leave "
         "Strava's rate limit to syncs.",
+    ),
+    "details_trickle": (
+        "Full details overnight",
+        "Each night from 3am, queues full details for older activities, users taking turns "
+        "(set on the Users and invites page).",
     ),
     "webhook": (
         "Webhooks",

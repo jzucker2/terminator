@@ -76,7 +76,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
-| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
+| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality and webhooks switches, and full details overnight |
 | Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
@@ -212,6 +212,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](#jobs)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
 | `POST /admin/details/backfill` `{"count": 100}` | Superusers: full details for the newest `count` activities without them, whoever they belong to |
+| `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](#full-details)) |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](#metrics)) |
@@ -527,7 +528,8 @@ across all users:
 - **Look up missing for everyone**, on the missing-lookups card (see
   [Looking up missing](#looking-up-missing-weather-and-air-quality)).
 - **Get full details for everyone** (10, 50 or 100), on the "Full details for the last N"
-  card (see [Full details](#full-details)).
+  card (see [Full details](#full-details)). The nightly trickle's runs show on their own
+  card ("Full details overnight"); it's set on the Users and invites page.
 
 ### How jobs run, and what happens when something fails
 
@@ -538,7 +540,8 @@ Three services do the work, and each keeps a different part of it:
 - **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
   the follow-ups for new activities (full details, weather, air quality, outbound webhooks),
-  which it queues itself from inside a sync, and full details backfills. It also runs RQ's
+  which it queues itself from inside a sync, and full details backfills, and starts the
+  nightly full details trickle from its maintenance. It also runs RQ's
   scheduler, which queues jobs whose time has come: retries, and backfills' spaced-out
   details jobs. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
   renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
@@ -564,6 +567,7 @@ code never runs against an old schema.
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
+| No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
@@ -907,6 +911,16 @@ app) is what shapes how they're fetched:
   Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
   API) and never chosen again, so it can't keep spending Strava calls; fetching its details
   on its page clears the mark.
+- **Every night, by themselves (off by default).** Admin › Full details overnight, or
+  `PATCH /admin/details-trickle` `{"per_night": 50}` (0 to 1,000; `0` is off). From 3am in
+  the server's `TIMEZONE`, the first worker maintenance run (every minute, busy or idle) queues
+  one `trickle_details` job, once a day however many workers there are (a key per date in
+  Redis). It's a backfill for everyone that takes users in turn: each user's newest activity
+  without full details, then each one's next, and so on, so one big account can't take the
+  night. It reads the setting when it runs, so turning it off stops one not started yet;
+  turned on after 3am, today's starts within a minute. Its jobs are spaced and capped like any
+  backfill's (below), so `STRAVA_DETAILS_PER_DAY` limits what a night can do, people's own
+  backfills included; what doesn't fit is left for the next night.
 - **Backfills are spaced out, and capped by the day.** Their details jobs (and the API's
   `details-job`, and failed ones put back by **Retry failed**) get start times 20 seconds
   apart (45 every 15 minutes), one after another across every backfill and user, so syncs
@@ -947,6 +961,9 @@ Once stored, full details stay: later syncs (summaries) never clear them, and
   empty for them) are never chosen by backfills. The button still fetches their details.
 - **Account › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
   details jobs.
+- **The overnight trickle shares the day's start times.** It counts towards
+  `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave
+  people's own backfills waiting for the next day; nothing is set aside for them.
 
 ### Weather (National Weather Service)
 
@@ -1315,16 +1332,27 @@ Bigger features, roughly in order:
      100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
      without `details_fetched_at` from what's stored (no Strava calls to choose), then one
      details job each. Capped per run, so one press can't use up the day's quota.
-- [ ] **An automatic full details trickle.** A server setting (superusers, Admin) to backfill
-  N activities a night for everyone, so older activities fill in without anyone pressing a
-  button. It reuses the backfill (`followups.backfill_details`), whose jobs already keep to
-  the spacing and `STRAVA_DETAILS_PER_DAY`, and needs something to start it on a schedule:
-  RQ 3's `CronScheduler` (`rq cron`, a small extra process or part of the worker), or a cron
-  calling `POST /admin/details/backfill` with a superuser's API key. Worth deciding with it:
-  whether it takes each user's activities in turn (the admin backfill takes the newest,
-  whoever they belong to), whether it should leave room in the day's slots for people's own
-  backfills, and whether to read what's really left of Strava's quota
-  (`X-ReadRateLimit-Usage`) rather than trust our own count.
+- [x] **An automatic full details trickle** (0.18.0): Admin › Full details overnight, see
+  [Full details](#full-details). Still open: reading what's really left of Strava's quota
+  (`X-ReadRateLimit-Usage`) rather than trusting our own count, and keeping some of each day's
+  start times for people's own backfills.
+- [ ] **A dedicated docs site, on GitHub Pages.** This README has outgrown one page. Build a
+  docs site from the repo, published by a GitHub Actions workflow on each release. Options to
+  compare: [Docusaurus](https://docusaurus.io) (React and MDX, versioned docs, but a Node
+  toolchain beside our Python one) and [MkDocs](https://www.mkdocs.org) with Material (Python,
+  so `uv` installs it like everything else, and versioned docs with `mike`); look for others
+  too. The deciding question is how much of it can come from the code itself, so it can't
+  drift:
+  - **The API reference** from FastAPI's OpenAPI schema (`create_app().openapi()`, written at
+    build time), shown with Redoc, Scalar or Swagger UI.
+  - **The settings table** from `Settings` in `app/core/config.py` (names, defaults, the
+    comments above each), like `tests/test_env_examples.py` already checks the env examples.
+  - **Code reference** from docstrings (MkDocs has `mkdocstrings`; Docusaurus has nothing as
+    direct for Python).
+  - **Job kinds, messages and limits** (`JOB_KINDS`, `JOB_TITLES`, `STRAVA_DETAILS_PER_DAY`,
+    ...) from the modules that define them.
+  - A CI check that the site builds, with no broken links, so a change that breaks the docs
+    fails like a failing test. Keep the README as a short start, linking to the site.
 
 ## Strava webhook (optional, off by default)
 

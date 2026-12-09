@@ -72,6 +72,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (followups.send_webhook, ("webhooks", "webhook")),
         (followups.fetch_details, ("strava", "details")),
         (followups.backfill_details, ("strava", "details_backfill")),
+        (followups.trickle_details, ("strava", "details_trickle")),
     )
 }
 

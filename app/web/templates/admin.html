@@ -67,6 +67,18 @@
   </form>
 </section>
 
+<section class="card" id="details-trickle">
+  <h2>Full details overnight</h2>
+  <form method="post" action="/admin/details-trickle" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Activities a night
+    <input type="number" name="per_night" min="0" max="{{ trickle_max }}" value="{{ details_per_night }}" required>
+    </label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="hint muted">0 (the default) is off. Otherwise, each night from {{ trickle_hour }}am ({{ timezone }}), older activities without full details get them, everyone's together, users taking turns (each user's newest, then each one's next), so one big account can't take the night. Like any backfill, the jobs start 20 seconds apart and at most {{ "{:,}".format(details_per_day) }} a day start for everyone (<code>STRAVA_DETAILS_PER_DAY</code>), people's own backfills included. Turned on after {{ trickle_hour }}am, today's starts within a minute. Admin › Jobs shows them.</p>
+</section>
+
 <section class="card" id="invites">
   <h2>Invites</h2>
   {% if new_code %}

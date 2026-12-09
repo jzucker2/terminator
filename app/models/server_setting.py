@@ -45,6 +45,13 @@ class ConditionsSwitchesUpdate(SQLModel):
     air_quality: bool | None = None
 
 
+class DetailsTrickle(SQLModel):
+    """The nightly full details trickle (GET/PATCH /admin/details-trickle)."""
+
+    # Activities a night, everyone's together, users taking turns; 0 (the default) is off.
+    per_night: int = Field(ge=0, le=1000)
+
+
 class WebhooksSwitch(SQLModel):
     """Outbound webhook deliveries, server-wide (GET/PATCH /admin/webhooks)."""
 

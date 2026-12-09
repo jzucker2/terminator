@@ -957,14 +957,37 @@ def missing_details_query(user_id: uuid.UUID | None) -> Any:
 
 
 def missing_details(
-    session: Session, user_id: uuid.UUID | None, limit: int, offset: int = 0
+    session: Session,
+    user_id: uuid.UUID | None,
+    limit: int,
+    offset: int = 0,
+    *,
+    in_turn: bool = False,
 ) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """missing_details_query, newest first: `limit` of them from `offset`. Reads our database
-    only, never Strava."""
-    query = missing_details_query(user_id).order_by(
-        col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id)
+    """missing_details_query, newest first: `limit` of them from `offset`. With `in_turn`,
+    users take turns instead: every user's newest, then every user's second newest, and so on,
+    so one user with thousands can't take them all. Reads our database only, never Strava."""
+    newest_first = (col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id))
+    if not in_turn:
+        query = missing_details_query(user_id).order_by(*newest_first)
+        return [(a, u) for a, u in session.exec(query.offset(offset).limit(limit))]
+    turn = (
+        func.row_number()
+        .over(partition_by=col(StravaActivity.user_id), order_by=newest_first)
+        .label("turn")
     )
-    return [(a, u) for a, u in session.exec(query.offset(offset).limit(limit))]
+    ranked = (
+        missing_details_query(user_id)
+        .add_columns(turn, col(StravaActivity.start_date).label("start_date"))
+        .subquery()
+    )
+    query = (
+        select(ranked.c.id, ranked.c.user_id)
+        .order_by(ranked.c.turn, ranked.c.start_date.desc().nulls_last(), ranked.c.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [(a, u) for a, u in session.exec(query)]
 
 
 def without_note(description: str | None) -> str:

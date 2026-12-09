@@ -15,7 +15,19 @@ from app.models import ServerSetting
 WEATHER = "weather_enabled"  # NWS lookups for everyone (users still opt in)
 AIR_QUALITY = "air_quality_enabled"  # AirNow lookups for everyone (likewise)
 WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users add their own)
-DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True, WEBHOOKS: True}
+# Activities a night to get full details for, for everyone (0: off). See followups.trickle.
+DETAILS_PER_NIGHT = "details_per_night"
+DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True, WEBHOOKS: True, DETAILS_PER_NIGHT: 0}
+
+
+def details_per_night(session: Session) -> int:
+    value: int = read(session, DETAILS_PER_NIGHT)[DETAILS_PER_NIGHT]
+    return value
+
+
+async def adetails_per_night(session: AsyncSession) -> int:
+    value: int = (await aread(session, DETAILS_PER_NIGHT))[DETAILS_PER_NIGHT]
+    return value
 
 
 def _with_defaults(rows: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:

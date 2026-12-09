@@ -147,7 +147,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   rate-limited answer sets `DETAILS_PAUSE_KEY`, and details jobs don't call Strava while it's
   set. `retry_failed` re-spaces failed details jobs the same way (`_respace_details`), and
   leaves a failed one in place until its new job is queued (that deletes it). A slot whose
-  job wasn't queued (one appeared meanwhile) goes back with `release_slots`.
+  job wasn't queued (one appeared meanwhile) goes back with `release_slots`. The nightly
+  trickle (`trickle_details`, server setting `details_per_night`, 0 = off) is started by
+  `TerminatorWorker.run_maintenance_tasks` via `maybe_start_trickle` (once per local date, a
+  Redis key); it's a backfill for everyone with users in turn (`missing_details(in_turn=True)`).
+  Nothing else in the app runs on a clock: add timed work there, guarded the same way.
 - **Outbound webhooks** (`services/webhooks.py`): users' own URLs, so every address is
   untrusted. Every request goes through `target()` (refuses non-public addresses unless
   `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked

@@ -1,0 +1,155 @@
+"""The nightly full details trickle: a server setting (activities a night, 0 = off), started
+once a day after 3am by worker maintenance, taking users in turn. Strava is FakeStrava."""
+
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import fakeredis
+import pytest
+from rq import Queue
+from sqlmodel import col, select
+
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import StravaActivity
+from app.services import strava
+from app.worker import followups
+from app.worker.queue import get_queue
+from app.worker.worker import TerminatorWorker
+from tests.fakes import FakeStrava, make_activity
+from tests.test_activities import _user_id
+from tests.test_web import _api_headers, csrf, link_strava, make_superuser, signup
+
+API = "/api/v1/admin/details-trickle"
+NY = ZoneInfo("America/New_York")
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeStrava:
+    # Older than FOLLOWUP_MAX_AGE_DAYS: no details follow-ups, so only the trickle fetches.
+    f = FakeStrava(activities=[make_activity(10 + i, days_ago=10 + i) for i in range(5)])
+    monkeypatch.setattr(strava, "new_client", f)
+    return f
+
+
+@pytest.fixture
+async def admin(client, fake):
+    await signup(client)
+    await link_strava(client)
+    make_superuser()
+    return client
+
+
+@pytest.fixture
+def async_queue(app, queue) -> Queue:
+    q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    return q
+
+
+async def _set(client, per_night: int) -> None:
+    r = await client.patch(API, headers=await _api_headers(client), json={"per_night": per_night})
+    assert r.status_code == 200, r.text
+
+
+def _without_details() -> set[int]:
+    with sync_session() as s:
+        missing = col(StravaActivity.details_fetched_at).is_(None)
+        return {a.strava_id for a in s.exec(select(StravaActivity).where(missing))}
+
+
+# --- The setting -----------------------------------------------------------------------
+
+
+async def test_admins_set_it_and_its_off_by_default(admin):
+    headers = await _api_headers(admin)
+    assert (await admin.get(API, headers=headers)).json() == {"per_night": 0}
+    await _set(admin, 50)
+    assert (await admin.get(API, headers=headers)).json() == {"per_night": 50}
+    for bad in (-1, followups.TRICKLE_MAX + 1):
+        r = await admin.patch(API, headers=headers, json={"per_night": bad})
+        assert r.status_code == 422
+
+    page = (await admin.get("/admin")).text
+    assert 'id="details-trickle"' in page and 'name="per_night"' in page and 'value="50"' in page
+    r = await admin.post("/admin/details-trickle", data={"per_night": 0, "csrf": csrf(admin)})
+    assert r.headers["location"] == "/admin?msg=trickle_saved#details-trickle"
+    assert (await admin.get(API, headers=headers)).json() == {"per_night": 0}
+
+
+async def test_only_superusers(client, fake):
+    await signup(client)
+    headers = await _api_headers(client)
+    assert (await client.get(API, headers=headers)).status_code == 403
+    r = await client.patch(API, headers=headers, json={"per_night": 5})
+    assert r.status_code == 403
+    r = await client.post("/admin/details-trickle", data={"per_night": 5, "csrf": csrf(client)})
+    assert r.status_code == 403
+
+
+# --- Starting it -----------------------------------------------------------------------
+
+
+async def test_it_starts_once_a_night_after_3am_server_time(admin, async_queue, monkeypatch):
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    before = datetime(2026, 12, 9, 7, 30, tzinfo=UTC)  # 02:30 in New York
+    after = datetime(2026, 12, 9, 8, 30, tzinfo=UTC)  # 03:30
+    assert not followups.maybe_start_trickle(async_queue, after)  # off
+    await _set(admin, 3)
+    assert not followups.maybe_start_trickle(async_queue, before)
+    assert followups.maybe_start_trickle(async_queue, after)
+    assert not followups.maybe_start_trickle(async_queue, after.replace(hour=20))  # done today
+    [job] = async_queue.get_jobs()
+    assert job.func_name == "app.worker.followups.trickle_details"
+    assert followups.maybe_start_trickle(async_queue, after.replace(day=10))  # the next night
+
+
+async def test_worker_maintenance_starts_it(admin, async_queue, monkeypatch):
+    await _set(admin, 3)
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    monkeypatch.setattr(
+        "app.core.time.now", lambda: datetime(2026, 12, 9, 4, tzinfo=NY)
+    )  # 4am there
+    TerminatorWorker([async_queue], connection=async_queue.connection).run_maintenance_tasks()
+    assert [j.func_name for j in async_queue.get_jobs()] == ["app.worker.followups.trickle_details"]
+
+
+async def test_a_failing_trickle_doesnt_stop_maintenance(async_queue, monkeypatch):
+    def broken(queue, now=None):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(followups, "maybe_start_trickle", broken)
+    TerminatorWorker([async_queue], connection=async_queue.connection).run_maintenance_tasks()
+
+
+# --- What it fetches -------------------------------------------------------------------
+
+
+async def test_it_fetches_the_nights_number_newest_first(admin, fake):
+    await _set(admin, 2)
+    assert followups.trickle_details() == {"queued": 2, "no_slot": 0}
+    assert _without_details() == {12, 13, 14}
+
+
+async def test_turned_off_before_it_runs_it_does_nothing(admin, fake):
+    await _set(admin, 0)
+    assert followups.trickle_details() == {"queued": 0, "no_slot": 0}
+    assert _without_details() == {10, 11, 12, 13, 14}
+
+
+async def test_users_take_turns(admin, fake, client):
+    # A second user, with another athlete and fewer activities.
+    fake.athlete_id = 999
+    fake.activities = [make_activity(20, days_ago=20), make_activity(21, days_ago=21)]
+    await signup(client, "other@example.com")
+    await link_strava(client)
+    first, second = _user_id(), _user_id("other@example.com")
+    by_id = {}
+    with sync_session() as s:
+        for a in s.exec(select(StravaActivity)):
+            by_id[a.id] = (a.strava_id, a.user_id)
+        picked = strava.missing_details(s, None, limit=100, in_turn=True)
+    order = [by_id[a][0] for a, _ in picked]
+    # Each user's newest, then each one's next, ...; the newest of a turn first.
+    assert order == [10, 20, 11, 21, 12, 13, 14]
+    assert {by_id[a][1] for a, _ in picked[:2]} == {first, second}

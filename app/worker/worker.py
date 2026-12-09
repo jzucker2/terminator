@@ -64,9 +64,20 @@ class TerminatorWorker(Worker):
         super().maintain_heartbeats(job, execution)
         if self.should_run_maintenance_tasks:
             try:
-                self.run_maintenance_tasks()  # type: ignore[no-untyped-call]
+                self.run_maintenance_tasks()
             except Exception:
                 self.log.exception("Worker %s: maintenance during a job failed", self.name)
+
+    def run_maintenance_tasks(self) -> None:
+        """RQ's maintenance, then the nightly full details trickle if it's due (see
+        followups.maybe_start_trickle). A trickle failure must not stop maintenance."""
+        super().run_maintenance_tasks()  # type: ignore[no-untyped-call]
+        try:
+            from app.worker import followups  # here: the worker module stays light to import
+
+            followups.maybe_start_trickle(self.queues[0])
+        except Exception:
+            self.log.exception("Worker %s: starting the full details trickle failed", self.name)
 
     @property
     def dequeue_timeout(self) -> int:
