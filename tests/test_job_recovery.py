@@ -39,25 +39,31 @@ def start_and_die(q: Queue, job: Job) -> TerminatorWorker:
     return worker
 
 
-def maintenance(q: Queue, after_s: float) -> None:
-    """A live worker's maintenance, `after_s` seconds from now."""
-    q.started_job_registry.cleanup(timestamp=time.time() + after_s)
-
-
-def expire(q: Queue, job: Job) -> None:
-    """Make `job`'s heartbeat have expired a while ago, for maintenance that uses the clock."""
-    registry = q.started_job_registry
-    for member in q.connection.zrange(registry.key, 0, -1):
-        if member.decode().startswith(f"{job.id}:"):
-            q.connection.zadd(registry.key, {member: time.time() - 1})
+# Timing is stated against a job's own expiry (its score in the started registry), never the
+# wall clock, so no test depends on how fast it runs.
 
 
 def score(q: Queue, job: Job) -> float:
+    """When `job`'s heartbeat expires (a Unix time)."""
     registry = q.started_job_registry
     for member, value in q.connection.zrange(registry.key, 0, -1, withscores=True):
         if member.decode().startswith(f"{job.id}:"):
             return float(value)
     raise AssertionError(f"{job.id} isn't in the started registry")
+
+
+def maintenance(q: Queue, job: Job, after_expiry_s: float) -> None:
+    """A live worker's maintenance, run `after_expiry_s` seconds after `job`'s heartbeat
+    expires (negative: before it does)."""
+    q.started_job_registry.cleanup(timestamp=score(q, job) + after_expiry_s)
+
+
+def expire(q: Queue, job: Job) -> None:
+    """Make `job`'s heartbeat long expired, for maintenance that reads the clock itself."""
+    registry = q.started_job_registry
+    for member in q.connection.zrange(registry.key, 0, -1):
+        if member.decode().startswith(f"{job.id}:"):
+            q.connection.zadd(registry.key, {member: 0})
 
 
 def status(q: Queue, job_id: str) -> str:
@@ -79,7 +85,7 @@ def test_worker_settings(q):
 def test_a_live_job_is_left_alone(q):
     job = enqueue(q, work, retry=Retry(max=1))
     start_and_die(q, job)
-    maintenance(q, after_s=HEARTBEAT_TTL_S - 5)  # its heartbeat hasn't expired yet
+    maintenance(q, job, after_expiry_s=-1)  # its heartbeat hasn't expired yet
     assert status(q, job.id) == "started"
 
 
@@ -87,12 +93,14 @@ def test_heartbeats_keep_a_running_job_alive(q):
     job = enqueue(q, work)
     worker = start_and_die(q, job)
     execution = next(iter(worker.executions.values()))
-    # Its worker is alive after all: each heartbeat pushes the expiry on.
-    time_in = HEARTBEAT_TTL_S - 5
+    first_expiry = score(q, job)
+    # Its worker is alive after all: a heartbeat pushes the expiry on (here by a whole extra
+    # heartbeat's worth, as if sent a heartbeat later).
     with q.connection.pipeline() as pipe:
-        execution.heartbeat(q.started_job_registry, HEARTBEAT_TTL_S + time_in, pipe)
+        execution.heartbeat(q.started_job_registry, 2 * HEARTBEAT_TTL_S, pipe)
         pipe.execute()
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 5)
+    assert score(q, job) > first_expiry + 1
+    q.started_job_registry.cleanup(timestamp=first_expiry + 1)  # past the first expiry
     assert status(q, job.id) == "started"
 
 
@@ -115,21 +123,23 @@ def test_a_busy_worker_finds_an_abandoned_job_between_heartbeats(q):
     worker = start_and_die(q, mine)  # alive this time: it's running `mine`
     execution = next(iter(worker.executions.values()))
     worker.last_cleaned_at = None  # maintenance is due
+    sent_at = int(time.time())
     worker.maintain_heartbeats(mine, execution)
     assert status(q, dead.id) == "queued"  # retried
     assert status(q, mine.id) == "started"  # its own job is untouched
-    assert score(q, mine) > time.time() + HEARTBEAT_TTL_S - 5  # and its heartbeat renewed
+    assert score(q, mine) >= sent_at + HEARTBEAT_TTL_S  # and its heartbeat renewed
 
 
 def test_a_busy_worker_runs_maintenance_only_when_due(q, monkeypatch):
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
     mine = enqueue(q, work)
     worker = start_and_die(q, mine)
     execution = next(iter(worker.executions.values()))
     ran: list[bool] = []
     monkeypatch.setattr(worker, "run_maintenance_tasks", lambda: ran.append(True))
-    worker.last_cleaned_at = datetime.now(UTC)  # it just ran
+    # It just ran (set ahead, so it isn't due again however slowly this test runs).
+    worker.last_cleaned_at = datetime.now(UTC) + timedelta(hours=1)
     worker.maintain_heartbeats(mine, execution)
     assert ran == []
 
@@ -138,16 +148,16 @@ def test_failed_maintenance_doesnt_stop_a_busy_workers_heartbeats(q, monkeypatch
     mine = enqueue(q, work)
     worker = start_and_die(q, mine)
     execution = next(iter(worker.executions.values()))
-    before = score(q, mine)
+    expire(q, mine)  # so the renewed expiry is plainly later, without waiting
 
     def broken() -> None:
         raise ConnectionError("redis blinked")
 
     monkeypatch.setattr(worker, "run_maintenance_tasks", broken)
     worker.last_cleaned_at = None
-    time.sleep(1.1)  # so a renewed expiry is visibly later
+    sent_at = int(time.time())
     worker.maintain_heartbeats(mine, execution)  # doesn't raise
-    assert score(q, mine) > before
+    assert score(q, mine) >= sent_at + HEARTBEAT_TTL_S
     assert status(q, mine.id) == "started"
 
 
@@ -157,7 +167,7 @@ def test_failed_maintenance_doesnt_stop_a_busy_workers_heartbeats(q, monkeypatch
 def test_an_abandoned_job_with_retries_runs_again(q):
     job = enqueue(q, work, retry=Retry(max=2))
     start_and_die(q, job)
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, job, after_expiry_s=1)
     assert status(q, job.id) == "queued"
     assert Job.fetch(job.id, connection=q.connection).retries_left == 1
     SimpleWorker([q], connection=q.connection).work(burst=True)
@@ -167,7 +177,7 @@ def test_an_abandoned_job_with_retries_runs_again(q):
 def test_an_abandoned_job_with_retry_intervals_is_scheduled(q):
     job = enqueue(q, work, retry=Retry(max=3, interval=[60]))
     start_and_die(q, job)
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, job, after_expiry_s=1)
     assert status(q, job.id) == "scheduled"
     assert job.id in q.scheduled_job_registry.get_job_ids()
 
@@ -175,7 +185,7 @@ def test_an_abandoned_job_with_retry_intervals_is_scheduled(q):
 def test_an_abandoned_job_without_retries_fails(q):
     job = enqueue(q, work)
     start_and_die(q, job)
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, job, after_expiry_s=1)
     assert status(q, job.id) == "failed"
     assert "AbandonedJobError" in (
         job_service.error_line(Job.fetch(job.id, connection=q.connection)) or ""
@@ -192,7 +202,7 @@ def test_an_abandoned_job_frees_its_rate_limit_slot(q):
     second = enqueue(q, work, rate_limit=limit)
     assert status(q, second.id) == "rate_limited"
     start_and_die(q, first)
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, first, after_expiry_s=1)
     assert status(q, first.id) == "failed"
     assert status(q, second.id) == "queued"  # it had been waiting for that slot
 
@@ -200,7 +210,7 @@ def test_an_abandoned_job_frees_its_rate_limit_slot(q):
 def test_a_retried_sync_keeps_the_users_claim(q):
     first = enqueue_once(q, "strava:sync:u1", work, retry=Retry(max=1, interval=[60]))
     start_and_die(q, Job.fetch(first.job_id, connection=q.connection))
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, Job.fetch(first.job_id, connection=q.connection), after_expiry_s=1)
     again = enqueue_once(q, "strava:sync:u1", work, retry=Retry(max=1, interval=[60]))
     assert not again.created and again.job_id == first.job_id  # still that user's one sync
     assert again.status == "scheduled"
@@ -211,7 +221,7 @@ def test_a_failed_abandoned_job_frees_the_users_claim(q):
     # Until it's noticed, it still looks like that user's running sync.
     start_and_die(q, Job.fetch(first.job_id, connection=q.connection))
     assert not enqueue_once(q, "strava:sync:u1", work).created
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)
+    maintenance(q, Job.fetch(first.job_id, connection=q.connection), after_expiry_s=1)
     assert enqueue_once(q, "strava:sync:u1", work).created
 
 
@@ -219,10 +229,7 @@ def test_check_for_stuck_jobs_now(q):
     job = enqueue(q, work)
     start_and_die(q, job)
     assert job_service.clean_up(q) == 0  # not expired yet
-    # Its heartbeat expired a while ago.
-    registry = q.started_job_registry
-    for member in q.connection.zrange(registry.key, 0, -1):
-        q.connection.zadd(registry.key, {member: time.time() - 1})
+    expire(q, job)
     assert job_service.clean_up(q) == 1
     assert status(q, job.id) == "failed"
 
@@ -240,7 +247,7 @@ def test_a_registry_entry_whose_job_redis_lost_is_skipped(q):
     job = enqueue(q, work)
     start_and_die(q, job)
     q.connection.delete(job.key)  # the job's hash is gone, its registry entry isn't
-    maintenance(q, after_s=HEARTBEAT_TTL_S + 1)  # doesn't raise
+    maintenance(q, job, after_expiry_s=1)  # doesn't raise
     assert job_service.kind_counts(q)  # and the counts still work
 
 
