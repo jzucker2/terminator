@@ -10,9 +10,9 @@ for whichever sources are on for the server (set up, and not turned off by a sup
 services/conditions.py). Keep this quick and never call third parties from it: it runs
 inside the sync job, so the lookups are jobs of their own.
 
-Each activity is reported once, and a lookup job only overwrites its activity's row, so these
-are plain `enqueue`s with a job id per activity rather than `enqueue_once` (whose claims would
-stay in Redis, one per activity, for good).
+A lookup job only overwrites its activity's row, so these use `enqueue_unless_active` with a
+job id per activity (skipped while one is pending; "look up missing" may ask again) rather
+than `enqueue_once`, whose claims would stay in Redis, one per activity, for good.
 """
 
 import uuid

@@ -484,7 +484,7 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 ```
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
-  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `started`, `finished`, `failed`, ...)
+  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.

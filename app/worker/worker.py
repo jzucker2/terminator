@@ -17,6 +17,7 @@ dead worker's job still looks started. This worker runs maintenance every MAINTE
 job is retried or failed within about HEARTBEAT_TTL_S + MAINTENANCE_S.
 """
 
+import logging
 from typing import Any
 
 from rq import Worker
@@ -28,11 +29,25 @@ MONITOR_S = 30  # how often a running job's heartbeat is renewed (RQ's default)
 HEARTBEAT_TTL_S = MONITOR_S + 60  # a job with no heartbeat for this long is abandoned
 
 
+class QuietMaintenance(logging.Filter):
+    """RQ logs each maintenance run at INFO, which every minute is two lines a minute of noise.
+    Keeps them only when the worker logs at DEBUG (LOG_LEVEL=debug)."""
+
+    MESSAGES = ("Worker %s: cleaning registries", "Worker %s: cleaning group registries")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and record.msg.startswith(self.MESSAGES):
+            return logging.getLogger(record.name).isEnabledFor(logging.DEBUG)
+        return True
+
+
 class TerminatorWorker(Worker):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("maintenance_interval", MAINTENANCE_S)
         kwargs.setdefault("job_monitoring_interval", MONITOR_S)
         super().__init__(*args, **kwargs)
+        if not any(isinstance(f, QuietMaintenance) for f in self.log.filters):
+            self.log.addFilter(QuietMaintenance())
 
     def get_heartbeat_ttl(self, job: Job, working_time: float = 0.0) -> int:
         """A running job's registry expiry: a little more than one heartbeat. RQ's forking

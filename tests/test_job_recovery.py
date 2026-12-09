@@ -270,3 +270,25 @@ def test_check_now_leaves_it_to_a_worker_already_cleaning(q):
     assert status(q, job.id) == "queued"
     assert Job.fetch(job.id, connection=q.connection).retries_left == 1  # retried once
     assert not q.connection.exists(q.registry_cleaning_key)  # and the lock released
+
+
+def test_maintenance_isnt_logged_every_minute_unless_debugging(q, caplog):
+    import logging
+
+    worker = TerminatorWorker([q], connection=q.connection)
+    TerminatorWorker([q], connection=q.connection)  # a second worker adds no second filter
+    assert sum(type(f).__name__ == "QuietMaintenance" for f in worker.log.filters) == 1
+    # The tests' in-process migrations (alembic's fileConfig) disable loggers that already
+    # exist, rq.worker among them; the worker container never runs migrations.
+    was_disabled, worker.log.disabled = worker.log.disabled, False
+    worker.log.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger="rq.worker"):
+            worker.clean_registries()
+        assert "cleaning registries" not in caplog.text
+        with caplog.at_level(logging.DEBUG, logger="rq.worker"):
+            worker.clean_registries()
+        assert "cleaning registries" in caplog.text
+    finally:
+        worker.log.removeHandler(caplog.handler)
+        worker.log.disabled = was_disabled

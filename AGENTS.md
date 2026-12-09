@@ -105,7 +105,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   users too, pass `rate_limit=` an RQ `RateLimit` (see `strava_sync_limit`); waiting jobs have
   status `rate_limited`, which `enqueue_once` treats as active.
   Work keyed by one item rather than one user (an activity's lookups) uses
-  `enqueue_unless_active(queue, job_id, ...)` with a deterministic id instead.
+  `enqueue_unless_active(queue, job_id, ...)` with a deterministic id instead. Never reuse a
+  job id with plain `enqueue`: RQ keeps the old key's expiry, so the new job can vanish
+  before it runs (`enqueue_unless_active` deletes the old job first).
   Give jobs a `Retry` (syncs `SYNC_RETRY`, webhook events `WEBHOOK_RETRY`, follow-ups their
   own) so an interrupted or failed one runs again; that's only safe because jobs are
   idempotent, so keep them so. A scheduled retry still holds its `enqueue_once` claim.
@@ -120,13 +122,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   date stored, and `backfill_started_at`) in `strava_accounts` after each batch, via
   `write_if_still_linked(..., backfill_from=...)`, and resumes from it; completing clears it
   and sets `last_synced_at` to when it began. It resumes only within `RESUME_WITHIN` of when
-  it began; an older place is cleared first (a place only ever moves earlier). Anything else that pages through Strava newest
-  first can do the same; tests use `FakeStrava`, which lists like Strava (oldest first with
+  it began; an older place is cleared first (a place only ever moves earlier). Anything else
+  that pages through Strava newest first can do the same; tests use `FakeStrava`, which lists like Strava (oldest first with
   `after`, else newest first honouring `before`).
 - **New activities**: `upsert_activity` returns the row's id only when it inserted it, and
   syncs and webhook events pass those ids, after commit, to `followups.new_activities`.
   Start follow-up work for new activities there, by enqueueing jobs (never by calling a third
-  party inline: it runs inside the sync job). Follow-up jobs use plain `enqueue` with a
+  party inline: it runs inside the sync job). Follow-up jobs use `enqueue_unless_active` with a
   deterministic `job_id` (`weather-<activity id>`), not `enqueue_once`, whose claims would stay
   in Redis per activity; each re-checks eligibility when it runs (all three switches below),
   a `RateLimit` per source, and `Retry` for outages. Anything that sends a user's location to
