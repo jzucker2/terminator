@@ -343,6 +343,8 @@ def _backfill(
             offset += BACKFILL_PAGE
     chosen = chosen[:count]
     slots = reserve_slots(queue.connection, len(chosen)) if chosen else []
+    # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
+    booked = len(chosen) - len(slots)
     queued, unused, done = 0, [], 0
     try:
         for (activity_id, owner), t in zip(chosen, slots, strict=False):
@@ -359,10 +361,9 @@ def _backfill(
         # it. Not the failed one's: its job may have been stored before the error (a Redis
         # timeout), and a running job must count towards the day. At worst one goes unused.
         release_slots(queue.connection, unused + slots[done + 1 :])
+        # Counted even if queueing failed partway: what was queued, and what found no slot.
         counters.add(queue.connection, counters.DETAILS_QUEUED, queued, by=by)
-    # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
-    booked = len(chosen) - len(slots)
-    counters.add(queue.connection, counters.DETAILS_NO_SLOT, booked, by=by)
+        counters.add(queue.connection, counters.DETAILS_NO_SLOT, booked, by=by)
     log.info(
         "strava.details_backfill_queued",
         user_id=user_id,

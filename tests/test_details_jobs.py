@@ -599,3 +599,20 @@ async def test_backfills_count_what_they_queued(linked, fake, queue):
     assert count(queue.connection, counters.DETAILS_QUEUED, by="backfill") == 2
     assert count(queue.connection, counters.DETAILS_QUEUED, by="trickle") == 0
     assert count(queue.connection, counters.DETAILS_NO_SLOT, by="backfill") == 0
+
+
+async def test_refusals_are_counted_even_if_queueing_then_fails(linked, queue, monkeypatch):
+    from app.core import counters
+    from tests.test_counters import count
+
+    real = followups.reserve_slots
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, n: real(redis, 1))
+
+    def fails(*args, **kwargs):
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(followups, "queue_details", fails)
+    with pytest.raises(ConnectionError):
+        followups.backfill_details(None, 3)
+    assert count(queue.connection, counters.DETAILS_NO_SLOT, by="backfill") == 2
+    assert count(queue.connection, counters.DETAILS_QUEUED, by="backfill") == 0
