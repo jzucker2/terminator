@@ -165,8 +165,11 @@ async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake,
         return real(*args, **kwargs)
 
     monkeypatch.setattr(followups, "queue_details", fails_on_the_second)
+    redis = followups.get_queue().connection
     with pytest.raises(ConnectionError):
         followups.trickle_details("2026-12-09")
+    # The start times after the failure went back: only the queued job's is charged.
+    assert sum(int(n) for n in redis.hvals(followups.DETAILS_PER_DAY_KEY)) == 1
     assert _without_details() == {11, 12, 13, 14}  # one queued (and, inline, run) first
     monkeypatch.setattr(followups, "queue_details", real)
     assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}  # the retry
@@ -174,6 +177,17 @@ async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake,
     assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
     assert _without_details() == {13, 14}
     assert followups.trickle_details("2026-12-10") == {"queued": 2, "no_slot": 0}
+
+
+async def test_a_job_queued_without_its_night_still_runs(admin, fake, monkeypatch):
+    """Jobs queued before trickle_details took `day` call it with no arguments: today's
+    night (in the server's TIMEZONE) is used, and counted like any other run."""
+    await _set(admin, 2)
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    monkeypatch.setattr("app.core.time.now", lambda: datetime(2026, 12, 9, 8, 30, tzinfo=UTC))
+    assert followups.trickle_details() == {"queued": 2, "no_slot": 0}
+    redis = followups.get_queue().connection
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 2
 
 
 async def test_overlapping_runs_share_the_nights_number(admin, fake):

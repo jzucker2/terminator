@@ -298,14 +298,19 @@ def _backfill(
             offset += BACKFILL_PAGE
     chosen = chosen[:count]
     slots = reserve_slots(queue.connection, len(chosen)) if chosen else []
-    queued, unused = 0, []
-    for (activity_id, owner), t in zip(chosen, slots, strict=False):
-        if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
-            queued += 1
-            progress.queued = queued
-        else:  # one was queued for it meanwhile
-            unused.append(t)
-    release_slots(queue.connection, unused)
+    queued, unused, done = 0, [], 0
+    try:
+        for (activity_id, owner), t in zip(chosen, slots, strict=False):
+            if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
+                queued += 1
+                progress.queued = queued
+            else:  # one was queued for it meanwhile
+                unused.append(t)
+            done += 1
+    finally:
+        # Unused start times go back, and so, if queueing failed partway, do the ones after it
+        # (the one that failed included: its job wasn't queued).
+        release_slots(queue.connection, unused + slots[done:])
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
     log.info(
@@ -362,9 +367,10 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     return True
 
 
-def trickle_details(day: str) -> dict[str, int]:
-    """The night of `day` (local date): full details for DETAILS_PER_NIGHT older activities
-    (read now, so turning it off stops one not yet started), users taking turns.
+def trickle_details(day: str | None = None) -> dict[str, int]:
+    """The night of `day` (local date; today's in the server's TIMEZONE if not given, as for
+    a job queued by a version that didn't pass it): full details for DETAILS_PER_NIGHT older
+    activities (read now, so turning it off stops one not yet started), users taking turns.
 
     It claims its share of the night's number before queueing anything (one atomic INCRBY on
     trickle_tally_key), so runs that overlap (a lost start key) can't claim more than that
@@ -375,6 +381,8 @@ def trickle_details(day: str) -> dict[str, int]:
         per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
     if per_night <= 0:
         return {"queued": 0, "no_slot": 0}
+    if day is None:
+        day = server_time.now().astimezone(get_settings().timezone).date().isoformat()
     tally = trickle_tally_key(day)
     redis: Redis = get_queue().connection
     redis.set(tally, 0, nx=True, ex=3 * 86400)  # kept for a while; INCRBY keeps the expiry
