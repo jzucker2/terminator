@@ -273,9 +273,11 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
 
 @dataclass
 class Progress:
-    """How many details jobs a backfill has queued so far, readable if it raises partway."""
+    """How far a backfill got, readable if it raises partway: how many details jobs it queued,
+    and whether it raised while queueing one (that job may have been stored anyway)."""
 
     queued: int = 0
+    queueing: bool = False
 
 
 def _backfill(
@@ -301,11 +303,13 @@ def _backfill(
     queued, unused, done = 0, [], 0
     try:
         for (activity_id, owner), t in zip(chosen, slots, strict=False):
+            progress.queueing = True
             if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
                 queued += 1
                 progress.queued = queued
             else:  # one was queued for it meanwhile
                 unused.append(t)
+            progress.queueing = False
             done += 1
     finally:
         # Unused start times go back, and so, if queueing failed partway, do the ones after
@@ -410,16 +414,14 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
     claim = claim_trickle(redis, tally, per_night)
     if claim == 0:
         return {"queued": 0, "no_slot": 0}
-    progress, failed = Progress(), True
+    progress = Progress()
     try:
-        result = _backfill(None, claim, in_turn=True, progress=progress)
-        failed = False
-        return result
+        return _backfill(None, claim, in_turn=True, progress=progress)
     finally:
-        # After an error, the one being queued counts as used too: its job may have been
+        # After an error while queueing a job, that one counts as used too: it may have been
         # stored before the error (as _backfill keeps its start time), and a retry mustn't
-        # queue one more than the night's number.
-        used = min(claim, progress.queued + failed)
+        # queue one more than the night's number. An error before queueing keeps nothing.
+        used = min(claim, progress.queued + progress.queueing)
         if used < claim:
             redis.decrby(tally, claim - used)
 

@@ -182,6 +182,25 @@ async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake,
     assert followups.trickle_details("2026-12-10") == {"queued": 3, "no_slot": 0}
 
 
+async def test_a_failure_before_queueing_gives_the_whole_claim_back(admin, fake, monkeypatch):
+    """Failing while choosing activities or reserving start times can't have stored a job, so
+    none of the night's number stays claimed: a retry queues all of it."""
+    await _set(admin, 3)
+    real = followups.reserve_slots
+
+    def down(*args, **kwargs):
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(followups, "reserve_slots", down)
+    redis = followups.get_queue().connection
+    for _ in range(2):  # repeated early failures don't use the night up either
+        with pytest.raises(ConnectionError):
+            followups.trickle_details("2026-12-09")
+        assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 0
+    monkeypatch.setattr(followups, "reserve_slots", real)
+    assert followups.trickle_details("2026-12-09") == {"queued": 3, "no_slot": 0}
+
+
 async def test_a_job_queued_without_its_night_still_runs(admin, fake, monkeypatch):
     """Jobs queued before trickle_details took `day` call it with no arguments: today's
     night (in the server's TIMEZONE) is used, and counted like any other run."""
