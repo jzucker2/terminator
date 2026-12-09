@@ -64,6 +64,9 @@ app/
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      Counts and lists RQ jobs for GET /jobs (sync; call via threadpool).
+  services/nws.py       Weather from api.weather.gov (httpx, sync; jobs only)
+  services/airnow.py    Air quality from AirNow (httpx, sync; jobs only). Key is in the URL.
+  services/conditions.py  Which activities get weather/air quality, the lookups, the reads
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key (make targets)
@@ -99,7 +102,19 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **New activities**: `upsert_activity` returns the row's id only when it inserted it, and
   syncs and webhook events pass those ids, after commit, to `followups.new_activities`.
   Start follow-up work for new activities there, by enqueueing jobs (never by calling a third
-  party inline: it runs inside the sync job).
+  party inline: it runs inside the sync job). Follow-up jobs use plain `enqueue` with a
+  deterministic `job_id` (`weather-<activity id>`), not `enqueue_once`, whose claims would stay
+  in Redis per activity; each re-checks eligibility (the user's `look_up_conditions` opt-in)
+  when it runs, a `RateLimit` per source, and `Retry` for outages. Anything that sends a
+  user's location to a third party is opt-in per user, off by default.
+- **Job failure modes**: README's "How jobs run, and what happens when something fails" says
+  which service holds what and what happens when the API, worker or Redis dies, restarts or
+  updates. Keep it true: update its text and table whenever you change how jobs are queued or
+  run, retries, rate limits, claims, the compose services (restart policies, grace periods,
+  Redis persistence) or migrations at startup.
+- **Third-party HTTP** (NWS, AirNow): httpx, sync, from jobs only. Tests give the clients an
+  `httpx.MockTransport` (`tests/test_conditions.py`); never call the real services. Never log
+  request URLs (AirNow's key is a query parameter; `core/logging.py` keeps httpx at WARNING).
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).

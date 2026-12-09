@@ -76,6 +76,18 @@ class Settings(BaseSettings):
     # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
     strava_post_connect_redirect: str | None = None
 
+    # Follow-ups for new outdoor activities (app/worker/followups.py): weather and air quality
+    # at the start, for users who turn it on in Settings (their start locations go to these
+    # services). Each source stays off until it's set. Both cover the US only.
+    # Weather, from the National Weather Service (api.weather.gov): no key, but every request
+    # must name the app and a contact, e.g. "(terminator, you@example.com)".
+    nws_user_agent: str | None = None
+    # Air quality, from the EPA's AirNow (a free key from docs.airnowapi.org).
+    airnow_api_key: SecretStr | None = None
+    # Only activities that started this recently get follow-ups (NWS keeps about a week of
+    # observations); older ones, such as a full sync's history, are skipped.
+    followup_max_age_days: int = Field(default=3, ge=1, le=6)
+
     # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
     strava_webhook_enabled: bool = False
     strava_webhook_verify_token: SecretStr | None = None

@@ -54,6 +54,19 @@ def temperature(celsius: float | None, units: str = METRIC) -> str:
     return f"{celsius:.0f} °C"
 
 
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+
+def wind(mps: float | None, degrees: float | None = None, units: str = METRIC) -> str:
+    """Wind speed and where it comes from: 14 km/h NW, or 9 mph NW."""
+    if mps is None:
+        return DASH
+    speed = f"{mps * 2.236936:.0f} mph" if units == IMPERIAL else f"{mps * 3.6:.0f} km/h"
+    if degrees is None or mps == 0:
+        return speed
+    return f"{speed} {COMPASS[round(degrees / 45) % 8]}"
+
+
 def elevation(metres: float | None, units: str = METRIC) -> str:
     """Climbing: 120 m, or 394 ft."""
     if metres is None:

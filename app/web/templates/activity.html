@@ -53,6 +53,27 @@
     {% endif %}
   </form>
   {% endif %}
+  {% if weather or air_quality %}
+  {#- Looked up after the activity was first synced (Settings › Weather and air quality). #}
+  <section class="conditions" aria-labelledby="conditions-title">
+    <h2 id="conditions-title">Conditions at the start</h2>
+    <dl class="stats">
+      {% if weather %}
+      {% if weather.description %}<div><dt>Weather</dt><dd>{{ weather.description }}</dd></div>{% endif %}
+      {% if weather.temperature_c is not none %}<div><dt>Temperature</dt><dd>{{ weather.temperature_c | temperature }}</dd></div>{% endif %}
+      {% if weather.relative_humidity_pct is not none %}<div><dt>Humidity</dt><dd>{{ "%.0f" | format(weather.relative_humidity_pct) }}%</dd></div>{% endif %}
+      {% if weather.dewpoint_c is not none %}<div><dt>Dew point</dt><dd>{{ weather.dewpoint_c | temperature }}</dd></div>{% endif %}
+      {% if weather.wind_speed_mps is not none %}<div><dt>Wind</dt><dd>{{ weather.wind_speed_mps | wind(weather.wind_direction_deg) }}{% if weather.wind_gust_mps %}, gusts {{ weather.wind_gust_mps | wind }}{% endif %}</dd></div>{% endif %}
+      {% endif %}
+      {% if air_quality %}
+      <div><dt>Air quality</dt><dd><span class="aqi aqi-{{ air_quality.category_number }}">AQI {{ air_quality.aqi }}</span> {{ air_quality.category }} <span class="muted">({{ air_quality.pollutant }})</span></dd></div>
+      {% endif %}
+    </dl>
+    <p class="muted small-print">
+      {%- if weather %}Weather: National Weather Service, station {{ weather.station_id }}{% if weather.station_name %} ({{ weather.station_name }}){% endif %}, observed {{ weather.observed_at | local }}.{% endif %}
+      {%- if air_quality %} Air quality: AirNow{% if air_quality.reporting_area %}, {{ air_quality.reporting_area }}{% if air_quality.state_code %}, {{ air_quality.state_code }}{% endif %}{% endif %}, {% if air_quality.hour_observed is not none %}{{ air_quality.date_observed.isoformat() }} {{ "%02d:00" | format(air_quality.hour_observed) }} {{ air_quality.local_time_zone or "" }}{% else %}the day's reading for {{ air_quality.date_observed.isoformat() }}{% endif %} (preliminary data).{% endif %}</p>
+  </section>
+  {% endif %}
   </div>
   {% if route %}
   <figure class="route">

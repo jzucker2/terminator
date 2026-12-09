@@ -65,6 +65,7 @@ from app.models.user import (
 from app.services import (
     activities,
     api_keys,
+    conditions,
     devices,
     gear,
     presets,
@@ -219,6 +220,11 @@ def _temperature(ctx: Context, celsius: float | None) -> str:
 
 
 @pass_context
+def _wind(ctx: Context, mps: float | None, degrees: float | None = None) -> str:
+    return charts.wind(mps, degrees, ctx.get("units", Units.metric))
+
+
+@pass_context
 def _pace_or_speed(
     ctx: Context, sport: str | None, distance_m: float | None, moving_s: int | None
 ) -> str:
@@ -231,6 +237,7 @@ templates.env.filters.update(
     hours=charts.hours,
     elevation=_elevation,
     temperature=_temperature,
+    wind=_wind,
     when=_when,
     local=_local,
 )
@@ -725,11 +732,14 @@ async def activity_page(
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     used = await gear.get_gear(session, user.id, activity.gear_id) if activity.gear_id else None
+    weather, air_quality = await conditions.for_activity(session, activity.id)
     return render(
         request,
         "activity.html",
         user,
         activity=activity,
+        weather=weather,
+        air_quality=air_quality,
         description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
@@ -1396,7 +1406,12 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Strava webhook": "on" if settings.strava_webhook_enabled else "off",
             "Prometheus metrics": "on" if settings.metrics_enabled else "off",
             "Finished jobs kept": f"{settings.job_result_ttl_s // 86400} days",
+            "Weather (NWS)": "on" if conditions.weather_enabled() else "off",
+            "Air quality (AirNow)": "on" if conditions.air_quality_enabled() else "off",
         },
+        "weather_enabled": conditions.weather_enabled(),
+        "air_quality_enabled": conditions.air_quality_enabled(),
+        "followup_max_age_days": settings.followup_max_age_days,
         "build": {
             "Version": get_version(),
             "Commit": settings.build_sha or "unknown",
@@ -1454,6 +1469,17 @@ async def save_strava_edits(
     session.add(user)
     await session.commit()
     return redirect("/settings", "preferences_saved", _anchor="strava-edits")
+
+
+@router.post("/settings/conditions", dependencies=[CSRFChecked])
+async def save_conditions(
+    session: SessionDep,
+    user: WebUser,
+    look_up_conditions: Annotated[bool, Form()] = False,
+) -> Response:
+    """Whether new outdoor activities get weather and air quality lookups."""
+    await users.set_preferences(session, user, Preferences(look_up_conditions=look_up_conditions))
+    return redirect("/settings", "preferences_saved", _anchor="conditions")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])

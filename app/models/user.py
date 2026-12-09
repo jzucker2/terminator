@@ -149,6 +149,12 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     allow_gear_removal: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # Look up weather and air quality for new outdoor activities (app/worker/followups.py).
+    # Off by default: it sends the activity's start location to the National Weather Service
+    # and the EPA's AirNow.
+    look_up_conditions: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
@@ -198,6 +204,7 @@ class UserPublic(UserBase):
     units: Units
     time_format: TimeFormat
     allow_gear_removal: bool  # set in the GUI's settings only
+    look_up_conditions: bool  # weather and air quality for new outdoor activities
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
     gear_columns: list[GearColumn]  # the GUI's gear table columns, likewise
@@ -223,6 +230,9 @@ class Preferences(SQLModel):
     # defaults.
     activity_columns: list[ActivityColumn] | None = Field(default=None, max_length=50)
     gear_columns: list[GearColumn] | None = Field(default=None, max_length=50)  # likewise
+    # Look up weather (NWS) and air quality (AirNow) for new outdoor activities, sending
+    # their start locations there. Off until turned on.
+    look_up_conditions: bool | None = None
 
 
 class TokenPair(SQLModel):

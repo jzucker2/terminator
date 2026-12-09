@@ -377,3 +377,21 @@ dialog.confirm .confirm-detail:empty { display: none; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin: 1rem 0 0; }
 form.unlink { margin-top: 1rem; }
 #sessions h3 { font-size: 1rem; margin: 1.25rem 0 0.25rem; }
+/* Weather and air quality at an activity's start (follow-up jobs). The AQI dot uses EPA's
+   category colours; the category is always written beside it, so colour is never alone. */
+.conditions { margin-top: 1.5rem; }
+.conditions h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+.small-print { font-size: 0.8rem; margin: 0; }
+.aqi { white-space: nowrap; font-weight: 600; }
+.aqi::before {
+  content: ""; display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%;
+  margin-right: 0.35em; vertical-align: 0.05em; background: var(--series-other);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.aqi-1::before { background: #00e400; }
+.aqi-2::before { background: #ffff00; }
+.aqi-3::before { background: #ff7e00; }
+.aqi-4::before { background: #ff0000; }
+.aqi-5::before { background: #8f3f97; }
+.aqi-6::before { background: #7e0023; }
+@media (forced-colors: active) { .aqi::before { display: none; } }
