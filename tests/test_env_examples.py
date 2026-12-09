@@ -83,6 +83,15 @@ def _default(field: Any) -> Any:
     return field.default_factory() if field.default_factory else field.default
 
 
+def test_required_settings_shown_commented_out_are_skipped(tmp_path, monkeypatch):
+    # e.g. a server example showing `# STRAVA_CLIENT_ID=12345` as a hint: there's no default to
+    # compare it with, so it's not "a wrong default".
+    example = tmp_path / "env.example"
+    example.write_text("# STRAVA_CLIENT_ID=12345\n# LOGIN_WINDOW_S=900\n")
+    monkeypatch.setitem(EXAMPLES, "dev", example)
+    test_commented_out_values_are_the_defaults("dev")
+
+
 @pytest.mark.parametrize("example", EXAMPLES)
 def test_commented_out_values_are_the_defaults(example):
     """`# KEY=value` means "left at its default", so the value shown must be the default.
@@ -90,7 +99,10 @@ def test_commented_out_values_are_the_defaults(example):
     wrong = {}
     for key, (commented, value) in _entries(EXAMPLES[example]).items():
         field = FIELDS.get(key)
-        if not commented or not value or field is None or _default(field) is None:
+        if not commented or not value or field is None:
+            continue
+        # Required settings have no default (Pydantic's PydanticUndefined, not None).
+        if field.is_required() or _default(field) is None:
             continue
         if TypeAdapter(field.annotation).validate_python(value) != _default(field):
             wrong[key] = (value, _default(field))

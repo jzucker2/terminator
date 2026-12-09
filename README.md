@@ -957,6 +957,37 @@ Bigger features, roughly in order:
   worker a longer `stop_grace_period` in both compose files, so an update lets a batch
   finish; and add tests that simulate an abandoned job (a worker that stops mid-job, then
   StartedJobRegistry cleanup) and a Redis restart.
+- [ ] **Look up missing weather and air quality, without Strava**: follow-ups start only
+  when an activity is stored for the first time, so a full Strava sync never fills gaps (it
+  would spend Strava calls and queue nothing). Gaps happen when a user turns a source on after
+  activities synced, a superuser turns one back on or sets up `AIRNOW_API_KEY`, or a job fails
+  after its retries. Everything a lookup needs is already stored (start location and time,
+  sport, trainer), so: a "Look up missing weather and air quality" action in Settings and the
+  API (and maybe per activity), which finds the user's eligible activities with no
+  `activity_weather` / `activity_air_quality` row and queues the same jobs (same job ids,
+  rate limits, retries and three switches), once per user at a time (`enqueue_once`). Limits:
+  NWS keeps about a week of observations, so weather can't go further back; AirNow's daily
+  historical endpoint could reach further (if it survived the 2026 change; check with a real
+  key), which would need its own age limit beyond `FOLLOWUP_MAX_AGE_DAYS`, still rate
+  limited for AirNow's hourly cap.
+- [ ] **Job queue overhaul**: the queue grew one feature at a time and is due a rethink as a
+  whole, rather than more patches. Known problems and wants, so far:
+  - interrupted Strava syncs aren't retried and look "started" until RQ's cleanup (see
+    "Interrupted jobs" above), holding the user's one-sync claim and a
+    `STRAVA_SYNC_CONCURRENCY` slot meanwhile;
+  - the `enqueue_once` claims and `RateLimit` slots live beside RQ's own state in Redis, so
+    a dead job can leave either held; there's no tool to see or clear a stuck one;
+  - no visibility in `/metrics`: jobs by status and kind, waits, failures (see "Strava
+    response metrics");
+  - work that should be triggerable on its own isn't: follow-up backfills (above), re-fetching
+    one activity's details or gear, without a Strava sync;
+  - long syncs are one job: splitting them into resumable pages (keeping their place) would
+    make interruptions cheap and progress visible;
+  - no tests of failure modes (a worker stopping mid-job, Redis restarting).
+
+  Options to weigh: keep RQ and add a small layer of our own (resumable jobs, a sweeper for
+  stuck claims, metrics), or move to a queue with these built in. Update "How jobs run, and
+  what happens when something fails" with whatever changes.
 - [ ] **Outbound webhook for new activities** (planned below). Weather and air quality, the
   first follow-ups, are built (see [Activity follow-ups](#activity-follow-ups)).
 
