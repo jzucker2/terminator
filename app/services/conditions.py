@@ -2,9 +2,17 @@
 lookups (sync, for jobs; see app/worker/followups.py) and the reads (async, for the API and
 GUI).
 
-An activity gets them when its owner turned on `look_up_conditions`, the server set up the
-source (NWS_USER_AGENT for weather, AIRNOW_API_KEY for air quality), and it's outdoors: not on
-a trainer, with a start location, of an outdoor sport type, and recent (FOLLOWUP_MAX_AGE_DAYS).
+Each source (weather from NWS, air quality from AirNow) is looked up for an activity when all
+of these hold:
+
+- the server set it up (NWS_USER_AGENT for weather, AIRNOW_API_KEY for air quality);
+- no superuser turned it off for everyone (server_settings, from the Admin page or
+  PATCH /admin/conditions);
+- the activity's owner turned it on (`look_up_weather`, `look_up_air_quality`; off by default);
+- the activity is outdoors: not on a trainer, with a start location, of an outdoor sport type,
+  and recent (FOLLOWUP_MAX_AGE_DAYS).
+
+Jobs check all of them again when they run, so turning a source off stops jobs already queued.
 """
 
 import dataclasses
@@ -22,7 +30,8 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User
 from app.models.conditions import AirQualityPublic, WeatherPublic
-from app.services import airnow, nws
+from app.models.server_setting import ConditionsSwitches, SourceSwitch
+from app.services import airnow, nws, server_settings
 from app.worker.queue import get_redis
 
 log = structlog.get_logger(__name__)
@@ -67,12 +76,45 @@ OUTDOOR_SPORTS = frozenset(
 )
 
 
-def weather_enabled() -> bool:
+def weather_configured() -> bool:
     return bool(get_settings().nws_user_agent)
 
 
-def air_quality_enabled() -> bool:
+def air_quality_configured() -> bool:
     return get_settings().airnow_api_key is not None
+
+
+def _switches(flags: dict[str, Any]) -> ConditionsSwitches:
+    weather, air = weather_configured(), air_quality_configured()
+    on_weather, on_air = (
+        bool(flags[server_settings.WEATHER]),
+        bool(flags[server_settings.AIR_QUALITY]),
+    )
+    return ConditionsSwitches(
+        weather=SourceSwitch(configured=weather, enabled=on_weather, on=weather and on_weather),
+        air_quality=SourceSwitch(configured=air, enabled=on_air, on=air and on_air),
+    )
+
+
+def switches(session: Session) -> ConditionsSwitches:
+    """Which sources are on for the whole server (users still opt in to each)."""
+    return _switches(
+        server_settings.read(session, server_settings.WEATHER, server_settings.AIR_QUALITY)
+    )
+
+
+async def aswitches(session: AsyncSession) -> ConditionsSwitches:
+    keys = (server_settings.WEATHER, server_settings.AIR_QUALITY)
+    return _switches(await server_settings.aread(session, *keys))
+
+
+async def set_switches(
+    session: AsyncSession, by: uuid.UUID, weather: bool | None, air_quality: bool | None
+) -> ConditionsSwitches:
+    values = {server_settings.WEATHER: weather, server_settings.AIR_QUALITY: air_quality}
+    await server_settings.write(session, by, {k: v for k, v in values.items() if v is not None})
+    log.info("conditions.switches_set", by=str(by), weather=weather, air_quality=air_quality)
+    return await aswitches(session)
 
 
 def outdoors_and_recent(activity: StravaActivity, now: datetime) -> bool:
@@ -93,14 +135,15 @@ class _Start:
     local_day: date  # where it happened
 
 
-def _eligible(session: Session, activity_id: uuid.UUID) -> _Start | None:
+def _eligible(session: Session, activity_id: uuid.UUID, opted_in: str) -> _Start | None:
     """Where and when the activity started, if it still qualifies when the job runs (its
-    owner may have turned lookups off since it was queued)."""
+    owner may have turned the source off since it was queued). `opted_in` names the User
+    field for the source (look_up_weather or look_up_air_quality)."""
     activity = session.get(StravaActivity, activity_id)
     if activity is None or not outdoors_and_recent(activity, server_time.now()):
         return None
     user = session.get(User, activity.user_id)
-    if user is None or not user.look_up_conditions:
+    if user is None or not getattr(user, opted_in):
         return None
     lat, lng, at = activity.start_lat, activity.start_lng, activity.start_date
     if lat is None or lng is None or at is None:  # outdoors_and_recent checked; for mypy
@@ -122,8 +165,8 @@ def _upsert(session: Session, table: Any, activity_id: uuid.UUID, values: dict[s
 def fetch_weather(session: Session, activity_id: uuid.UUID) -> str:
     """Look up and store the weather at an activity's start. Returns what happened ("stored",
     or why it was skipped); NWS failures raise, so the job is retried."""
-    start = _eligible(session, activity_id)
-    if start is None or not weather_enabled():
+    start = _eligible(session, activity_id, "look_up_weather")
+    if start is None or not switches(session).weather.on:
         return "skipped"
     with nws.new_client() as client:
         try:
@@ -138,8 +181,8 @@ def fetch_weather(session: Session, activity_id: uuid.UUID) -> str:
 
 def fetch_air_quality(session: Session, activity_id: uuid.UUID) -> str:
     """Look up and store the air quality at an activity's start; like fetch_weather."""
-    start = _eligible(session, activity_id)
-    if start is None or not air_quality_enabled():
+    start = _eligible(session, activity_id, "look_up_air_quality")
+    if start is None or not switches(session).air_quality.on:
         return "skipped"
     with airnow.new_client() as client:
         try:

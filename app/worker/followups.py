@@ -4,9 +4,10 @@ Syncs and webhook events call `new_activities` with the ids of activities stored
 time, after they're committed (one call per batch; a full sync makes many). Updates to
 activities already here don't count.
 
-For users who turned on `look_up_conditions`, each new outdoor activity that started recently
-gets a weather job (NWS) and an air quality job (AirNow), for whichever sources the server set
-up (see services/conditions.py). Keep this quick and never call third parties from it: it runs
+Each new outdoor activity that started recently gets a weather job (NWS) if its owner turned
+on `look_up_weather`, and an air quality job (AirNow) if they turned on `look_up_air_quality`,
+for whichever sources are on for the server (set up, and not turned off by a superuser; see
+services/conditions.py). Keep this quick and never call third parties from it: it runs
 inside the sync job, so the lookups are jobs of their own.
 
 Each activity is reported once, and a lookup job only overwrites its activity's row, so these
@@ -48,12 +49,18 @@ def fetch_air_quality(activity_id: str) -> str:
 
 def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
     log.info("activities.new", user_id=str(user_id), count=len(activity_ids))
-    weather, air = conditions.weather_enabled(), conditions.air_quality_enabled()
-    if not activity_ids or not (weather or air):
+    if not activity_ids or not (
+        conditions.weather_configured() or conditions.air_quality_configured()
+    ):
         return
     with sync_session() as session:
         user = session.get(User, user_id)
-        if user is None or not user.look_up_conditions:
+        if user is None:
+            return
+        on = conditions.switches(session)
+        weather = on.weather.on and user.look_up_weather
+        air = on.air_quality.on and user.look_up_air_quality
+        if not (weather or air):
             return
         now = server_time.now()
         found = session.exec(select(StravaActivity).where(col(StravaActivity.id).in_(activity_ids)))

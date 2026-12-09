@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from stravalib.protocol import Scope
 
@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     nws_user_agent: str | None = None
     # Air quality, from the EPA's AirNow (a free key from docs.airnowapi.org).
     airnow_api_key: SecretStr | None = None
+
+    @field_validator("nws_user_agent", "airnow_api_key", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        # `AIRNOW_API_KEY=` in .env would otherwise turn the source on with an empty key.
+        return None if isinstance(value, str) and not value.strip() else value
+
     # Only activities that started this recently get follow-ups (NWS keeps about a week of
     # observations); older ones, such as a full sync's history, are skipped.
     followup_max_age_days: int = Field(default=3, ge=1, le=6)

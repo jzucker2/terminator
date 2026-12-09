@@ -45,7 +45,9 @@ class Observation:
     raw: dict[str, Any]
 
 
-def new_client() -> httpx.Client:
+def new_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """`transport` is for tests. Redirects are followed: NWS answers /points/ with a 301 to
+    its own spelling of the coordinates (no trailing zeros, at most 4 decimals)."""
     user_agent = get_settings().nws_user_agent
     if not user_agent:
         raise RuntimeError("NWS_USER_AGENT isn't set")
@@ -53,7 +55,15 @@ def new_client() -> httpx.Client:
         base_url=BASE_URL,
         headers={"User-Agent": user_agent, "Accept": "application/geo+json"},
         timeout=TIMEOUT_S,
+        follow_redirects=True,
+        transport=transport,
     )
+
+
+def _coordinate(value: float) -> str:
+    """As NWS spells it, so /points/ needn't redirect: 4 decimals at most, no trailing zeros."""
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
 
 
 def _stations(client: httpx.Client, redis: Redis, lat: float, lon: float) -> list[dict[str, Any]]:
@@ -62,7 +72,7 @@ def _stations(client: httpx.Client, redis: Redis, lat: float, lon: float) -> lis
     if (cached := redis.get(key)) is not None:
         stations: list[dict[str, Any]] = json.loads(cached)
         return stations
-    point = client.get(f"/points/{lat:.4f},{lon:.4f}")
+    point = client.get(f"/points/{_coordinate(lat)},{_coordinate(lon)}")
     if point.status_code == 404:  # outside the US
         stations = []
     else:

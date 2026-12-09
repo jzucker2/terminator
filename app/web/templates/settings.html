@@ -16,14 +16,17 @@
 
 <section class="card" id="conditions">
   <h2>Weather and air quality</h2>
-  {#- Opt-in: it sends start locations to the National Weather Service and the EPA's AirNow. #}
+  {#- Opt-in, per source: each sends start locations to that service. #}
   <form method="post" action="/settings/conditions" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="look_up_conditions" value="true" {% if user.look_up_conditions %}checked{% endif %}> Look up the weather and air quality for new outdoor activities</label>
-    <p class="hint muted">Off by default. When it's on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service and its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to those services. Both cover the US only; older activities, indoor ones and ones without a location are skipped.</p>
-    {% if not weather_enabled or not air_quality_enabled %}
-    <p class="hint muted">This server {% if not weather_enabled and not air_quality_enabled %}hasn't set up either service yet, so nothing is looked up for now{% elif not weather_enabled %}hasn't set up weather (NWS_USER_AGENT), so only air quality is looked up{% else %}hasn't set up air quality (AIRNOW_API_KEY), so only the weather is looked up{% endif %}.</p>
-    {% endif %}
+    {% for field, label, service, source in [
+      ("look_up_weather", "Look up the weather for new outdoor activities", "the National Weather Service", switches.weather),
+      ("look_up_air_quality", "Look up the air quality for new outdoor activities", "the EPA's AirNow", switches.air_quality),
+    ] %}
+    <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if user[field] %}checked{% endif %}> {{ label }}</label>
+    {% if not source.on %}<p class="hint muted">Unavailable for now: {% if not source.configured %}this server hasn't set up {{ service }}{% else %}an admin turned it off for everyone{% endif %}. Your choice is kept for when it's back.</p>{% endif %}
+    {% endfor %}
+    <p class="hint muted">Both off by default. When one is on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service, or its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to that service. Both cover the US only; older activities, indoor ones and ones without a location are skipped.</p>
     <button type="submit">Save</button>
   </form>
 </section>

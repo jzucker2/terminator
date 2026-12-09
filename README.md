@@ -397,11 +397,21 @@ gear needs no extra Strava permission beyond what linking asks for.
 ### Weather and air quality
 
 New outdoor activities can get the weather (from the National Weather Service) and the air
-quality (from the EPA's AirNow) where and when they started. It's **off by default for every
-user**, because it sends the activity's start location to those services: turn it on in
-Settings › Weather and air quality, or with
-`PATCH /users/me/preferences` `{"look_up_conditions": true}`. The server must set up each
-source too:
+quality (from the EPA's AirNow) where and when they started. A source is looked up only when
+all three switches for it are on:
+
+| Switch | Who | Default |
+| --- | --- | --- |
+| Set up on the server: `NWS_USER_AGENT` for weather, `AIRNOW_API_KEY` for air quality (table below) | whoever runs the server | off until set |
+| On for everyone: Admin › Weather and air quality, or `PATCH /admin/conditions` `{"weather": false}` (superusers; `GET /admin/conditions` shows all three states) | superusers | on |
+| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}` | each user, per source | **off**, because it sends the activity's start location to that service |
+
+So a superuser can turn a source off for everyone while it isn't working, without anyone
+losing their own choice, and each user can have the weather without the air quality (or the
+reverse). Jobs check all three again when they run, so turning a source off also stops jobs
+already queued. Settings tells users when a source they turned on is unavailable, and why. The
+admin switches live in the `server_settings` table (Postgres, so every process sees them; no
+row means the default).
 
 | Setting | Source |
 | --- | --- |
@@ -410,15 +420,20 @@ source too:
 | `FOLLOWUP_MAX_AGE_DAYS` | Only activities that started within this many days are looked up (default 3, at most 6). |
 
 How it works: syncs and webhook events report activities stored for the first time to
-`app/worker/followups.py` (`new_activities`). For users who turned it on, each new activity
-that's outdoors (not on a trainer, has a start location, an outdoor sport type such as Run,
-Ride, Hike or Swim) and recent gets a `fetch_weather` job and a `fetch_air_quality` job. Each
-re-checks the opt-in when it runs, looks the conditions up and stores them in
+`app/worker/followups.py` (`new_activities`). Each new activity that's outdoors (not on a
+trainer, has a start location, an outdoor sport type such as Run, Ride, Hike or Swim) and
+recent gets a `fetch_weather` job and a `fetch_air_quality` job, for each source that's on
+(the three switches above). Each re-checks the switches when it runs, looks the conditions up and stores them in
 `activity_weather` or `activity_air_quality` (the values in SI columns, the full response in
 `raw`). Weather is the NWS observation nearest the start, from the nearest of up to three
-stations within an hour of it; air quality is AirNow's worst reading within 25 miles, the
-current hour's for an activity that started in the last two hours, otherwise that day's
-(AirNow's data is preliminary). Both cover the US only: elsewhere, nothing is stored and
+stations within an hour of it; air quality is AirNow's worst reading nearby (preliminary
+data). For an activity that started in the last two hours that's the current hour's, from
+AirNow's 2026 API (`/aq/observation/current/ziplatlong`, which replaced
+`/aq/observation/latLong/current/`; AirNow picks the closest reading per pollutant within 25
+miles). Otherwise it's that day's, from `/aq/observation/latLong/historical/` (within 25
+miles). AirNow's 2026 change didn't mention that endpoint; if it's been retired, those
+activities just get no air quality (a 404 or 410 there counts as nothing found, not as an
+outage to retry). Both cover the US only: elsewhere, nothing is stored and
 nothing is retried. Each source's jobs run one at a time across all users (an RQ `RateLimit`),
 and failures (the service is down, 5xx) are retried after 1 minute, 10 minutes and 1 hour.
 
@@ -434,6 +449,21 @@ curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bear
 
 Either is `null` when nothing was found (or lookups were off). The activity page shows them
 under "Conditions at the start".
+
+**Why our own clients.** `app/services/nws.py` and `app/services/airnow.py` are small httpx
+clients (a few GET requests each) rather than libraries from PyPI. These were considered:
+
+| Library | Why not (as of December 2026) |
+| --- | --- |
+| [pyairnow](https://pypi.org/project/pyairnow/) (MIT; Home Assistant uses it) | Async only (aiohttp), and our jobs are sync RQ functions, so each would need its own event loop and the image a second HTTP stack. It wraps current observations and forecasts but **not historical observations**, which most of our lookups use (activities usually sync more than two hours after they start). Its error handling doesn't tell us whether the API key can end up in messages, so we'd still wrap it. It's well kept, though: it followed AirNow's 2026 API, and its code was our reference for the new endpoint and fields. |
+| [pynws](https://pypi.org/project/pynws/) (MIT; Home Assistant uses it) | Async only (aiohttp, plus `metar` and `yarl`), and built for *current* conditions: pick a station, fetch its latest observation. We need the observation nearest an activity's start, possibly days ago (`start`/`end` on `/stations/{id}/observations`). It converts wind to km/h where we store m/s, and caches stations in memory where we keep them in Redis for all workers. |
+| [noaa-sdk](https://pypi.org/project/noaa-sdk/) | Last released in 2022; looks observations up by zip code, with no time range or unit conversion. |
+
+Owning the clients means noticing when an API changes, as AirNow's did in 2026. A failed
+lookup shows in `GET /jobs` as a failed `weather` or `air_quality` job with a message such as
+`AirNowError: AirNow answered 404 for /aq/observation/current/ziplatlong` (never the URL or
+key), and pyairnow's releases are a good early warning for AirNow changes. Revisit a library
+if the jobs become async, or if one covers what we use.
 
 ### Timezone
 

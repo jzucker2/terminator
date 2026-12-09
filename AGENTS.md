@@ -67,6 +67,7 @@ app/
   services/nws.py       Weather from api.weather.gov (httpx, sync; jobs only)
   services/airnow.py    Air quality from AirNow (httpx, sync; jobs only). Key is in the URL.
   services/conditions.py  Which activities get weather/air quality, the lookups, the reads
+  services/server_settings.py  Runtime switches superusers change (server_settings table)
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key (make targets)
@@ -104,9 +105,17 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Start follow-up work for new activities there, by enqueueing jobs (never by calling a third
   party inline: it runs inside the sync job). Follow-up jobs use plain `enqueue` with a
   deterministic `job_id` (`weather-<activity id>`), not `enqueue_once`, whose claims would stay
-  in Redis per activity; each re-checks eligibility (the user's `look_up_conditions` opt-in)
-  when it runs, a `RateLimit` per source, and `Retry` for outages. Anything that sends a
-  user's location to a third party is opt-in per user, off by default.
+  in Redis per activity; each re-checks eligibility when it runs (all three switches below),
+  a `RateLimit` per source, and `Retry` for outages. Anything that sends a user's location to
+  a third party is opt-in per user, off by default.
+- **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
+  hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
+  user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place
+  (`services/conditions.py`), at queue time and at run time; `test_every_combination_of_switches`
+  covers every combination, so extend it when adding a source or a switch.
+- **Server settings** (`services/server_settings.py`): runtime switches superusers change (a
+  key in `DEFAULTS`, no migration needed), as opposed to `Settings` from the environment. Read
+  them in the request or job that needs them; never cache them in a process.
 - **Job failure modes**: README's "How jobs run, and what happens when something fails" says
   which service holds what and what happens when the API, worker or Redis dies, restarts or
   updates. Keep it true: update its text and table whenever you change how jobs are queued or
@@ -114,7 +123,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Redis persistence) or migrations at startup.
 - **Third-party HTTP** (NWS, AirNow): httpx, sync, from jobs only. Tests give the clients an
   `httpx.MockTransport` (`tests/test_conditions.py`); never call the real services. Never log
-  request URLs (AirNow's key is a query parameter; `core/logging.py` keeps httpx at WARNING).
+  request URLs (AirNow's key is a query parameter; `core/logging.py` keeps httpx at WARNING),
+  and never let httpx's errors escape a client that sends a key in the URL: their messages hold
+  it (`airnow._get` raises `AirNowError` `from None` instead).
 - **Auth**: OAuth2 password flow. Access token 30 min, refresh token 14 days. Tokens
   carry a `type` claim, and `decode_token` checks it, so a refresh token can't be used
   as an access token (or as the Strava OAuth `state`).

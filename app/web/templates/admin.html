@@ -40,6 +40,22 @@
   <p class="muted">Deactivated users can't log in, and their current logins stop working. Their data is kept. Superuser rights are granted only on the server: <code>make superuser email=…</code>.</p>
 </section>
 
+<section class="card" id="conditions">
+  <h2>Weather and air quality</h2>
+  <form method="post" action="/admin/conditions" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    {% for field, label, setting, source in [
+      ("weather", "Weather lookups (National Weather Service)", "NWS_USER_AGENT", switches.weather),
+      ("air_quality", "Air quality lookups (EPA AirNow)", "AIRNOW_API_KEY", switches.air_quality),
+    ] %}
+    <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if source.enabled %}checked{% endif %}> {{ label }} for everyone</label>
+    {% if not source.configured %}<p class="hint muted">Not set up on this server ({{ setting }}), so it stays off whatever this says.</p>{% endif %}
+    {% endfor %}
+    <p class="hint muted">On by default. Turning one off stops its lookups for every user, including jobs already queued (e.g. while a service isn't working); users' own choices are kept. Each user still turns a source on for themselves in Settings.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="invites">
   <h2>Invites</h2>
   {% if new_code %}
