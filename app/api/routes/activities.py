@@ -78,8 +78,14 @@ def activity_filters(
         manual=manual,
         private=private,
         generic_name=generic_name,
-        presets=tuple(preset) if preset else None,
+        presets=_presets(preset),
     )
+
+
+def _presets(preset: list[str] | None) -> tuple[str, ...] | None:
+    """The preset filter. Blank values (?preset=) are dropped: none left means no filter."""
+    named = tuple(p for p in preset or () if p.strip())
+    return named or None
 
 
 FiltersDep = Annotated[ActivityFilters, Depends(activity_filters)]

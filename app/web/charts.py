@@ -190,8 +190,10 @@ class StackedChart:
     baseline: float
 
 
-def series_class(index: int, name: str) -> str:
-    return "s-other" if name == OTHER else f"s{index + 1}"
+def series_class(index: int, count: int) -> str:
+    """The colour class of series `index` of `count`. The last is always the overflow ("Other",
+    grey), told by its place, never its name: a sport or preset may well be called "Other"."""
+    return "s-other" if index == count - 1 else f"s{index + 1}"
 
 
 def _bar_path(x: float, top: float, width: float, bottom: float, rounded: bool) -> str:
@@ -214,7 +216,8 @@ def stacked_bar_chart(
     bar_width: float = 18.0,
 ) -> StackedChart | None:
     """Bars for (period start, one value per series) points, oldest first, each split into
-    segments stacked in `series` order from the baseline up."""
+    segments stacked in `series` order from the baseline up. The last series is the overflow
+    ("Other")."""
     if not points:
         return None
     top = max(sum(values) for _, values in points) or 1.0
@@ -239,7 +242,7 @@ def stacked_bar_chart(
                 segments.append(
                     Segment(
                         path=_bar_path(x, bottom - drawn, bar_width, bottom, rounded=is_top),
-                        css=series_class(n, name),
+                        css=series_class(n, len(series)),
                         title=f"{label}, {name}: {fmt(value)}",
                     )
                 )

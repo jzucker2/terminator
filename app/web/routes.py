@@ -1008,7 +1008,7 @@ async def totals_page(
             )
             present = [any(v[n] for v in per.values()) for n in range(len(names))]
             legend = [
-                (charts.series_class(n, name), name, icons_shown[n])
+                (charts.series_class(n, len(names)), name, icons_shown[n])
                 for n, name in enumerate(names)
                 if present[n]
             ]

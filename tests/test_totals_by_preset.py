@@ -156,3 +156,32 @@ async def test_totals_page_one_preset_and_no_presets(page_user):
     page = (await page_user.get("/totals?split=preset&span=all")).text
     assert "You have no name presets" in page
     assert '<select name="preset">' not in page
+
+
+async def test_a_blank_preset_never_matches_untitled_activities(client, auth_headers):
+    _workouts()  # 6 is untitled
+    for blank in ("", " "):
+        listed = (await client.get(LIST, headers=auth_headers, params={"preset": blank})).json()
+        assert listed["total"] == 6  # a blank filter is no filter
+        params = {"preset": [blank, "Leg Day"]}
+        listed = (await client.get(LIST, headers=auth_headers, params=params)).json()
+        assert sorted(a["strava_id"] for a in listed["items"]) == [1, 2]
+    # Even past the API: an empty name is never a preset.
+    from app.core.db import get_async_session
+    from app.services.activities import ActivityFilters, count_activities
+
+    async for session in get_async_session():
+        counted = await count_activities(session, _user_id(), ActivityFilters(presets=("",)))
+        assert counted.count == 0
+
+
+async def test_a_preset_named_other_keeps_its_own_colour(page_user):
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.name_presets = {"Workout": ["Other", "Leg Day"]}
+        s.add(user)
+        s.commit()
+    _add(_user_id(), 20, JAN, name="Other", sport_type="Workout", moving_time_s=500)
+    page = (await page_user.get("/totals?split=preset&span=all")).text
+    assert [(css, name) for css, _, name in _legend(page)] == [("s1", "Other"), ("s2", "Leg Day")]
+    assert 'class="s-other"' not in page

@@ -108,7 +108,8 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
         generic = shown.regexp_match(GENERIC_NAME_PATTERN)
         conds.append(generic if f.generic_name else ~generic)
     if f.presets is not None:
-        keys = {preset_service.key(p) for p in f.presets}
+        # A blank name is never a preset (untitled activities have the key "").
+        keys = {preset_service.key(p) for p in f.presets} - {""}
         conds.append(workout_key().in_(keys) if keys else literal(False))
     return conds
 
@@ -177,7 +178,8 @@ async def activity_totals(
         raise ValueError("by_sport and by_preset can't be combined")
     spelling: dict[str, str] = {}
     for name in by_preset or ():
-        spelling.setdefault(preset_service.key(name), name)
+        if preset_service.key(name):  # never a blank one: untitled activities would match
+            spelling.setdefault(preset_service.key(name), name)
     conditions = _conditions(user_id, filters or ActivityFilters())
     if by_preset is not None:
         # No presets at all: nothing counts as one.
