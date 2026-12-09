@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlmodel import SQLModel
+from sqlmodel import Field, SQLModel
 
 
 class JobInfo(SQLModel):
@@ -50,6 +50,11 @@ class RetryResult(SQLModel):
 
 class ClearResult(SQLModel):
     cleared: int
+
+
+class DetailsBackfill(SQLModel):
+    # How many activities to get full details for (the newest without them).
+    count: int = Field(ge=1, le=100)
 
 
 class LookupQueued(SQLModel):

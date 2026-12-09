@@ -1,0 +1,332 @@
+"""Full details as jobs: a details job per activity, one for each new recent activity (which
+outbound webhooks wait for), and "the last N" backfill, spaced out across everyone. Strava is
+FakeStrava; webhook receivers are fake."""
+
+import itertools
+import uuid
+from datetime import UTC, datetime
+
+import fakeredis
+import pytest
+import requests
+from rq import Queue, SimpleWorker
+from rq.job import Job
+from rq.registry import ScheduledJobRegistry
+from sqlmodel import col, delete, select
+from stravalib import exc
+
+from app.core.db import sync_session
+from app.models import StravaAccount, StravaActivity
+from app.models.job import DetailsBackfill
+from app.services import jobs as job_service
+from app.services import strava
+from app.worker import followups, jobs
+from app.worker.queue import get_queue
+from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
+from tests.test_activities import _add, _user_id
+from tests.test_rename import _activity
+from tests.test_web import _api_headers, csrf, link_strava, make_superuser, signup
+from tests.test_webhooks import _add_hook, receiver  # noqa: F401 (fixture)
+
+API = "/api/v1"
+DETAILS = {"calories": 640.0, "description": "Hill reps"}
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeStrava:
+    f = FakeStrava(
+        activities=[
+            make_activity(1, days_ago=1),  # recent: gets a details job when first synced
+            *(make_activity(10 + i, days_ago=10 + i) for i in range(5)),  # older: none
+        ]
+    )
+    f.detail_extra = dict(DETAILS)
+    monkeypatch.setattr(strava, "new_client", f)
+    return f
+
+
+@pytest.fixture
+async def linked(client, fake):
+    await signup(client)
+    await link_strava(client)  # its full sync runs inline
+    return client
+
+
+@pytest.fixture
+def async_queue(app, queue) -> Queue:
+    """A queue that keeps jobs until a worker runs them (follow-ups go to it too)."""
+    q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    return q
+
+
+def _details_calls(fake: FakeStrava) -> list[int]:
+    return [arg for name, arg in fake.calls if name == "get_activity"]
+
+
+def _without_details() -> set[int]:
+    with sync_session() as s:
+        missing = col(StravaActivity.details_fetched_at).is_(None)
+        return {a.strava_id for a in s.exec(select(StravaActivity).where(missing))}
+
+
+# --- New activities --------------------------------------------------------------------
+
+
+async def test_new_recent_activities_get_full_details(linked, fake):
+    assert _details_calls(fake) == [1]  # the recent one only, not a full sync's history
+    recent = _activity(1)
+    assert recent.details_fetched_at is not None
+    assert (recent.calories_kcal, recent.description) == (640.0, "Hill reps")
+    assert _without_details() == {10, 11, 12, 13, 14}
+
+
+async def test_an_activity_from_a_strava_event_gets_no_second_fetch(linked, fake):
+    fake.calls.clear()
+    jobs.handle_strava_event(
+        {
+            "object_type": "activity",
+            "aspect_type": "create",
+            "owner_id": ATHLETE_ID,
+            "object_id": 777,
+        }
+    )
+    assert _details_calls(fake) == [777]  # the event's own fetch was in full already
+    assert _activity(777).details_fetched_at is not None
+
+
+async def test_a_webhook_is_sent_with_the_new_activitys_details(linked, fake, receiver):
+    await _add_hook(linked)
+    fake.activities.append(make_activity(2, days_ago=0))
+    jobs.sync_strava_activities(str(_user_id()))
+    [sent] = receiver.bodies()
+    assert sent["activity"]["strava_id"] == 2
+    assert (sent["activity"]["calories_kcal"], sent["activity"]["description"]) == (
+        640.0,
+        "Hill reps",
+    )
+
+
+async def test_a_webhook_waits_for_the_details_job(
+    linked,
+    fake,
+    async_queue,
+    receiver,
+    monkeypatch,
+):
+    await _add_hook(linked)
+    monkeypatch.setattr(followups, "get_queue", lambda: async_queue)  # receiver set the inline one
+    uid = _user_id()
+    activity = _add(uid, 3, datetime.now(UTC))
+    followups.new_activities(uid, [activity])
+    [hook_id] = async_queue.deferred_job_registry.get_job_ids()
+    hook = Job.fetch(hook_id, connection=async_queue.connection)
+    assert hook.dependency_ids == [followups.details_job_id(activity)]
+    details = Job.fetch(followups.details_job_id(activity), connection=async_queue.connection)
+    assert details.retry_intervals == followups.DETAILS_RETRY.intervals
+
+
+# --- The details job -------------------------------------------------------------------
+
+
+async def test_the_details_job_says_what_happened(linked, fake):
+    old = _activity(10).id
+    assert followups.fetch_details(str(old)) == "fetched"
+    assert followups.fetch_details(str(old)) == "had_details"  # no second Strava call
+    assert _details_calls(fake).count(10) == 1
+    assert followups.fetch_details(str(old), False) == "fetched"  # again, when asked to
+    assert followups.fetch_details(str(uuid.uuid4())) == "gone"
+    fake.missing.add(11)
+    assert followups.fetch_details(str(_activity(11).id)) == "gone"
+    with sync_session() as s:
+        s.exec(delete(StravaAccount))  # type: ignore[call-overload]
+        s.commit()
+    assert followups.fetch_details(str(_activity(12).id)) == "not_linked"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        exc.RateLimitExceeded("Rate limit exceeded"),
+        requests.HTTPError(response=type("R", (), {"status_code": 429})()),
+    ],
+)
+async def test_a_rate_limited_details_job_pauses_the_rest(linked, fake, queue, error):
+    def limited(activity_id, include_all_efforts=False):
+        fake.calls.append(("get_activity", activity_id))
+        raise error
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    with pytest.raises(strava.DetailsRateLimitedError):
+        followups.fetch_details(str(_activity(10).id))
+    assert queue.connection.ttl(followups.DETAILS_PAUSE_KEY) > 0
+    with pytest.raises(followups.DetailsPausedError):  # without asking Strava
+        followups.fetch_details(str(_activity(11).id))
+    assert _details_calls(fake).count(11) == 0
+
+
+async def test_other_failures_are_retried(linked, fake):
+    def down(activity_id, include_all_efforts=False):
+        raise exc.Fault("500 Server Error")
+
+    fake.get_activity = down  # type: ignore[method-assign]
+    with pytest.raises(strava.DetailsFailedError):
+        followups.fetch_details(str(_activity(10).id))
+
+
+async def test_the_api_queues_a_details_job(linked, fake, client):
+    headers = await _api_headers(linked)
+    activity = _activity(10)
+    r = await linked.post(f"{API}/activities/{activity.id}/details-job", headers=headers)
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["job_id"] == followups.details_job_id(activity.id) and not body["already_queued"]
+    assert body["status"] == "finished"  # the test queue runs it at once
+    assert _activity(10).calories_kcal == 640.0
+    r = await linked.get(f"{API}/jobs/{body['job_id']}", headers=headers)
+    assert r.status_code == 200 and r.json()["result"] == "fetched"  # the owner may poll it
+
+    await signup(client, "other@example.com")
+    other = _add(_user_id("other@example.com"), 99, None)  # someone else's
+    r = await linked.post(f"{API}/activities/{other}/details-job", headers=headers)
+    assert r.status_code == 404
+
+
+async def test_a_pending_details_job_is_returned_not_doubled(linked, fake, async_queue):
+    headers = await _api_headers(linked)
+    url = f"{API}/activities/{_activity(10).id}/details-job"
+    first = (await linked.post(url, headers=headers)).json()
+    second = (await linked.post(url, headers=headers)).json()
+    assert second == {**first, "already_queued": True}
+    page = (await linked.get(f"/activities/{_activity(10).id}")).text
+    assert "Queued to be fetched in the background." in page
+
+
+async def test_the_button_queues_a_job_when_strava_is_rate_limited(linked, fake, async_queue):
+    def limited(activity_id, include_all_efforts=False):
+        raise exc.RateLimitExceeded("Rate limit exceeded")
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    activity = _activity(10)
+    url = f"/activities/{activity.id}"
+    r = await linked.post(f"{url}/details", data={"csrf": csrf(linked)})
+    assert r.headers["location"] == f"{url}?msg=details_queued"
+    job = Job.fetch(followups.details_job_id(activity.id), connection=async_queue.connection)
+    assert job.args == (str(activity.id), False)
+
+
+# --- Backfill --------------------------------------------------------------------------
+
+
+async def test_backfill_takes_the_newest_without_details(linked, fake):
+    headers = await _api_headers(linked)
+    r = await linked.post(f"{API}/activities/details/backfill", headers=headers, json={"count": 2})
+    assert r.status_code == 202, r.text
+    assert _without_details() == {12, 13, 14}  # 10 and 11 were the newest without
+    r = await linked.post(f"{API}/activities/details/backfill", headers=headers, json={"count": 2})
+    assert _without_details() == {14}
+
+
+async def test_backfill_leaves_unlinked_activities_alone(linked, fake, client):
+    await signup(client, "other@example.com")
+    _add(_user_id("other@example.com"), 500, datetime.now(UTC))  # not linked
+    with sync_session() as s:
+        found = strava.missing_details(s, None, limit=100)
+    assert _activity(500).id not in {a for a, _ in found}
+    assert len(found) == 5
+
+
+@pytest.mark.parametrize("count", [0, 101])
+async def test_backfill_counts_are_limited(linked, count):
+    headers = await _api_headers(linked)
+    r = await linked.post(
+        f"{API}/activities/details/backfill", headers=headers, json={"count": count}
+    )
+    assert r.status_code == 422
+    r = await linked.post("/settings/details/backfill", data={"count": count, "csrf": csrf(linked)})
+    assert r.status_code == 422
+
+
+def test_the_schemas_limit_is_the_jobs():
+    [limit] = [m.le for m in DetailsBackfill.model_fields["count"].metadata if hasattr(m, "le")]
+    assert limit == followups.BACKFILL_MAX
+
+
+async def test_backfill_jobs_are_spaced_out_and_pending_ones_passed_over(linked, async_queue):
+    uid = str(_user_id())
+    assert followups.backfill_details(uid, 2) == {"queued": 2}
+    assert followups.backfill_details(uid, 2) == {"queued": 2}  # the next two
+    registry = ScheduledJobRegistry(queue=async_queue)
+    times = sorted(
+        registry.get_scheduled_time(followups.details_job_id(_activity(n).id))
+        for n in (10, 11, 12, 13)
+    )
+    gaps = {(b - a).total_seconds() for a, b in itertools.pairwise(times)}
+    assert gaps == {followups.DETAILS_SPACING_S}
+    assert followups.details_job_id(_activity(14).id) not in registry.get_job_ids()
+
+
+def test_slots_follow_on_from_earlier_backfills():
+    redis = fakeredis.FakeRedis()
+    gap = followups.DETAILS_SPACING_S
+    assert followups.reserve_slots(redis, 3, now=1000.0) == 1000.0
+    assert followups.reserve_slots(redis, 2, now=1001.0) == 1000.0 + 3 * gap
+    assert followups.reserve_slots(redis, 1, now=5000.0) == 5000.0  # long after: starts now
+
+
+async def test_one_backfill_at_a_time(linked, async_queue):
+    headers = await _api_headers(linked)
+    url = f"{API}/activities/details/backfill"
+    first = (await linked.post(url, headers=headers, json={"count": 10})).json()
+    second = (await linked.post(url, headers=headers, json={"count": 10})).json()
+    assert second == {**first, "already_queued": True}
+    r = await linked.post("/settings/details/backfill", data={"count": 10, "csrf": csrf(linked)})
+    assert r.headers["location"] == "/settings?msg=details_backfill_running#details"
+
+
+async def test_settings_offers_a_backfill(linked):
+    page = (await linked.get("/settings")).text
+    assert 'id="details"' in page and "5 of yours have none yet." in page
+    r = await linked.post("/settings/details/backfill", data={"count": 10, "csrf": csrf(linked)})
+    assert r.headers["location"] == "/settings?msg=details_backfill_queued#details"
+    page = (await linked.get("/settings")).text
+    assert "All of yours have them." in page and 'action="/settings/details/backfill"' not in page
+
+
+async def test_admins_backfill_for_everyone(linked, fake):
+    headers = await _api_headers(linked)
+    r = await linked.post(f"{API}/admin/details/backfill", headers=headers, json={"count": 3})
+    assert r.status_code == 403
+    r = await linked.post("/admin/details/backfill", data={"count": 3, "csrf": csrf(linked)})
+    assert r.status_code == 403
+
+    make_superuser()
+    page = (await linked.get("/admin/jobs")).text
+    assert 'action="/admin/details/backfill"' in page
+    r = await linked.post("/admin/details/backfill", data={"count": 3, "csrf": csrf(linked)})
+    assert r.headers["location"] == "/admin/jobs?msg=details_backfill_queued#details_backfill"
+    assert _without_details() == {13, 14}
+    headers = await _api_headers(linked)
+    r = await linked.post(f"{API}/admin/details/backfill", headers=headers, json={"count": 3})
+    assert r.status_code == 202
+    assert _without_details() == set()
+
+
+async def test_a_failed_backfill_is_retried_through_its_claim(linked, async_queue, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("database down")
+
+    uid = str(_user_id())
+    real = strava.missing_details
+    monkeypatch.setattr(strava, "missing_details", broken)
+    await linked.post(
+        f"{API}/activities/details/backfill", headers=await _api_headers(linked), json={"count": 2}
+    )
+    SimpleWorker([async_queue], connection=async_queue.connection).work(burst=True)
+    [failed] = async_queue.failed_job_registry.get_job_ids()
+    assert Job.fetch(failed, connection=async_queue.connection).args == (uid, 2)
+
+    monkeypatch.setattr(strava, "missing_details", real)
+    assert job_service.retry_failed(async_queue, "details_backfill") == 1
+    claim = async_queue.connection.get(followups.backfill_key(uid))
+    assert claim is not None and claim.decode() != failed

@@ -108,6 +108,7 @@ async def test_api_edit_removes_gear_and_replaces_the_description(linked, fake):
 async def test_api_edits_an_activity_without_gear(linked, fake):
     _allow_edits()
     _allow_gear_removal()
+    fake.activities[0]["gear_id"] = None  # none on Strava
     with sync_session() as s:  # gear_id not sent and none stored must not count as "unchanged"
         row = s.get(type(_activity(2)), _activity(2).id)
         assert row is not None

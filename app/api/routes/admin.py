@@ -13,6 +13,7 @@ from app.models.invite import InviteCreate, InviteCreated, InvitePublic
 from app.models.job import (
     CleanupResult,
     ClearResult,
+    DetailsBackfill,
     JobKindCounts,
     LookupQueued,
     RetryResult,
@@ -160,6 +161,27 @@ async def clear_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> Cle
     cleared = await run_in_threadpool(job_service.clear_failed, queue, kind)
     log.info("admin.jobs_cleared", by=str(admin.id), kind=kind, count=cleared)
     return ClearResult(cleared=cleared)
+
+
+@router.post("/details/backfill", status_code=status.HTTP_202_ACCEPTED)
+async def backfill_details_for_everyone(
+    body: DetailsBackfill, queue: QueueDep, admin: SuperUser
+) -> LookupQueued:
+    """Get full details for the newest `count` activities (at most 100) without them, among
+    every linked user's, newest first whoever they belong to. Chooses from what's stored, never
+    Strava; the details jobs start 20 seconds apart. One at a time (`already_queued`)."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.backfill_key(None),
+        followups.backfill_details,
+        None,
+        body.count,
+    )
+    log.info("admin.details_backfill", by=str(admin.id), count=body.count)
+    return LookupQueued(
+        job_id=queued.job_id, status=queued.status, already_queued=not queued.created
+    )
 
 
 @router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)

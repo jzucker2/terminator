@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.models import StravaActivity
 from app.models.conditions import ActivityConditions
-from app.models.job import LookupQueued
+from app.models.job import DetailsBackfill, LookupQueued
 from app.models.strava import (
     ActivityCount,
     ActivityDetail,
@@ -18,6 +18,7 @@ from app.models.strava import (
     ActivityPage,
     ActivityRename,
     ActivityTotals,
+    JobAccepted,
     Period,
 )
 from app.models.user import WeekStart
@@ -178,6 +179,30 @@ async def lookup_missing_conditions(user: CurrentUser, queue: QueueDep) -> Looku
     )
 
 
+@router.post("/details/backfill", status_code=status.HTTP_202_ACCEPTED)
+async def backfill_details(
+    body: DetailsBackfill, user: CurrentUser, queue: QueueDep
+) -> LookupQueued:
+    """Get full details for your newest `count` activities (at most 100) that don't have them
+    (`details_fetched_at` is null). Chooses from what's stored, never Strava, then queues one
+    details job each (one Strava call each), started 20 seconds apart across all users so syncs
+    keep most of Strava's rate limit: 100 take about 35 minutes. Ones with a details job
+    pending already are passed over, so asking again takes the next ones. One at a time: while
+    one is pending this returns it with `already_queued: true`."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.backfill_key(user.id),
+        followups.backfill_details,
+        str(user.id),
+        body.count,
+        user_id=user.id,
+    )
+    return LookupQueued(
+        job_id=queued.job_id, status=queued.status, already_queued=not queued.created
+    )
+
+
 @router.get("/{activity_id}", response_model=ActivityDetail)
 async def get_activity(
     activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
@@ -222,6 +247,23 @@ async def fetch_details(
         raise HTTPException(code, detail) from None
     await session.refresh(activity)
     return activity
+
+
+@router.post("/{activity_id}/details-job", status_code=status.HTTP_202_ACCEPTED)
+async def queue_details(
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser, queue: QueueDep
+) -> JobAccepted:
+    """Like `fetch-details`, as a background job: returns at once with the job (poll
+    `GET /jobs/{job_id}`). It waits its turn (details jobs run one at a time across all
+    users) and, if Strava's rate limit is used up, tries again after 15 minutes, 30, then an
+    hour. While one is pending for this activity, that one is returned (`already_queued`)."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    queued = await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+    return JobAccepted(
+        job_id=queued.job_id, status=queued.status, already_queued=not queued.created
+    )
 
 
 @router.post("/{activity_id}/rename", response_model=ActivityDetail)

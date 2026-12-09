@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
@@ -50,6 +51,7 @@ def enqueue(
     retry: Retry | None = None,
     after: list[str] | None = None,
     timeout: int | None = None,
+    at: datetime | None = None,
 ) -> Job:
     """Enqueue a job the way GET /jobs expects: owner in meta, kept for `job_result_ttl_s`.
 
@@ -61,20 +63,24 @@ def enqueue(
     failed job runs again after its intervals. With `after` (job ids), it waits (status
     "deferred") until each of those has finished or failed for good; one waiting for a retry
     still holds it back, and one that no longer exists doesn't. `timeout` (seconds) replaces
-    the queue's JOB_TIMEOUT_S: RQ stops a job that runs longer (JobTimeoutException).
+    the queue's JOB_TIMEOUT_S: RQ stops a job that runs longer (JobTimeoutException). With
+    `at` (aware), it waits (status "scheduled") until then; the worker's scheduler queues it.
+    A synchronous queue runs it now.
     """
     meta = {"user_id": str(user_id)} if user_id is not None else {}
-    return queue.enqueue(
-        func,
-        *args,
-        meta=meta,
-        result_ttl=get_settings().job_result_ttl_s,
-        job_id=job_id,
-        rate_limit=rate_limit if queue.is_async else None,
-        retry=retry,
-        depends_on=Dependency(jobs=after, allow_failure=True) if after else None,
-        job_timeout=timeout,
-    )
+    options: dict[str, Any] = {
+        "meta": meta,
+        "result_ttl": get_settings().job_result_ttl_s,
+        "job_id": job_id,
+        "rate_limit": rate_limit if queue.is_async else None,
+        "retry": retry,
+        "depends_on": Dependency(jobs=after, allow_failure=True) if after else None,
+        "job_timeout": timeout,
+    }
+    if at is not None and queue.is_async:
+        scheduled: Job = queue.enqueue_at(at, func, *args, **options)
+        return scheduled
+    return queue.enqueue(func, *args, **options)
 
 
 def enqueue_unless_active(
@@ -87,6 +93,7 @@ def enqueue_unless_active(
     retry: Retry | None = None,
     after: list[str] | None = None,
     timeout: int | None = None,
+    at: datetime | None = None,
 ) -> Job | None:
     """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
@@ -113,6 +120,7 @@ def enqueue_unless_active(
         retry=retry,
         after=after,
         timeout=timeout,
+        at=at,
     )
 
 
@@ -123,7 +131,8 @@ class Enqueued:
     created: bool  # False if an existing active job was returned instead
 
 
-def _active(queue: Queue, job_id: str) -> Job | None:
+def active_job(queue: Queue, job_id: str) -> Job | None:
+    """The job with this id, if it's still queued, waiting or running."""
     try:
         job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
     except NoSuchJobError:
@@ -198,7 +207,7 @@ def enqueue_once(
         if raw is None:  # expired or released since our SET; try again
             continue
         held = _text(raw)
-        if (active := _active(queue, held)) is not None:
+        if (active := active_job(queue, held)) is not None:
             return Enqueued(active.id, active.get_status().value, created=False)
         # Still within its grace expiry (claims made before this code had a 12 h expiry, so
         # only a short remaining one counts) and no job yet: being enqueued right now.

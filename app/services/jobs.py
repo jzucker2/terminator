@@ -192,6 +192,16 @@ def _resubmit(queue: Queue, job: Job) -> None:
         enqueue_once(
             queue, followups.missing_key(target), followups.lookup_missing, target, user_id=owner
         )
+    elif kind == "details_backfill":
+        target, count = job.args
+        enqueue_once(
+            queue,
+            followups.backfill_key(target),
+            followups.backfill_details,
+            target,
+            count,
+            user_id=owner,
+        )
     else:
         queue.failed_job_registry.requeue(job)
         return

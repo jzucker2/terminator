@@ -38,6 +38,26 @@
   {% endif %}
 </section>
 
+{% if linked %}
+<section class="card" id="details">
+  <h2>Full details</h2>
+  {#- Syncs store Strava's summaries; full details are one Strava call per activity. #}
+  <p class="muted">Syncs fetch summaries, which have no calories, description, temperature or perceived exertion. New activities get their full details by themselves; older ones can get them here, newest first. {% if missing_details %}{{ "{:,}".format(missing_details) }} of yours have none yet.{% else %}All of yours have them.{% endif %}</p>
+  {% if missing_details %}
+  <form method="post" action="/settings/details/backfill" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Activities
+    <select name="count">
+      {% for n in backfill_counts %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+    </select>
+    </label>
+    <button type="submit" class="secondary-btn">Get full details</button>
+  </form>
+  <p class="hint muted">One Strava call each, started {{ details_spacing_s }} seconds apart so syncs keep most of Strava's rate limit: 100 take about {{ (100 * details_spacing_s / 60) | round | int }} minutes, longer while others' are running.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card" id="webhooks">
   <h2>Webhooks</h2>
   <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see <a href="{{ repo_url }}#outbound-webhooks-for-new-activities">Outbound webhooks</a> for what's sent and how to check the signature. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>

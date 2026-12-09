@@ -31,6 +31,7 @@ the GUI, uv, Docker Compose.
   - [Turning follow-ups on and off](#turning-follow-ups-on-and-off)
   - [How follow-ups run](#how-follow-ups-run)
   - [Looking up missing weather and air quality](#looking-up-missing-weather-and-air-quality)
+  - [Full details](#full-details)
   - [Weather (National Weather Service)](#weather-national-weather-service)
   - [Air quality (EPA AirNow)](#air-quality-epa-airnow)
   - [Outbound webhooks for new activities](#outbound-webhooks-for-new-activities)
@@ -70,13 +71,13 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Page | What's there |
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
-| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: new activities get them by themselves, older ones from "Get full details from Strava" or a backfill in Settings), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars. Or split by name preset (each preset its colour, in your presets' order, with its icon; only activities renamed with a preset or named like one count), or pick one preset |
 | Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), and invite codes |
-| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
 
 How it works:
 
@@ -199,6 +200,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /activities/conditions/lookup-missing` | Queue weather and air quality lookups for your recent activities that lack them, without calling Strava (see [Looking up missing](#looking-up-missing-weather-and-air-quality)); one per user at a time |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
+| `POST /activities/{id}/details-job` | The same as a background job: returns at once (`202`, poll `GET /jobs/{job_id}`), and waits its turn and for Strava's rate limit (see [Full details](#full-details)) |
+| `POST /activities/details/backfill` `{"count": 100}` | Full details for your newest `count` (1 to 100) activities without them, as spaced-out jobs (see [Full details](#full-details)); one per user at a time |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
@@ -208,6 +211,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs/{id}` | Status of your job |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](#jobs)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
+| `POST /admin/details/backfill` `{"count": 100}` | Superusers: full details for the newest `count` activities without them, whoever they belong to |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](#metrics)) |
@@ -484,7 +488,7 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 ```
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
-  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `deferred` (a webhook delivery waiting for its activity's lookups), `ready_to_enqueue` (on its way to the queue once they've ended), `started`, `finished`, `failed`, ...)
+  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry, or a backfill's details job waiting for its time), `deferred` (a webhook delivery waiting for its activity's details and lookups), `ready_to_enqueue` (on its way to the queue once they've ended), `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
@@ -493,7 +497,8 @@ once (each needs a free worker), at the cost of more Strava requests at the same
   `webhooks`) belong to the webhook's owner, like syncs.
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
-they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour).
+they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour;
+full details after 15 minutes, 30 minutes and 1 hour).
 Running one again is safe: writes are upserts, and full syncs resume (see
 [Syncing](#syncing)). A sync waiting for its retry shows as `scheduled` and still counts as
 the user's one sync, so asking again returns it; the account page says it will try again. A
@@ -505,7 +510,7 @@ many are waiting (queued, rate limited, scheduled for a retry), running, failed 
 across all users:
 
 - **Retry failed** (`POST /admin/jobs/{kind}/retry-failed`) runs a kind's failed jobs again.
-  Syncs and missing-lookups go back through the one-per-user rule, so retrying never starts a
+  Syncs, missing-lookups and details backfills go back through the one-per-user rule, so retrying never starts a
   second sync for a user who already has one; their failed copies are removed. Only kinds
   this release knows can be retried.
 - **Clear failed** (`POST /admin/jobs/{kind}/clear-failed`, `{"cleared": 3}`) deletes a
@@ -518,6 +523,8 @@ across all users:
   the button only saves waiting.
 - **Look up missing for everyone**, on the missing-lookups card (see
   [Looking up missing](#looking-up-missing-weather-and-air-quality)).
+- **Get full details for everyone** (10, 50 or 100), on the "Full details for the last N"
+  card (see [Full details](#full-details)).
 
 ### How jobs run, and what happens when something fails
 
@@ -527,12 +534,15 @@ Three services do the work, and each keeps a different part of it:
   Sync button, a webhook event). It never runs them, and it holds nothing a job needs.
 - **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
-  the follow-ups for new activities (weather, air quality, outbound webhooks), which it
-  queues itself from inside a sync. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
+  the follow-ups for new activities (full details, weather, air quality, outbound webhooks),
+  which it queues itself from inside a sync, and full details backfills. It also runs RQ's
+  scheduler, which queues jobs whose time has come: retries, and backfills' spaced-out
+  details jobs. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
   renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
   jobs whose heartbeat has expired (their worker died).
 - **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
-  sync per user" claims and the `RateLimit` slots. It saves to disk (`--appendonly yes`, on
+  sync per user" claims, the `RateLimit` slots, jobs scheduled for later, and when the next
+  backfill details job may start. It saves to disk (`--appendonly yes`, on
   the `redisdata` volume), so it survives restarts.
 - **Postgres** holds what jobs produce. Syncs write activities in batches, each committed as
   it goes, and every write is an upsert keyed on Strava's id, so running a job again is safe.
@@ -548,6 +558,8 @@ code never runs against an old schema.
 | Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
 | Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way, and outbound webhook deliveries too (1 minute, 10 minutes, 1 hour, 6 hours). |
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. |
+| Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** or another backfill gets it later. |
+| No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
@@ -742,13 +754,15 @@ scrape_configs:
 ## Activity follow-ups
 
 Follow-ups are work that starts by itself when a **new** activity arrives (from a sync or a
-Strava webhook event), as background jobs of their own. Each one is optional. Weather and air
+Strava webhook event), as background jobs of their own. Full details are always fetched (one
+Strava call each). The rest are optional. Weather and air
 quality: every user turns on the ones they want, a superuser can turn either off for everyone,
 and the server has to be set up for it. Outbound webhooks: a user adds them for their own
 activities, and a superuser can turn them all off for everyone.
 
 | Follow-up | What it adds | Server setup | Status |
 | --- | --- | --- | --- |
+| [Full details](#full-details) | Calories, temperature, perceived exertion, the description, and in `raw` laps, splits, best efforts and more | none | built |
 | [Weather](#weather-national-weather-service) | The weather at the start: conditions, temperature, humidity, dew point, wind | `NWS_USER_AGENT` | built |
 | [Air quality](#air-quality-epa-airnow) | The AQI at the start, its category and pollutant | `AIRNOW_API_KEY` | built |
 | [Outbound webhooks](#outbound-webhooks-for-new-activities) | POSTs each new activity (with its weather and air quality) to URLs you choose, signed | none (`WEBHOOKS_ALLOW_PRIVATE` optional) | built |
@@ -766,7 +780,8 @@ Either is `null` when nothing was found (or that follow-up was off).
 
 ### Turning follow-ups on and off
 
-A follow-up runs only when all three of its switches are on:
+Full details have no switches (they're always fetched, within Strava's rate limit). Every
+other follow-up runs only when all three of its switches are on:
 
 | Switch | Who | Default |
 | --- | --- | --- |
@@ -843,6 +858,48 @@ only about a week of observations. A lookup that found nothing (outside the US, 
 nearby) stores nothing, so those activities count as missing and are looked up again each
 time, until they're older than `FOLLOWUP_MAX_AGE_DAYS`.
 
+### Full details
+
+Syncs page through Strava's activity *summaries*, which lack calories, temperature, perceived
+exertion and the description, and in `raw` the laps, splits, best efforts, segment efforts
+and photos. Those come only from an activity's full details: one Strava call per activity.
+Strava's read limit (about 100 every 15 minutes and 1,000 a day, shared by everyone using the
+app) is what shapes how they're fetched:
+
+- **New activities get them by themselves.** Each new activity that started within
+  `FOLLOWUP_MAX_AGE_DAYS` gets a details job (`fetch_details`, job id
+  `details-<activity id>`), so a full sync of years of activities doesn't spend thousands of
+  calls. One from a [Strava webhook event](#strava-webhook-optional-off-by-default) was
+  fetched in full already, so it gets none. [Outbound webhooks](#outbound-webhooks-for-new-activities)
+  wait for it, so they include calories and the description.
+- **One at a time.** Details jobs run one at a time across all users (an RQ `RateLimit`).
+  When Strava's rate limit is used up, the job is retried after 15 minutes, 30 minutes and
+  1 hour, and for the next 15 minutes other details jobs fail without asking Strava (they're
+  retried the same way). Other failures (Strava down) are retried the same way too. An
+  activity Strava no longer has, or whose athlete was unlinked, isn't a failure.
+- **On one activity:** the activity page's "Get full details from Strava" (or "Refresh
+  details") fetches them at once; if Strava's rate limit is used up it queues a details job
+  instead and says so, and the page says when one is queued. In the API,
+  `POST /activities/{id}/fetch-details` waits for them, and
+  `POST /activities/{id}/details-job` queues the job (`202`; poll `GET /jobs/{job_id}`,
+  whose result is `fetched`, `had_details`, `gone` or `not_linked`).
+- **The last N (a backfill):** Settings › Full details (10, 50 or 100; it says how many of
+  yours have none), or `POST /activities/details/backfill` `{"count": 100}`. Superusers:
+  Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which
+  takes the newest activities without them whoever they belong to. Either queues one
+  `backfill_details` job (one per user, or one for everyone, at a time; asking again returns
+  it with `"already_queued": true`), which chooses the newest activities with no
+  `details_fetched_at` **from what's stored, without calling Strava** (only those of a linked
+  athlete), passing over ones with a details job pending, so asking again takes the next
+  ones. At most 100 a run.
+- **Backfills are spaced out.** Their details jobs start 20 seconds apart (45 every 15
+  minutes), one after another across every backfill and user, so syncs keep more than half
+  of Strava's 15-minute allowance: 100 take about 35 minutes. They wait as `scheduled` jobs
+  until their time. Full details for new activities and the button don't wait for these.
+
+Once stored, full details stay: later syncs (summaries) never clear them, and
+`details_fetched_at` says when they were fetched.
+
 ### Weather (National Weather Service)
 
 `api.weather.gov` needs no key or account, but asks every request to say what the app is and
@@ -880,8 +937,9 @@ request URL, so request URLs are never logged and AirNow's errors never include 
 
 Each user can add up to 10 webhooks (Settings › Webhooks, or the API below). Every new activity
 of theirs that started within `FOLLOWUP_MAX_AGE_DAYS` (any sport, indoors too) is POSTed to
-each one as JSON, once its weather and air quality lookups are done, so it includes them (or
-`null`, if a lookup is off, found nothing or failed).
+each one as JSON, once its [full details](#full-details) and weather and air quality lookups
+are done, so it includes them (or goes without: `null` if a lookup is off, found nothing or
+failed).
 
 | Endpoint | What it does |
 | --- | --- |
@@ -948,10 +1006,11 @@ def valid(secret: str, header: str, body: bytes) -> bool:
   (Settings shows it, in the server's time zone) and retried after 1 minute, 10 minutes, 1
   hour and 6 hours. After the last, the job shows as failed in Admin › Jobs (`source`
   `webhooks`, `kind` `webhook`).
-- **It waits for the lookups.** A delivery is an RQ job that depends on its activity's
-  weather and air quality jobs, with failures allowed: it goes once each has finished or
-  failed for good. A lookup waiting for a retry holds it back, so a weather outage can delay
-  it by over an hour. Retrying a failed lookup by hand doesn't send it again.
+- **It waits for the details and lookups.** A delivery is an RQ job that depends on its
+  activity's details job and weather and air quality jobs, with failures allowed: it goes
+  once each has finished or failed for good. One waiting for a retry holds it back, so
+  Strava's rate limit or a weather outage can delay it by up to about 2 hours. Retrying a
+  failed one by hand doesn't send it again.
 - **At most 4 deliveries run at once** across all users (an RQ `RateLimit`). They share the
   worker with Strava syncs; a slow or silent receiver holds it for at most 60 seconds an
   attempt.
@@ -1189,7 +1248,9 @@ Bigger features, roughly in order:
   restart.
 - [x] **Outbound webhooks for new activities** (0.17.0): see
   [Outbound webhooks](#outbound-webhooks-for-new-activities).
-- [ ] **Full details as jobs, for new activities and as a backfill.** Syncs store Strava's
+- [x] **Full details as jobs, for new activities and as a backfill** (0.18.0): see
+  [Full details](#full-details). The plan it followed:
+  Syncs store Strava's
   summaries; full details (calories, temperature, perceived exertion, the description, laps,
   splits, best efforts) come only from "Get full details from Strava" (one call, inline in the
   request) and from Strava webhook events. Strava's read limit (about 1,000 a day, shared by
@@ -1206,9 +1267,14 @@ Bigger features, roughly in order:
      100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
      without `details_fetched_at` from what's stored (no Strava calls to choose), then one
      details job each. Capped per run, so one press can't use up the day's quota.
-  4. **Automatic trickle**: a server setting to backfill N activities a night within the
-     quota left. Needs a scheduled task, which RQ alone doesn't give us (a small scheduler
-     process, or a cron calling an admin endpoint); after 1 to 3.
+- [ ] **An automatic full details trickle.** A server setting (superusers, Admin) to backfill
+  N activities a night for everyone, within the day's Strava quota that's left, so older
+  activities fill in without anyone pressing a button. It reuses the backfill
+  (`followups.backfill_details`, spaced-out details jobs), and needs something to start it on
+  a schedule: RQ 3's `CronScheduler` (`rq cron`, a small extra process or part of the
+  worker), or a cron calling `POST /admin/details/backfill` with a superuser's API key. Worth
+  deciding with it: how "the quota left" is known (Strava's `X-ReadRateLimit-Usage` headers,
+  or a count of our own calls), and whether it takes each user's activities in turn.
 
 ## Strava webhook (optional, off by default)
 

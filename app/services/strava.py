@@ -838,7 +838,9 @@ def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> D
         raise EditError("edit_not_found") from None
     except exc.RateLimitExceeded:
         raise EditError("edit_rate_limited") from None
-    except Exception:
+    except Exception as error:
+        if getattr(getattr(error, "response", None), "status_code", None) == 429:
+            raise EditError("edit_rate_limited") from None
         log.warning("strava.activity_fetch_failed", strava_id=strava_id, exc_info=True)
         raise EditError("edit_failed") from None
     if current.athlete is None or current.athlete.id != account.athlete_id:
@@ -870,6 +872,71 @@ def fetch_details_now(user_id: uuid.UUID, strava_id: int) -> None:
             write_if_still_linked(session, account, link, [detail])
         except LinkChangedError:
             raise EditError("not_linked") from None
+
+
+class DetailsRateLimitedError(Exception):
+    """Strava's rate limit is used up: a details job should try again later."""
+
+
+class DetailsFailedError(Exception):
+    """Strava couldn't be asked for an activity's details (down, or an unexpected error)."""
+
+
+def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: bool) -> str:
+    """Fetch one stored activity's full details from Strava and store them, for a details
+    job. With `only_missing`, an activity that has them already is left alone (no Strava
+    call). Returns what happened: "fetched", "had_details", "gone" (not stored, or Strava no
+    longer has it) or "not_linked" (its athlete isn't linked any more). Raises
+    DetailsRateLimitedError or DetailsFailedError when trying again later could work."""
+    row = session.get(StravaActivity, activity_id)
+    if row is None:
+        return "gone"
+    if only_missing and row.details_fetched_at is not None:
+        return "had_details"
+    account = get_account(session, row.user_id)
+    if account is None or account.athlete_id != row.athlete_id:
+        return "not_linked"
+    link = (account.user_id, account.athlete_id)
+    try:
+        detail = _fetch_detail(session, account, row.strava_id)
+    except EditError as error:
+        if error.code == "edit_not_found":
+            return "gone"
+        if error.code == "edit_rate_limited":
+            raise DetailsRateLimitedError from None
+        raise DetailsFailedError(error.code) from None
+    try:
+        write_if_still_linked(session, account, link, [detail])
+    except LinkChangedError:
+        return "not_linked"
+    return "fetched"
+
+
+def missing_details_query(user_id: uuid.UUID | None) -> Any:
+    """Stored activities without full details (`details_fetched_at`), as (activity id, user
+    id), for one user or everyone: only those of the athlete their owner has linked now."""
+    query = (
+        select(StravaActivity.id, StravaActivity.user_id)
+        .join(
+            StravaAccount,
+            (col(StravaAccount.user_id) == col(StravaActivity.user_id))
+            & (col(StravaAccount.athlete_id) == col(StravaActivity.athlete_id)),
+        )
+        .where(col(StravaActivity.details_fetched_at).is_(None))
+    )
+    if user_id is not None:
+        query = query.where(col(StravaActivity.user_id) == user_id)
+    return query
+
+
+def missing_details(
+    session: Session, user_id: uuid.UUID | None, limit: int
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """The newest `limit` of missing_details_query. Reads our database only, never Strava."""
+    query = missing_details_query(user_id).order_by(
+        col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id)
+    )
+    return [(a, u) for a, u in session.exec(query.limit(limit))]
 
 
 def without_note(description: str | None) -> str:

@@ -59,15 +59,19 @@ def app(_migrated_db: None):
 
 
 @pytest.fixture
-def queue(app):
+def queue(app, monkeypatch):
     import fakeredis
     from rq import Queue
 
+    from app.worker import followups
     from app.worker.queue import get_queue, get_redis
 
     q = Queue("test", connection=fakeredis.FakeRedis(), is_async=False)
     app.dependency_overrides[get_queue] = lambda: q
     app.dependency_overrides[get_redis] = lambda: q.connection  # rate limits
+    # Jobs queue follow-ups themselves: onto whichever queue the test uses (an override of
+    # the API's, such as an async one, included).
+    monkeypatch.setattr(followups, "get_queue", lambda: app.dependency_overrides[get_queue]())
     yield q
     app.dependency_overrides.pop(get_queue, None)
     app.dependency_overrides.pop(get_redis, None)

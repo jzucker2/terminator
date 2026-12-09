@@ -96,7 +96,7 @@ from app.web.session import (
     start_session,
 )
 from app.worker import followups, jobs
-from app.worker.queue import ACTIVE_STATUSES, enqueue_once
+from app.worker.queue import ACTIVE_STATUSES, active_job, enqueue_once
 
 log = structlog.get_logger(__name__)
 
@@ -143,6 +143,13 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "details_fetched": ("ok", "Got its full details from Strava."),
+    "details_queued": (
+        "ok",
+        "Strava's rate limit is used up, so its full details will be fetched in the "
+        "background when it allows.",
+    ),
+    "details_backfill_queued": ("ok", "Getting full details in the background."),
+    "details_backfill_running": ("ok", "Full details are already being queued."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
@@ -743,7 +750,7 @@ async def activities_page(
 
 @router.get("/activities/{activity_id}")
 async def activity_page(
-    request: Request, session: SessionDep, user: WebUser, activity_id: uuid.UUID
+    request: Request, session: SessionDep, user: WebUser, queue: QueueDep, activity_id: uuid.UUID
 ) -> Response:
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
@@ -761,13 +768,20 @@ async def activity_page(
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
         linked=await _account(session, user) is not None,
+        details_pending=await run_in_threadpool(
+            active_job, queue, followups.details_job_id(activity.id)
+        )
+        is not None,
     )
 
 
 @router.post("/activities/{activity_id}/details", dependencies=[CSRFChecked])
-async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UUID) -> Response:
+async def fetch_details(
+    session: SessionDep, user: WebUser, queue: QueueDep, activity_id: uuid.UUID
+) -> Response:
     """Get an activity's full details from Strava (calories, temperature, perceived exertion,
-    description, laps, splits, ...) and store them."""
+    description, laps, splits, ...) and store them. If Strava's rate limit is used up, a
+    details job fetches them later instead."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
@@ -775,11 +789,17 @@ async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UU
     try:
         await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
     except strava.EditError as error:
+        if error.code == "edit_rate_limited":
+            await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+            return redirect(page, "details_queued")
         return redirect(page, error.code)
     return redirect(page, "details_fetched")
 
 
 NAME_MAX = presets.NAME_MAX
+BACKFILL_MAX = followups.BACKFILL_MAX
+# The choices Settings and Admin > Jobs offer for "the last N".
+BACKFILL_COUNTS = (10, 50, BACKFILL_MAX)
 
 
 @router.get("/activities/{activity_id}/rename")
@@ -1441,6 +1461,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         },
         "switches": switches,
         "followup_max_age_days": settings.followup_max_age_days,
+        "linked": await _account(session, user) is not None,
+        "missing_details": await activities.count_missing_details(session, user.id),
+        "backfill_counts": BACKFILL_COUNTS,
+        "details_spacing_s": followups.DETAILS_SPACING_S,
         "build": {
             "Version": get_version(),
             "Commit": settings.build_sha or "unknown",
@@ -1531,6 +1555,24 @@ async def lookup_missing_conditions(user: WebUser, queue: QueueDep) -> Response:
     )
     msg = "lookups_queued" if queued.created else "lookups_running"
     return redirect("/settings", msg, _anchor="conditions")
+
+
+@router.post("/settings/details/backfill", dependencies=[CSRFChecked])
+async def backfill_details(
+    user: WebUser, queue: QueueDep, count: Annotated[int, Form(ge=1, le=BACKFILL_MAX)]
+) -> Response:
+    """Get full details for the user's newest `count` activities without them."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.backfill_key(user.id),
+        followups.backfill_details,
+        str(user.id),
+        count,
+        user_id=user.id,
+    )
+    msg = "details_backfill_queued" if queued.created else "details_backfill_running"
+    return redirect("/settings", msg, _anchor="details")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])
@@ -1841,6 +1883,16 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Look up missing",
         "Queues weather and air quality for recent activities without them. No Strava calls.",
     ),
+    "details": (
+        "Full details",
+        "Gets an activity's full details from Strava (calories, the description, laps, ...). "
+        "One Strava call each, one at a time.",
+    ),
+    "details_backfill": (
+        "Full details for the last N",
+        "Queues full details for the newest activities without them, spaced out to leave "
+        "Strava's rate limit to syncs.",
+    ),
     "webhook": (
         "Webhooks",
         "POSTs a new activity, with its weather and air quality, to a URL its owner set.",
@@ -1865,6 +1917,7 @@ async def admin_jobs(
         user,
         kinds=kinds,
         titles=JOB_TITLES,
+        backfill_counts=BACKFILL_COUNTS,
         switches=await conditions.aswitches(session),
         retention=_retention(get_settings().job_result_ttl_s),
     )
@@ -1896,6 +1949,18 @@ async def admin_clean_up_jobs(user: WebSuperuser, queue: QueueDep) -> Response:
     n = await run_in_threadpool(job_service.clean_up, queue)
     log.info("web.jobs_cleaned", by=str(user.id), abandoned=n)
     return redirect("/admin/jobs", "jobs_checked")
+
+
+@router.post("/admin/details/backfill", dependencies=[CSRFChecked])
+async def admin_backfill_details(
+    user: WebSuperuser, queue: QueueDep, count: Annotated[int, Form(ge=1, le=BACKFILL_MAX)]
+) -> Response:
+    queued = await run_in_threadpool(
+        enqueue_once, queue, followups.backfill_key(None), followups.backfill_details, None, count
+    )
+    log.info("web.details_backfill", by=str(user.id), count=count)
+    msg = "details_backfill_queued" if queued.created else "details_backfill_running"
+    return redirect("/admin/jobs", msg, _anchor="details_backfill")
 
 
 @router.post("/admin/conditions/missing", dependencies=[CSRFChecked])
