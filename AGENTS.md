@@ -147,8 +147,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   a third party is opt-in per user, off by default.
 - **Full details jobs** (`followups.fetch_details`, id `details-<activity id>`): one Strava
   call each, under `DETAILS_LIMIT` (one at a time) and `DETAILS_RETRY`. New recent activities
-  without full details (`strava.needs_details`) get one, and their webhook deliveries wait for it (`after=`).
-  Not for deactivated users (`is_active`), at queue time or run time.
+  without full details (`strava.needs_details`) get one, and their webhook deliveries wait
+  for it (`after=`). Not for deactivated users (`is_active`), at queue time or run time.
   Strava's read quota is shared by every user, so anything that queues many of them goes
   through `reserve_slots` (`at=`, scheduled jobs): 20 s apart, at most
   `STRAVA_DETAILS_PER_DAY` a UTC day, no more than two days ahead; never queue many at once.

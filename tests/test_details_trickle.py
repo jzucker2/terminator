@@ -169,15 +169,17 @@ async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake,
     with pytest.raises(ConnectionError):
         followups.trickle_details("2026-12-09")
     # The start times after the failure went back; the queued job's stays charged, and so does
-    # the failed one's (its job may have been stored before the error).
+    # the failed one's (its job may have been stored before the error). Both count towards
+    # the night's number too.
     assert sum(int(n) for n in redis.hvals(followups.DETAILS_PER_DAY_KEY)) == 2
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 2
     assert _without_details() == {11, 12, 13, 14}  # one queued (and, inline, run) first
     monkeypatch.setattr(followups, "queue_details", real)
-    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}  # the retry
-    assert _without_details() == {13, 14}
+    assert followups.trickle_details("2026-12-09") == {"queued": 1, "no_slot": 0}  # the retry
+    assert len(_without_details()) == 3
     assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
-    assert _without_details() == {13, 14}
-    assert followups.trickle_details("2026-12-10") == {"queued": 2, "no_slot": 0}
+    assert len(_without_details()) == 3
+    assert followups.trickle_details("2026-12-10") == {"queued": 3, "no_slot": 0}
 
 
 async def test_a_job_queued_without_its_night_still_runs(admin, fake, monkeypatch):

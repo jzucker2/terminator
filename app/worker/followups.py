@@ -410,12 +410,18 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
     claim = claim_trickle(redis, tally, per_night)
     if claim == 0:
         return {"queued": 0, "no_slot": 0}
-    progress = Progress()
+    progress, failed = Progress(), True
     try:
-        return _backfill(None, claim, in_turn=True, progress=progress)
+        result = _backfill(None, claim, in_turn=True, progress=progress)
+        failed = False
+        return result
     finally:
-        if progress.queued < claim:
-            redis.decrby(tally, claim - progress.queued)
+        # After an error, the one being queued counts as used too: its job may have been
+        # stored before the error (as _backfill keeps its start time), and a retry mustn't
+        # queue one more than the night's number.
+        used = min(claim, progress.queued + failed)
+        if used < claim:
+            redis.decrby(tally, claim - used)
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:
