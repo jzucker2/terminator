@@ -750,10 +750,19 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
     backfills (`by="backfill"`) and the nightly trickle (`by="trickle"`), and activities they
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.
   - `details_trickle_started_total`: nightly trickles queued (one a night while it's on).
+  - `strava_syncs_total{kind, result}`: sync job runs, `kind` `full` or `incremental`,
+    `result` `done`, `aborted` (the account was relinked or unlinked meanwhile) or `error`
+    (raised; retried).
+  - `strava_events_total{object_type, aspect, result}`: Strava webhook events processed
+    (`activity` `create`/`update`/`delete`, `athlete` `update`; anything else is `other`),
+    `result` `handled` or `error`.
+  - `activities_new_total`: new activities stored, from syncs and Strava webhook events.
 - **Where full details stand**, read at each scrape: `details_paused` (1 while details jobs
   wait out a Strava rate limit), `details_slots_today` of `details_slots_per_day` (start times
   given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `details_trickle_claimed` of
   `details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
+- `webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
+  deliveries), counted at each scrape.
 - Without Redis, the scrape still succeeds, without `jobs` and everything read from Redis
   above (alert on `absent(followups_total)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
@@ -767,6 +776,10 @@ increase(followups_total{kind="details", result="rate_limited"}[1h]) > 0
 sum by (kind) (increase(followups_total{result=~"error|failed"}[1h])) > 5
 # Backfills and the trickle running out of the day's start times
 increase(details_no_slot_total[1d]) > 0
+# Syncs failing
+increase(strava_syncs_total{result="error"}[1h]) > 3
+# A webhook got paused
+delta(webhooks{state="paused"}[1h]) > 0
 # The trickle is on but didn't start in the last day and a bit
 details_trickle_per_night > 0 and increase(details_trickle_started_total[26h]) == 0
 ```
@@ -1328,10 +1341,11 @@ Bigger features, roughly in order:
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
-- [x] **Worker metrics** (0.20.0): follow-up results, details jobs queued and refused by
-  backfills and the trickle, the trickle's start, and where details jobs stand (paused, the
-  day's start times, tonight's trickle), counted by the worker in Redis and served by
-  `/metrics`. See [Metrics](#metrics).
+- [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
+  activities, details jobs queued and refused by backfills and the trickle, the trickle's
+  start, where details jobs stand (paused, the day's start times, tonight's trickle), and
+  paused webhooks, counted by the worker in Redis and served by `/metrics`. See
+  [Metrics](#metrics).
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
   429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
   `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on

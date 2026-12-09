@@ -442,3 +442,13 @@ def deliver(
     if error is not None:
         raise DeliveryError(error)
     return "sent"
+
+
+async def webhook_counts(session: AsyncSession) -> dict[str, int]:
+    """For the webhooks gauge: users' webhooks, active or paused (after PAUSE_AFTER failed
+    deliveries in a row, until their owner resumes them)."""
+    paused = col(Webhook.paused_at).is_not(None)
+    row = (
+        await session.exec(select(func.count().filter(~paused), func.count().filter(paused)))
+    ).one()
+    return {"active": row[0], "paused": row[1]}

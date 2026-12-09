@@ -54,7 +54,33 @@ TRICKLE_STARTED = Counter(
     "details_trickle_started", "Nightly full details trickles queued (one a night)", ()
 )
 
-COUNTERS = (FOLLOWUPS, DETAILS_QUEUED, DETAILS_NO_SLOT, TRICKLE_STARTED)
+STRAVA_SYNCS = Counter(
+    "strava_syncs",
+    "Strava sync job runs, by kind (full, incremental) and result (done, aborted: the link "
+    "changed meanwhile, error: raised and retried); retries count again",
+    ("kind", "result"),
+)
+STRAVA_EVENTS = Counter(
+    "strava_events",
+    "Strava webhook events processed, by object type, aspect and result (handled, error)",
+    ("object_type", "aspect", "result"),
+)
+ACTIVITIES_NEW = Counter(
+    "activities_new", "New activities stored, from syncs and Strava webhook events", ()
+)
+
+COUNTERS = (
+    FOLLOWUPS,
+    DETAILS_QUEUED,
+    DETAILS_NO_SLOT,
+    TRICKLE_STARTED,
+    STRAVA_SYNCS,
+    STRAVA_EVENTS,
+    ACTIVITIES_NEW,
+)
+# A Strava webhook event's object types and aspects; anything else is counted as "other".
+EVENT_OBJECTS = ("activity", "athlete")
+EVENT_ASPECTS = ("create", "update", "delete")
 
 # Results each follow-up kind returns (or raises as), reported at 0 from the start.
 FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
@@ -80,6 +106,18 @@ KNOWN: dict[str, list[dict[str, str]]] = {
     DETAILS_QUEUED.name: [{"by": "backfill"}, {"by": "trickle"}],
     DETAILS_NO_SLOT.name: [{"by": "backfill"}, {"by": "trickle"}],
     TRICKLE_STARTED.name: [{}],
+    STRAVA_SYNCS.name: [
+        {"kind": k, "result": r}
+        for k in ("full", "incremental")
+        for r in ("done", "aborted", "error")
+    ],
+    STRAVA_EVENTS.name: [
+        {"object_type": o, "aspect": a, "result": r}
+        for o, aspects in (("activity", EVENT_ASPECTS), ("athlete", ("update",)))
+        for a in aspects
+        for r in ("handled", "error")
+    ],
+    ACTIVITIES_NEW.name: [{}],
 }
 
 

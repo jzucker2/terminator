@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from rq import RateLimit, Retry
 
+from app.core import counters
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.services import strava
@@ -36,10 +37,21 @@ WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
-    with sync_session() as session:
-        return strava.sync_activities(
-            session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
-        )
+    redis = followups.counter_redis()
+    try:
+        with sync_session() as session:
+            result = strava.sync_activities(
+                session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
+            )
+    except Exception:
+        kind = "full" if full else "incremental"
+        counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result="error")
+        raise
+    # A first sync is full even when not asked for; the result says which it was.
+    kind = "full" if result.get("full", full) else "incremental"
+    outcome = "aborted" if "aborted" in result else "done"
+    counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
+    return result
 
 
 def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -48,13 +60,26 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
     aspect = event.get("aspect_type")
     owner_id = int(event["owner_id"])
     object_id = int(event["object_id"])
-    with sync_session() as session:
-        if object_type == "activity" and aspect in ("create", "update"):
-            strava.sync_one_activity(session, owner_id, object_id, on_new=followups.new_activities)
-        elif object_type == "activity" and aspect == "delete":
-            strava.delete_activity(session, owner_id, object_id)
-        elif object_type == "athlete" and (event.get("updates") or {}).get("authorized") == "false":
-            strava.unlink_if_revoked(session, owner_id)
+    redis = followups.counter_redis()
+    obj = str(object_type) if object_type in counters.EVENT_OBJECTS else "other"
+    asp = str(aspect) if aspect in counters.EVENT_ASPECTS else "other"
+    try:
+        with sync_session() as session:
+            if object_type == "activity" and aspect in ("create", "update"):
+                strava.sync_one_activity(
+                    session, owner_id, object_id, on_new=followups.new_activities
+                )
+            elif object_type == "activity" and aspect == "delete":
+                strava.delete_activity(session, owner_id, object_id)
+            elif (
+                object_type == "athlete"
+                and (event.get("updates") or {}).get("authorized") == "false"
+            ):
+                strava.unlink_if_revoked(session, owner_id)
+    except Exception:
+        counters.add(redis, counters.STRAVA_EVENTS, object_type=obj, aspect=asp, result="error")
+        raise
+    counters.add(redis, counters.STRAVA_EVENTS, object_type=obj, aspect=asp, result="handled")
     log.info("strava.webhook_handled", object_type=object_type, aspect=aspect)
     return {"object_type": object_type, "aspect_type": aspect, "object_id": object_id}
 

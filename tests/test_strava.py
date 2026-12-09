@@ -452,3 +452,43 @@ async def test_new_activities_are_reported_once(client, auth_headers, fake, monk
     jobs.handle_strava_event({**event, "aspect_type": "update"})
     assert len(heard) == 1 and len(heard[0][1]) == 1
     assert jobs.sync_strava_activities(str(user_id), full=True)["new"] == 0
+
+
+async def test_syncs_events_and_new_activities_are_counted(
+    client, auth_headers, fake, queue, monkeypatch
+):
+    from app.core import counters
+    from app.worker import jobs
+    from tests.test_counters import count
+
+    redis = queue.connection
+    await _link(client, auth_headers, fake)  # the first sync: full, both activities new
+    assert count(redis, counters.STRAVA_SYNCS, kind="full", result="done") == 1
+    assert count(redis, counters.ACTIVITIES_NEW) == 2
+    with sync_session() as s:
+        user_id = s.exec(select(StravaAccount)).one().user_id
+    fake.activities.append(make_activity(3, days_ago=0))
+    jobs.sync_strava_activities(str(user_id))
+    assert count(redis, counters.STRAVA_SYNCS, kind="incremental", result="done") == 1
+    assert count(redis, counters.ACTIVITIES_NEW) == 3
+
+    jobs.handle_strava_event(_event(aspect_type="create", object_id=4))
+    jobs.handle_strava_event(_event(aspect_type="delete", object_id=4))
+    jobs.handle_strava_event(_event(object_type="mystery", aspect_type="poke"))
+    assert count(redis, counters.ACTIVITIES_NEW) == 4
+
+    def events(object_type: str, aspect: str, result: str = "handled") -> int:
+        return count(
+            redis, counters.STRAVA_EVENTS, object_type=object_type, aspect=aspect, result=result
+        )
+
+    assert (events("activity", "create"), events("activity", "delete")) == (1, 1)
+    assert events("other", "other") == 1  # never the raw values: they'd be new time series
+
+    def down(*args, **kwargs):
+        raise RuntimeError("database blinked")
+
+    monkeypatch.setattr(strava, "sync_activities", down)
+    with pytest.raises(RuntimeError):
+        jobs.sync_strava_activities(str(user_id), full=True)
+    assert count(redis, counters.STRAVA_SYNCS, kind="full", result="error") == 1

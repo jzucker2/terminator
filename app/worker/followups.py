@@ -85,6 +85,11 @@ BACKFILL_MAX = 100
 BACKFILL_PAGE = 500
 
 
+def counter_redis() -> Redis:
+    """The Redis that jobs add their counts to (app/core/counters.py): the queue's."""
+    return get_queue().connection
+
+
 def _counted(kind: str, run: Callable[[], str]) -> str:
     """Run a follow-up job's work and count its result (`counters.FOLLOWUPS`): what it
     returns, or why it raised. Every run counts, retries included."""
@@ -516,6 +521,7 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
     log.info("activities.new", user_id=str(user_id), count=len(activity_ids))
     if not activity_ids:
         return
+    counters.add(get_queue().connection, counters.ACTIVITIES_NEW, len(activity_ids))
     with sync_session() as session:
         user = session.get(User, user_id)
         if user is None:

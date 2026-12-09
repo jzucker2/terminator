@@ -246,12 +246,23 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   - In the worker or anything else without `/metrics`: `counters.add(redis, COUNTER, ...)`
     (`app/core/counters.py`), which `/metrics` serves as a counter at each scrape. Declare the
     `Counter` there, list it in `COUNTERS` and its expected labels in `KNOWN` (so it's 0 from
-    the start). Follow-up jobs count their results through `followups._counted`; a new
-    follow-up kind adds its results to `FOLLOWUP_RESULTS`.
+    the start). Jobs get their Redis from `followups.counter_redis()`. Follow-up jobs count
+    their results through `followups._counted`; a new follow-up kind adds its results to
+    `FOLLOWUP_RESULTS`.
   - State that already lives in Redis or the database (a pause, a day's usage, a setting): read
     it at scrape time in `get_metrics` (Redis reads go in `_read_redis`, so they go missing
     together when Redis is down), never kept in a process.
-  Labels come from small fixed sets (kinds, results), never ids, names, URLs or error text.
+  Labels come from small fixed sets (kinds, results), never ids, names, URLs or error text;
+  map anything outside the set to `"other"` (as `handle_strava_event` does).
+  Add ordinary metrics like these without asking, keeping to what an operator would act on (a
+  few series per feature, not one per code path). **Ask the user first** about an exceptional
+  one, saying what it costs:
+  - a scrape-time query over a large table (`strava_activities`, anything per activity), or
+    any third-party call at scrape time;
+  - instrumentation on a hot path (every request, every Strava call) or a new dependency,
+    exporter, process or port (a worker `/metrics`, a pushgateway);
+  - many new series (dozens or more), or labels whose values could grow;
+  - anything that could expose personal data or secrets, or changes who can read `/metrics`.
   Document every new metric in README's Metrics section (with an example alert if it's one to
   alert on), and test it: that it counts (`tests/test_counters.py`'s `count`) and that
   `/metrics` serves it (`tests/test_metrics.py`).

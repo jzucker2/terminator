@@ -491,3 +491,30 @@ async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, sc
     assert r.status_code == 200
     assert "followups_total" not in r.text and "details_paused" not in r.text
     assert "details_trickle_per_night" in r.text  # from the database, still there
+
+
+async def test_webhooks_gauge_counts_active_and_paused(metrics_app, mclient, scrape_headers):
+    from datetime import UTC, datetime
+
+    from sqlmodel import select
+
+    from app.core.db import sync_session
+    from app.core.security import encrypt
+    from app.models import User, Webhook
+
+    with sync_session() as s:
+        user = s.exec(select(User)).first()
+        assert user is not None  # the key's owner
+        for paused in (None, None, datetime.now(UTC)):
+            s.add(
+                Webhook(
+                    user_id=user.id,
+                    url="https://hooks.example.com/in",
+                    secret_enc=encrypt("s"),
+                    paused_at=paused,
+                )
+            )
+        s.commit()
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'webhooks{state="active"} 2.0' in body
+    assert 'webhooks{state="paused"} 1.0' in body

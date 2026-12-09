@@ -49,7 +49,7 @@ from app.api.deps import QueueDep, SessionDep, require_api_key
 from app.core import counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
-from app.services import server_settings
+from app.services import server_settings, webhooks
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
 from app.worker import followups
@@ -181,6 +181,12 @@ class Metrics:
             ["source", "kind", "state"],
             registry=self.registry,
         )
+        self.webhooks = Gauge(
+            "webhooks",
+            "Users' outbound webhooks by state (active, paused), at scrape time",
+            ["state"],
+            registry=self.registry,
+        )
         self.details_slots_per_day = Gauge(
             "details_slots_per_day",
             "STRAVA_DETAILS_PER_DAY: full details start times given out a day, at most",
@@ -240,6 +246,8 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
         for state, n in (await user_counts(session)).items():
             metrics.users.labels(state).set(n)
+        for state, n in (await webhooks.webhook_counts(session)).items():
+            metrics.webhooks.labels(state).set(n)
         metrics.details_slots_per_day.set(get_settings().strava_details_per_day)
         metrics.trickle_per_night.set(await server_settings.adetails_per_night(session))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
