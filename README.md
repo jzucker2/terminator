@@ -742,9 +742,10 @@ scrape_configs:
 ## Activity follow-ups
 
 Follow-ups are work that starts by itself when a **new** activity arrives (from a sync or a
-Strava webhook event), as background jobs of their own. Each one is optional: every user turns
-on the ones they want, a superuser can turn any off for everyone, and the server has to be set
-up for it.
+Strava webhook event), as background jobs of their own. Each one is optional. Weather and air
+quality: every user turns on the ones they want, a superuser can turn either off for everyone,
+and the server has to be set up for it. Outbound webhooks: a user adds them for their own
+activities; there's no switch for everyone yet (a superuser can only deactivate a user).
 
 | Follow-up | What it adds | Server setup | Status |
 | --- | --- | --- | --- |

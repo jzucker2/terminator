@@ -392,7 +392,12 @@ def deliver(
         error = f"No complete answer within {DELIVERY_LIMIT_S} seconds."
     except httpx.TimeoutException:
         error = f"No answer within {TIMEOUT_S:g} seconds."
-    except httpx.HTTPError as e:  # its message holds the URL: keep only the kind
+    except httpx.ConnectError as e:  # its message can hold the URL: keep only the kind
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            error = "Its TLS certificate isn't valid (expired, self-signed, or for another host)."
+        else:
+            error = "Couldn't connect (ConnectError)."
+    except httpx.HTTPError as e:
         error = f"Couldn't connect ({type(e).__name__})."
     else:
         if 200 <= status < 300:

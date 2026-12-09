@@ -250,6 +250,11 @@ async def test_a_test_delivery_is_signed_and_goes_to_the_checked_address(client,
         (302, None, "Answered 302, a redirect; webhooks don't follow them."),
         (None, httpx.ConnectTimeout("slow"), "No answer within 10 seconds."),
         (None, httpx.ConnectError("refused"), "Couldn't connect (ConnectError)."),
+        (
+            None,
+            httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+            "Its TLS certificate isn't valid (expired, self-signed, or for another host).",
+        ),
     ],
 )
 async def test_a_failed_delivery_is_recorded_and_retried(
