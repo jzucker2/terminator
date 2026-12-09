@@ -40,7 +40,7 @@
 
 <section class="card" id="webhooks">
   <h2>Webhooks</h2>
-  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see the README's "Outbound webhooks" for how to check it. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
+  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see <a href="{{ repo_url }}#outbound-webhooks-for-new-activities">Outbound webhooks</a> for what's sent and how to check the signature. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
   {% if new_webhook_secret %}
   <div class="flash ok">
     <p>Webhook added. Its secret, for checking signatures: copy it now, it won't be shown again.</p>
@@ -90,7 +90,7 @@
   <form method="post" action="/settings/webhooks" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <label>URL <input type="url" name="url" value="{{ webhook_url or '' }}" maxlength="2000" placeholder="https://example.com/hooks/terminator" required></label>
-    <label>Description <input type="text" name="description" maxlength="100" placeholder="optional"></label>
+    <label>Description <input type="text" name="description" value="{{ webhook_description or '' }}" maxlength="100" placeholder="optional"></label>
     <p class="hint muted">An https:// URL on the public internet{% if webhooks_allow_private %}, or a private address (http:// is fine there){% else %}: addresses on a private network or this server are refused{% endif %}. Include any token the receiver needs in the URL.</p>
     <button type="submit">Add webhook</button>
   </form>

@@ -484,12 +484,13 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 ```
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
-  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `started`, `finished`, `failed`, ...)
+  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `deferred` (a webhook delivery waiting for its activity's lookups), `ready_to_enqueue` (on its way to the queue once they've ended), `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
-- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
-  (see [Superusers](#superusers)).
+- Strava webhook events belong to no user, so only superusers see them, with
+  `all_users=true` (see [Superusers](#superusers)). Outbound webhook deliveries (`source`
+  `webhooks`) belong to the webhook's owner, like syncs.
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour).
@@ -915,6 +916,7 @@ Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
   don't know.
 - `id` (also `Terminator-Delivery`) is the same on every retry of a delivery, so a receiver
   can ignore one it has already handled.
+- `created_at` is when that attempt was sent (new on each retry, like `t` below).
 - What's sent is read when it's sent, so it's the activity as stored then.
 
 #### Checking the signature

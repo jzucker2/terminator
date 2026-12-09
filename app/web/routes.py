@@ -1705,6 +1705,7 @@ async def create_webhook(
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         webhook_error=error,
         webhook_url=url if error else "",
+        webhook_description=description if error else "",
         new_webhook_secret=secret,
         **await _settings_context(session, user),
     )
