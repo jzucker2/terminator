@@ -703,10 +703,12 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   `/metrics` itself aren't counted.
 - `jobs{source, kind, state}`: background jobs across all users, counted in Redis at each
   scrape. `state` is `waiting` (queued, rate limited or scheduled for a retry), `running`,
-  `failed` or `finished` (kept for `JOB_RESULT_TTL_S`). Every known kind is always reported,
-  so an alert such as `jobs{state="failed"} > 0` or `jobs{kind="strava_sync",
-  state="waiting"} > 5` works from the start. If Redis can't be reached, the scrape still
-  succeeds without it (alert on `absent(jobs)`).
+  `failed` (kept for a year, so it only grows until retried) or `finished` (kept for
+  `JOB_RESULT_TTL_S`). Every known kind is always reported, so alerts work from the start:
+  new failures with `delta(jobs{state="failed"}[15m]) > 0` (not `> 0` on the gauge itself,
+  which would keep firing for a year), a backlog with `jobs{kind="strava_sync",
+  state="waiting"} > 5`. If Redis can't be reached, the scrape still succeeds without it
+  (alert on `absent(jobs)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
 
 The requests are instrumented by
