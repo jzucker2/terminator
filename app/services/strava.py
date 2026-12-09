@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import decrypt, encrypt
 from app.core.version import get_version
-from app.models import StravaAccount, StravaActivity, StravaGear
+from app.models import StravaAccount, StravaActivity, StravaGear, User
 from app.models.strava import gear_kind
 
 log = structlog.get_logger(__name__)
@@ -42,7 +42,10 @@ RESUME_WITHIN = timedelta(days=1)
 
 
 def new_client(access_token: str | None = None) -> Client:
-    client = Client(access_token=access_token)
+    # No rate limiter: stravalib's sleeps inside the request once Strava's limits are reached
+    # (until the 15-minute window or the UTC day is over), which in a job would hold the
+    # worker until RQ's timeout. A 429 raises at once instead, and jobs retry later.
+    client = Client(access_token=access_token, rate_limit_requests=False)
     # stravalib turns on its own token auto-refresh when STRAVA_CLIENT_ID and
     # STRAVA_CLIENT_SECRET are in the environment (as they are here), then warns on every
     # request that no refresh token was given. We refresh in authed_client instead, under a
@@ -207,6 +210,7 @@ def detail_values(a: SummaryActivity) -> dict[str, Any]:
         "average_temp_c": _float(a.average_temp),
         "perceived_exertion": _float(a.perceived_exertion),
         "details_fetched_at": datetime.now(UTC),
+        "details_gone_at": None,
     }
 
 
@@ -748,6 +752,7 @@ EDIT_ERROR_STATUS = {
     "edit_refused": (403, "Strava refused the change: link again with the activity:write scope"),
     "edit_not_found": (404, "Strava doesn't have that activity any more"),
     "edit_rate_limited": (429, "Strava's rate limit is used up; try again later"),
+    "strava_revoked": (409, "Strava no longer allows access: link Strava again"),
     "edit_failed": (502, "Changing it on Strava failed; nothing changed"),
 }
 
@@ -838,7 +843,11 @@ def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> D
         raise EditError("edit_not_found") from None
     except exc.RateLimitExceeded:
         raise EditError("edit_rate_limited") from None
-    except Exception:
+    except Exception as error:
+        if getattr(getattr(error, "response", None), "status_code", None) == 429:
+            raise EditError("edit_rate_limited") from None
+        if grant_revoked(error):
+            raise EditError("strava_revoked") from None
         log.warning("strava.activity_fetch_failed", strava_id=strava_id, exc_info=True)
         raise EditError("edit_failed") from None
     if current.athlete is None or current.athlete.id != account.athlete_id:
@@ -870,6 +879,92 @@ def fetch_details_now(user_id: uuid.UUID, strava_id: int) -> None:
             write_if_still_linked(session, account, link, [detail])
         except LinkChangedError:
             raise EditError("not_linked") from None
+
+
+class DetailsRateLimitedError(Exception):
+    """Strava's rate limit is used up: a details job should try again later."""
+
+
+class DetailsFailedError(Exception):
+    """Strava couldn't be asked for an activity's details (down, or an unexpected error)."""
+
+
+def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: bool) -> str:
+    """Fetch one stored activity's full details from Strava and store them, for a details
+    job. With `only_missing`, an activity that has them already is left alone (no Strava
+    call). Returns what happened: "fetched", "had_details", "gone" (not stored, or Strava no
+    longer has it), "inactive" (its owner was deactivated), "not_linked" (its athlete isn't
+    linked any more) or "revoked" (Strava refuses our tokens: the athlete took back access;
+    retrying wouldn't help). Raises
+    DetailsRateLimitedError or DetailsFailedError when trying again later could work."""
+    row = session.get(StravaActivity, activity_id)
+    if row is None:
+        return "gone"
+    if only_missing and row.details_fetched_at is not None:
+        return "had_details"
+    owner = session.get(User, row.user_id)
+    if owner is None or not owner.is_active:
+        return "inactive"  # deactivated: Strava's shared limits aren't spent on them
+    account = get_account(session, row.user_id)
+    if account is None or account.athlete_id != row.athlete_id:
+        return "not_linked"
+    link = (account.user_id, account.athlete_id)
+    try:
+        detail = _fetch_detail(session, account, row.strava_id)
+    except EditError as error:
+        if error.code == "edit_not_found":
+            # Remembered, so backfills stop choosing it (and spending Strava calls on it).
+            session.exec(
+                update(StravaActivity)
+                .where(col(StravaActivity.id) == activity_id)
+                .values(details_gone_at=datetime.now(UTC))
+            )
+            session.commit()
+            return "gone"
+        if error.code == "strava_revoked":
+            return "revoked"
+        if error.code == "edit_rate_limited":
+            raise DetailsRateLimitedError from None
+        raise DetailsFailedError(error.code) from None
+    try:
+        write_if_still_linked(session, account, link, [detail])
+    except LinkChangedError:
+        return "not_linked"
+    return "fetched"
+
+
+def missing_details_query(user_id: uuid.UUID | None) -> Any:
+    """Stored activities without full details (`details_fetched_at`), as (activity id, user
+    id), for one user or everyone: only those of the athlete their owner has linked now, of
+    active users, and not ones a details job found Strava doesn't have (`details_gone_at`)."""
+    query = (
+        select(StravaActivity.id, StravaActivity.user_id)
+        .join(
+            StravaAccount,
+            (col(StravaAccount.user_id) == col(StravaActivity.user_id))
+            & (col(StravaAccount.athlete_id) == col(StravaActivity.athlete_id)),
+        )
+        .join(User, col(User.id) == col(StravaActivity.user_id))
+        .where(
+            col(User.is_active),
+            col(StravaActivity.details_fetched_at).is_(None),
+            col(StravaActivity.details_gone_at).is_(None),
+        )
+    )
+    if user_id is not None:
+        query = query.where(col(StravaActivity.user_id) == user_id)
+    return query
+
+
+def missing_details(
+    session: Session, user_id: uuid.UUID | None, limit: int, offset: int = 0
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """missing_details_query, newest first: `limit` of them from `offset`. Reads our database
+    only, never Strava."""
+    query = missing_details_query(user_id).order_by(
+        col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id)
+    )
+    return [(a, u) for a, u in session.exec(query.offset(offset).limit(limit))]
 
 
 def without_note(description: str | None) -> str:

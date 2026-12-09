@@ -143,6 +143,13 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "details_fetched": ("ok", "Got its full details from Strava."),
+    "details_queued": (
+        "ok",
+        "Strava's rate limit is used up, so its full details will be fetched in the "
+        "background when it allows.",
+    ),
+    "details_backfill_queued": ("ok", "Getting full details in the background."),
+    "details_backfill_running": ("ok", "Full details are already being queued."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
@@ -150,6 +157,16 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
+    "details_retried_some": (
+        "ok",
+        "Some failed jobs are queued again. The rest stay failed: full details' start times "
+        "(STRAVA_DETAILS_PER_DAY) are taken for the next two days.",
+    ),
+    "details_retried_none": (
+        "error",
+        "No failed jobs could be queued again: full details' start times "
+        "(STRAVA_DETAILS_PER_DAY) are taken for the next two days. Try again later.",
+    ),
     "jobs_cleared": ("ok", "Failed jobs cleared."),
     "jobs_checked": (
         "ok",
@@ -181,6 +198,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "edit_not_found": ("error", "Strava doesn't have that activity any more."),
     "edit_rate_limited": ("error", "Strava's rate limit is used up. Try again in a while."),
+    "strava_revoked": (
+        "error",
+        "Strava no longer allows this app access. Link Strava again on the Account page.",
+    ),
     "edit_failed": ("error", "Changing it on Strava failed. Nothing changed; please try again."),
     "edited": ("ok", "Changed on Strava and here."),
 }
@@ -743,7 +764,7 @@ async def activities_page(
 
 @router.get("/activities/{activity_id}")
 async def activity_page(
-    request: Request, session: SessionDep, user: WebUser, activity_id: uuid.UUID
+    request: Request, session: SessionDep, user: WebUser, queue: QueueDep, activity_id: uuid.UUID
 ) -> Response:
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
@@ -761,13 +782,17 @@ async def activity_page(
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
         linked=await _account(session, user) is not None,
+        details_pending=await run_in_threadpool(followups.details_pending, queue, activity.id),
     )
 
 
 @router.post("/activities/{activity_id}/details", dependencies=[CSRFChecked])
-async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UUID) -> Response:
+async def fetch_details(
+    session: SessionDep, user: WebUser, queue: QueueDep, activity_id: uuid.UUID
+) -> Response:
     """Get an activity's full details from Strava (calories, temperature, perceived exertion,
-    description, laps, splits, ...) and store them."""
+    description, laps, splits, ...) and store them. If Strava's rate limit is used up, a
+    details job fetches them later instead."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
@@ -775,11 +800,21 @@ async def fetch_details(session: SessionDep, user: WebUser, activity_id: uuid.UU
     try:
         await run_in_threadpool(strava.fetch_details_now, user.id, activity.strava_id)
     except strava.EditError as error:
+        if error.code == "edit_rate_limited":
+            followups.pause_details(queue.connection)  # the job waits instead of asking again
+            try:
+                await run_in_threadpool(followups.request_details, queue, activity.id, user.id)
+            except followups.NoDetailsSlotError:
+                return redirect(page, error.code)
+            return redirect(page, "details_queued")
         return redirect(page, error.code)
     return redirect(page, "details_fetched")
 
 
 NAME_MAX = presets.NAME_MAX
+BACKFILL_MAX = followups.BACKFILL_MAX
+# The choices Settings and Admin > Jobs offer for "the last N".
+BACKFILL_COUNTS = (10, 50, BACKFILL_MAX)
 
 
 @router.get("/activities/{activity_id}/rename")
@@ -1441,6 +1476,11 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         },
         "switches": switches,
         "followup_max_age_days": settings.followup_max_age_days,
+        "linked": await _account(session, user) is not None,
+        "missing_details": await activities.count_missing_details(session, user.id),
+        "backfill_counts": BACKFILL_COUNTS,
+        "details_spacing_s": followups.DETAILS_SPACING_S,
+        "details_per_day": settings.strava_details_per_day,
         "build": {
             "Version": get_version(),
             "Commit": settings.build_sha or "unknown",
@@ -1531,6 +1571,24 @@ async def lookup_missing_conditions(user: WebUser, queue: QueueDep) -> Response:
     )
     msg = "lookups_queued" if queued.created else "lookups_running"
     return redirect("/settings", msg, _anchor="conditions")
+
+
+@router.post("/settings/details/backfill", dependencies=[CSRFChecked])
+async def backfill_details(
+    user: WebUser, queue: QueueDep, count: Annotated[int, Form(ge=1, le=BACKFILL_MAX)]
+) -> Response:
+    """Get full details for the user's newest `count` activities without them."""
+    queued = await run_in_threadpool(
+        enqueue_once,
+        queue,
+        followups.backfill_key(user.id),
+        followups.backfill_details,
+        str(user.id),
+        count,
+        user_id=user.id,
+    )
+    msg = "details_backfill_queued" if queued.created else "details_backfill_running"
+    return redirect("/settings", msg, _anchor="details")
 
 
 @router.post("/settings/preferences", dependencies=[CSRFChecked])
@@ -1841,9 +1899,20 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Look up missing",
         "Queues weather and air quality for recent activities without them. No Strava calls.",
     ),
+    "details": (
+        "Full details",
+        "Gets an activity's full details from Strava (calories, the description, laps, ...). "
+        "One Strava call each, one at a time.",
+    ),
+    "details_backfill": (
+        "Full details for the last N",
+        "Queues full details for the newest activities without them, spaced out to leave "
+        "Strava's rate limit to syncs.",
+    ),
     "webhook": (
         "Webhooks",
-        "POSTs a new activity, with its weather and air quality, to a URL its owner set.",
+        "POSTs a new activity, with its full details, weather and air quality, to a URL its "
+        "owner set.",
     ),
 }
 
@@ -1865,6 +1934,7 @@ async def admin_jobs(
         user,
         kinds=kinds,
         titles=JOB_TITLES,
+        backfill_counts=BACKFILL_COUNTS,
         switches=await conditions.aswitches(session),
         retention=_retention(get_settings().job_result_ttl_s),
     )
@@ -1878,7 +1948,13 @@ async def admin_retry_jobs(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown kind of job")
     n = await run_in_threadpool(job_service.retry_failed, queue, kind)
     log.info("web.jobs_retried", by=str(user.id), kind=kind, count=n)
-    return redirect("/admin/jobs", "jobs_retried", _anchor=kind)
+    msg = "jobs_retried"
+    # Only full details can come up short (their daily start times); other kinds all go back.
+    if kind == "details":
+        left: int = await run_in_threadpool(job_service.count_failed, queue, kind)
+        if left:
+            msg = "details_retried_some" if n else "details_retried_none"
+    return redirect("/admin/jobs", msg, _anchor=kind)
 
 
 @router.post("/admin/jobs/clear", dependencies=[CSRFChecked])
@@ -1896,6 +1972,18 @@ async def admin_clean_up_jobs(user: WebSuperuser, queue: QueueDep) -> Response:
     n = await run_in_threadpool(job_service.clean_up, queue)
     log.info("web.jobs_cleaned", by=str(user.id), abandoned=n)
     return redirect("/admin/jobs", "jobs_checked")
+
+
+@router.post("/admin/details/backfill", dependencies=[CSRFChecked])
+async def admin_backfill_details(
+    user: WebSuperuser, queue: QueueDep, count: Annotated[int, Form(ge=1, le=BACKFILL_MAX)]
+) -> Response:
+    queued = await run_in_threadpool(
+        enqueue_once, queue, followups.backfill_key(None), followups.backfill_details, None, count
+    )
+    log.info("web.details_backfill", by=str(user.id), count=count)
+    msg = "details_backfill_queued" if queued.created else "details_backfill_running"
+    return redirect("/admin/jobs", msg, _anchor="details_backfill")
 
 
 @router.post("/admin/conditions/missing", dependencies=[CSRFChecked])

@@ -192,6 +192,16 @@ def _resubmit(queue: Queue, job: Job) -> None:
         enqueue_once(
             queue, followups.missing_key(target), followups.lookup_missing, target, user_id=owner
         )
+    elif kind == "details_backfill":
+        target, count = job.args
+        enqueue_once(
+            queue,
+            followups.backfill_key(target),
+            followups.backfill_details,
+            target,
+            count,
+            user_id=owner,
+        )
     else:
         queue.failed_job_registry.requeue(job)
         return
@@ -212,9 +222,42 @@ def _failed(queue: Queue, kind: str) -> list[Job]:
 def retry_failed(queue: Queue, kind: str) -> int:
     """Run every failed job of this kind again. Returns how many."""
     failed = _failed(queue, kind)
+    if kind == "details":
+        return _respace_details(queue, failed)
     for job in failed:
         _resubmit(queue, job)
     return len(failed)
+
+
+def _respace_details(queue: Queue, failed: list[Job]) -> int:
+    """Failed details jobs go back spaced out like a backfill's, not all at once: many fail
+    together when Strava's rate limit runs out, and back to back they'd use it up again. Ones
+    without a start time (STRAVA_DETAILS_PER_DAY booked up to the horizon) stay failed.
+    Each new job takes its failed one's id, and queueing it deletes the failed one; if a job for
+    that activity appeared meanwhile, it's left as it is (it's doing the same work) and the
+    slot is given back. Returns how many went back."""
+    slots = followups.reserve_slots(queue.connection, len(failed)) if failed else []
+    requeued, unused = 0, []
+    for job, t in zip(failed, slots, strict=False):
+        activity_id, only_missing = job.args
+        owner = job.meta.get("user_id")
+        if followups.queue_details(
+            queue,
+            uuid.UUID(activity_id),
+            uuid.UUID(owner) if owner else None,
+            only_missing=only_missing,
+            at=datetime.fromtimestamp(t, UTC),
+        ):
+            requeued += 1
+        else:
+            unused.append(t)
+    followups.release_slots(queue.connection, unused)
+    return requeued
+
+
+def count_failed(queue: Queue, kind: str) -> int:
+    """How many failed jobs of this kind there are."""
+    return len(_failed(queue, kind))
 
 
 def clear_failed(queue: Queue, kind: str) -> int:

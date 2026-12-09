@@ -25,7 +25,7 @@
     <div><dt>Failed</dt><dd>{{ "{:,}".format(row.failed) }}</dd></div>
     <div><dt>Finished</dt><dd>{{ "{:,}".format(row.finished) }}</dd></div>
   </dl>
-  {% if row.failed or row.kind == "lookup_missing" %}
+  {% if row.failed or row.kind in ("lookup_missing", "details_backfill") %}
   <div class="job-actions">
     {% if row.failed and row.kind in titles %}{# only kinds this release knows can be retried #}
     <form method="post" action="/admin/jobs/retry">
@@ -40,6 +40,18 @@
       <input type="hidden" name="kind" value="{{ row.kind }}">
       <button type="submit" class="small danger" data-confirm="Clear {{ row.failed }} failed job{{ 's' if row.failed != 1 else '' }} ({{ title }})?" data-confirm-detail="They won't be retried, and their errors are deleted." data-confirm-button="Clear">Clear failed</button>
     </form>
+    {% endif %}
+    {% if row.kind == "details_backfill" %}
+    <form method="post" action="/admin/details/backfill" class="row">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <label>Activities
+      <select name="count">
+        {% for n in backfill_counts %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+      </select>
+      </label>
+      <button type="submit" class="small">Get full details for everyone</button>
+    </form>
+    <p class="hint muted">The newest activities without full details, whoever they belong to.</p>
     {% endif %}
     {% if row.kind == "lookup_missing" %}
     {% if switches.weather.on or switches.air_quality.on %}

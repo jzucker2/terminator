@@ -13,7 +13,8 @@ API = "/api/v1"
 
 @pytest.fixture
 def fake(monkeypatch) -> FakeStrava:
-    f = FakeStrava(activities=[make_activity(2, days_ago=1, name="Leg Day")])
+    # Older than FOLLOWUP_MAX_AGE_DAYS, so its sync queues no details job: only buttons fetch.
+    f = FakeStrava(activities=[make_activity(2, days_ago=10, name="Leg Day")])
     monkeypatch.setattr(strava, "new_client", f)
     return f
 
@@ -51,7 +52,7 @@ async def test_gui_gets_full_details_and_syncs_keep_them(linked, fake):
     assert stored.details_fetched_at is not None and stored.raw["laps"][0]["name"] == "Lap 1"
 
     # A later sync (summaries again) keeps all of it, and still updates what it has.
-    fake.activities = [make_activity(2, days_ago=1, name="Leg Day, heavy")]
+    fake.activities = [make_activity(2, days_ago=10, name="Leg Day, heavy")]
     jobs.sync_strava_activities(str(activity.user_id), full=True)
     synced = _activity(2)
     assert (synced.name, synced.calories_kcal, synced.perceived_exertion) == (

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379/0"
     queue_name: str = "default"
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
+    # Every listing of jobs scans all of them, and full details jobs add up to
+    # STRAVA_DETAILS_PER_DAY a day (about 2,100 kept at the default): lower it if that's slow.
     job_result_ttl_s: int = 7 * 24 * 3600
     # Strava syncs (link backfills and POST /strava/sync) queued to run or running at once,
     # across all users. Strava's rate limit is shared by the whole app; more syncs wait in
@@ -94,6 +96,11 @@ class Settings(BaseSettings):
     # Only activities that started this recently get follow-ups (NWS keeps about a week of
     # observations); older ones, such as a full sync's history, are skipped.
     followup_max_age_days: int = Field(default=3, ge=1, le=6)
+    # Full details fetched in the background for older activities (backfills, the API's
+    # details-job, retried details jobs), at most this many a day (UTC, like Strava's daily
+    # limit of about 1,000 reads for the whole app), so syncs keep most of it. New activities'
+    # details don't count.
+    strava_details_per_day: int = Field(default=300, ge=1, le=100_000)
     # Outbound webhooks (users' own URLs for their new activities) may go to private addresses:
     # localhost, 10.x, 192.168.x, 100.64.x (Tailscale), the Compose services. Off, so a user
     # can't use one to reach the server's own network. Turn on only if every user is trusted.

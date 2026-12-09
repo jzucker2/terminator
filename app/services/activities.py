@@ -139,6 +139,12 @@ async def list_activities(
     )
 
 
+async def count_missing_details(session: AsyncSession, user_id: uuid.UUID) -> int:
+    """How many of the user's activities have no full details yet (as a backfill sees it)."""
+    query = strava_service.missing_details_query(user_id).subquery()
+    return (await session.exec(select(func.count()).select_from(query))).one()
+
+
 async def count_activities(
     session: AsyncSession, user_id: uuid.UUID, filters: ActivityFilters | None = None
 ) -> ActivityCount:

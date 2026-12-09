@@ -125,11 +125,11 @@ class FakeStrava:
         self.calls.append(("get_activity", activity_id))
         if activity_id in self.missing:
             raise exc.ObjectNotFound("Not Found")
+        # One it lists, in full (as Strava would); any other is made up for webhook events.
+        listed = next((a for a in self.activities if a["id"] == activity_id), None)
+        base = dict(listed) if listed else make_activity(activity_id, name="From webhook")
         return DetailedActivity.model_validate(
-            make_activity(
-                activity_id,
-                **{"name": "From webhook", "athlete": {"id": self.athlete_id}, **self.detail_extra},
-            )
+            {**base, "athlete": {"id": self.athlete_id}, **self.detail_extra}
         )
 
     def update_activity(self, activity_id: int, **changes: Any) -> DetailedActivity:
