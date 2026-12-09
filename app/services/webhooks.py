@@ -15,13 +15,16 @@ Every request carries:
   secret, of `<t>.<body>` (the raw bytes). Receivers recompute it, compare in constant time,
   and refuse an old `t` (say, over 5 minutes), so a captured request can't be replayed.
 
-A 2xx answer is success. Anything else (no answer within TIMEOUT_S, a redirect, which is never
-followed, or any other status) fails the job, which is retried (followups.WEBHOOK_RETRY).
+The body carries `version` (PAYLOAD_VERSION). A 2xx answer is success. Anything else (no answer
+within TIMEOUT_S, a redirect, which is never followed, or any other status) fails the job,
+which is retried (followups.WEBHOOK_RETRY). After PAUSE_AFTER deliveries in a row fail on
+their last attempt, the webhook is paused until its owner resumes it.
 
 Webhooks may not reach private addresses (WEBHOOKS_ALLOW_PRIVATE turns that off): the host is
 checked when a webhook is added and again for each delivery, and the request goes to the very
 address that was checked (with the host name kept for TLS and the Host header), so a DNS
-answer that changes in between can't redirect it. Never log a webhook's URL: some carry a
+answer that changes in between can't redirect it. Public addresses need https; plain http
+stays on a private network. Never log a webhook's URL: some carry a
 token in their path or query.
 """
 
@@ -40,7 +43,7 @@ from typing import Any
 
 import httpx
 import structlog
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -59,7 +62,15 @@ TIMEOUT_S = 10.0
 SECRET_PREFIX = "whsec_"  # noqa: S105 (a label, not a secret)
 ACTIVITY_CREATED = "activity.created"
 PING = "ping"
+# The payload's shape. Bump it for a change that could break a receiver (a field removed,
+# renamed or retyped); adding a field doesn't need it.
+PAYLOAD_VERSION = 1
+# A webhook is paused after this many deliveries in a row failed every attempt (about 7
+# hours each, retries included), so a receiver that's gone for good stops getting tries.
+PAUSE_AFTER = 3
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_V4_COMPATIBLE = ipaddress.ip_network("::/96")  # deprecated ::a.b.c.d
+MAX_ADDRESSES = 3  # tried in turn when one can't be reached (an IPv6 one without IPv6, say)
 
 
 class WebhookError(ValueError):
@@ -76,12 +87,12 @@ class DeliveryError(Exception):
 
 def _public(address: str) -> bool:
     """Whether an IP address is on the public internet. IPv6 forms that carry an IPv4
-    address (mapped, NAT64, 6to4, Teredo) are judged by it."""
+    address (mapped, compatible, NAT64, 6to4, Teredo) are judged by it."""
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(address)
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
-        elif ip in _NAT64:
+        elif ip in _NAT64 or (ip in _V4_COMPATIBLE and int(ip) > 1):
             ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         elif ip.sixtofour is not None:
             ip = ip.sixtofour
@@ -99,11 +110,16 @@ def resolve(host: str, port: int) -> list[str]:
 @dataclass(frozen=True)
 class Target:
     url: httpx.URL  # as the user gave it
-    address: str  # the IP to connect to, checked
+    addresses: list[str]  # the IPs to connect to, checked, in the order DNS gave them
+
+    @property
+    def host(self) -> str:
+        """The host name in ASCII (an international one as punycode), for TLS."""
+        return self.url.raw_host.decode("ascii")
 
 
 def target(url: str) -> Target:
-    """Check a webhook URL and pick the address to send to. Raises WebhookError (with a
+    """Check a webhook URL and pick the addresses to send to. Raises WebhookError (with a
     message for the user) for a URL that isn't http(s), has a user name or password, or whose
     host doesn't resolve or resolves to any private address (unless WEBHOOKS_ALLOW_PRIVATE).
     Every address must be public, not just one, since the connection could use any."""
@@ -117,7 +133,7 @@ def target(url: str) -> Target:
         raise WebhookError("Put credentials in the path or query, not before the host.")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        addresses = resolve(parsed.host, port)
+        addresses = resolve(parsed.raw_host.decode("ascii"), port)
     except (OSError, UnicodeError):
         raise WebhookError("Couldn't find that host.") from None
     if not addresses:
@@ -127,7 +143,11 @@ def target(url: str) -> Target:
             "That host is on a private network (or this server). Webhooks can only go to "
             "public addresses."
         )
-    return Target(parsed, addresses[0])
+    # Across the internet the activity (start location included) goes encrypted. Plain http
+    # only stays on a private network, which needs WEBHOOKS_ALLOW_PRIVATE.
+    if parsed.scheme == "http" and any(map(_public, addresses)):
+        raise WebhookError("Webhooks to public addresses must use https://.")
+    return Target(parsed, addresses[:MAX_ADDRESSES])
 
 
 # --- Managing webhooks (async, for routes) ---------------------------------------------
@@ -149,10 +169,14 @@ async def create(
 ) -> tuple[Webhook, str]:
     """Add a webhook. Returns (the row, committed; its secret, to show once). Raises
     WebhookError."""
+    checked = await run_in_threadpool(target, url)  # DNS: off the event loop, before any lock
+    # Count and add holding the user's row, so adds at the same moment go one at a time and
+    # can't each see room under the cap. The commit below releases it.
+    await session.exec(select(User.id).where(col(User.id) == user_id).with_for_update())
     count = (await session.exec(select(func.count()).where(col(Webhook.user_id) == user_id))).one()
     if count >= MAX_PER_USER:
+        await session.rollback()
         raise WebhookError(f"You can have up to {MAX_PER_USER} webhooks.")
-    checked = await run_in_threadpool(target, url)  # DNS: off the event loop
     secret = SECRET_PREFIX + secrets.token_urlsafe(32)
     row = Webhook(
         user_id=user_id,
@@ -184,8 +208,26 @@ async def delete(session: AsyncSession, user_id: uuid.UUID, webhook_id: uuid.UUI
     return True
 
 
+async def resume(session: AsyncSession, user_id: uuid.UUID, webhook_id: uuid.UUID) -> bool:
+    """Unpause one of the user's webhooks (and forget its failures). Deliveries for activities
+    that arrived while it was paused aren't sent."""
+    row = await get(session, user_id, webhook_id)
+    if row is None:
+        return False
+    row.paused_at, row.failed_deliveries = None, 0
+    session.add(row)
+    await session.commit()
+    log.info("webhooks.resumed", user_id=str(user_id), webhook_id=str(webhook_id))
+    return True
+
+
 def ids_for(session: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
-    return list(session.exec(select(Webhook.id).where(Webhook.user_id == user_id)))
+    """The user's webhooks that new activities go to (not paused ones)."""
+    return list(
+        session.exec(
+            select(Webhook.id).where(Webhook.user_id == user_id, col(Webhook.paused_at).is_(None))
+        )
+    )
 
 
 # --- Delivery (sync, for jobs) ---------------------------------------------------------
@@ -228,30 +270,62 @@ def new_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
 
 
 def _post(checked: Target, headers: dict[str, str], body: bytes) -> int:
-    """POST to the checked address, keeping the host name for the Host header and TLS (SNI
-    and the certificate check). Returns the status; the response body is never read."""
-    url = checked.url.copy_with(host=checked.address)
-    extensions = {"sni_hostname": checked.url.host} if checked.url.scheme == "https" else {}
+    """POST to a checked address, keeping the host name for the Host header and TLS (SNI and
+    the certificate check). Tries the next address only if one can't be connected to (never
+    after a request was sent, so it's never sent twice). Returns the status; the response body
+    is never read."""
+    extensions = {"sni_hostname": checked.host} if checked.url.scheme == "https" else {}
     host = checked.url.netloc.decode("ascii")
-    with (
-        new_client() as client,
-        client.stream(
-            "POST",
-            url,
-            content=body,
-            headers={**headers, "Host": host},
-            extensions=extensions,
-        ) as response,
-    ):
-        return response.status_code
+    for i, address in enumerate(checked.addresses):
+        try:
+            with (
+                new_client() as client,
+                client.stream(
+                    "POST",
+                    checked.url.copy_with(host=address),
+                    content=body,
+                    headers={**headers, "Host": host},
+                    extensions=extensions,
+                ) as response,
+            ):
+                return response.status_code
+        except (httpx.ConnectError, httpx.ConnectTimeout):  # nothing was sent
+            if i == len(checked.addresses) - 1:
+                raise
+    raise AssertionError("target() always gives an address")
 
 
-def _record(session: Session, row: Webhook, status: int | None, error: str | None) -> None:
+def _record(
+    session: Session,
+    webhook_id: uuid.UUID,
+    status: int | None,
+    error: str | None,
+    counts: bool = False,
+) -> None:
+    """Note how the attempt went: UPDATEs, so a webhook removed meanwhile is just skipped. A
+    success resets the failures in a row; a failure that `counts` (a delivery's last attempt,
+    not a test) adds one, and pauses the webhook at PAUSE_AFTER."""
     now = datetime.now(UTC)
-    row.last_attempt_at, row.last_status, row.last_error = now, status, error
+    values: dict[str, Any] = {"last_attempt_at": now, "last_status": status, "last_error": error}
     if error is None:
-        row.last_success_at = now
-    session.add(row)
+        values |= {"last_success_at": now, "failed_deliveries": 0}
+    elif counts:
+        values["failed_deliveries"] = col(Webhook.failed_deliveries) + 1
+    by_id = col(Webhook.id) == webhook_id
+    session.exec(update(Webhook).where(by_id).values(**values))
+    if error is not None and counts:
+        paused = session.exec(
+            update(Webhook)
+            .where(
+                by_id,
+                col(Webhook.failed_deliveries) >= PAUSE_AFTER,
+                col(Webhook.paused_at).is_(None),
+            )
+            .values(paused_at=now)
+            .returning(col(Webhook.id))
+        ).first()
+        if paused is not None:
+            log.warning("webhooks.paused", webhook_id=str(webhook_id), after=PAUSE_AFTER)
     session.commit()
 
 
@@ -262,10 +336,12 @@ def deliver(
     delivery_id: str,
     activity_id: uuid.UUID | None = None,
     now: Callable[[], float] = time.time,
+    last_attempt: bool = True,
 ) -> str:
     """Send one event to one webhook. Returns "sent", or why nothing was sent ("gone": the
-    webhook, its user or the activity was deleted; "inactive": the user is deactivated).
-    Raises DeliveryError if it was sent and failed, so the job is retried."""
+    webhook, its user or the activity was deleted; "inactive": the user is deactivated;
+    "paused"). Raises DeliveryError if it was sent and failed, so the job is retried.
+    `last_attempt`: no retries are left, so a failure counts towards pausing the webhook."""
     row = session.get(Webhook, webhook_id)
     if row is None:
         return "gone"
@@ -274,7 +350,10 @@ def deliver(
         return "gone"
     if not user.is_active:
         return "inactive"
+    if row.paused_at is not None and event != PING:  # queued before it was paused
+        return "paused"
     payload: dict[str, Any] = {
+        "version": PAYLOAD_VERSION,
         "id": delivery_id,
         "event": event,
         "created_at": datetime.now(UTC).isoformat(),
@@ -313,7 +392,7 @@ def deliver(
             error = f"Answered {status}, a redirect; webhooks don't follow them."
         else:
             error = f"Answered {status}."
-    _record(session, row, status, error)
+    _record(session, webhook_id, status, error, counts=last_attempt and event != PING)
     log.info(
         "webhooks.delivered" if error is None else "webhooks.failed",
         webhook_id=str(webhook_id),

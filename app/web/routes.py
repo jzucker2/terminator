@@ -136,6 +136,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "webhook_deleted": ("ok", "Webhook removed."),
     "webhook_test_queued": ("ok", "Test sent in the background; its result shows below shortly."),
     "webhook_test_running": ("ok", "A test for that webhook is already on its way."),
+    "webhook_resumed": ("ok", "Webhook resumed: new activities go to it again."),
     "user_updated": ("ok", "User updated."),
     "user_logged_out": ("ok", "That user's logins have all ended."),
     "invite_withdrawn": ("ok", "Invite withdrawn."),
@@ -1450,6 +1451,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "devices": await devices.list_devices(session, user.id),
         "webhooks": await webhooks.list_webhooks(session, user.id),
         "webhook_max": webhooks.MAX_PER_USER,
+        "webhook_pause_after": webhooks.PAUSE_AFTER,
         "webhooks_allow_private": settings.webhooks_allow_private,
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
@@ -1715,6 +1717,13 @@ async def delete_webhook(session: SessionDep, user: WebUser, webhook_id: uuid.UU
     if not await webhooks.delete(session, user.id, webhook_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
     return redirect("/settings", "webhook_deleted", _anchor="webhooks")
+
+
+@router.post("/settings/webhooks/{webhook_id}/resume", dependencies=[CSRFChecked])
+async def resume_webhook(session: SessionDep, user: WebUser, webhook_id: uuid.UUID) -> Response:
+    if not await webhooks.resume(session, user.id, webhook_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
+    return redirect("/settings", "webhook_resumed", _anchor="webhooks")
 
 
 @router.post("/settings/webhooks/{webhook_id}/test", dependencies=[CSRFChecked])

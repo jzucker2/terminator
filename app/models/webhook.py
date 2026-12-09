@@ -4,7 +4,7 @@ activities (app/services/webhooks.py)."""
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey
+from sqlalchemy import Column, DateTime, ForeignKey, Integer
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
@@ -28,10 +28,18 @@ class Webhook(UUIDPrimaryKey, Timestamps, table=True):
     last_status: int | None = None  # the HTTP status it answered; None: no answer
     last_error: str | None = Field(default=None, max_length=300)  # None if it succeeded
     last_success_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # Deliveries in a row that failed every attempt (retries included); a success resets it.
+    # At services.webhooks.PAUSE_AFTER the webhook is paused: nothing more is queued or sent to
+    # it until its owner resumes it.
+    failed_deliveries: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
+    paused_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class WebhookCreate(SQLModel):
-    url: str = Field(min_length=1, max_length=URL_MAX)  # http or https, on a public address
+    # https (http only to a private address, where the server allows those)
+    url: str = Field(min_length=1, max_length=URL_MAX)
     description: str | None = Field(default=None, max_length=100)
 
 
@@ -44,6 +52,8 @@ class WebhookPublic(SQLModel):
     last_status: int | None
     last_error: str | None
     last_success_at: datetime | None
+    failed_deliveries: int  # in a row, each after all its retries
+    paused_at: datetime | None  # set: paused after too many failed deliveries; resume it
 
 
 class WebhookCreated(WebhookPublic):

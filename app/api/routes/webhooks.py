@@ -53,3 +53,17 @@ async def test_webhook(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
     job = await run_in_threadpool(followups.ping_webhook, queue, webhook_id, user.id)
     return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
+
+
+@router.post("/{webhook_id}/resume")
+async def resume_webhook(
+    webhook_id: uuid.UUID, session: SessionDep, user: CurrentUser
+) -> WebhookPublic:
+    """Unpause a webhook paused after too many failed deliveries (`paused_at`), and reset
+    `failed_deliveries`. New activities go to it again; those that arrived while it was paused
+    aren't sent. Try `POST /webhooks/{id}/test` first: tests are sent even while paused."""
+    if not await webhooks.resume(session, user.id, webhook_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
+    row = await webhooks.get(session, user.id, webhook_id)
+    assert row is not None
+    return WebhookPublic.model_validate(row)

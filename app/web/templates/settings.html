@@ -40,7 +40,7 @@
 
 <section class="card" id="webhooks">
   <h2>Webhooks</h2>
-  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see the README's "Outbound webhooks" for how to check it. A failed delivery is tried again over about 7 hours.</p>
+  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see the README's "Outbound webhooks" for how to check it. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
   {% if new_webhook_secret %}
   <div class="flash ok">
     <p>Webhook added. Its secret, for checking signatures: copy it now, it won't be shown again.</p>
@@ -58,11 +58,18 @@
       <td class="url">{{ w.url }}</td>
       <td>{{ w.description or "" }}</td>
       <td>
-        {% if not w.last_attempt_at %}<span class="muted">none yet</span>
-        {% elif w.last_error %}<span class="status failed">failed</span> {{ w.last_attempt_at | when }}: {{ w.last_error }}
-        {% else %}<span class="status finished">delivered</span> {{ w.last_attempt_at | when }}{% endif %}
+        {% if w.paused_at %}<span class="status failed">paused</span> {{ w.paused_at | local }}, after {{ webhook_pause_after }} deliveries in a row failed{% if w.last_error %} (last: {{ w.last_error }}){% endif %}. New activities aren't sent to it; send a test, then resume it.
+        {% elif not w.last_attempt_at %}<span class="muted">none yet</span>
+        {% elif w.last_error %}<span class="status failed">failed</span> {{ w.last_attempt_at | local }}: {{ w.last_error }}
+        {% else %}<span class="status finished">delivered</span> {{ w.last_attempt_at | local }}{% endif %}
       </td>
       <td><div class="row-actions">
+        {% if w.paused_at %}
+        <form method="post" action="/settings/webhooks/{{ w.id }}/resume">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small">Resume</button>
+        </form>
+        {% endif %}
         <form method="post" action="/settings/webhooks/{{ w.id }}/test">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
           <button type="submit" class="small secondary-btn">Send test</button>
@@ -84,7 +91,7 @@
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <label>URL <input type="url" name="url" value="{{ webhook_url or '' }}" maxlength="2000" placeholder="https://example.com/hooks/terminator" required></label>
     <label>Description <input type="text" name="description" maxlength="100" placeholder="optional"></label>
-    <p class="hint muted">It must be on the public internet{% if not webhooks_allow_private %}: addresses on a private network or this server are refused{% endif %}. The URL is stored as typed; include any token the receiver needs in it.</p>
+    <p class="hint muted">An https:// URL on the public internet{% if webhooks_allow_private %}, or a private address (http:// is fine there){% else %}: addresses on a private network or this server are refused{% endif %}. Include any token the receiver needs in the URL.</p>
     <button type="submit">Add webhook</button>
   </form>
   {% else %}

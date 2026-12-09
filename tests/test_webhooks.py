@@ -45,8 +45,11 @@ class Receiver:
         self.error: Exception | None = None
         # Host name -> what DNS answers.
         self.dns: dict[str, list[str]] = {"hooks.example.com": [PUBLIC_IP]}
+        self.unreachable: set[str] = set()  # addresses that can't be connected to
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host in self.unreachable:
+            raise httpx.ConnectError("Network is unreachable")
         self.requests.append(request)
         if self.error is not None:
             raise self.error
@@ -124,6 +127,7 @@ def _hook_row(webhook_id: str) -> Webhook:
         "fe80::1",
         "fd00::1",
         "::ffff:127.0.0.1",  # IPv4-mapped
+        "::7f00:1",  # IPv4-compatible (deprecated) 127.0.0.1
         "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
         "2002:c0a8:101::1",  # 6to4 of 192.168.1.1
         "224.0.0.1",
@@ -140,7 +144,7 @@ def test_public_addresses_are_allowed(address):
 
 def test_a_url_is_checked(receiver, monkeypatch):
     checked = webhooks.target("https://hooks.example.com/in")
-    assert (checked.url.host, checked.address) == ("hooks.example.com", PUBLIC_IP)
+    assert (checked.url.host, checked.addresses) == ("hooks.example.com", [PUBLIC_IP])
     for bad, says in [
         ("ftp://hooks.example.com/", "https://"),
         ("hooks.example.com/in", "https://"),
@@ -157,7 +161,7 @@ def test_a_url_is_checked(receiver, monkeypatch):
         webhooks.target("https://sneaky.example/")
     # Unless the server allows private addresses.
     monkeypatch.setattr(get_settings(), "webhooks_allow_private", True)
-    assert webhooks.target("http://127.0.0.1:8847/api").address == "127.0.0.1"
+    assert webhooks.target("http://127.0.0.1:8847/api").addresses == ["127.0.0.1"]
 
 
 # --- Managing webhooks -----------------------------------------------------------------
@@ -271,6 +275,37 @@ async def test_a_host_that_moved_to_a_private_address_isnt_sent_to(client, recei
     await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
     assert receiver.requests == []
     assert "private" in (_hook_row(hook["id"]).last_error or "")
+
+
+async def test_an_unreachable_address_falls_back_to_the_next(client, receiver, queue):
+    """Without IPv6 (as in Docker by default), a host's IPv6 address can't be reached: the next
+    address it has is tried, never twice once a request went out."""
+    receiver.dns["hooks.example.com"] = ["2606:4700:4700::1111", PUBLIC_IP]
+    receiver.unreachable = {"2606:4700:4700::1111"}
+    await signup(client)
+    hook = await _add_hook(client)
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+    (request,) = receiver.requests
+    assert request.url.host == PUBLIC_IP
+    assert _hook_row(hook["id"]).last_status == 200
+    receiver.unreachable.add(PUBLIC_IP)  # none reachable: a failure, retried
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+    assert _hook_row(hook["id"]).last_error == "Couldn't connect (ConnectError)."
+
+
+async def test_an_international_host_name_goes_to_tls_in_ascii(client, receiver, queue):
+    receiver.dns["xn--bcher-kva.example"] = [PUBLIC_IP]
+    await signup(client)
+    hook = await _add_hook(client, "https://bücher.example/in")
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+    (request,) = receiver.requests
+    assert request.extensions["sni_hostname"] == "xn--bcher-kva.example"
+    assert request.headers["Host"] == "xn--bcher-kva.example"
+
+
+def test_an_attempt_on_a_webhook_removed_meanwhile_is_just_skipped():
+    with sync_session() as s:
+        webhooks._record(s, uuid.uuid4(), 200, None)  # no row: no error
 
 
 async def test_nothing_is_sent_for_a_removed_webhook_or_a_deactivated_user(client, receiver):
@@ -394,3 +429,187 @@ async def test_settings_page(client, receiver, queue):
     r = await client.post(f"/settings/webhooks/{row['id']}/delete", data={"csrf": csrf(client)})
     assert r.headers["location"] == "/settings?msg=webhook_deleted#webhooks"
     assert (await client.get(HOOKS, headers=await _api_headers(client))).json() == []
+
+
+def test_retrying_a_failed_lookup_doesnt_send_its_webhook_again():
+    """A failed lookup retried by hand (Admin > Jobs > Retry failed requeues it, same id) must
+    not release its webhook, already sent, a second time."""
+    from app.worker.queue import enqueue
+
+    q = Queue("hooks", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue(q, _fails_once, job_id="weather-a1")
+    enqueue(q, _count, job_id="webhook-h1-a1", after=["weather-a1"])
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert Job.fetch("weather-a1", connection=q.connection).get_status() == "failed"
+    assert _SENT == [1]
+    q.failed_job_registry.requeue("weather-a1")
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    assert Job.fetch("weather-a1", connection=q.connection).get_status() == "finished"
+    assert _SENT == [1]
+
+
+_SENT: list[int] = []
+_FAILED: list[bool] = []
+
+
+def _fails_once() -> None:
+    if not _FAILED:
+        _FAILED.append(True)
+        raise RuntimeError("source down")
+
+
+def _count() -> None:
+    _SENT.append(1)
+
+
+async def test_settings_shows_the_last_delivery_in_the_servers_time_zone(
+    client, receiver, monkeypatch
+):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setattr(get_settings(), "timezone", ZoneInfo("America/New_York"))
+    await signup(client)
+    hook = await _add_hook(client)
+    with sync_session() as s:
+        row = s.get(Webhook, uuid.UUID(hook["id"]))
+        assert row is not None
+        row.last_attempt_at = datetime(2026, 12, 9, 1, 30, tzinfo=UTC)
+        s.add(row)
+        s.commit()
+    page = (await client.get("/settings")).text
+    assert "delivered</span> 2026-12-08 20:30" in page  # 01:30 UTC is 20:30 the day before
+
+
+# --- https, the payload's version, pausing ---------------------------------------------
+
+
+def test_public_addresses_need_https(receiver, monkeypatch):
+    with pytest.raises(webhooks.WebhookError, match="must use https"):
+        webhooks.target("http://hooks.example.com/in")
+    assert webhooks.target("https://hooks.example.com/in").addresses == [PUBLIC_IP]
+    # Plain http only stays on a private network, which the server must allow.
+    monkeypatch.setattr(get_settings(), "webhooks_allow_private", True)
+    assert webhooks.target("http://192.168.1.5:8123/api/webhook/x").addresses == ["192.168.1.5"]
+    with pytest.raises(webhooks.WebhookError, match="must use https"):
+        webhooks.target("http://hooks.example.com/in")
+
+
+async def test_the_payload_has_a_version(client, receiver, queue):
+    await signup(client)
+    hook = await _add_hook(client)
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+    assert receiver.bodies()[0]["version"] == webhooks.PAYLOAD_VERSION == 1
+
+
+_STRAVA_IDS = iter(range(1000, 10**6))
+
+
+def _deliver(hook_id: str, event: str = webhooks.ACTIVITY_CREATED, **kwargs) -> str:
+    """A delivery's attempt (last by default), for a new activity unless it's a ping."""
+    with sync_session() as s:
+        activity = None
+        if event != webhooks.PING:
+            activity = _add(_user_id(), next(_STRAVA_IDS), None)
+        try:
+            return webhooks.deliver(s, uuid.UUID(hook_id), event, "d", activity, **kwargs)
+        except webhooks.DeliveryError:
+            return "failed"
+
+
+async def test_a_webhook_is_paused_after_deliveries_keep_failing(client, receiver, queue):
+    await signup(client)
+    hook = await _add_hook(client)
+    receiver.status = 503
+    # Attempts with retries left, and tests, don't count; a success resets the count.
+    assert _deliver(hook["id"], last_attempt=False) == "failed"
+    assert _deliver(hook["id"], webhooks.PING) == "failed"
+    assert _hook_row(hook["id"]).failed_deliveries == 0
+    for _ in range(webhooks.PAUSE_AFTER - 1):
+        _deliver(hook["id"])
+    receiver.status = 200
+    assert _deliver(hook["id"]) == "sent"
+    assert _hook_row(hook["id"]).failed_deliveries == 0
+
+    receiver.status = 503
+    for _ in range(webhooks.PAUSE_AFTER):
+        assert _deliver(hook["id"]) == "failed"
+    row = _hook_row(hook["id"])
+    assert row.paused_at is not None and row.failed_deliveries == webhooks.PAUSE_AFTER
+
+    # Paused: new activities don't queue deliveries, queued ones aren't sent, tests still are.
+    sent = len(receiver.requests)
+    with sync_session() as s:
+        assert webhooks.ids_for(s, _user_id()) == []
+    assert _deliver(hook["id"]) == "paused"
+    assert len(receiver.requests) == sent
+    receiver.status = 200
+    assert _deliver(hook["id"], webhooks.PING) == "sent"
+    assert _hook_row(hook["id"]).paused_at is not None  # a test doesn't resume it
+
+    headers = await _api_headers(client)
+    listed = (await client.get(HOOKS, headers=headers)).json()[0]
+    assert listed["paused_at"] and listed["failed_deliveries"] == 0  # the test succeeded
+    page = (await client.get("/settings")).text
+    assert "paused</span>" in page and f"/settings/webhooks/{hook['id']}/resume" in page
+
+    r = await client.post(f"{HOOKS}/{hook['id']}/resume", headers=headers)
+    assert r.status_code == 200 and r.json()["paused_at"] is None
+    with sync_session() as s:
+        assert webhooks.ids_for(s, _user_id()) == [uuid.UUID(hook["id"])]
+    assert (await client.post(f"{HOOKS}/{uuid.uuid4()}/resume", headers=headers)).status_code == 404
+
+
+async def test_resume_from_the_settings_page(client, receiver):
+    await signup(client)
+    hook = await _add_hook(client)
+    with sync_session() as s:
+        row = s.get(Webhook, uuid.UUID(hook["id"]))
+        assert row is not None
+        row.paused_at, row.failed_deliveries = row.created_at, webhooks.PAUSE_AFTER
+        s.add(row)
+        s.commit()
+    path = f"/settings/webhooks/{hook['id']}/resume"
+    assert (await client.post(path, data={})).status_code == 403  # no CSRF token
+    r = await client.post(path, data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/settings?msg=webhook_resumed#webhooks"
+    row = _hook_row(hook["id"])
+    assert (row.paused_at, row.failed_deliveries) == (None, 0)
+
+
+async def test_only_a_deliverys_last_attempt_counts(client, receiver):
+    """With a real (async) queue: RQ counts retries down, so the job knows its last attempt."""
+    from rq import Retry
+
+    from app.worker.queue import enqueue
+
+    await signup(client)
+    hook = await _add_hook(client)
+    receiver.status = 500
+    q = Queue("hooks", connection=fakeredis.FakeRedis(), is_async=True)
+    activity = _add(_user_id(), 1, None)
+    args = (hook["id"], webhooks.ACTIVITY_CREATED, "d1", str(activity))
+    enqueue(q, followups.send_webhook, *args, retry=Retry(max=1))
+    worker = SimpleWorker([q], connection=q.connection)
+    worker.work(burst=True, max_jobs=1)  # first attempt: a retry is left
+    assert len(receiver.requests) == 1 and _hook_row(hook["id"]).failed_deliveries == 0
+    worker.work(burst=True)  # the retry, the last attempt
+    assert len(receiver.requests) == 2 and _hook_row(hook["id"]).failed_deliveries == 1
+
+
+async def test_parallel_adds_cant_pass_the_cap(client, receiver, monkeypatch):
+    """Adds at the same moment all counting the webhooks before any is stored would each pass
+    the cap: counting and adding hold the user's row, so they go one at a time."""
+    import asyncio
+
+    monkeypatch.setattr(webhooks, "MAX_PER_USER", 2)
+    await signup(client)
+    headers = await _api_headers(client)
+    results = await asyncio.gather(
+        *(
+            client.post(HOOKS, json={"url": f"https://hooks.example.com/{i}"}, headers=headers)
+            for i in range(6)
+        )
+    )
+    assert sorted(r.status_code for r in results) == [201, 201, 400, 400, 400, 400]
+    assert len((await client.get(HOOKS, headers=headers)).json()) == 2

@@ -24,7 +24,7 @@ succeeds or gives up.
 import uuid
 
 import structlog
-from rq import Queue, RateLimit, Retry
+from rq import Queue, RateLimit, Retry, get_current_job
 from rq.job import Job
 from sqlmodel import col, select
 
@@ -59,6 +59,7 @@ def fetch_air_quality(activity_id: str) -> str:
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:
+    job = get_current_job()
     with sync_session() as session:
         return webhooks.deliver(
             session,
@@ -66,6 +67,8 @@ def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str
             event,
             delivery_id,
             uuid.UUID(activity_id) if activity_id else None,
+            # RQ counts retries down; none left means a failure now is the delivery's last.
+            last_attempt=job is None or not job.retries_left,
         )
 
 
