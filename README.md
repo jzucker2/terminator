@@ -746,6 +746,15 @@ api, device, refresh; `result`: success, failure, inactive, rate_limited), `auth
 strava_linked) counted at each scrape. There's no count of active sessions: logins aren't
 stored, so there's nothing to count.
 
+Logins and sign-ups refused by the limits above count as `result="rate_limited"`, so they're
+easy to alert on:
+
+```promql
+sum by (via) (increase(auth_logins_total{result="rate_limited"}[15m])) > 0  # a login limit was hit
+sum(rate(auth_logins_total{result="failure"}[5m]))                          # wrong passwords per second
+increase(auth_signups_total{result="rate_limited"}[1h]) > 0                 # the sign-up limit was hit
+```
+
 ## Phone app devices
 
 Groundwork for an iOS app with push notifications. Nothing sends notifications yet; this keeps
@@ -820,6 +829,20 @@ Bigger features, roughly in order:
   counters in Redis and the API's `/metrics` reads them at scrape time (as it does the user
   gauge). Strava's calls to our webhook are already counted by the HTTP metrics, by route
   and status.
+  - **Strava rate limiting as its own event**: today a 429 from Strava is only logged
+    (`strava.gear_fetch_failed error=RateLimitExceeded`, after which a sync stops asking), and
+    a rename or edit that hits it answers `429` with `edit_rate_limited`. The HTTP metrics
+    count that response, but not that Strava caused it. With the counter above it's
+    `terminator_strava_responses_total{status="429"}`, by caller, so you can alert on
+    `increase(...{status="429"}[15m]) > 0`.
+  - **How close we are to the limit**: the same hook records Strava's `X-RateLimit-Limit` and
+    `X-RateLimit-Usage` headers (15-minute and daily, both for all requests and for reads) as
+    gauges, e.g. `terminator_strava_rate_limit_usage{window="15m"}` beside
+    `terminator_strava_rate_limit{window="15m"}`, so an alert can fire before the limit is hit.
+  - **Syncs waiting on our own limit**: syncs held by `STRAVA_SYNC_CONCURRENCY` show as
+    `rate_limited` in `GET /jobs` only. A gauge of jobs by status and kind, counted at scrape
+    time like the user gauge, would put them in `/metrics` too (and show a stuck "started"
+    sync; see "Interrupted jobs").
 - [ ] **Interrupted jobs**: today an interrupted Strava sync isn't retried and keeps looking
   "started" until RQ cleans it up (see
   [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)). Give sync jobs a
