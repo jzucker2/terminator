@@ -427,3 +427,24 @@ async def test_scrape_works_without_redis(metrics_app, mclient, scrape_headers):
     assert r.status_code == 200
     assert "users{" in r.text
     assert "jobs{" not in r.text
+
+
+async def test_jobs_gauge_drops_kinds_that_went_away(
+    metrics_app, mclient, scrape_headers, monkeypatch
+):
+    """A kind Redis no longer holds (an old release's job, expired) leaves the gauge."""
+    from app.core import metrics as metrics_module
+    from app.models.job import JobKindCounts
+    from app.services.jobs import kind_counts
+
+    old = JobKindCounts(
+        source="strava", kind="old_kind", waiting=0, running=0, failed=3, finished=0
+    )
+    monkeypatch.setattr(metrics_module, "kind_counts", lambda q: [*kind_counts(q), old])
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'jobs{kind="old_kind",source="strava",state="failed"} 3.0' in body
+
+    monkeypatch.setattr(metrics_module, "kind_counts", kind_counts)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert "old_kind" not in body
+    assert 'jobs{kind="strava_sync",source="strava",state="failed"} 0.0' in body
