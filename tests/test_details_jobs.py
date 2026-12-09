@@ -488,8 +488,12 @@ async def test_retrying_says_when_some_details_jobs_stay_failed(
     real = followups.reserve_slots
     monkeypatch.setattr(followups, "reserve_slots", lambda redis, count: real(redis, 1))
     r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
-    assert r.headers["location"] == "/admin/jobs?msg=jobs_retried_some#details"
+    assert r.headers["location"] == "/admin/jobs?msg=details_retried_some#details"
     assert async_queue.failed_job_registry.count == 1
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count: [])
+    r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
+    assert r.headers["location"] == "/admin/jobs?msg=details_retried_none#details"
+    assert async_queue.failed_job_registry.count == 1  # still there, not dropped
 
 
 def test_strava_clients_never_sleep_on_rate_limits(monkeypatch):
@@ -502,3 +506,40 @@ def test_strava_clients_never_sleep_on_rate_limits(monkeypatch):
     client = strava.new_client("token")
     headers = {"X-RateLimit-Limit": "100,1000", "X-RateLimit-Usage": "100,1000"}
     client.protocol.rate_limiter(headers, "GET")  # at both limits: returns, doesn't wait
+
+
+async def test_a_slot_whose_job_wasnt_queued_is_given_back(linked, async_queue, monkeypatch):
+    monkeypatch.setattr(get_settings(), "strava_details_per_day", 1)
+    activity = _activity(10)
+    real = followups.queue_details
+    calls = []
+
+    def appeared_meanwhile(queue, activity_id, user_id, **kwargs):
+        # Another request queued one between the check and here.
+        calls.append(activity_id)
+        real(queue, activity_id, user_id)
+        return False
+
+    monkeypatch.setattr(followups, "queue_details", appeared_meanwhile)
+    followups.request_details(async_queue, activity.id, _user_id())
+    assert calls == [activity.id]
+    monkeypatch.setattr(followups, "queue_details", real)
+    # The day's only start time was given back, so this one gets it.
+    assert followups.reserve_slots(async_queue.connection, 1)
+
+
+async def test_retrying_keeps_the_failure_until_its_job_is_queued(
+    linked, fake, async_queue, monkeypatch
+):
+    def down(activity_id, include_all_efforts=False):
+        raise exc.Fault("500 Server Error")
+
+    fake.get_activity = down  # type: ignore[method-assign]
+    monkeypatch.setattr(followups, "DETAILS_RETRY", None)
+    followups.queue_details(async_queue, _activity(10).id, _user_id())
+    SimpleWorker([async_queue], connection=async_queue.connection).work(burst=True)
+    [failed] = async_queue.failed_job_registry.get_job_ids()
+    assert job_service.retry_failed(async_queue, "details") == 1
+    # Queueing the new job (same id) took the failed one off the failed list.
+    assert async_queue.failed_job_registry.get_job_ids() == []
+    assert Job.fetch(failed, connection=async_queue.connection).get_status() == "scheduled"

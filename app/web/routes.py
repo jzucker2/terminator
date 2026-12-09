@@ -157,10 +157,15 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
-    "jobs_retried_some": (
+    "details_retried_some": (
         "ok",
         "Some failed jobs are queued again. The rest stay failed: full details' start times "
         "(STRAVA_DETAILS_PER_DAY) are taken for the next two days.",
+    ),
+    "details_retried_none": (
+        "error",
+        "No failed jobs could be queued again: full details' start times "
+        "(STRAVA_DETAILS_PER_DAY) are taken for the next two days. Try again later.",
     ),
     "jobs_cleared": ("ok", "Failed jobs cleared."),
     "jobs_checked": (
@@ -1943,8 +1948,13 @@ async def admin_retry_jobs(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown kind of job")
     n = await run_in_threadpool(job_service.retry_failed, queue, kind)
     log.info("web.jobs_retried", by=str(user.id), kind=kind, count=n)
-    left = await run_in_threadpool(job_service.count_failed, queue, kind)
-    return redirect("/admin/jobs", "jobs_retried_some" if left else "jobs_retried", _anchor=kind)
+    msg = "jobs_retried"
+    # Only full details can come up short (their daily start times); other kinds all go back.
+    if kind == "details":
+        left: int = await run_in_threadpool(job_service.count_failed, queue, kind)
+        if left:
+            msg = "details_retried_some" if n else "details_retried_none"
+    return redirect("/admin/jobs", msg, _anchor=kind)
 
 
 @router.post("/admin/jobs/clear", dependencies=[CSRFChecked])

@@ -145,7 +145,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `STRAVA_DETAILS_PER_DAY` a UTC day, no more than two days ahead; never queue many at once.
   Backfills are also capped (`BACKFILL_MAX`) and chosen from the database (never Strava). A
   rate-limited answer sets `DETAILS_PAUSE_KEY`, and details jobs don't call Strava while it's
-  set. `retry_failed` re-spaces failed details jobs the same way (`_respace_details`).
+  set. `retry_failed` re-spaces failed details jobs the same way (`_respace_details`), and
+  leaves a failed one in place until its new job is queued (that deletes it). A slot whose
+  job wasn't queued (one appeared meanwhile) goes back with `release_slots`.
 - **Outbound webhooks** (`services/webhooks.py`): users' own URLs, so every address is
   untrusted. Every request goes through `target()` (refuses non-public addresses unless
   `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked

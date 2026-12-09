@@ -165,6 +165,8 @@ def request_details(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) ->
         raise NoDetailsSlotError
     at = datetime.fromtimestamp(slots[0], UTC)
     created = queue_details(queue, activity_id, user_id, only_missing=False, at=at)
+    if not created:  # one was queued meanwhile (a double submit): that one stands
+        release_slots(connection, slots)
     job = Job.fetch(job_id, connection=connection, serializer=serializer)
     return Enqueued(job.id, job.get_status().value, created=created)
 
@@ -243,6 +245,17 @@ def reserve_slots(redis: Redis, count: int, now: float | None = None) -> list[fl
     raise RuntimeError("could not reserve details slots")
 
 
+def release_slots(redis: Redis, slots: list[float]) -> None:
+    """Give back slots no job was queued in (one appeared meanwhile): their days' counts go
+    down again. The times themselves stay skipped, which only leaves a short gap."""
+    if not slots:
+        return
+    with redis.pipeline() as pipe:
+        for t in slots:
+            pipe.hincrby(DETAILS_PER_DAY_KEY, _day(t), -1)
+        pipe.execute()
+
+
 def backfill_key(user_id: uuid.UUID | str | None) -> str:
     """One details backfill at a time per user (or for everyone, from the Admin page)."""
     return f"strava:details-backfill:{user_id or 'all'}"
@@ -269,9 +282,13 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
             offset += BACKFILL_PAGE
     chosen = chosen[:count]
     slots = reserve_slots(queue.connection, len(chosen)) if chosen else []
-    queued = 0
+    queued, unused = 0, []
     for (activity_id, owner), t in zip(chosen, slots, strict=False):
-        queued += queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC))
+        if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
+            queued += 1
+        else:  # one was queued for it meanwhile
+            unused.append(t)
+    release_slots(queue.connection, unused)
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
     log.info(
