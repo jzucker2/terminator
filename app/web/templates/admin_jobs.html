@@ -31,14 +31,14 @@
     <form method="post" action="/admin/jobs/retry">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
       <input type="hidden" name="kind" value="{{ row.kind }}">
-      <button type="submit" class="small secondary-btn" data-confirm="Retry {{ row.failed }} failed {{ title | lower }} jobs?">Retry failed</button>
+      <button type="submit" class="small secondary-btn" data-confirm="Retry {{ row.failed }} failed job{{ 's' if row.failed != 1 else '' }} ({{ title }})?">Retry failed</button>
     </form>
     {% endif %}
     {% if row.failed %}
     <form method="post" action="/admin/jobs/clear">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
       <input type="hidden" name="kind" value="{{ row.kind }}">
-      <button type="submit" class="small danger" data-confirm="Clear {{ row.failed }} failed {{ title | lower }} jobs?" data-confirm-detail="They won't be retried, and their errors are deleted." data-confirm-button="Clear">Clear failed</button>
+      <button type="submit" class="small danger" data-confirm="Clear {{ row.failed }} failed job{{ 's' if row.failed != 1 else '' }} ({{ title }})?" data-confirm-detail="They won't be retried, and their errors are deleted." data-confirm-button="Clear">Clear failed</button>
     </form>
     {% endif %}
     {% if row.kind == "lookup_missing" %}

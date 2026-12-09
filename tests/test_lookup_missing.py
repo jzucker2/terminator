@@ -340,6 +340,11 @@ async def test_retry_is_offered_only_for_kinds_this_release_knows(client, source
     # Clearing works for any kind, the old one included.
     assert page.count("Clear failed") == 2
     assert 'name="kind" value="app.worker.jobs.renamed_long_ago"' in page
+    assert 'data-confirm="Retry 2 failed jobs (Weather)?"' in page
+    assert 'data-confirm="Clear 2 failed jobs (app.worker.jobs.renamed_long_ago)?"' in page
+    rows[0] = counts("weather", "nws").model_copy(update={"failed": 1})
+    page = (await client.get("/admin/jobs")).text
+    assert 'data-confirm="Clear 1 failed job (Weather)?"' in page
 
 
 async def test_clear_failed_from_the_admin_page(client, sources, queue):
