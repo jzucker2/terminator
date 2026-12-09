@@ -287,3 +287,25 @@ async def test_admin_jobs_page(client, sources):
     assert len(_rows(ActivityWeather)) == 1
     r = await client.post("/admin/jobs/cleanup", data={})  # no CSRF token
     assert r.status_code == 403
+
+
+def test_every_kind_of_job_has_a_title_on_the_admin_page():
+    from app.web.routes import JOB_TITLES
+
+    assert set(JOB_TITLES) == {kind for _, kind in jobs.JOB_KINDS.values()}
+
+
+async def test_retry_is_offered_only_for_kinds_this_release_knows(client, sources, monkeypatch):
+    from app.models.job import JobKindCounts
+
+    def counts(kind: str, source: str = "other") -> JobKindCounts:
+        return JobKindCounts(source=source, kind=kind, waiting=0, running=0, failed=2, finished=0)
+
+    # A failed job of an old release's kind can't be retried (POST answers 400): no button.
+    rows = [counts("weather", "nws"), counts("app.worker.jobs.renamed_long_ago")]
+    monkeypatch.setattr(job_service, "kind_counts", lambda q: rows)
+    await signup(client)
+    make_superuser()
+    page = (await client.get("/admin/jobs")).text
+    assert page.count("Retry failed") == 1
+    assert 'name="kind" value="weather"' in page

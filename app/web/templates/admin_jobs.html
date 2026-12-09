@@ -26,7 +26,7 @@
     <div><dt>Finished</dt><dd>{{ "{:,}".format(row.finished) }}</dd></div>
   </dl>
   <div class="job-actions">
-    {% if row.failed %}
+    {% if row.failed and row.kind in titles %}{# only kinds this release knows can be retried #}
     <form method="post" action="/admin/jobs/retry">
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
       <input type="hidden" name="kind" value="{{ row.kind }}">

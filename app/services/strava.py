@@ -655,7 +655,14 @@ def sync_one_activity(
         return False
     link = (account.user_id, account.athlete_id)
     client = authed_client(session, account)
-    activity = client.get_activity(activity_id)
+    try:
+        activity = client.get_activity(activity_id)
+    except exc.ObjectNotFound:
+        # Deleted (or made private) since the event: nothing to store, and nothing a retry
+        # would find. A delete event follows a deletion.
+        session.commit()
+        log.info("strava.webhook_activity_gone", activity_id=activity_id)
+        return False
     session.commit()  # hold nothing open across the Strava call
     if activity.athlete is None or activity.athlete.id != athlete_id:
         log.warning("strava.webhook_owner_mismatch", activity_id=activity_id)

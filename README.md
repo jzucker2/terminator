@@ -495,7 +495,9 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour).
 Running one again is safe: writes are upserts, and full syncs resume (see
 [Syncing](#syncing)). A sync waiting for its retry shows as `scheduled` and still counts as
-the user's one sync, so asking again returns it.
+the user's one sync, so asking again returns it; the account page says it will try again. A
+webhook event for an activity Strava no longer has (deleted or made private since) isn't a
+failure, so it isn't retried.
 
 **Admin › Jobs** (superusers; `GET /admin/jobs` in the API) shows every kind of job with how
 many are waiting (queued, rate limited, scheduled for a retry), running, failed and finished,
@@ -827,7 +829,9 @@ follow-up their owner turned on, and queues the usual lookup jobs: same job ids 
 activity already queued isn't queued twice), the same one-at-a-time limits and retries, and
 the same three switches, checked again when each runs. Its result says how many activities
 and lookups: `{"activities": 4, "queued": 6}`. Older activities are out of reach: NWS keeps
-only about a week of observations.
+only about a week of observations. A lookup that found nothing (outside the US, no station
+nearby) stores nothing, so those activities count as missing and are looked up again each
+time, until they're older than `FOLLOWUP_MAX_AGE_DAYS`.
 
 ### Weather (National Weather Service)
 

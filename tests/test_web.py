@@ -307,6 +307,31 @@ async def test_a_sync_from_the_account_page_has_retries(app, client, fake, queue
     assert job.retry_intervals == jobs.SYNC_RETRY.intervals
 
 
+async def test_a_sync_waiting_for_its_retry_says_so(app, client, fake, queue, monkeypatch):
+    import fakeredis
+    from rq import Queue, SimpleWorker
+
+    from app.services import strava
+    from app.worker.queue import get_queue
+
+    await signup(client)
+    await link_strava(client)
+    q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    job_id = parse_qs(urlparse(r.headers["location"]).query)["job"][0]
+
+    def down(*args, **kwargs):
+        raise RuntimeError("Strava is down")
+
+    monkeypatch.setattr(strava, "sync_activities", down)
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    box = (await client.get(f"/account/jobs/{job_id}")).text
+    assert ">scheduled<" in box
+    assert "try again by itself" in box
+    assert 'hx-trigger="every 30s"' in box  # still polled, but gently, while it waits
+
+
 async def test_sync_from_the_account_page(client, fake):
     await signup(client)
     r = await client.post("/account/sync", data={"csrf": csrf(client)})
