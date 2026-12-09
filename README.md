@@ -568,7 +568,7 @@ code never runs against an old schema.
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. If queueing it fails, the next maintenance run (a minute later) tries again; if the trickle job itself fails, it's retried like a follow-up (after 1, 10 and 60 minutes). Each run claims its share of the night's number in Redis before queueing (atomically) and gives back what it didn't queue, so a retry, or a second run that night, only queues what's left; a worker killed partway leaves that night short, never over. |
-| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
+| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The worker's counts for `/metrics` (in Redis) lose the same second at most; a count that can't be written is skipped, never failing the job it counts. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
 | Database changes | The `migrate` service runs before the API and worker start. |
@@ -735,7 +735,41 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   which would keep firing for a year), a backlog with `jobs{kind="strava_sync",
   state="waiting"} > 5`. If Redis can't be reached, the scrape still succeeds without it
   (alert on `absent(jobs)`).
+- **What the worker did**, counted in Redis by the worker (which has no `/metrics` of its own)
+  and served here at each scrape. They're counters, so use `rate()` or `increase()`; if Redis
+  loses them they start again from 0, which Prometheus treats as a reset. Every known series
+  is reported from the start, at 0.
+  - `followups_total{kind, result}`: each run of a follow-up job, retries included. `kind` is
+    `details`, `weather`, `air_quality` or `webhook`. `result` is what happened: for details
+    `fetched`, `had_details`, `gone` (Strava no longer has it), `inactive`, `not_linked`,
+    `revoked`, `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused`
+    (waited out such a pause) or `error`; for weather and air quality `stored`, `none`
+    (nothing found) or `skipped`; for webhooks `sent`, `failed` (the receiver failed it),
+    `gone`, `inactive`, `off` or `paused`. `error` is anything else that raised.
+  - `details_queued_total{by}` and `details_no_slot_total{by}`: full details jobs queued by
+    backfills (`by="backfill"`) and the nightly trickle (`by="trickle"`), and activities they
+    chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.
+  - `details_trickle_started_total`: nightly trickles queued (one a night while it's on).
+- **Where full details stand**, read at each scrape: `details_paused` (1 while details jobs
+  wait out a Strava rate limit), `details_slots_today` of `details_slots_per_day` (start times
+  given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `details_trickle_claimed` of
+  `details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
+- Without Redis, the scrape still succeeds, without `jobs` and everything read from Redis
+  above (alert on `absent(followups_total)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
+
+Some alerts these make easy:
+
+```promql
+# Strava rate-limited details jobs
+increase(followups_total{kind="details", result="rate_limited"}[1h]) > 0
+# Follow-ups failing (retried, but something's wrong)
+sum by (kind) (increase(followups_total{result=~"error|failed"}[1h])) > 5
+# Backfills and the trickle running out of the day's start times
+increase(details_no_slot_total[1d]) > 0
+# The trickle is on but didn't start in the last day and a bit
+details_trickle_per_night > 0 and increase(details_trickle_started_total[26h]) == 0
+```
 
 The requests are instrumented by
 [prometheus-fastapi-instrumentator](https://github.com/trallnag/prometheus-fastapi-instrumentator),
@@ -1294,13 +1328,17 @@ Bigger features, roughly in order:
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
 - [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
+- [x] **Worker metrics** (0.20.0): follow-up results, details jobs queued and refused by
+  backfills and the trickle, the trickle's start, and where details jobs stand (paused, the
+  day's start times, tonight's trickle), counted by the worker in Redis and served by
+  `/metrics`. See [Metrics](#metrics).
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
   429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
   `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
   the requests session `new_client` gives stravalib catches them all. Most calls run in the
   worker, which has no `/metrics` and never loads prometheus_client, so both processes add to
-  counters in Redis and the API's `/metrics` reads them at scrape time (as it does the user
-  gauge). Strava's calls to our webhook are already counted by the HTTP metrics, by route
+  counters in Redis (`app/core/counters.py`, as the worker's other counts do) and the API's
+  `/metrics` reads them at scrape time. Strava's calls to our webhook are already counted by the HTTP metrics, by route
   and status.
   - **Strava rate limiting as its own event**: today a 429 from Strava is only logged
     (`strava.gear_fetch_failed error=RateLimitExceeded`, after which a sync stops asking), and

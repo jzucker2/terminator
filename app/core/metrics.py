@@ -18,7 +18,8 @@ complete. With several worker processes each would report only its own counts an
 prometheus_client's multiprocess mode would be needed.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import structlog
 from fastapi import APIRouter, Depends, FastAPI, Response
@@ -31,20 +32,27 @@ from prometheus_client import (
     Info,
     generate_latest,
 )
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
 from prometheus_client.gc_collector import GCCollector
 from prometheus_client.platform_collector import PlatformCollector
 from prometheus_client.process_collector import ProcessCollector
+from prometheus_client.registry import Collector
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
 from prometheus_fastapi_instrumentator.routing import get_route_name
+from redis import Redis
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.api.deps import QueueDep, SessionDep, require_api_key
+from app.core import counters
+from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
+from app.services import server_settings
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
+from app.worker import followups
 
 log = structlog.get_logger(__name__)
 
@@ -76,6 +84,49 @@ def handler_label(info: instrumentator_metrics.Info) -> str:
     toggled = path[:-1] if path.endswith("/") else path + "/"
     target = get_route_name(Request({**scope, "path": toggled}), should_include_root_path=False)
     return target or UNMATCHED
+
+
+@dataclass(frozen=True)
+class RedisReading:
+    """What a scrape read from Redis about the worker's side."""
+
+    counters: list[counters.Sample]
+    details: followups.DetailsState
+
+
+class RedisCollector(Collector):
+    """Serves the last scrape's RedisReading: the worker's counters (app/core/counters.py)
+    and where full details jobs stand. Nothing at all when Redis couldn't be read, so
+    alerts on absent() notice, rather than counts that look current."""
+
+    def __init__(self) -> None:
+        self.reading: RedisReading | None = None
+
+    def collect(self) -> Iterator[Metric]:
+        reading = self.reading
+        if reading is None:
+            return
+        for counter in counters.COUNTERS:
+            family = CounterMetricFamily(counter.name, counter.help, labels=counter.labels)
+            for values, value in counters.label_values(reading.counters, counter):
+                family.add_metric(values, value)
+            yield family
+        d = reading.details
+        yield GaugeMetricFamily(
+            "details_paused",
+            "1 while full details jobs wait out a Strava rate limit (15 minutes), else 0",
+            value=int(d.paused),
+        )
+        yield GaugeMetricFamily(
+            "details_slots_today",
+            "Full details start times given out for today (UTC), of details_slots_per_day",
+            value=d.slots_today,
+        )
+        yield GaugeMetricFamily(
+            "details_trickle_claimed",
+            "How much of tonight's details_trickle_per_night the nightly trickle has claimed",
+            value=d.trickle_claimed,
+        )
 
 
 class Metrics:
@@ -130,6 +181,18 @@ class Metrics:
             ["source", "kind", "state"],
             registry=self.registry,
         )
+        self.details_slots_per_day = Gauge(
+            "details_slots_per_day",
+            "STRAVA_DETAILS_PER_DAY: full details start times given out a day, at most",
+            registry=self.registry,
+        )
+        self.trickle_per_night = Gauge(
+            "details_trickle_per_night",
+            "The nightly full details trickle's number (server setting; 0 = off)",
+            registry=self.registry,
+        )
+        self.redis = RedisCollector()
+        self.registry.register(self.redis)
         # The jobs series the last scrape set, so the next can drop any that went away.
         self.jobs_labels: set[tuple[str, str, str]] = set()
         # Start every series at 0, so rates and alerts work before the first event.
@@ -164,6 +227,10 @@ class Metrics:
         return generate_latest(self.registry)
 
 
+def _read_redis(redis: Redis) -> RedisReading:
+    return RedisReading(counters.read(redis), followups.details_state(redis))
+
+
 def metrics_router(metrics: Metrics) -> APIRouter:
     router = APIRouter()
     # Only an API key with the metrics scope gets in (see app/services/api_keys.py).
@@ -173,6 +240,8 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
         for state, n in (await user_counts(session)).items():
             metrics.users.labels(state).set(n)
+        metrics.details_slots_per_day.set(get_settings().strava_details_per_day)
+        metrics.trickle_per_night.set(await server_settings.adetails_per_night(session))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
         # Without Redis the other metrics still matter, so the jobs gauge just goes missing
         # (rather than showing stale counts) and the scrape succeeds.
@@ -182,6 +251,7 @@ def metrics_router(metrics: Metrics) -> APIRouter:
             log.warning("metrics.jobs_unavailable", error=type(e).__name__)
             metrics.jobs.clear()
             metrics.jobs_labels = set()
+            metrics.redis.reading = None
         else:
             current: set[tuple[str, str, str]] = set()
             for row in rows:
@@ -193,6 +263,11 @@ def metrics_router(metrics: Metrics) -> APIRouter:
             for labels in metrics.jobs_labels - current:
                 metrics.jobs.remove(*labels)
             metrics.jobs_labels = current
+            try:
+                metrics.redis.reading = await run_in_threadpool(_read_redis, queue.connection)
+            except RedisError as e:
+                log.warning("metrics.counters_unavailable", error=type(e).__name__)
+                metrics.redis.reading = None
         # Collecting reads /proc for the process metrics, so do it off the event loop.
         body = await run_in_threadpool(metrics.render)
         return Response(body, media_type=CONTENT_TYPE_LATEST)

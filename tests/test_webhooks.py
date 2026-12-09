@@ -708,3 +708,19 @@ async def test_a_superuser_can_turn_webhooks_off_for_everyone(client, receiver, 
     assert r.headers["location"] == "/admin?msg=webhooks_saved#webhooks"
     assert _deliver(hook["id"]) == "sent"
     assert "An admin turned webhooks off" not in (await client.get("/settings")).text
+
+
+async def test_deliveries_count_what_happened(client, receiver, queue):
+    from app.core import counters
+    from tests.test_counters import count
+
+    await signup(client)
+    hook = await _add_hook(client)
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+    receiver.status = 500
+    await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
+
+    def n(result: str) -> int:
+        return count(queue.connection, counters.FOLLOWUPS, kind="webhook", result=result)
+
+    assert (n("sent"), n("failed"), n("error")) == (1, 1, 0)

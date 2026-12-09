@@ -448,3 +448,46 @@ async def test_jobs_gauge_drops_kinds_that_went_away(
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert "old_kind" not in body
     assert 'jobs{kind="strava_sync",source="strava",state="failed"} 0.0' in body
+
+
+async def test_worker_counters_and_details_state_are_served(metrics_app, mclient, scrape_headers):
+    """What the worker counts in Redis, and where details jobs stand, at scrape time."""
+    from app.core import counters
+    from app.worker import followups
+
+    redis = metrics_app.state.test_queue.connection
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    # Every known series from the start, at 0, so alerts work before anything happens.
+    assert 'followups_total{kind="details",result="rate_limited"} 0.0' in body
+    assert 'details_queued_total{by="trickle"} 0.0' in body
+    assert "details_trickle_started_total 0.0" in body
+    assert "details_paused 0.0" in body
+    assert "details_slots_per_day " in body
+    assert "details_trickle_per_night 0.0" in body
+
+    counters.add(redis, counters.FOLLOWUPS, 3, kind="weather", result="stored")
+    followups.pause_details(redis)
+    followups.reserve_slots(redis, 2)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'followups_total{kind="weather",result="stored"} 3.0' in body
+    assert "details_paused 1.0" in body
+    assert "details_slots_today 2.0" in body
+    assert "# TYPE followups_total counter" in body
+
+
+async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, scrape_headers):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.worker.queue import get_queue
+
+    assert "followups_total" in (await mclient.get("/metrics", headers=scrape_headers)).text
+
+    class DownQueue:
+        def __getattr__(self, name: str) -> object:
+            raise RedisConnectionError("down")
+
+    metrics_app.dependency_overrides[get_queue] = DownQueue
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert "followups_total" not in r.text and "details_paused" not in r.text
+    assert "details_trickle_per_night" in r.text  # from the database, still there

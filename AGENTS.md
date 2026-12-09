@@ -58,6 +58,7 @@ app/
   core/time.py          with_server_tz(): naive query datetimes -> TIMEZONE setting
   core/security.py      JWT (access/refresh/strava_state), argon2 hashing, Fernet encryption
   core/metrics.py       Prometheus metrics via prometheus-fastapi-instrumentator, and /metrics
+  core/counters.py      Counters the worker adds to in Redis; /metrics serves them (no prometheus)
   models/               SQLModel tables AND request/response schemas, side by side
   api/deps.py           SessionDep, CurrentUser, QueueDep
   api/routes/           One router per area. Webhook router only mounts if enabled.
@@ -234,6 +235,26 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   one (so no instrumentator feature that registers there, such as its in-progress gauge).
   Add HTTP metrics as functions passed to `Instrumentator.add`. Label routes by template,
   never by raw path or ids.
+- **New features come with metrics.** When you add or change something that runs on its own
+  or can fail, be limited or run out (jobs, follow-ups, third-party calls, quotas, rate
+  limits, scheduled work, claims), add the metrics an operator would alert on, in the same
+  change: what happened (a counter by result, including failures and refusals), and how close
+  a limit is (a gauge of used against the limit). Skip what the HTTP metrics or the `jobs`
+  gauge already show. Where to count:
+  - In the API process: a metric on `Metrics` (`app/core/metrics.py`), recorded through a
+    module that doesn't import prometheus_client (as `app.core.auth_events` does).
+  - In the worker or anything else without `/metrics`: `counters.add(redis, COUNTER, ...)`
+    (`app/core/counters.py`), which `/metrics` serves as a counter at each scrape. Declare the
+    `Counter` there, list it in `COUNTERS` and its expected labels in `KNOWN` (so it's 0 from
+    the start). Follow-up jobs count their results through `followups._counted`; a new
+    follow-up kind adds its results to `FOLLOWUP_RESULTS`.
+  - State that already lives in Redis or the database (a pause, a day's usage, a setting): read
+    it at scrape time in `get_metrics` (Redis reads go in `_read_redis`, so they go missing
+    together when Redis is down), never kept in a process.
+  Labels come from small fixed sets (kinds, results), never ids, names, URLs or error text.
+  Document every new metric in README's Metrics section (with an example alert if it's one to
+  alert on), and test it: that it counts (`tests/test_counters.py`'s `count`) and that
+  `/metrics` serves it (`tests/test_metrics.py`).
 - **Web GUI** (`app/web/`): pages call the same services as the API, never duplicate queries
   in routes (move shared logic into `services/` first, as for API keys). Pages use `WebUser`
   (cookie login) and `render()`; every POST has `dependencies=[CSRFChecked]` and answers with

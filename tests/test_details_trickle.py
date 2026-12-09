@@ -250,3 +250,17 @@ async def test_users_take_turns(admin, fake, client):
     # Each user's newest, then each one's next, ...; the newest of a turn first.
     assert order == [10, 20, 11, 21, 12, 13, 14]
     assert {by_id[a][1] for a, _ in picked[:2]} == {first, second}
+
+
+async def test_the_trickle_counts_its_start_and_what_it_queued(admin, fake, monkeypatch):
+    from app.core import counters
+    from tests.test_counters import count
+
+    await _set(admin, 2)
+    redis = followups.get_queue().connection
+    monkeypatch.setattr(get_settings(), "timezone", NY)
+    now = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)  # 4am in New York
+    assert followups.maybe_start_trickle(followups.get_queue(), now)
+    assert count(redis, counters.TRICKLE_STARTED) == 1
+    assert count(redis, counters.DETAILS_QUEUED, by="trickle") == 2
+    assert count(redis, counters.DETAILS_QUEUED, by="backfill") == 0

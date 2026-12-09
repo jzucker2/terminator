@@ -29,6 +29,7 @@ leave most of Strava's rate limit to syncs.
 
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -41,6 +42,7 @@ from rq.job import Job
 from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, select
 
+from app.core import counters
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
@@ -83,14 +85,42 @@ BACKFILL_MAX = 100
 BACKFILL_PAGE = 500
 
 
+def _counted(kind: str, run: Callable[[], str]) -> str:
+    """Run a follow-up job's work and count its result (`counters.FOLLOWUPS`): what it
+    returns, or why it raised. Every run counts, retries included."""
+    redis: Redis = get_queue().connection
+    try:
+        result = run()
+    except DetailsPausedError:
+        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="paused")
+        raise
+    except strava.DetailsRateLimitedError:
+        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="rate_limited")
+        raise
+    except webhooks.DeliveryError:  # sent, and the receiver failed it
+        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="failed")
+        raise
+    except Exception:
+        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="error")
+        raise
+    counters.add(redis, counters.FOLLOWUPS, kind=kind, result=result)
+    return result
+
+
 def fetch_weather(activity_id: str) -> str:
-    with sync_session() as session:
-        return conditions.fetch_weather(session, uuid.UUID(activity_id))
+    def run() -> str:
+        with sync_session() as session:
+            return conditions.fetch_weather(session, uuid.UUID(activity_id))
+
+    return _counted("weather", run)
 
 
 def fetch_air_quality(activity_id: str) -> str:
-    with sync_session() as session:
-        return conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+    def run() -> str:
+        with sync_session() as session:
+            return conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+
+    return _counted("air_quality", run)
 
 
 class DetailsPausedError(Exception):
@@ -106,15 +136,21 @@ def fetch_details(activity_id: str, only_missing: bool = True) -> str:
     """Fetch and store an activity's full details (strava.fetch_details). Raises, so RQ
     retries it, when Strava's rate limit is used up or Strava can't be asked."""
     redis: Redis = get_queue().connection
-    if redis.exists(DETAILS_PAUSE_KEY):
-        raise DetailsPausedError("Strava's rate limit was used up a moment ago")
-    with sync_session() as session:
-        try:
-            return strava.fetch_details(session, uuid.UUID(activity_id), only_missing=only_missing)
-        except strava.DetailsRateLimitedError:
-            pause_details(redis)
-            log.warning("strava.details_rate_limited", activity_id=activity_id)
-            raise
+
+    def run() -> str:
+        if redis.exists(DETAILS_PAUSE_KEY):
+            raise DetailsPausedError("Strava's rate limit was used up a moment ago")
+        with sync_session() as session:
+            try:
+                return strava.fetch_details(
+                    session, uuid.UUID(activity_id), only_missing=only_missing
+                )
+            except strava.DetailsRateLimitedError:
+                pause_details(redis)
+                log.warning("strava.details_rate_limited", activity_id=activity_id)
+                raise
+
+    return _counted("details", run)
 
 
 def details_job_id(activity_id: uuid.UUID) -> str:
@@ -268,7 +304,7 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     are (an earlier backfill's, still scheduled), so running it again takes the next ones. The
     jobs start DETAILS_SPACING_S apart."""
     count = max(1, min(count, BACKFILL_MAX))
-    return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False)
+    return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False, by="backfill")
 
 
 @dataclass
@@ -281,8 +317,15 @@ class Progress:
 
 
 def _backfill(
-    owner_id: uuid.UUID | None, count: int, *, in_turn: bool, progress: Progress | None = None
+    owner_id: uuid.UUID | None,
+    count: int,
+    *,
+    in_turn: bool,
+    by: str,
+    progress: Progress | None = None,
 ) -> dict[str, int]:
+    """Queue details jobs for up to `count` activities without full details, chosen from
+    the database, spaced out by reserve_slots. `by` (backfill, trickle) labels its counts."""
     queue = get_queue()
     progress = progress or Progress()
     user_id = str(owner_id) if owner_id else None
@@ -316,8 +359,10 @@ def _backfill(
         # it. Not the failed one's: its job may have been stored before the error (a Redis
         # timeout), and a running job must count towards the day. At worst one goes unused.
         release_slots(queue.connection, unused + slots[done + 1 :])
+        counters.add(queue.connection, counters.DETAILS_QUEUED, queued, by=by)
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
+    counters.add(queue.connection, counters.DETAILS_NO_SLOT, booked, by=by)
     log.info(
         "strava.details_backfill_queued",
         user_id=user_id,
@@ -368,6 +413,7 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     except Exception:
         redis.delete(key)  # not queued: the next maintenance run tries again
         raise
+    counters.add(redis, counters.TRICKLE_STARTED)
     log.info("strava.details_trickle_started", day=local.date().isoformat(), per_night=per_night)
     return True
 
@@ -416,7 +462,7 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
         return {"queued": 0, "no_slot": 0}
     progress = Progress()
     try:
-        return _backfill(None, claim, in_turn=True, progress=progress)
+        return _backfill(None, claim, in_turn=True, by="trickle", progress=progress)
     finally:
         # After an error while queueing a job, that one counts as used too: it may have been
         # stored before the error (as _backfill keeps its start time), and a retry mustn't
@@ -426,18 +472,43 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
             redis.decrby(tally, claim - used)
 
 
+@dataclass(frozen=True)
+class DetailsState:
+    """Where full details jobs stand, for /metrics."""
+
+    paused: bool  # Strava rate-limited one a moment ago (DETAILS_PAUSE_KEY)
+    slots_today: int  # start times given out for today (UTC), of STRAVA_DETAILS_PER_DAY
+    trickle_claimed: int  # of today's night (local date), of details_per_night
+
+
+def details_state(redis: Redis, now: datetime | None = None) -> DetailsState:
+    """Read DetailsState from Redis (three reads). Raises RedisError if it can't."""
+    now = now or server_time.now()
+    day = now.astimezone(get_settings().timezone).date().isoformat()
+    with redis.pipeline(transaction=False) as pipe:
+        pipe.exists(DETAILS_PAUSE_KEY)
+        pipe.hget(DETAILS_PER_DAY_KEY, _day(now.timestamp()))
+        pipe.get(trickle_tally_key(day))
+        paused, slots, claimed = pipe.execute()
+    return DetailsState(bool(paused), int(slots or 0), int(claimed or 0))
+
+
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:
     job = get_current_job()
-    with sync_session() as session:
-        return webhooks.deliver(
-            session,
-            uuid.UUID(webhook_id),
-            event,
-            delivery_id,
-            uuid.UUID(activity_id) if activity_id else None,
-            # RQ counts retries down; none left means a failure now is the delivery's last.
-            last_attempt=job is None or not job.retries_left,
-        )
+
+    def run() -> str:
+        with sync_session() as session:
+            return webhooks.deliver(
+                session,
+                uuid.UUID(webhook_id),
+                event,
+                delivery_id,
+                uuid.UUID(activity_id) if activity_id else None,
+                # RQ counts retries down; none left means a failure now is the delivery's last.
+                last_attempt=job is None or not job.retries_left,
+            )
+
+    return _counted("webhook", run)
 
 
 def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
