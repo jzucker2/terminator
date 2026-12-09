@@ -29,6 +29,7 @@ _REGISTRIES = (
     "finished_job_registry",
     "failed_job_registry",
     "deferred_job_registry",
+    "ready_job_registry",
     "scheduled_job_registry",
     "canceled_job_registry",
 )
@@ -134,7 +135,7 @@ def summarize(queue: Queue, filters: JobFilters, limit: int) -> JobSummary:
 
 
 # Statuses as the admin Jobs page groups them.
-_WAITING = {"queued", "rate_limited", "scheduled", "deferred"}
+_WAITING = {"queued", "rate_limited", "scheduled", "deferred", "ready_to_enqueue"}
 
 
 def _all_infos(queue: Queue) -> list[tuple[JobInfo, Job]]:

@@ -14,11 +14,13 @@ from app.core.config import get_settings
 
 JOB_TIMEOUT_S = 60 * 30
 # Statuses that mean a job will still run (or is running). RATE_LIMITED: waiting for a slot
-# under its RateLimit (see enqueue).
+# under its RateLimit (see enqueue). DEFERRED: waiting for the jobs in its `after`;
+# READY_TO_ENQUEUE: they've ended, and it's on its way to the queue.
 ACTIVE_STATUSES = {
     JobStatus.QUEUED,
     JobStatus.STARTED,
     JobStatus.DEFERRED,
+    JobStatus.READY_TO_ENQUEUE,
     JobStatus.SCHEDULED,
     JobStatus.RATE_LIMITED,
 }

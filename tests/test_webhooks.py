@@ -613,3 +613,28 @@ async def test_parallel_adds_cant_pass_the_cap(client, receiver, monkeypatch):
     )
     assert sorted(r.status_code for r in results) == [201, 201, 400, 400, 400, 400]
     assert len((await client.get(HOOKS, headers=headers)).json()) == 2
+
+
+async def test_the_cap_on_the_settings_page(client, receiver, monkeypatch):
+    monkeypatch.setattr(webhooks, "MAX_PER_USER", 1)
+    await signup(client)
+    await _add_hook(client)
+    r = await client.post(
+        "/settings/webhooks",
+        data={"url": "https://hooks.example.com/2", "csrf": csrf(client)},
+    )
+    assert r.status_code == 400 and "up to 1 webhooks" in r.text
+
+
+def test_every_rq_status_is_known():
+    """A status RQ adds must be put in ACTIVE_STATUSES (it will still run) or not, on
+    purpose: one missed would let enqueue_once and enqueue_unless_active start a second job."""
+    from rq.job import JobStatus
+
+    from app.services import jobs as job_service
+    from app.worker.queue import ACTIVE_STATUSES
+
+    done = {JobStatus.FINISHED, JobStatus.FAILED, JobStatus.STOPPED, JobStatus.CANCELED}
+    not_yet = {JobStatus.CREATED}  # being built, before it's enqueued
+    assert set(JobStatus) == ACTIVE_STATUSES | done | not_yet
+    assert {s.value for s in ACTIVE_STATUSES} - {"started"} == job_service._WAITING

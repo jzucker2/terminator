@@ -175,7 +175,9 @@ async def create(
     await session.exec(select(User.id).where(col(User.id) == user_id).with_for_update())
     count = (await session.exec(select(func.count()).where(col(Webhook.user_id) == user_id))).one()
     if count >= MAX_PER_USER:
-        await session.rollback()
+        # Release the lock with a commit (nothing was written): a rollback would expire the
+        # objects the caller loaded, such as the user its page still needs.
+        await session.commit()
         raise WebhookError(f"You can have up to {MAX_PER_USER} webhooks.")
     secret = SECRET_PREFIX + secrets.token_urlsafe(32)
     row = Webhook(
