@@ -44,12 +44,23 @@ class JobFilters:
     since: datetime | None = None  # enqueued at or after; naive values use TIMEZONE
 
 
+# What RQ records for a job whose worker died, with a UTC time ("Moved to FailedJobRegistry,
+# due to AbandonedJobError, at 2026-12-09 00:34:57+00:00"): said plainly instead, without the
+# time, which is the job's `ended_at` (shown in local time beside it).
+ABANDONED = "AbandonedJobError"
+ABANDONED_TEXT = (
+    "The worker stopped while running it (a restart or crash), and it had no retries left "
+    f"({ABANDONED})."
+)
+
+
 def error_line(job: Job) -> str | None:
     """Last line of a failed job's traceback, e.g. "LookupError: ..."."""
     latest = job.latest_result()
     if latest is None or not latest.exc_string:
         return None
-    return latest.exc_string.strip().splitlines()[-1]
+    line = latest.exc_string.strip().splitlines()[-1]
+    return ABANDONED_TEXT if f"due to {ABANDONED}" in line else line
 
 
 def _job_ids(queue: Queue) -> list[str]:
