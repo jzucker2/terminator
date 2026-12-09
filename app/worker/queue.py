@@ -49,6 +49,7 @@ def enqueue(
     rate_limit: RateLimit | None = None,
     retry: Retry | None = None,
     after: list[str] | None = None,
+    timeout: int | None = None,
 ) -> Job:
     """Enqueue a job the way GET /jobs expects: owner in meta, kept for `job_result_ttl_s`.
 
@@ -59,7 +60,8 @@ def enqueue(
     (tests) runs jobs inline, one at a time, so the limit isn't passed there. With `retry`, a
     failed job runs again after its intervals. With `after` (job ids), it waits (status
     "deferred") until each of those has finished or failed for good; one waiting for a retry
-    still holds it back, and one that no longer exists doesn't.
+    still holds it back, and one that no longer exists doesn't. `timeout` (seconds) replaces
+    the queue's JOB_TIMEOUT_S: RQ stops a job that runs longer (JobTimeoutException).
     """
     meta = {"user_id": str(user_id)} if user_id is not None else {}
     return queue.enqueue(
@@ -71,6 +73,7 @@ def enqueue(
         rate_limit=rate_limit if queue.is_async else None,
         retry=retry,
         depends_on=Dependency(jobs=after, allow_failure=True) if after else None,
+        job_timeout=timeout,
     )
 
 
@@ -83,6 +86,7 @@ def enqueue_unless_active(
     rate_limit: RateLimit | None = None,
     retry: Retry | None = None,
     after: list[str] | None = None,
+    timeout: int | None = None,
 ) -> Job | None:
     """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
@@ -108,6 +112,7 @@ def enqueue_unless_active(
         rate_limit=rate_limit,
         retry=retry,
         after=after,
+        timeout=timeout,
     )
 
 

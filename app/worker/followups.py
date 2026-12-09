@@ -161,6 +161,7 @@ def queue_webhook(
         rate_limit=WEBHOOK_LIMIT,
         retry=WEBHOOK_RETRY,
         after=after,
+        timeout=webhooks.DELIVERY_LIMIT_S,
     )
     return job is not None
 

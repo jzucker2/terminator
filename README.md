@@ -940,8 +940,10 @@ def valid(secret: str, header: str, body: bytes) -> bool:
 
 #### Delivery and retries
 
-- **Success** is any 2xx within 10 seconds. Anything else (a timeout, a 4xx or 5xx, or a
-  redirect, which is never followed) is a failed attempt: it's recorded on the webhook
+- **Success** is any 2xx. Connecting and each read get 10 seconds, and the whole attempt 60
+  (RQ's job timeout), so a receiver can't hold the worker by answering a byte at a time.
+  Anything else (a timeout, a 4xx or 5xx, or a redirect, which is never followed) is a failed
+  attempt: it's recorded on the webhook
   (Settings shows it, in the server's time zone) and retried after 1 minute, 10 minutes, 1
   hour and 6 hours. After the last, the job shows as failed in Admin › Jobs (`source`
   `webhooks`, `kind` `webhook`).
@@ -950,8 +952,8 @@ def valid(secret: str, header: str, body: bytes) -> bool:
   failed for good. A lookup waiting for a retry holds it back, so a weather outage can delay
   it by over an hour. Retrying a failed lookup by hand doesn't send it again.
 - **At most 4 deliveries run at once** across all users (an RQ `RateLimit`). They share the
-  worker with Strava syncs; a receiver that never answers holds it for up to 10 seconds per
-  address it's tried at.
+  worker with Strava syncs; a slow or silent receiver holds it for at most 60 seconds an
+  attempt.
 - **Nothing is sent** for a deactivated user, a webhook removed meanwhile, or a paused one
   (tests aside).
 

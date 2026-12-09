@@ -43,6 +43,7 @@ from typing import Any
 
 import httpx
 import structlog
+from rq.timeouts import JobTimeoutException
 from sqlmodel import Session, col, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -58,7 +59,11 @@ from app.models.webhook import WebhookPublic
 log = structlog.get_logger(__name__)
 
 MAX_PER_USER = 10
-TIMEOUT_S = 10.0
+TIMEOUT_S = 10.0  # httpx's, for each connect and each read
+# The most a delivery may take in all (its job's RQ timeout, followups.queue_webhook): a
+# receiver can't keep the worker by answering a byte every few seconds, each read inside
+# TIMEOUT_S. Room for 3 addresses' connect timeouts and an answer.
+DELIVERY_LIMIT_S = 60
 SECRET_PREFIX = "whsec_"  # noqa: S105 (a label, not a secret)
 ACTIVITY_CREATED = "activity.created"
 PING = "ping"
@@ -383,6 +388,8 @@ def deliver(
         status = _post(target(url), headers, body)
     except WebhookError as e:  # the host moved to a private address, or vanished
         error = str(e)
+    except JobTimeoutException:  # RQ's alarm, at DELIVERY_LIMIT_S: record it, then fail
+        error = f"No complete answer within {DELIVERY_LIMIT_S} seconds."
     except httpx.TimeoutException:
         error = f"No answer within {TIMEOUT_S:g} seconds."
     except httpx.HTTPError as e:  # its message holds the URL: keep only the kind

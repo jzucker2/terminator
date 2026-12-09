@@ -638,3 +638,28 @@ def test_every_rq_status_is_known():
     not_yet = {JobStatus.CREATED}  # being built, before it's enqueued
     assert set(JobStatus) == ACTIVE_STATUSES | done | not_yet
     assert {s.value for s in ACTIVE_STATUSES} - {"started"} == job_service._WAITING
+
+
+async def test_a_receiver_cant_hold_the_worker(client, receiver, monkeypatch):
+    """httpx's timeout is per read, so a receiver answering a byte every few seconds could keep
+    a delivery going for the job's whole timeout. Each delivery has DELIVERY_LIMIT_S in all,
+    RQ's own alarm, and the attempt is recorded as failed. A real worker runs it here."""
+    monkeypatch.setattr(webhooks, "DELIVERY_LIMIT_S", 1)
+    monkeypatch.setattr(followups, "WEBHOOK_RETRY", None)  # one attempt
+    await signup(client)
+    hook = await _add_hook(client)
+
+    def trickle(request: httpx.Request) -> httpx.Response:
+        time.sleep(5)  # stands in for a slow drip of response bytes
+        return httpx.Response(200)
+
+    monkeypatch.setattr(receiver, "handle", trickle)
+    q = Queue("hooks", connection=fakeredis.FakeRedis(), is_async=True)
+    assert followups.queue_webhook(q, uuid.UUID(hook["id"]), _user_id(), None)
+    job = Job.fetch(followups.webhook_job_id(uuid.UUID(hook["id"]), None), connection=q.connection)
+    assert job.timeout == 1
+    started = time.monotonic()
+    SimpleWorker([q], connection=q.connection).work(burst=True, max_jobs=1)
+    assert time.monotonic() - started < 4  # stopped at the limit, not after the answer
+    row = _hook_row(hook["id"])
+    assert row.last_error == "No complete answer within 1 seconds." and row.last_status is None
