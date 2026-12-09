@@ -18,14 +18,14 @@ stay in Redis, one per activity, for good).
 import uuid
 
 import structlog
-from rq import RateLimit, Retry
+from rq import Queue, RateLimit, Retry
 from sqlmodel import col, select
 
 from app.core import time as server_time
 from app.core.db import sync_session
 from app.models import StravaActivity, User
 from app.services import conditions
-from app.worker.queue import enqueue, get_queue
+from app.worker.queue import enqueue_unless_active, get_queue
 
 log = structlog.get_logger(__name__)
 
@@ -69,24 +69,56 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         return
     queue = get_queue()
     for activity_id in chosen:
-        if weather:
-            enqueue(
-                queue,
-                fetch_weather,
-                str(activity_id),
-                user_id=user_id,
-                job_id=f"weather-{activity_id}",
-                rate_limit=NWS_LIMIT,
-                retry=RETRY,
-            )
-        if air:
-            enqueue(
-                queue,
-                fetch_air_quality,
-                str(activity_id),
-                user_id=user_id,
-                job_id=f"air-quality-{activity_id}",
-                rate_limit=AIRNOW_LIMIT,
-                retry=RETRY,
-            )
+        queue_lookups(queue, activity_id, user_id, weather=weather, air_quality=air)
     log.info("conditions.queued", user_id=str(user_id), count=len(chosen))
+
+
+def queue_lookups(
+    queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID, *, weather: bool, air_quality: bool
+) -> int:
+    """Queue an activity's lookups (one job per source, id per activity, skipped while one is
+    already pending). Returns how many were queued."""
+    queued = 0
+    if weather:
+        job = enqueue_unless_active(
+            queue,
+            f"weather-{activity_id}",
+            fetch_weather,
+            str(activity_id),
+            user_id=user_id,
+            rate_limit=NWS_LIMIT,
+            retry=RETRY,
+        )
+        queued += job is not None
+    if air_quality:
+        job = enqueue_unless_active(
+            queue,
+            f"air-quality-{activity_id}",
+            fetch_air_quality,
+            str(activity_id),
+            user_id=user_id,
+            rate_limit=AIRNOW_LIMIT,
+            retry=RETRY,
+        )
+        queued += job is not None
+    return queued
+
+
+def missing_key(user_id: uuid.UUID | str | None) -> str:
+    """One "look up missing" at a time per user (or for everyone, from the Admin page)."""
+    return f"conditions:missing:{user_id or 'all'}"
+
+
+def lookup_missing(user_id: str | None = None) -> dict[str, int]:
+    """Queue lookups for eligible activities with no weather or air quality yet (see
+    conditions.missing), for one user or everyone. Reads our database only, never Strava; the
+    lookups themselves are the usual jobs, with their rate limits and retries."""
+    with sync_session() as session:
+        found = conditions.missing(session, uuid.UUID(user_id) if user_id else None)
+    queue = get_queue()
+    queued = sum(
+        queue_lookups(queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality)
+        for m in found
+    )
+    log.info("conditions.missing_queued", user_id=user_id, activities=len(found), jobs=queued)
+    return {"activities": len(found), "queued": queued}

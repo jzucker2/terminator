@@ -23,12 +23,14 @@ the GUI, uv, Docker Compose.
   - [Timezone](#timezone)
   - [Jobs](#jobs)
   - [How jobs run, and what happens when something fails](#how-jobs-run-and-what-happens-when-something-fails)
+  - [Why RQ](#why-rq)
   - [Superusers](#superusers)
   - [API keys](#api-keys)
   - [Metrics](#metrics)
 - [Activity follow-ups](#activity-follow-ups)
   - [Turning follow-ups on and off](#turning-follow-ups-on-and-off)
   - [How follow-ups run](#how-follow-ups-run)
+  - [Looking up missing weather and air quality](#looking-up-missing-weather-and-air-quality)
   - [Weather (National Weather Service)](#weather-national-weather-service)
   - [Air quality (EPA AirNow)](#air-quality-epa-airnow)
   - [Adding a follow-up](#adding-a-follow-up)
@@ -194,6 +196,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
+| `POST /activities/conditions/lookup-missing` | Queue weather and air quality lookups for your recent activities that lack them, without calling Strava (see [Looking up missing](#looking-up-missing-weather-and-air-quality)); one per user at a time |
 | `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
 | `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
@@ -203,6 +206,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
+| `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying a kind's failed jobs (see [Jobs](#jobs)) |
+| `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](#metrics)) |
@@ -242,9 +247,15 @@ are upserts keyed on Strava's id, so syncing the same activity twice just update
   (e.g. a watch that synced days after the workout) and edits to recent ones (a new name, a
   changed sport type or gear). Edits to anything older than that window aren't seen; run a
   full sync, or turn on the webhook, to catch them.
-- **Full (`full=true`):** fetches every activity again. Linking Strava always runs one. Until
-  a sync has completed, every sync is a full one, so a backfill that failed partway is
-  finished by the next run instead of leaving a gap.
+- **Full (`full=true`):** fetches every activity again, newest first. Linking Strava always
+  runs one. Until a sync has completed, every sync is a full one, so a backfill that failed
+  partway is finished by the next run instead of leaving a gap.
+- **Full syncs resume.** A full sync saves its place after each batch (the oldest activity
+  it has stored so far, in `strava_accounts.backfill_before`). If it's interrupted (the
+  worker restarts, Strava fails) and runs again, by its retry or the next sync, it carries on
+  from there instead of paging through years of activities again. Once it completes, the
+  place is cleared, and the next incremental sync starts from when that full sync *began*, so
+  activities uploaded meanwhile aren't missed. Relinking to a different athlete clears it.
 
 The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also fetches gear
 (see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](#jobs)).
@@ -478,6 +489,26 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 - Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
   (see [Superusers](#superusers)).
 
+**Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
+they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour).
+Running one again is safe: writes are upserts, and full syncs resume (see
+[Syncing](#syncing)). A sync waiting for its retry shows as `scheduled` and still counts as
+the user's one sync, so asking again returns it.
+
+**Admin › Jobs** (superusers; `GET /admin/jobs` in the API) shows every kind of job with how
+many are waiting (queued, rate limited, scheduled for a retry), running, failed and finished,
+across all users:
+
+- **Retry failed** (`POST /admin/jobs/{kind}/retry-failed`) runs a kind's failed jobs again.
+  Syncs and missing-lookups go back through the one-per-user rule, so retrying never starts a
+  second sync for a user who already has one; their failed copies are removed.
+- **Check for stuck jobs now** (`POST /admin/jobs/cleanup`) runs RQ's cleanup straight away:
+  jobs whose worker died are retried (or marked failed when out of retries), and their
+  `STRAVA_SYNC_CONCURRENCY` slots are freed. The worker does this by itself every minute, so
+  the button only saves waiting.
+- **Look up missing for everyone**, on the missing-lookups card (see
+  [Looking up missing](#looking-up-missing-weather-and-air-quality)).
+
 ### How jobs run, and what happens when something fails
 
 Three services do the work, and each keeps a different part of it:
@@ -487,14 +518,16 @@ Three services do the work, and each keeps a different part of it:
 - **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
   the follow-ups for new activities (weather, air quality), which it queues itself from inside
-  a sync.
+  a sync. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
+  renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
+  jobs whose heartbeat has expired (their worker died).
 - **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
   sync per user" claims and the `RateLimit` slots. It saves to disk (`--appendonly yes`, on
   the `redisdata` volume), so it survives restarts.
 - **Postgres** holds what jobs produce. Syncs write activities in batches, each committed as
   it goes, and every write is an upsert keyed on Strava's id, so running a job again is safe.
   An incremental sync starts from the last sync that *completed*; until one has, every sync
-  is full.
+  is full. A full sync also stores its place, so a retry resumes rather than starting over.
 
 Before the API and worker start, the `migrate` service brings the database up to date, so new
 code never runs against an old schema.
@@ -502,16 +535,37 @@ code never runs against an old schema.
 | Event | What happens |
 | --- | --- |
 | API dies or updates, worker keeps going | Running jobs aren't affected; the API only queues jobs and reads results. The Jobs page and Sync button come back with the API. |
-| Worker dies or updates during a backfill | Docker asks RQ to stop and waits only 10 seconds (its default), so a long sync gets killed. Batches already saved stay saved. The job looks "started" until RQ notices the worker is gone (its heartbeat stops), then it's marked failed. Until then, the Sync button thinks a sync is still running, and the job holds its `STRAVA_SYNC_CONCURRENCY` slot. Strava syncs aren't retried automatically; the next sync is a full one and catches up. Weather and air quality jobs have retries, so they run again. |
-| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail (untested). The containers restart on their own (`unless-stopped`). |
+| Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
+| Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way. |
+| Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. |
+| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
 | Database changes | The `migrate` service runs before the API and worker start. |
 
-**Jobs aren't lost.** They live in Redis, not in the API or worker containers. The weak spot is
-a long Strava sync during a worker update: it's cut off, stays "running" for a while, and
-isn't retried (see the to-do below). None of these failures has a test yet: the test queue
-runs jobs immediately, so a job can't be interrupted.
+**Jobs aren't lost.** They live in Redis, not in the API or worker containers, and an
+interrupted one is found within minutes and retried; a full sync picks up where it stopped.
+`tests/test_job_recovery.py` covers it with a real (fake-Redis) worker: a job abandoned
+mid-run is retried or failed, its rate-limit slot and claim are freed or held as described,
+and a lost claim or job doesn't block the next sync. `tests/test_sync_resume.py` covers
+resuming. A real Redis restart isn't tested.
+
+### Why RQ
+
+We stayed on [RQ](https://python-rq.org/) and added a small layer of our own (the worker
+timings, `enqueue_once` claims, retries, resumable syncs, the admin Jobs page and the `jobs`
+metric) rather than move. Considered:
+
+- **[Procrastinate](https://procrastinate.readthedocs.io/)** (Postgres): would drop Redis
+  for jobs and get transactional enqueueing, but means rewriting every job, the claims, the
+  rate limits and `GET /jobs`.
+- **[BullMQ](https://docs.bullmq.io/)** (Redis, used by Immich, which inspired the Jobs page):
+  its Python port is labelled alpha and asyncio-only, while our jobs are sync (stravalib).
+- **[Dramatiq](https://dramatiq.io/)**: no way to list jobs, which `GET /jobs` and the Jobs
+  page need.
+
+RQ already had what was missing underneath (heartbeats, abandoned-job cleanup, `Retry`,
+`RateLimit`); it needed shorter timings, retries on our jobs and a way to see and act on them.
 
 ### Superusers
 
@@ -520,7 +574,8 @@ A superuser is an ordinary user with the `is_superuser` flag set. It allows:
 - `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs such as
   Strava webhook events. Everyone else gets `403` for `all_users=true`.
 - Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
-- The Admin page and `/admin` API: accounts (deactivate, log out everywhere) and invites.
+- The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites, and
+  background jobs (see [Jobs](#jobs)).
 
 Superusers have no other extra access.
 
@@ -640,6 +695,12 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   standard ones share `method="other"`. A trailing-slash redirect (`/x/` answered with `307`
   to `/x`) is labelled with the template it redirects to. `status` is the exact code (`200`, `401`). Scrapes of
   `/metrics` itself aren't counted.
+- `jobs{source, kind, state}`: background jobs across all users, counted in Redis at each
+  scrape. `state` is `waiting` (queued, rate limited or scheduled for a retry), `running`,
+  `failed` or `finished` (kept for `JOB_RESULT_TTL_S`). Every known kind is always reported,
+  so an alert such as `jobs{state="failed"} > 0` or `jobs{kind="strava_sync",
+  state="waiting"} > 5` works from the start. If Redis can't be reached, the scrape still
+  succeeds without it (alert on `absent(jobs)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
 
 The requests are instrumented by
@@ -729,7 +790,8 @@ its data up and stores it in its own table (`activity_weather`, `activity_air_qu
 values in SI columns, the full response in `raw`); running one again just updates the row.
 
 - **Only new, recent activities.** A full sync of years of activities doesn't send thousands
-  of requests, and there's no backfill (NWS keeps only about a week of observations anyway).
+  of requests. Gaps among recent ones can be filled without Strava (see
+  [Looking up missing](#looking-up-missing-weather-and-air-quality)).
 - **One at a time per service.** Each follow-up's jobs run one at a time across all users (an
   RQ `RateLimit`), which is polite to free services and keeps well inside AirNow's hourly
   limit.
@@ -739,6 +801,29 @@ values in SI columns, the full response in `raw`); running one again just update
   US, no station or reporting area nearby) isn't a failure: nothing is stored and nothing is
   retried.
 - **US only**, for both services so far.
+
+### Looking up missing weather and air quality
+
+Follow-ups start only when an activity is stored for the first time, so some recent activities
+can lack them: you turned a follow-up on after they synced, a superuser turned one back on or
+set up `AIRNOW_API_KEY`, or a lookup failed after its retries. A Strava sync wouldn't help
+(the activities aren't new), so a separate action fills the gaps from what's already stored,
+**without calling Strava**:
+
+- **Settings › Weather and air quality › Look up missing weather and air quality** (shown
+  when one is on for you and available), or `POST /activities/conditions/lookup-missing`:
+  your activities.
+- **Admin › Jobs › Look up missing for everyone**, or
+  `POST /admin/conditions/lookup-missing`: every user's.
+
+Either queues one `lookup_missing` job (one per user, or one for everyone, at a time; asking
+again returns it with `"already_queued": true`). It finds outdoor activities with a start
+location from the last `FOLLOWUP_MAX_AGE_DAYS` that have no weather or air quality row for a
+follow-up their owner turned on, and queues the usual lookup jobs: same job ids (so an
+activity already queued isn't queued twice), the same one-at-a-time limits and retries, and
+the same three switches, checked again when each runs. Its result says how many activities
+and lookups: `{"activities": 4, "queued": 6}`. Older activities are out of reach: NWS keeps
+only about a week of observations.
 
 ### Weather (National Weather Service)
 
@@ -946,48 +1031,18 @@ Bigger features, roughly in order:
     `X-RateLimit-Usage` headers (15-minute and daily, both for all requests and for reads) as
     gauges, e.g. `terminator_strava_rate_limit_usage{window="15m"}` beside
     `terminator_strava_rate_limit{window="15m"}`, so an alert can fire before the limit is hit.
-  - **Syncs waiting on our own limit**: syncs held by `STRAVA_SYNC_CONCURRENCY` show as
-    `rate_limited` in `GET /jobs` only. A gauge of jobs by status and kind, counted at scrape
-    time like the user gauge, would put them in `/metrics` too (and show a stuck "started"
-    sync; see "Interrupted jobs").
-- [ ] **Interrupted jobs**: today an interrupted Strava sync isn't retried and keeps looking
-  "started" until RQ cleans it up (see
-  [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)). Give sync jobs a
-  `Retry`, so RQ's cleanup runs an abandoned one again (safe: writes are upserts); give the
-  worker a longer `stop_grace_period` in both compose files, so an update lets a batch
-  finish; and add tests that simulate an abandoned job (a worker that stops mid-job, then
-  StartedJobRegistry cleanup) and a Redis restart.
-- [ ] **Look up missing weather and air quality, without Strava**: follow-ups start only
-  when an activity is stored for the first time, so a full Strava sync never fills gaps (it
-  would spend Strava calls and queue nothing). Gaps happen when a user turns a source on after
-  activities synced, a superuser turns one back on or sets up `AIRNOW_API_KEY`, or a job fails
-  after its retries. Everything a lookup needs is already stored (start location and time,
-  sport, trainer), so: a "Look up missing weather and air quality" action in Settings and the
-  API (and maybe per activity), which finds the user's eligible activities with no
-  `activity_weather` / `activity_air_quality` row and queues the same jobs (same job ids,
-  rate limits, retries and three switches), once per user at a time (`enqueue_once`). Limits:
-  NWS keeps about a week of observations, so weather can't go further back; AirNow's daily
-  historical endpoint could reach further (if it survived the 2026 change; check with a real
-  key), which would need its own age limit beyond `FOLLOWUP_MAX_AGE_DAYS`, still rate
-  limited for AirNow's hourly cap.
-- [ ] **Job queue overhaul**: the queue grew one feature at a time and is due a rethink as a
-  whole, rather than more patches. Known problems and wants, so far:
-  - interrupted Strava syncs aren't retried and look "started" until RQ's cleanup (see
-    "Interrupted jobs" above), holding the user's one-sync claim and a
-    `STRAVA_SYNC_CONCURRENCY` slot meanwhile;
-  - the `enqueue_once` claims and `RateLimit` slots live beside RQ's own state in Redis, so
-    a dead job can leave either held; there's no tool to see or clear a stuck one;
-  - no visibility in `/metrics`: jobs by status and kind, waits, failures (see "Strava
-    response metrics");
-  - work that should be triggerable on its own isn't: follow-up backfills (above), re-fetching
-    one activity's details or gear, without a Strava sync;
-  - long syncs are one job: splitting them into resumable pages (keeping their place) would
-    make interruptions cheap and progress visible;
-  - no tests of failure modes (a worker stopping mid-job, Redis restarting).
-
-  Options to weigh: keep RQ and add a small layer of our own (resumable jobs, a sweeper for
-  stuck claims, metrics), or move to a queue with these built in. Update "How jobs run, and
-  what happens when something fails" with whatever changes.
+- [x] **Interrupted jobs** (0.16.0): syncs and webhook events retry, the worker notices a
+  dead job within minutes, full syncs resume, and the worker gets 60 seconds to stop (see
+  [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)).
+- [x] **Look up missing weather and air quality, without Strava** (0.16.0): see
+  [Looking up missing](#looking-up-missing-weather-and-air-quality). Still open: AirNow's
+  daily historical endpoint could reach past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026
+  change; check with a real key), which would need its own age limit.
+- [x] **Job queue overhaul** (0.16.0): stayed on RQ with a layer of our own (see
+  [Why RQ](#why-rq)): the Admin › Jobs page, retrying failed jobs through the one-per-user
+  claims, a stuck-jobs check, the `jobs` metric and failure-mode tests. Still open:
+  re-fetching one activity's details or gear as a job of its own, and testing a real Redis
+  restart.
 - [ ] **Outbound webhook for new activities** (planned below). Weather and air quality, the
   first follow-ups, are built (see [Activity follow-ups](#activity-follow-ups)).
 

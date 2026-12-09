@@ -68,6 +68,27 @@ def enqueue(
     )
 
 
+def enqueue_unless_active(
+    queue: Queue,
+    job_id: str,
+    func: Callable[..., Any],
+    *args: Any,
+    user_id: uuid.UUID | str | None = None,
+    rate_limit: RateLimit | None = None,
+    retry: Retry | None = None,
+) -> Job | None:
+    """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
+    waiting or running (then None). For work keyed by what it's about (one lookup per activity
+    and source): asking again while it's pending is a no-op, and once it has finished or failed
+    it runs again, taking the id over (and leaving the failed jobs list)."""
+    if _active(queue, job_id) is not None:
+        return None
+    queue.failed_job_registry.remove(job_id)
+    return enqueue(
+        queue, func, *args, user_id=user_id, job_id=job_id, rate_limit=rate_limit, retry=retry
+    )
+
+
 @dataclass(frozen=True)
 class Enqueued:
     job_id: str
@@ -115,6 +136,7 @@ def enqueue_once(
     user_id: uuid.UUID | str | None = None,
     replace: bool = False,
     rate_limit: RateLimit | None = None,
+    retry: Retry | None = None,
 ) -> Enqueued:
     """Enqueue `func` unless a job claimed under `key` is still queued, waiting or running.
 
@@ -126,13 +148,22 @@ def enqueue_once(
     wait for a rate limit slot for as long as it takes. So once the job is enqueued the claim
     has no expiry. It's taken with a CLAIM_GRACE_S expiry only to cover the moment before the
     job exists: if the caller dies then, the claim disappears by itself. A claim whose job
-    has finished, failed or vanished is freed by the next call.
+    has finished, failed or vanished is freed by the next call. A job waiting to be retried
+    (status "scheduled") still holds its claim.
     """
     redis: Redis = queue.connection
     for _ in range(3):
         job_id = uuid.uuid4().hex
         if redis.set(key, job_id, nx=not replace, ex=CLAIM_GRACE_S):
-            job = enqueue(queue, func, *args, user_id=user_id, job_id=job_id, rate_limit=rate_limit)
+            job = enqueue(
+                queue,
+                func,
+                *args,
+                user_id=user_id,
+                job_id=job_id,
+                rate_limit=rate_limit,
+                retry=retry,
+            )
             _if_holds(redis, key, job_id, release=False)  # now it lasts as long as the job
             return Enqueued(job.id, job.get_status().value, created=True)
 

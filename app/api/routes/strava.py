@@ -200,6 +200,7 @@ async def _link(
             )
         )
         account.last_synced_at = None
+        account.backfill_before = account.backfill_started_at = None  # the old athlete's place
     account.athlete_id = athlete.id  # type: ignore[assignment]
     account.firstname = athlete.firstname
     account.lastname = athlete.lastname
@@ -220,6 +221,7 @@ async def _link(
         user_id=user_id,
         replace=not relinked,
         rate_limit=jobs.strava_sync_limit(),
+        retry=jobs.SYNC_RETRY,
     )
     return {
         "linked": True,
@@ -274,6 +276,7 @@ async def sync(
         full,
         user_id=user.id,
         rate_limit=jobs.strava_sync_limit(),
+        retry=jobs.SYNC_RETRY,
     )
     return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
 

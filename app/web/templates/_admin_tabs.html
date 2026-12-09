@@ -1,0 +1,6 @@
+{#- The admin pages. #}
+{%- set here = request.url.path %}
+<nav class="admin-tabs" aria-label="Admin pages">
+  <a href="/admin" {% if here == '/admin' %}aria-current="page"{% endif %}>Users and invites</a>
+  <a href="/admin/jobs" {% if here.startswith('/admin/jobs') %}aria-current="page"{% endif %}>Jobs</a>
+</nav>

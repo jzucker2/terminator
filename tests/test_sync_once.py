@@ -251,7 +251,8 @@ async def test_failed_sync_frees_its_slot(client, auth_headers, fake, async_queu
 
     monkeypatch.setattr(strava, "sync_activities", sync_failing_for_first)
     run_jobs(async_queue)
-    assert _status(async_queue, first["sync_job_id"]) == "failed"
+    # Waiting to be retried (jobs.SYNC_RETRY), without holding the slot meanwhile.
+    assert _status(async_queue, first["sync_job_id"]) == "scheduled"
     assert _status(async_queue, second["sync_job_id"]) == "finished"
 
 

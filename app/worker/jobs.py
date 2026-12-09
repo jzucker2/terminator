@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 import structlog
-from rq import RateLimit
+from rq import RateLimit, Retry
 
 from app.core.config import get_settings
 from app.core.db import sync_session
@@ -25,6 +25,14 @@ def strava_sync_key(user_id: uuid.UUID | str) -> str:
 def strava_sync_limit() -> RateLimit:
     """How many Strava syncs may be queued or running at once, across all users."""
     return RateLimit("strava-sync", get_settings().strava_sync_concurrency)
+
+
+# A failed or abandoned sync (a deploy killed the worker, Strava answered 5xx or 429) runs again
+# after these waits; 15 minutes is Strava's short rate-limit window. Full syncs resume where
+# they stopped (see strava.sync_activities), so a retry doesn't page through Strava again.
+SYNC_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
+# Webhook events are one activity each: retried like syncs.
+WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
@@ -60,6 +68,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (handle_strava_event, ("strava", "strava_webhook")),
         (followups.fetch_weather, ("nws", "weather")),
         (followups.fetch_air_quality, ("airnow", "air_quality")),
+        (followups.lookup_missing, ("conditions", "lookup_missing")),
     )
 }
 

@@ -99,8 +99,21 @@ class FakeStrava:
         return self._token(str(self.refresh_count + 1))
 
     def get_activities(self, after=None, before=None, limit=None):
-        self.calls.append(("get_activities", {"after": after, "token": self.access_token}))
-        for i, a in enumerate(self.activities):
+        """Like Strava: activities after `after` oldest first, otherwise newest first (before
+        `before`, if given)."""
+        self.calls.append(
+            ("get_activities", {"after": after, "before": before, "token": self.access_token})
+        )
+
+        def start(a: dict[str, Any]) -> datetime:
+            return datetime.fromisoformat(a["start_date"])
+
+        listed = sorted(self.activities, key=start, reverse=after is None)
+        if after is not None:
+            listed = [a for a in listed if start(a) > after]
+        if before is not None:
+            listed = [a for a in listed if start(a) < before]
+        for i, a in enumerate(listed):
             if self.fail_after is not None and i >= self.fail_after:
                 raise exc.Fault("500 Server Error")
             yield SummaryActivity.model_validate(a)

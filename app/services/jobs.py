@@ -13,11 +13,15 @@ from itertools import batched
 from rq import Queue
 from rq.job import Job
 from rq.rate_limit import RateLimitRegistry
+from rq.registry import clean_registries
 
 from app.core.config import get_settings
 from app.core.time import with_server_tz
-from app.models.job import JobInfo, JobSummary
-from app.worker.jobs import describe
+from app.models.job import JobInfo, JobKindCounts, JobSummary
+from app.worker import followups
+from app.worker import jobs as job_functions
+from app.worker.jobs import JOB_KINDS, describe
+from app.worker.queue import enqueue_once
 
 # Every place a job can be besides the queue itself.
 _REGISTRIES = (
@@ -116,3 +120,88 @@ def summarize(queue: Queue, filters: JobFilters, limit: int) -> JobSummary:
         retention_s=get_settings().job_result_ttl_s,
         items=items,
     )
+
+
+# Statuses as the admin Jobs page groups them.
+_WAITING = {"queued", "rate_limited", "scheduled", "deferred"}
+
+
+def _all_infos(queue: Queue) -> list[tuple[JobInfo, Job]]:
+    found = []
+    for batch in batched(_job_ids(queue), _FETCH_BATCH, strict=False):
+        for job in Job.fetch_many(batch, connection=queue.connection, serializer=queue.serializer):
+            if job is not None and job.origin == queue.name:
+                found.append((_info(job), job))
+    return found
+
+
+def kind_counts(queue: Queue) -> list[JobKindCounts]:
+    """Every kind of job (each registered one, even with none yet), with counts by state."""
+    counts = {
+        kind: JobKindCounts(source=s, kind=kind, waiting=0, running=0, failed=0, finished=0)
+        for s, kind in JOB_KINDS.values()
+    }
+    for info, _ in _all_infos(queue):
+        row = counts.setdefault(
+            info.kind,
+            JobKindCounts(
+                source=info.source, kind=info.kind, waiting=0, running=0, failed=0, finished=0
+            ),
+        )
+        if info.status in _WAITING:
+            row.waiting += 1
+        elif info.status == "started":
+            row.running += 1
+        elif info.status == "failed":
+            row.failed += 1
+        elif info.status == "finished":
+            row.finished += 1
+    return list(counts.values())
+
+
+def _resubmit(queue: Queue, job: Job) -> None:
+    """Run a failed job again. Jobs that are one per user at a time go back through their
+    claim (enqueue_once), so a retry never runs beside one already queued for that user;
+    others are requeued as they were (same id and arguments)."""
+    kind = describe(job.func_name)[1]
+    owner = job.meta.get("user_id")
+    if kind == "strava_sync" and owner:
+        enqueue_once(
+            queue,
+            job_functions.strava_sync_key(owner),
+            job_functions.sync_strava_activities,
+            *job.args,
+            user_id=owner,
+            rate_limit=job_functions.strava_sync_limit(),
+            retry=job_functions.SYNC_RETRY,
+        )
+    elif kind == "lookup_missing":
+        target = job.args[0] if job.args else None
+        enqueue_once(
+            queue, followups.missing_key(target), followups.lookup_missing, target, user_id=owner
+        )
+    else:
+        queue.failed_job_registry.requeue(job)
+        return
+    queue.failed_job_registry.remove(job, delete_job=True)
+
+
+def retry_failed(queue: Queue, kind: str) -> int:
+    """Run every failed job of this kind again. Returns how many."""
+    requeued = 0
+    ids = queue.failed_job_registry.get_job_ids()
+    for batch in batched(ids, _FETCH_BATCH, strict=False):
+        for job in Job.fetch_many(batch, connection=queue.connection, serializer=queue.serializer):
+            if job is not None and describe(job.func_name)[1] == kind:
+                _resubmit(queue, job)
+                requeued += 1
+    return requeued
+
+
+def clean_up(queue: Queue) -> int:
+    """What a worker's maintenance does every minute (app/worker/worker.py), now: jobs whose
+    worker died are retried (if they have retries left) or moved to failed, freeing their
+    claims and rate limit slots. Returns how many such jobs there were."""
+    abandoned = len(queue.started_job_registry.get_expired_job_ids())
+    clean_registries(queue)
+    return abandoned

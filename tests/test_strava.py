@@ -422,7 +422,7 @@ async def test_new_activities_are_reported_once(client, auth_headers, fake, monk
     with sync_session() as s:
         rows = {a.strava_id: a for a in s.exec(select(StravaActivity))}
         user_id = s.exec(select(StravaAccount)).one().user_id
-    assert heard == [(user_id, [rows[1].id, rows[2].id])]
+    assert heard == [(user_id, [rows[2].id, rows[1].id])]  # a full sync lists newest first
 
     # Seen again by the next sync (the overlap), they aren't new; a third one is.
     heard.clear()

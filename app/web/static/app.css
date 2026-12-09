@@ -395,3 +395,10 @@ form.unlink { margin-top: 1rem; }
 .aqi-5::before { background: #8f3f97; }
 .aqi-6::before { background: #7e0023; }
 @media (forced-colors: active) { .aqi::before { display: none; } }
+/* Admin pages: Users and invites, Jobs. */
+.admin-tabs { display: flex; gap: 1.25rem; margin: -0.5rem 0 1.25rem; border-bottom: 1px solid var(--border); }
+.admin-tabs a { text-decoration: none; color: var(--muted); padding: 0.4rem 0; }
+.admin-tabs a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--admin); }
+.job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.job-actions:empty { display: none; }
+.job-kind .stats { margin-bottom: 0.75rem; }
