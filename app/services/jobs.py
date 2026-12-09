@@ -203,5 +203,11 @@ def clean_up(queue: Queue) -> int:
     worker died are retried (if they have retries left) or moved to failed, freeing their
     claims and rate limit slots. Returns how many such jobs there were."""
     abandoned = len(queue.started_job_registry.get_expired_job_ids())
-    clean_registries(queue)
+    # Under the workers' lock: two cleanups at once could both retry the same job, which
+    # would then run twice. Held by a worker, it's cleaning right now, which comes to the same.
+    if queue.acquire_maintenance_lock():
+        try:
+            clean_registries(queue)
+        finally:
+            queue.release_maintenance_lock()  # type: ignore[no-untyped-call]
     return abandoned

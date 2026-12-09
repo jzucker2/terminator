@@ -309,3 +309,16 @@ async def test_retry_is_offered_only_for_kinds_this_release_knows(client, source
     page = (await client.get("/admin/jobs")).text
     assert page.count("Retry failed") == 1
     assert 'name="kind" value="weather"' in page
+
+
+def test_a_lookup_queued_again_doesnt_inherit_the_old_results_expiry():
+    """RQ keeps an existing key's expiry when a job id is reused: a lookup queued over a
+    finished one would vanish from Redis when the old result expired, maybe before it ran."""
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue_unless_active(q, "weather-a1", noop)
+    SimpleWorker([q], connection=q.connection).work(burst=True)
+    key = Job.fetch("weather-a1", connection=q.connection).key
+    assert q.connection.ttl(key) > 0  # the finished result's expiry
+    assert enqueue_unless_active(q, "weather-a1", noop) is not None
+    assert q.connection.ttl(key) == -1  # a queued job never expires
+    assert "weather-a1" not in q.finished_job_registry.get_job_ids()

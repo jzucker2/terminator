@@ -81,9 +81,17 @@ def enqueue_unless_active(
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
     and source): asking again while it's pending is a no-op, and once it has finished or failed
     it runs again, taking the id over (and leaving the failed jobs list)."""
-    if _active(queue, job_id) is not None:
-        return None
-    queue.failed_job_registry.remove(job_id)
+    try:
+        old = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    except NoSuchJobError:
+        old = None
+    if old is not None:
+        if old.get_status() in ACTIVE_STATUSES:
+            return None
+        # Delete the finished or failed one (key and registry entry) rather than overwrite it:
+        # RQ keeps an existing key's expiry, so the new job would vanish when the old result
+        # expired, perhaps before it ran.
+        old.delete()
     return enqueue(
         queue, func, *args, user_id=user_id, job_id=job_id, rate_limit=rate_limit, retry=retry
     )

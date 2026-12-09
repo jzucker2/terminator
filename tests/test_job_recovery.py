@@ -254,3 +254,19 @@ def test_compose_gives_the_worker_time_to_finish_a_job(path):
     worker = yaml.safe_load((root / path).read_text())["services"]["worker"]
     # Docker's default is 10 s before SIGKILL; the worker gets longer to finish a job.
     assert worker["stop_grace_period"] == "60s"
+
+
+def test_check_now_leaves_it_to_a_worker_already_cleaning(q):
+    """Two cleanups at once could both retry a job (it would run twice): the button takes the
+    workers' maintenance lock, and skips if a worker holds it."""
+    job = enqueue(q, work, retry=Retry(max=2))
+    start_and_die(q, job)
+    expire(q, job)
+    assert q.acquire_maintenance_lock()  # a worker is cleaning
+    job_service.clean_up(q)
+    assert status(q, job.id) == "started"  # left to that worker
+    q.release_maintenance_lock()
+    job_service.clean_up(q)
+    assert status(q, job.id) == "queued"
+    assert Job.fetch(job.id, connection=q.connection).retries_left == 1  # retried once
+    assert not q.connection.exists(q.registry_cleaning_key)  # and the lock released
