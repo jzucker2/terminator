@@ -220,6 +220,20 @@ async def test_admin_jobs_api(client, auth_headers):
     assert r.status_code == 404
 
 
+async def test_admin_clear_failed_api(client, auth_headers, queue):
+    path = "/api/v1/admin/jobs"
+    enqueue(queue, boom)  # the test queue runs it inline: it fails
+    enqueue(queue, boom)
+    assert (await client.post(f"{path}/boom/clear-failed", headers=auth_headers)).status_code == 403
+    make_superuser()
+    # Any kind listed, even one this release doesn't know (it can't be retried).
+    r = await client.post(f"{path}/boom/clear-failed", headers=auth_headers)
+    assert r.json() == {"cleared": 2}
+    assert queue.failed_job_registry.get_job_ids() == []
+    r = await client.post(f"{path}/weather/clear-failed", headers=auth_headers)
+    assert r.json() == {"cleared": 0}
+
+
 def test_kind_counts():
     q = Queue("counts", connection=fakeredis.FakeRedis(), is_async=True)
     enqueue(q, followups.fetch_weather, "a1")
@@ -240,6 +254,20 @@ def test_retry_failed_lookups():
     assert job_service.retry_failed(q, "weather") == 1
     assert Job.fetch(job.id, connection=q.connection).get_status() == "queued"
     assert len(q.failed_job_registry.get_job_ids()) == 1  # the other kind stays failed
+
+
+def test_clear_failed():
+    q = Queue("clear", connection=fakeredis.FakeRedis(), is_async=True)
+    enqueue(q, boom)  # not a registered kind
+    weather = [enqueue(q, followups.fetch_weather, a) for a in ("a1", "a2")]
+    SimpleWorker([q], connection=q.connection).work(burst=True)  # all three fail
+    assert len(q.failed_job_registry.get_job_ids()) == 3
+    assert job_service.clear_failed(q, "weather") == 2
+    assert len(q.failed_job_registry.get_job_ids()) == 1  # the other kind stays
+    assert not any(Job.exists(j.id, connection=q.connection) for j in weather)  # deleted
+    assert {k.kind: k.failed for k in job_service.kind_counts(q)}["weather"] == 0
+    assert job_service.clear_failed(q, "boom") == 1  # an old release's kind can be cleared
+    assert job_service.clear_failed(q, "weather") == 0
 
 
 def test_retrying_failed_syncs_keeps_one_per_user(monkeypatch):
@@ -309,6 +337,22 @@ async def test_retry_is_offered_only_for_kinds_this_release_knows(client, source
     page = (await client.get("/admin/jobs")).text
     assert page.count("Retry failed") == 1
     assert 'name="kind" value="weather"' in page
+    # Clearing works for any kind, the old one included.
+    assert page.count("Clear failed") == 2
+    assert 'name="kind" value="app.worker.jobs.renamed_long_ago"' in page
+
+
+async def test_clear_failed_from_the_admin_page(client, sources, queue):
+    enqueue(queue, boom)  # fails inline
+    await signup(client)
+    data = {"kind": "boom", "csrf": csrf(client)}
+    assert (await client.post("/admin/jobs/clear", data=data)).status_code == 403
+    make_superuser()
+    assert (await client.post("/admin/jobs/clear", data={"kind": "boom"})).status_code == 403
+    r = await client.post("/admin/jobs/clear", data=data)
+    assert r.headers["location"] == "/admin/jobs?msg=jobs_cleared#boom"
+    assert queue.failed_job_registry.get_job_ids() == []
+    assert "Failed jobs cleared." in (await client.get(r.headers["location"])).text
 
 
 def test_a_lookup_queued_again_doesnt_inherit_the_old_results_expiry():

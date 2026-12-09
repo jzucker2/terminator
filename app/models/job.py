@@ -48,6 +48,10 @@ class RetryResult(SQLModel):
     requeued: int
 
 
+class ClearResult(SQLModel):
+    cleared: int
+
+
 class LookupQueued(SQLModel):
     job_id: str
     status: str

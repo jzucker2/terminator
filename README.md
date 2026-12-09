@@ -206,7 +206,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
-| `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying a kind's failed jobs (see [Jobs](#jobs)) |
+| `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](#jobs)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
@@ -505,7 +505,12 @@ across all users:
 
 - **Retry failed** (`POST /admin/jobs/{kind}/retry-failed`) runs a kind's failed jobs again.
   Syncs and missing-lookups go back through the one-per-user rule, so retrying never starts a
-  second sync for a user who already has one; their failed copies are removed.
+  second sync for a user who already has one; their failed copies are removed. Only kinds
+  this release knows can be retried.
+- **Clear failed** (`POST /admin/jobs/{kind}/clear-failed`, `{"cleared": 3}`) deletes a
+  kind's failed jobs and their errors, which are otherwise kept for a year: for failures
+  you've looked at and won't retry, or an old release's jobs (a renamed or removed job
+  function), which can't be retried.
 - **Check for stuck jobs now** (`POST /admin/jobs/cleanup`) runs RQ's cleanup straight away:
   jobs whose worker died are retried (or marked failed when out of retries), and their
   `STRAVA_SYNC_CONCURRENCY` slots are freed. The worker does this by itself every minute, so
@@ -703,7 +708,7 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   `/metrics` itself aren't counted.
 - `jobs{source, kind, state}`: background jobs across all users, counted in Redis at each
   scrape. `state` is `waiting` (queued, rate limited or scheduled for a retry), `running`,
-  `failed` (kept for a year, so it only grows until retried) or `finished` (kept for
+  `failed` (kept for a year, so it only grows until retried or cleared) or `finished` (kept for
   `JOB_RESULT_TTL_S`). Every known kind is always reported, so alerts work from the start:
   new failures with `delta(jobs{state="failed"}[15m]) > 0` (not `> 0` on the gauge itself,
   which would keep firing for a year), a backlog with `jobs{kind="strava_sync",

@@ -2,6 +2,7 @@
 
 import uuid
 
+import structlog
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
@@ -9,7 +10,13 @@ from app.api.deps import QueueDep, SessionDep, SuperUser
 from app.core import auth_events
 from app.models import User
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
-from app.models.job import CleanupResult, JobKindCounts, LookupQueued, RetryResult
+from app.models.job import (
+    CleanupResult,
+    ClearResult,
+    JobKindCounts,
+    LookupQueued,
+    RetryResult,
+)
 from app.models.server_setting import ConditionsSwitches, ConditionsSwitchesUpdate
 from app.models.user import AdminUser, AdminUserUpdate
 from app.services import conditions, users
@@ -17,6 +24,8 @@ from app.services import jobs as job_service
 from app.worker import followups
 from app.worker.jobs import JOB_KINDS
 from app.worker.queue import enqueue_once
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -121,6 +130,16 @@ async def retry_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> Ret
     if kind not in {k for _, k in JOB_KINDS.values()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown kind of job")
     return RetryResult(requeued=await run_in_threadpool(job_service.retry_failed, queue, kind))
+
+
+@router.post("/jobs/{kind}/clear-failed")
+async def clear_failed_jobs(kind: str, queue: QueueDep, admin: SuperUser) -> ClearResult:
+    """Delete every failed job of this kind, and its error (failed jobs are otherwise kept a
+    year). Any kind `GET /admin/jobs` lists, including an old release's, which can't be
+    retried; a kind with no failed jobs clears nothing."""
+    cleared = await run_in_threadpool(job_service.clear_failed, queue, kind)
+    log.info("admin.jobs_cleared", by=str(admin.id), kind=kind, count=cleared)
+    return ClearResult(cleared=cleared)
 
 
 @router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)

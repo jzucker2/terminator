@@ -63,8 +63,8 @@ app/
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
-  services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry failed
-                        (_resubmit), stuck-job cleanup (sync; call via threadpool)
+  services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
+                        clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)
   services/nws.py       Weather from api.weather.gov (httpx, sync; jobs only)
   services/airnow.py    Air quality from AirNow (httpx, sync; jobs only). Key is in the URL.
   services/conditions.py  Which activities get weather/air quality, the lookups, the reads

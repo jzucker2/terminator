@@ -186,16 +186,32 @@ def _resubmit(queue: Queue, job: Job) -> None:
     queue.failed_job_registry.remove(job, delete_job=True)
 
 
-def retry_failed(queue: Queue, kind: str) -> int:
-    """Run every failed job of this kind again. Returns how many."""
-    requeued = 0
+def _failed(queue: Queue, kind: str) -> list[Job]:
+    """Failed jobs of this kind (as `describe` names it, so an old release's kinds too)."""
+    found = []
     ids = queue.failed_job_registry.get_job_ids()
     for batch in batched(ids, _FETCH_BATCH, strict=False):
         for job in Job.fetch_many(batch, connection=queue.connection, serializer=queue.serializer):
             if job is not None and describe(job.func_name)[1] == kind:
-                _resubmit(queue, job)
-                requeued += 1
-    return requeued
+                found.append(job)
+    return found
+
+
+def retry_failed(queue: Queue, kind: str) -> int:
+    """Run every failed job of this kind again. Returns how many."""
+    failed = _failed(queue, kind)
+    for job in failed:
+        _resubmit(queue, job)
+    return len(failed)
+
+
+def clear_failed(queue: Queue, kind: str) -> int:
+    """Delete every failed job of this kind (otherwise kept a year), any kind, including an
+    old release's that can't be retried. Returns how many. Their errors go with them."""
+    failed = _failed(queue, kind)
+    for job in failed:
+        queue.failed_job_registry.remove(job, delete_job=True)
+    return len(failed)
 
 
 def clean_up(queue: Queue) -> int:

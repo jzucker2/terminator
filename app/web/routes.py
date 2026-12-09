@@ -143,6 +143,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
+    "jobs_cleared": ("ok", "Failed jobs cleared."),
     "jobs_checked": (
         "ok",
         "Checked for stuck jobs: any whose worker had died were retried or failed.",
@@ -1784,6 +1785,16 @@ async def admin_retry_jobs(
     n = await run_in_threadpool(job_service.retry_failed, queue, kind)
     log.info("web.jobs_retried", by=str(user.id), kind=kind, count=n)
     return redirect("/admin/jobs", "jobs_retried", _anchor=kind)
+
+
+@router.post("/admin/jobs/clear", dependencies=[CSRFChecked])
+async def admin_clear_jobs(
+    user: WebSuperuser, queue: QueueDep, kind: Annotated[str, Form()]
+) -> Response:
+    # Any kind the page lists, including an old release's (which can't be retried).
+    n = await run_in_threadpool(job_service.clear_failed, queue, kind)
+    log.info("web.jobs_cleared", by=str(user.id), kind=kind, count=n)
+    return redirect("/admin/jobs", "jobs_cleared", _anchor=kind)
 
 
 @router.post("/admin/jobs/cleanup", dependencies=[CSRFChecked])

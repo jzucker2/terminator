@@ -33,6 +33,13 @@
       <button type="submit" class="small secondary-btn" data-confirm="Retry {{ row.failed }} failed {{ title | lower }} jobs?">Retry failed</button>
     </form>
     {% endif %}
+    {% if row.failed %}
+    <form method="post" action="/admin/jobs/clear">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="kind" value="{{ row.kind }}">
+      <button type="submit" class="small danger" data-confirm="Clear {{ row.failed }} failed {{ title | lower }} jobs?" data-confirm-detail="They won't be retried, and their errors are deleted." data-confirm-button="Clear">Clear failed</button>
+    </form>
+    {% endif %}
     {% if row.kind == "lookup_missing" %}
     {% if switches.weather.on or switches.air_quality.on %}
     <form method="post" action="/admin/conditions/missing">
