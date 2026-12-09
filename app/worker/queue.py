@@ -140,6 +140,12 @@ def active_job(queue: Queue, job_id: str) -> Job | None:
     return job if job.get_status() in ACTIVE_STATUSES else None
 
 
+def active_ids(queue: Queue, job_ids: list[str]) -> set[str]:
+    """Which of these job ids are still queued, waiting or running (fetched in one go)."""
+    jobs = Job.fetch_many(job_ids, connection=queue.connection, serializer=queue.serializer)
+    return {job.id for job in jobs if job is not None and job.get_status() in ACTIVE_STATUSES}
+
+
 def _text(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
 

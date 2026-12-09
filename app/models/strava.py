@@ -157,6 +157,9 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     athlete_id: int | None = Field(default=None, sa_type=BigInteger, index=True)
     # Full Strava payload, so new fields can be backfilled without re-fetching.
     raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    # When a details job found Strava doesn't have it (deleted, or no longer this athlete's),
+    # so backfills stop choosing it; fetching its full details clears it.
+    details_gone_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class GearKind(StrEnum):

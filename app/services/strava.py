@@ -207,6 +207,7 @@ def detail_values(a: SummaryActivity) -> dict[str, Any]:
         "average_temp_c": _float(a.average_temp),
         "perceived_exertion": _float(a.perceived_exertion),
         "details_fetched_at": datetime.now(UTC),
+        "details_gone_at": None,
     }
 
 
@@ -901,6 +902,13 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
         detail = _fetch_detail(session, account, row.strava_id)
     except EditError as error:
         if error.code == "edit_not_found":
+            # Remembered, so backfills stop choosing it (and spending Strava calls on it).
+            session.exec(
+                update(StravaActivity)
+                .where(col(StravaActivity.id) == activity_id)
+                .values(details_gone_at=datetime.now(UTC))
+            )
+            session.commit()
             return "gone"
         if error.code == "edit_rate_limited":
             raise DetailsRateLimitedError from None
@@ -914,7 +922,8 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
 
 def missing_details_query(user_id: uuid.UUID | None) -> Any:
     """Stored activities without full details (`details_fetched_at`), as (activity id, user
-    id), for one user or everyone: only those of the athlete their owner has linked now."""
+    id), for one user or everyone: only those of the athlete their owner has linked now, and
+    not ones a details job found Strava doesn't have (`details_gone_at`)."""
     query = (
         select(StravaActivity.id, StravaActivity.user_id)
         .join(
@@ -922,7 +931,10 @@ def missing_details_query(user_id: uuid.UUID | None) -> Any:
             (col(StravaAccount.user_id) == col(StravaActivity.user_id))
             & (col(StravaAccount.athlete_id) == col(StravaActivity.athlete_id)),
         )
-        .where(col(StravaActivity.details_fetched_at).is_(None))
+        .where(
+            col(StravaActivity.details_fetched_at).is_(None),
+            col(StravaActivity.details_gone_at).is_(None),
+        )
     )
     if user_id is not None:
         query = query.where(col(StravaActivity.user_id) == user_id)
@@ -930,13 +942,14 @@ def missing_details_query(user_id: uuid.UUID | None) -> Any:
 
 
 def missing_details(
-    session: Session, user_id: uuid.UUID | None, limit: int
+    session: Session, user_id: uuid.UUID | None, limit: int, offset: int = 0
 ) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """The newest `limit` of missing_details_query. Reads our database only, never Strava."""
+    """missing_details_query, newest first: `limit` of them from `offset`. Reads our database
+    only, never Strava."""
     query = missing_details_query(user_id).order_by(
         col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id)
     )
-    return [(a, u) for a, u in session.exec(query.limit(limit))]
+    return [(a, u) for a, u in session.exec(query.offset(offset).limit(limit))]
 
 
 def without_note(description: str | None) -> str:

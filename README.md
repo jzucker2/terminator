@@ -890,8 +890,11 @@ app) is what shapes how they're fetched:
   `backfill_details` job (one per user, or one for everyone, at a time; asking again returns
   it with `"already_queued": true`), which chooses the newest activities with no
   `details_fetched_at` **from what's stored, without calling Strava** (only those of a linked
-  athlete), passing over ones with a details job pending, so asking again takes the next
-  ones. At most 100 a run.
+  athlete), passing over ones with a details job pending (however many an earlier backfill
+  still has scheduled), so asking again takes the next ones. At most 100 a run. An activity
+  Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
+  API) and never chosen again, so it can't keep spending Strava calls; fetching its details
+  on its page clears the mark.
 - **Backfills are spaced out.** Their details jobs start 20 seconds apart (45 every 15
   minutes), one after another across every backfill and user, so syncs keep more than half
   of Strava's 15-minute allowance: 100 take about 35 minutes. They wait as `scheduled` jobs

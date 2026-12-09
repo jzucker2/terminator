@@ -330,3 +330,27 @@ async def test_a_failed_backfill_is_retried_through_its_claim(linked, async_queu
     assert job_service.retry_failed(async_queue, "details_backfill") == 1
     claim = async_queue.connection.get(followups.backfill_key(uid))
     assert claim is not None and claim.decode() != failed
+
+
+async def test_backfill_looks_past_any_number_of_pending_ones(linked, async_queue, monkeypatch):
+    monkeypatch.setattr(followups, "BACKFILL_PAGE", 2)
+    uid = str(_user_id())
+    assert followups.backfill_details(uid, 4) == {"queued": 4}  # 10 to 13, still scheduled
+    assert followups.backfill_details(uid, 1) == {"queued": 1}  # two pages of pending passed
+    registry = ScheduledJobRegistry(queue=async_queue)
+    assert followups.details_job_id(_activity(14).id) in registry.get_job_ids()
+    assert followups.backfill_details(uid, 1) == {"queued": 0}  # none left
+
+
+async def test_backfills_stop_choosing_what_strava_no_longer_has(linked, fake):
+    fake.missing.add(10)
+    uid = str(_user_id())
+    followups.backfill_details(uid, 1)
+    assert _activity(10).details_gone_at is not None
+    followups.backfill_details(uid, 1)
+    assert _details_calls(fake).count(10) == 1  # not asked again
+    assert _without_details() == {10, 12, 13, 14}  # 11 was next
+
+    fake.missing.discard(10)  # back (made public again, say): fetching it clears the mark
+    assert followups.fetch_details(str(_activity(10).id), False) == "fetched"
+    assert _activity(10).details_gone_at is None

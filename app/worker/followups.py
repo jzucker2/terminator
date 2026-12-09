@@ -42,7 +42,7 @@ from app.core import time as server_time
 from app.core.db import sync_session
 from app.models import StravaActivity, User
 from app.services import conditions, strava, webhooks
-from app.worker.queue import Enqueued, active_job, enqueue_unless_active, get_queue
+from app.worker.queue import Enqueued, active_ids, enqueue_unless_active, get_queue
 
 log = structlog.get_logger(__name__)
 
@@ -71,6 +71,8 @@ DETAILS_PAUSE_S = 15 * 60
 DETAILS_SPACING_S = 20
 DETAILS_NEXT_KEY = "strava:details:next_at"
 BACKFILL_MAX = 100
+# A backfill reads candidates this many at a time, until it has enough without a job pending.
+BACKFILL_PAGE = 500
 
 
 def fetch_weather(activity_id: str) -> str:
@@ -169,19 +171,23 @@ def backfill_key(user_id: uuid.UUID | str | None) -> str:
 def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     """Queue details jobs for the newest `count` (at most BACKFILL_MAX) activities without full
     details, for one user or everyone (strava.missing_details: our database only, never
-    Strava). Activities with a details job pending already are passed over, so running it again
-    takes the next ones. The jobs start DETAILS_SPACING_S apart."""
+    Strava). Activities with a details job pending already are passed over, however many there
+    are (an earlier backfill's, still scheduled), so running it again takes the next ones. The
+    jobs start DETAILS_SPACING_S apart."""
     count = max(1, min(count, BACKFILL_MAX))
     queue = get_queue()
+    owner_id = uuid.UUID(user_id) if user_id else None
+    chosen: list[tuple[uuid.UUID, uuid.UUID]] = []
+    offset = 0
     with sync_session() as session:
-        found = strava.missing_details(
-            session, uuid.UUID(user_id) if user_id else None, limit=count * 5
-        )
-    chosen = [
-        (activity_id, owner)
-        for activity_id, owner in found
-        if active_job(queue, details_job_id(activity_id)) is None
-    ][:count]
+        while len(chosen) < count:
+            page = strava.missing_details(session, owner_id, limit=BACKFILL_PAGE, offset=offset)
+            pending = active_ids(queue, [details_job_id(a) for a, _ in page])
+            chosen += [(a, u) for a, u in page if details_job_id(a) not in pending]
+            if len(page) < BACKFILL_PAGE:
+                break
+            offset += BACKFILL_PAGE
+    chosen = chosen[:count]
     start = reserve_slots(queue.connection, len(chosen)) if chosen else 0.0
     queued = 0
     for i, (activity_id, owner) in enumerate(chosen):
