@@ -745,7 +745,7 @@ Follow-ups are work that starts by itself when a **new** activity arrives (from 
 Strava webhook event), as background jobs of their own. Each one is optional. Weather and air
 quality: every user turns on the ones they want, a superuser can turn either off for everyone,
 and the server has to be set up for it. Outbound webhooks: a user adds them for their own
-activities; there's no switch for everyone yet (a superuser can only deactivate a user).
+activities, and a superuser can turn them all off for everyone.
 
 | Follow-up | What it adds | Server setup | Status |
 | --- | --- | --- | --- |
@@ -955,8 +955,8 @@ def valid(secret: str, header: str, body: bytes) -> bool:
 - **At most 4 deliveries run at once** across all users (an RQ `RateLimit`). They share the
   worker with Strava syncs; a slow or silent receiver holds it for at most 60 seconds an
   attempt.
-- **Nothing is sent** for a deactivated user, a webhook removed meanwhile, or a paused one
-  (tests aside).
+- **Nothing is sent** for a deactivated user, a webhook removed meanwhile, a paused one
+  (tests aside), or while a superuser has [turned webhooks off](#turning-webhooks-off-for-everyone).
 
 #### Pausing a webhook that keeps failing
 
@@ -967,6 +967,16 @@ While it's paused, new activities aren't queued for it and deliveries already qu
 skipped. Settings shows it as paused, with the last error. Fix the receiver, send a test (tests
 still go), then resume it (Resume, or `POST /webhooks/{id}/resume`). Activities that arrived
 while it was paused aren't sent afterwards.
+
+#### Turning webhooks off for everyone
+
+A superuser can stop every user's deliveries at once (say, while a receiver misbehaves):
+**Admin › Users and invites › Webhooks**, or `PATCH /admin/webhooks` `{"enabled": false}`
+(`GET /admin/webhooks` shows it). It's on by default and kept in `server_settings`, like the
+weather and air quality switches. While it's off, new activities queue no deliveries, and those
+already queued, tests included, are skipped when they run (no failure, nothing counted towards
+pausing); they aren't sent once it's back on. Users keep their webhooks, and Settings tells them
+it's off.
 
 #### Addresses, https and secrets
 

@@ -17,9 +17,13 @@ from app.models.job import (
     LookupQueued,
     RetryResult,
 )
-from app.models.server_setting import ConditionsSwitches, ConditionsSwitchesUpdate
+from app.models.server_setting import (
+    ConditionsSwitches,
+    ConditionsSwitchesUpdate,
+    WebhooksSwitch,
+)
 from app.models.user import AdminUser, AdminUserUpdate
-from app.services import conditions, users
+from app.services import conditions, users, webhooks
 from app.services import jobs as job_service
 from app.worker import followups
 from app.worker.jobs import JOB_KINDS
@@ -105,6 +109,22 @@ async def set_conditions_switches(
     isn't working. Fields left out stay as they are. Jobs already queued check again when they
     run, so they skip too."""
     return await conditions.set_switches(session, admin.id, body.weather, body.air_quality)
+
+
+@router.get("/webhooks")
+async def get_webhooks_switch(session: SessionDep, admin: SuperUser) -> WebhooksSwitch:
+    """Whether outbound webhook deliveries are on for everyone (the default)."""
+    return WebhooksSwitch(enabled=await webhooks.aenabled(session))
+
+
+@router.patch("/webhooks")
+async def set_webhooks_switch(
+    body: WebhooksSwitch, session: SessionDep, admin: SuperUser
+) -> WebhooksSwitch:
+    """Turn outbound webhook deliveries off (or back on) for everyone, e.g. while a receiver
+    misbehaves. Off, new activities queue none and deliveries already queued (tests too) are
+    skipped when they run; they aren't sent later. Users keep their webhooks."""
+    return WebhooksSwitch(enabled=await webhooks.set_enabled(session, admin.id, body.enabled))
 
 
 @router.get("/jobs")

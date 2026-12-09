@@ -80,7 +80,7 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         user = session.get(User, user_id)
         if user is None:
             return
-        hooks = webhooks.ids_for(session, user_id)
+        hooks = webhooks.ids_for(session, user_id) if webhooks.enabled(session) else []
         weather = air = False
         if conditions.weather_configured() or conditions.air_quality_configured():
             on = conditions.switches(session)

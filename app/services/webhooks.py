@@ -55,6 +55,7 @@ from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User
 from app.models.conditions import AirQualityPublic, WeatherPublic
 from app.models.strava import ActivityPublic
 from app.models.webhook import WebhookPublic
+from app.services import server_settings
 
 log = structlog.get_logger(__name__)
 
@@ -153,6 +154,27 @@ def target(url: str) -> Target:
     if parsed.scheme == "http" and any(map(_public, addresses)):
         raise WebhookError("Webhooks to public addresses must use https://.")
     return Target(parsed, addresses[:MAX_ADDRESSES])
+
+
+# --- The switch for everyone (server_settings) -----------------------------------------
+
+
+def enabled(session: Session) -> bool:
+    """Whether a superuser left webhooks on for everyone (the default)."""
+    return bool(server_settings.read(session, server_settings.WEBHOOKS)[server_settings.WEBHOOKS])
+
+
+async def aenabled(session: AsyncSession) -> bool:
+    found = await server_settings.aread(session, server_settings.WEBHOOKS)
+    return bool(found[server_settings.WEBHOOKS])
+
+
+async def set_enabled(session: AsyncSession, by: uuid.UUID, on: bool) -> bool:
+    """Turn deliveries on or off for everyone. Off, new activities queue none, and those
+    already queued (tests too) are skipped when they run; users keep their webhooks."""
+    await server_settings.write(session, by, {server_settings.WEBHOOKS: on})
+    log.info("webhooks.switch_set", by=str(by), enabled=on)
+    return on
 
 
 # --- Managing webhooks (async, for routes) ---------------------------------------------
@@ -347,7 +369,8 @@ def deliver(
 ) -> str:
     """Send one event to one webhook. Returns "sent", or why nothing was sent ("gone": the
     webhook, its user or the activity was deleted; "inactive": the user is deactivated;
-    "paused"). Raises DeliveryError if it was sent and failed, so the job is retried.
+    "off": a superuser turned webhooks off for everyone; "paused"). Raises DeliveryError if it
+    was sent and failed, so the job is retried.
     `last_attempt`: no retries are left, so a failure counts towards pausing the webhook."""
     row = session.get(Webhook, webhook_id)
     if row is None:
@@ -357,6 +380,8 @@ def deliver(
         return "gone"
     if not user.is_active:
         return "inactive"
+    if not enabled(session):  # a superuser turned webhooks off for everyone
+        return "off"
     if row.paused_at is not None and event != PING:  # queued before it was paused
         return "paused"
     payload: dict[str, Any] = {

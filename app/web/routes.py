@@ -146,6 +146,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
+    "webhooks_saved": ("ok", "Webhooks switch saved."),
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
@@ -1422,6 +1423,7 @@ def _switch_state(source: SourceSwitch) -> str:
 async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
     settings = get_settings()
     switches = await conditions.aswitches(session)
+    webhooks_on = await webhooks.aenabled(session)
     return {
         "server": {
             "Environment": settings.environment,
@@ -1432,6 +1434,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Finished jobs kept": f"{settings.job_result_ttl_s // 86400} days",
             "Weather (NWS)": _switch_state(switches.weather),
             "Air quality (AirNow)": _switch_state(switches.air_quality),
+            "Webhooks": "on" if webhooks_on else "off (turned off by an admin)",
             "Webhooks to private addresses": "allowed"
             if settings.webhooks_allow_private
             else "refused",
@@ -1453,6 +1456,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "webhook_max": webhooks.MAX_PER_USER,
         "webhook_pause_after": webhooks.PAUSE_AFTER,
         "webhooks_allow_private": settings.webhooks_allow_private,
+        "webhooks_on": webhooks_on,
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
@@ -1756,6 +1760,7 @@ async def _admin_page(
         users=await users.list_users(session),
         invites=await users.list_invites(session),
         switches=await conditions.aswitches(session),
+        webhooks_on=await webhooks.aenabled(session),
         **context,
     )
 
@@ -1806,6 +1811,15 @@ async def admin_conditions(
     """Turn weather or air quality lookups on or off for everyone."""
     await conditions.set_switches(session, user.id, weather, air_quality)
     return redirect("/admin", "conditions_saved", _anchor="conditions")
+
+
+@router.post("/admin/webhooks", dependencies=[CSRFChecked])
+async def admin_webhooks(
+    session: SessionDep, user: WebSuperuser, enabled: Annotated[bool, Form()] = False
+) -> Response:
+    """Turn outbound webhook deliveries on or off for everyone."""
+    await webhooks.set_enabled(session, user.id, enabled)
+    return redirect("/admin", "webhooks_saved", _anchor="webhooks")
 
 
 # What each kind of job is, for the admin Jobs page (kinds from app.worker.jobs.JOB_KINDS).

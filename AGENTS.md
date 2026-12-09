@@ -140,7 +140,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked
   IP, never follows redirects and ignores proxy env vars; don't add another way to send. A
   payload change that could break receivers bumps `PAYLOAD_VERSION`. Paused webhooks
-  (`paused_at`) get nothing but tests: `ids_for` skips them and `deliver` refuses them. Never log a webhook's
+  (`paused_at`) get nothing but tests: `ids_for` skips them and `deliver` refuses them. The
+  superusers' switch (`webhooks.enabled`, server setting `webhooks_enabled`) is checked both
+  when queuing (`followups.new_activities`) and when sending (`deliver`), like the conditions
+  switches. Never log a webhook's
   URL or put httpx's error text (which holds it) in `last_error`. Deliveries are queued per
   webhook and activity by `followups.queue_webhook`, after the activity's lookups (`after=`,
   RQ dependencies with failures allowed); the payload is built when it's sent, so it has

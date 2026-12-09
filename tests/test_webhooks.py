@@ -668,3 +668,43 @@ async def test_a_receiver_cant_hold_the_worker(client, receiver, monkeypatch):
     assert time.monotonic() - started < 4  # stopped at the limit, not after the answer
     row = _hook_row(hook["id"])
     assert row.last_error == "No complete answer within 1 seconds." and row.last_status is None
+
+
+# --- The switch for everyone -----------------------------------------------------------
+
+
+async def test_a_superuser_can_turn_webhooks_off_for_everyone(client, receiver, queue):
+    from tests.test_web import make_superuser
+
+    await signup(client)
+    hook = await _add_hook(client)
+    headers = await _api_headers(client)
+    assert (await client.get("/api/v1/admin/webhooks", headers=headers)).status_code == 403
+    make_superuser()
+    assert (await client.get("/api/v1/admin/webhooks", headers=headers)).json() == {"enabled": True}
+    r = await client.patch("/api/v1/admin/webhooks", json={"enabled": False}, headers=headers)
+    assert r.json() == {"enabled": False}
+
+    # Off: new activities queue nothing, queued deliveries and tests send nothing, and none
+    # of it counts towards pausing.
+    from app.core import time as server_time
+
+    uid = _user_id()
+    activity = _add(uid, 1, server_time.now() - timedelta(hours=1))
+    followups.new_activities(uid, [activity])
+    assert queue.connection.exists(f"rq:job:webhook-{hook['id']}-{activity}") == 0
+    assert _deliver(hook["id"]) == "off"
+    r = await client.post(f"{HOOKS}/{hook['id']}/test", headers=headers)
+    assert r.status_code == 202
+    assert receiver.requests == [] and _hook_row(hook["id"]).failed_deliveries == 0
+    settings_page = (await client.get("/settings")).text
+    assert "An admin turned webhooks off for everyone" in settings_page
+    assert "off (turned off by an admin)" in settings_page
+
+    # Back on (from the Admin page): deliveries go again.
+    assert 'action="/admin/webhooks"' in (await client.get("/admin")).text
+    assert (await client.post("/admin/webhooks", data={"enabled": "true"})).status_code == 403
+    r = await client.post("/admin/webhooks", data={"enabled": "true", "csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=webhooks_saved#webhooks"
+    assert _deliver(hook["id"]) == "sent"
+    assert "An admin turned webhooks off" not in (await client.get("/settings")).text
