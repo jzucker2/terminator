@@ -386,7 +386,7 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         recent = [a.id for a in rows]
         outdoors = {a.id for a in rows if conditions.outdoors_and_recent(a, now)}
         # Not for a deactivated user: Strava's limits are shared.
-        no_details = {a.id for a in rows if a.details_fetched_at is None and user.is_active}
+        no_details = {a.id for a in rows if strava.needs_details(a) and user.is_active}
     if not recent:
         return
     queue = get_queue()

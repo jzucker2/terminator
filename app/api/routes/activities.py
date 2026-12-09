@@ -184,11 +184,11 @@ async def backfill_details(
     body: DetailsBackfill, user: CurrentUser, queue: QueueDep
 ) -> LookupQueued:
     """Get full details for your newest `count` activities (at most 100) that don't have them
-    (`details_fetched_at` is null). Chooses from what's stored, never Strava, then queues one
-    details job each (one Strava call each), started 20 seconds apart across all users so syncs
-    keep most of Strava's rate limit: 100 take about 35 minutes. Ones with a details job
-    pending already are passed over, so asking again takes the next ones. One at a time: while
-    one is pending this returns it with `already_queued: true`."""
+    (none fetched yet, or from an older details version). Chooses from what's stored, never
+    Strava, then queues one details job each (one Strava call each), started 20 seconds apart
+    across all users so syncs keep most of Strava's rate limit: 100 take about 35 minutes.
+    Ones with a details job pending already are passed over, so asking again takes the next
+    ones. One at a time: while one is pending this returns it with `already_queued: true`."""
     queued = await run_in_threadpool(
         enqueue_once,
         queue,

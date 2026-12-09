@@ -49,7 +49,7 @@
     <span class="muted">Queued to be fetched in the background{% if details_pending.at %}, from {{ details_pending.at | local }}{% endif %}.</span>
     {% elif activity.details_fetched_at %}
     <button type="submit" class="secondary-btn small">Refresh details from Strava</button>
-    <span class="muted">Last fetched {{ activity.details_fetched_at | local }}.</span>
+    <span class="muted">Last fetched {{ activity.details_fetched_at | local }}{% if details_outdated %}, before this version of {{ project_name }} took more from them: they'll be fetched again{% endif %}.</span>
     {% else %}
     <button type="submit" class="secondary-btn small">Get full details from Strava</button>
     <span class="muted">Calories, temperature and perceived exertion aren't in what syncs fetch.</span>

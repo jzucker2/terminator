@@ -904,9 +904,9 @@ app) is what shapes how they're fetched:
   Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which
   takes the newest activities without them whoever they belong to. Either queues one
   `backfill_details` job (one per user, or one for everyone, at a time; asking again returns
-  it with `"already_queued": true`), which chooses the newest activities with no
-  `details_fetched_at` **from what's stored, without calling Strava** (only those of a linked
-  athlete), passing over ones with a details job pending (however many an earlier backfill
+  it with `"already_queued": true`), which chooses the newest activities without full details,
+  or with outdated ones (below), **from what's stored, without calling Strava** (only those of
+  a linked athlete), passing over ones with a details job pending (however many an earlier backfill
   still has scheduled), so asking again takes the next ones. At most 100 a run. An activity
   Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
   API) and never chosen again, so it can't keep spending Strava calls; fetching its details
@@ -934,6 +934,15 @@ app) is what shapes how they're fetched:
 
 Once stored, full details stay: later syncs (summaries) never clear them, and
 `details_fetched_at` says when they were fetched.
+
+**Details versions.** `details_version` says which version of what we take from full details
+stored them (`DETAILS_VERSION` in `app/services/strava.py`, now 1). When a release starts
+taking more from them (a new column, say), it bumps that number, and every activity whose
+details are older counts as missing again: Settings' count includes them, the activity page
+says they'll be fetched again, and backfills and the nightly trickle fetch them like ones that
+never had any (newest first), at the same spaced, capped pace. Nothing is fetched just because
+of the upgrade: turn on the trickle, or run a backfill, to catch up. Details fetched before
+versions existed are version 1.
 
 **Known limits:**
 
@@ -1332,10 +1341,13 @@ Bigger features, roughly in order:
      100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
      without `details_fetched_at` from what's stored (no Strava calls to choose), then one
      details job each. Capped per run, so one press can't use up the day's quota.
-- [x] **An automatic full details trickle** (0.18.0): Admin › Full details overnight, see
+- [x] **An automatic full details trickle** (0.19.0): Admin › Full details overnight, see
   [Full details](#full-details). Still open: reading what's really left of Strava's quota
   (`X-ReadRateLimit-Usage`) rather than trusting our own count, and keeping some of each day's
   start times for people's own backfills.
+- [x] **Details versions** (0.19.0): `details_version` and `DETAILS_VERSION`, so a release that
+  takes more from full details gets them fetched again by backfills and the trickle, see
+  [Full details](#full-details).
 - [ ] **A dedicated docs site, on GitHub Pages.** This README has outgrown one page. Build a
   docs site from the repo, published by a GitHub Actions workflow on each release. Options to
   compare: [Docusaurus](https://docusaurus.io) (React and MDX, versioned docs, but a Node

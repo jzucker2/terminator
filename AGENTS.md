@@ -138,7 +138,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   a third party is opt-in per user, off by default.
 - **Full details jobs** (`followups.fetch_details`, id `details-<activity id>`): one Strava
   call each, under `DETAILS_LIMIT` (one at a time) and `DETAILS_RETRY`. New recent activities
-  without `details_fetched_at` get one, and their webhook deliveries wait for it (`after=`).
+  without full details (`strava.needs_details`) get one, and their webhook deliveries wait for it (`after=`).
   Not for deactivated users (`is_active`), at queue time or run time.
   Strava's read quota is shared by every user, so anything that queues many of them goes
   through `reserve_slots` (`at=`, scheduled jobs): 20 s apart, at most
@@ -258,7 +258,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `details_fetched_at` (and `device_name`, which `activity_values` sets only when a summary
   has it). Set them in `detail_values`, not `activity_values`, so `upsert_activity` updates
   them only from full details and a sync can't clear them. Likewise a summary is merged into `raw` (keeping the
-  description, laps, splits, ...) while full details replace it.
+  description, laps, splits, ...) while full details replace it. `detail_values` also stores
+  `details_version` (`DETAILS_VERSION`): when you change what's taken from full details, bump
+  it, so stored details older than it count as missing (`needs_details`, and
+  `needs_details_clause` in SQL, kept in step) and backfills and the trickle fetch them again.
+  `tests/test_details_version.py` trips when `detail_values` changes, as a reminder.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
   `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
   `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from
