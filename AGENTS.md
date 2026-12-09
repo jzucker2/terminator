@@ -16,7 +16,7 @@ Use the Makefile. Run `make help` for the full list.
 
 | Task | Command |
 | --- | --- |
-| Install deps | `make install` (uses `uv sync --locked`) |
+| Install deps | `make install` (uses `uv sync --locked`, and turns on the git hooks) |
 | Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
 | Auto-fix | `make fmt` |
 | Tests | `make test` (needs Docker: testcontainers starts Postgres) |
@@ -36,6 +36,13 @@ from `make check` itself, never from filtered output:
   (`N passed`) is at the end with no failure after it.
 - Run `make fmt` (or `uv run ruff format .`) after editing, so formatting never fails the check.
 - After any fix, run all of `make check` again before committing, not just the step that failed.
+
+`master` changes only through pull requests: work on a branch, push the branch, open a PR.
+GitHub's branch protection enforces it; locally, git hooks in `.githooks` refuse a commit on
+`master` or `main` (`pre-commit`) and a push to them (`pre-push`), so you find out before
+GitHub refuses. `make install` turns them on (`git config core.hooksPath .githooks`), and so
+does a Claude Code `SessionStart` hook (`.claude/hooks/protect-master.sh`). If one refuses,
+make a branch (`git switch -c <name>`) and commit there; don't skip the hooks.
 
 Never use `pip`; add dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) so `uv.lock`
 updates.
@@ -153,8 +160,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   trickle (`trickle_details`, server setting `details_per_night`, 0 = off) is started by
   `TerminatorWorker.run_maintenance_tasks` via `maybe_start_trickle` (once per local date, a
   Redis key, removed again if queueing fails; the job has `RETRY`); it's a backfill for
-  everyone with users in turn (`missing_details(in_turn=True)`), and counts what each night
-  queued (`trickle_tally_key`) so retries stay within `details_per_night`.
+  everyone with users in turn (`missing_details(in_turn=True)`). Each run claims its share of
+  `details_per_night` first (`trickle_tally_key`, INCRBY) and gives back what it didn't queue,
+  so retries and overlapping runs stay within it.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the

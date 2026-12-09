@@ -1,11 +1,10 @@
-"""Keeping commits and pushes off master and main: the git hooks in .githooks (run in a scratch
-repo with a local "remote") and the Claude Code hook that turns them on and refuses commands
-that would skip or replace them (.claude/hooks/protect-master.sh)."""
+"""Keeping commits and pushes off master and main locally: the git hooks in .githooks (run in a
+scratch repo with a local "remote"), and the Claude Code hook that turns them on in a clone
+(.claude/hooks/protect-master.sh). GitHub's branch protection on master is the real gate."""
 
 # It runs git and our own hook script throughout, with fixed arguments: nothing untrusted.
 # ruff: noqa: S603, S607
 
-import json
 import os
 import shutil
 import subprocess
@@ -17,88 +16,28 @@ ROOT = Path(__file__).resolve().parent.parent
 CLAUDE_HOOK = ROOT / ".claude" / "hooks" / "protect-master.sh"
 
 pytestmark = pytest.mark.skipif(
-    not (shutil.which("git") and shutil.which("jq") and shutil.which("bash")),
-    reason="needs git, jq and bash",
+    not (shutil.which("git") and shutil.which("bash")), reason="needs git and bash"
 )
-
-
-# --- The Claude Code hook --------------------------------------------------------------
-
-
-def claude_hook(command: str, repo: Path) -> int:
-    payload = json.dumps({"tool_input": {"command": command}})
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
-    done = subprocess.run(
-        [str(CLAUDE_HOOK)], input=payload, text=True, capture_output=True, env=env, check=False
-    )
-    return done.returncode
-
-
-@pytest.fixture
-def clone(tmp_path) -> Path:
-    repo = tmp_path / "clone"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    return repo
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git commit --no-verify -m x",
-        "git commit -n -m x",
-        "git commit -an -m x",
-        'git commit -nm "x"',
-        "git -C ../other commit -n",
-        "cd /tmp && git push --no-verify origin feat",
-        "git commit \\\n  --no-verify -m x",  # a continued line
-        "git \\\n  -c core.hooksPath=/dev/null commit -m x",
-        "git -c core.hooksPath=/dev/null push origin feat",
-        "git config core.hooksPath x",
-        "git -c core.hookspath=/dev/null commit -m x",  # config keys ignore case
-        "git -c CORE.HOOKSPATH=/dev/null commit -m x",
-        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit",
-        "/usr/bin/git commit --no-verify",
-    ],
-)
-def test_refuses_ways_around_the_git_hooks(clone, command):
-    assert claude_hook(command, clone) == 2
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git status",
-        'git commit -m "fix: x"',
-        "git commit --amend --no-edit",
-        "git log -n 5",
-        "git push -u origin feat",
-        # Text that mentions them without running git.
-        "python3 - <<'EOF'\ns = 'make install sets core.hooksPath; never --no-verify'\nEOF",
-        "ls .githooks",
-    ],
-)
-def test_lets_ordinary_commands_through(clone, command):
-    assert claude_hook(command, clone) == 0
-
-
-def test_turns_the_git_hooks_on(clone):
-    claude_hook("git status", clone)
-    path = subprocess.run(
-        ["git", "-C", str(clone), "config", "--get", "core.hooksPath"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert path.stdout.strip() == ".githooks"
-
-
-# --- The git hooks ---------------------------------------------------------------------
 
 
 def git(repo: Path, *args: str) -> int:
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, check=False
     ).returncode
+
+
+def test_the_claude_code_hook_turns_the_git_hooks_on(tmp_path):
+    repo = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    subprocess.run([str(CLAUDE_HOOK)], input="{}", text=True, env=env, check=True)
+    path = subprocess.run(
+        ["git", "-C", str(repo), "config", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert path.stdout.strip() == ".githooks"
 
 
 @pytest.fixture

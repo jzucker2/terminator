@@ -271,12 +271,18 @@ def backfill_details(user_id: str | None, count: int) -> dict[str, int]:
     return _backfill(uuid.UUID(user_id) if user_id else None, count, in_turn=False)
 
 
+@dataclass
+class Progress:
+    """How many details jobs a backfill has queued so far, readable if it raises partway."""
+
+    queued: int = 0
+
+
 def _backfill(
-    owner_id: uuid.UUID | None, count: int, *, in_turn: bool, tally_key: str | None = None
+    owner_id: uuid.UUID | None, count: int, *, in_turn: bool, progress: Progress | None = None
 ) -> dict[str, int]:
-    """With `tally_key`, each job queued adds one to that Redis counter as it's queued, so a
-    retry after a failure partway knows how many the earlier attempt queued."""
     queue = get_queue()
+    progress = progress or Progress()
     user_id = str(owner_id) if owner_id else None
     chosen: list[tuple[uuid.UUID, uuid.UUID]] = []
     offset = 0
@@ -296,8 +302,7 @@ def _backfill(
     for (activity_id, owner), t in zip(chosen, slots, strict=False):
         if queue_details(queue, activity_id, owner, at=datetime.fromtimestamp(t, UTC)):
             queued += 1
-            if tally_key:
-                queue.connection.incr(tally_key)
+            progress.queued = queued
         else:  # one was queued for it meanwhile
             unused.append(t)
     release_slots(queue.connection, unused)
@@ -327,8 +332,8 @@ def trickle_key(day: str) -> str:
 
 
 def trickle_tally_key(day: str) -> str:
-    """How many details jobs that night's trickle has queued, over all its attempts."""
-    return f"strava:details-trickle:{day}:queued"
+    """How much of that night's number its trickle has claimed, over all its runs."""
+    return f"strava:details-trickle:{day}:claimed"
 
 
 def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
@@ -359,18 +364,32 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
 
 def trickle_details(day: str) -> dict[str, int]:
     """The night of `day` (local date): full details for DETAILS_PER_NIGHT older activities
-    (read now, so turning it off stops one not yet started), users taking turns. Each job it
-    queues is counted for the night (trickle_tally_key), so a retry after a failure partway,
-    or a second run, only queues what's left of that night's number."""
+    (read now, so turning it off stops one not yet started), users taking turns.
+
+    It claims its share of the night's number before queueing anything (one atomic INCRBY on
+    trickle_tally_key), so runs that overlap (a lost start key) can't claim more than that
+    between them, and gives back what it didn't queue when it ends, even by an error, so a
+    retry queues the rest. A worker killed partway can't give its claim back: that night
+    queues fewer, never more."""
     with sync_session() as session:
         per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
+    if per_night <= 0:
+        return {"queued": 0, "no_slot": 0}
     tally = trickle_tally_key(day)
     redis: Redis = get_queue().connection
-    left = per_night - int(redis.get(tally) or 0)
-    if left <= 0:
+    redis.set(tally, 0, nx=True, ex=3 * 86400)  # kept for a while; INCRBY keeps the expiry
+    claimed_before = int(redis.incrby(tally, per_night)) - per_night
+    claim = max(0, min(per_night, per_night - claimed_before))
+    if claim < per_night:
+        redis.decrby(tally, per_night - claim)  # over the night's number: give the rest back
+    if claim == 0:
         return {"queued": 0, "no_slot": 0}
-    redis.set(tally, 0, nx=True, ex=3 * 86400)  # kept for a while; INCR keeps the expiry
-    return _backfill(None, left, in_turn=True, tally_key=tally)
+    progress = Progress()
+    try:
+        return _backfill(None, claim, in_turn=True, progress=progress)
+    finally:
+        if progress.queued < claim:
+            redis.decrby(tally, claim - progress.queued)
 
 
 def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str | None) -> str:

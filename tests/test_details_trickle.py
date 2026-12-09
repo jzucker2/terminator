@@ -176,6 +176,22 @@ async def test_a_retry_or_second_run_stays_within_the_nights_number(admin, fake,
     assert followups.trickle_details("2026-12-10") == {"queued": 2, "no_slot": 0}
 
 
+async def test_overlapping_runs_share_the_nights_number(admin, fake):
+    """Each run claims its share before queueing (one atomic INCRBY), so a run that overlaps
+    another (say 2 of 3 claimed and still being queued) gets only what's left; and a claim
+    a killed worker never gave back means that night queues fewer, never more."""
+    await _set(admin, 3)
+    redis = followups.get_queue().connection
+    redis.set(followups.trickle_tally_key("2026-12-09"), 2)  # another run is queueing 2
+    assert followups.trickle_details("2026-12-09") == {"queued": 1, "no_slot": 0}
+    assert _without_details() == {11, 12, 13, 14}
+    assert int(redis.get(followups.trickle_tally_key("2026-12-09"))) == 3
+
+    redis.set(followups.trickle_tally_key("2026-12-10"), 3)  # a run killed before giving back
+    assert followups.trickle_details("2026-12-10") == {"queued": 0, "no_slot": 0}
+    assert int(redis.get(followups.trickle_tally_key("2026-12-10"))) == 3
+
+
 async def test_turned_off_before_it_runs_it_does_nothing(admin, fake):
     await _set(admin, 0)
     assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}
