@@ -535,6 +535,11 @@ def _stop_fetching(error: Exception) -> bool:
 OnNew = Callable[[uuid.UUID, list[uuid.UUID]], None]
 
 
+def is_full_sync(account: StravaAccount | None, full: bool) -> bool:
+    """Whether a sync of this account is a full one: asked for, or none has completed yet."""
+    return full or account is None or account.last_synced_at is None
+
+
 def sync_activities(
     session: Session, user_id: uuid.UUID, full: bool = False, on_new: OnNew | None = None
 ) -> dict[str, Any]:
@@ -560,9 +565,9 @@ def sync_activities(
 
     started_at = datetime.now(UTC)
     after: datetime | None = None
-    if not full and account.last_synced_at is not None:
+    is_full = is_full_sync(account, full)
+    if not is_full and account.last_synced_at is not None:
         after = account.last_synced_at - INCREMENTAL_OVERLAP
-    is_full = after is None
     # Resume an unfinished, recent full sync: Strava lists activities before a time newest
     # first. A second's overlap re-reads the activities at the boundary (upserts are idempotent).
     place, place_began = account.backfill_before, account.backfill_started_at

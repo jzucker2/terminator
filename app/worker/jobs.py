@@ -38,17 +38,19 @@ WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
     redis = followups.counter_redis()
+    kind = "full" if full else "incremental"
     try:
         with sync_session() as session:
+            # A sync is full until one has completed, even when not asked for: decided here
+            # as sync_activities decides it, so aborted and failed ones are labelled right.
+            account = strava.get_account(session, uuid.UUID(user_id))
+            kind = "full" if strava.is_full_sync(account, full) else "incremental"
             result = strava.sync_activities(
                 session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
             )
     except Exception:
-        kind = "full" if full else "incremental"
         counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result="error")
         raise
-    # A first sync is full even when not asked for; the result says which it was.
-    kind = "full" if result.get("full", full) else "incremental"
     outcome = "aborted" if "aborted" in result else "done"
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
     return result

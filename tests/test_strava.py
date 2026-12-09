@@ -490,5 +490,14 @@ async def test_syncs_events_and_new_activities_are_counted(
 
     monkeypatch.setattr(strava, "sync_activities", down)
     with pytest.raises(RuntimeError):
-        jobs.sync_strava_activities(str(user_id), full=True)
+        jobs.sync_strava_activities(str(user_id))
+    assert count(redis, counters.STRAVA_SYNCS, kind="incremental", result="error") == 1
+    # Until a sync has completed, every sync is full, asked for or not: so is its failure.
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        account.last_synced_at = None
+        s.add(account)
+        s.commit()
+    with pytest.raises(RuntimeError):
+        jobs.sync_strava_activities(str(user_id))
     assert count(redis, counters.STRAVA_SYNCS, kind="full", result="error") == 1
