@@ -6,6 +6,7 @@ from app.models.invite import Invite
 from app.models.server_setting import ServerSetting
 from app.models.strava import StravaAccount, StravaActivity, StravaGear
 from app.models.user import User
+from app.models.webhook import Webhook
 
 __all__ = [
     "ActivityAirQuality",
@@ -18,4 +19,5 @@ __all__ = [
     "StravaActivity",
     "StravaGear",
     "User",
+    "Webhook",
 ]

@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     # Only activities that started this recently get follow-ups (NWS keeps about a week of
     # observations); older ones, such as a full sync's history, are skipped.
     followup_max_age_days: int = Field(default=3, ge=1, le=6)
+    # Outbound webhooks (users' own URLs for their new activities) may go to private addresses:
+    # localhost, 10.x, 192.168.x, 100.64.x (Tailscale), the Compose services. Off, so a user
+    # can't use one to reach the server's own network. Turn on only if every user is trusted.
+    webhooks_allow_private: bool = False
 
     # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
     strava_webhook_enabled: bool = False

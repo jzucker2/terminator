@@ -12,6 +12,7 @@ from app.api.routes import (
     strava,
     strava_webhook,
     users,
+    webhooks,
 )
 from app.core.config import get_settings
 
@@ -28,6 +29,7 @@ def build_api_router() -> APIRouter:
     router.include_router(jobs.router)
     router.include_router(api_keys.router)
     router.include_router(admin.router)
+    router.include_router(webhooks.router)
     if get_settings().strava_webhook_enabled:
         router.include_router(strava_webhook.router)
     return router

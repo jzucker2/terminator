@@ -63,6 +63,7 @@ from app.models.user import (
     activity_columns,
     gear_columns,
 )
+from app.models.webhook import URL_MAX
 from app.services import (
     activities,
     api_keys,
@@ -74,6 +75,7 @@ from app.services import (
     rotation,
     strava,
     users,
+    webhooks,
 )
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
@@ -131,6 +133,9 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "profile_saved": ("ok", "Profile saved."),
     "password_changed": ("ok", "Password changed. Your other logins have ended."),
     "key_revoked": ("ok", "API key revoked."),
+    "webhook_deleted": ("ok", "Webhook removed."),
+    "webhook_test_queued": ("ok", "Test sent in the background; its result shows below shortly."),
+    "webhook_test_running": ("ok", "A test for that webhook is already on its way."),
     "user_updated": ("ok", "User updated."),
     "user_logged_out": ("ok", "That user's logins have all ended."),
     "invite_withdrawn": ("ok", "Invite withdrawn."),
@@ -1426,6 +1431,9 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Finished jobs kept": f"{settings.job_result_ttl_s // 86400} days",
             "Weather (NWS)": _switch_state(switches.weather),
             "Air quality (AirNow)": _switch_state(switches.air_quality),
+            "Webhooks to private addresses": "allowed"
+            if settings.webhooks_allow_private
+            else "refused",
         },
         "switches": switches,
         "followup_max_age_days": settings.followup_max_age_days,
@@ -1440,6 +1448,9 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
         "devices": await devices.list_devices(session, user.id),
+        "webhooks": await webhooks.list_webhooks(session, user.id),
+        "webhook_max": webhooks.MAX_PER_USER,
+        "webhooks_allow_private": settings.webhooks_allow_private,
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
@@ -1668,6 +1679,55 @@ async def revoke_key(session: SessionDep, user: WebSuperuser, key_id: uuid.UUID)
     return redirect("/settings", "key_revoked")
 
 
+@router.post("/settings/webhooks", dependencies=[CSRFChecked])
+async def create_webhook(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    url: Annotated[str, Form()],
+    description: Annotated[str | None, Form()] = None,
+) -> Response:
+    error = secret = None
+    if len(url) > URL_MAX or len(description or "") > 100:
+        error = "The URL or description is too long."
+    else:
+        try:
+            _, secret = await webhooks.create(session, user.id, url, description)
+        except webhooks.WebhookError as exc:
+            error = str(exc)
+    # The secret is shown in this response only, never again (no redirect).
+    response = render(
+        request,
+        "settings.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        webhook_error=error,
+        webhook_url=url if error else "",
+        new_webhook_secret=secret,
+        **await _settings_context(session, user),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/settings/webhooks/{webhook_id}/delete", dependencies=[CSRFChecked])
+async def delete_webhook(session: SessionDep, user: WebUser, webhook_id: uuid.UUID) -> Response:
+    if not await webhooks.delete(session, user.id, webhook_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
+    return redirect("/settings", "webhook_deleted", _anchor="webhooks")
+
+
+@router.post("/settings/webhooks/{webhook_id}/test", dependencies=[CSRFChecked])
+async def test_webhook(
+    session: SessionDep, user: WebUser, queue: QueueDep, webhook_id: uuid.UUID
+) -> Response:
+    if await webhooks.get(session, user.id, webhook_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
+    job = await run_in_threadpool(followups.ping_webhook, queue, webhook_id, user.id)
+    msg = "webhook_test_queued" if job.created else "webhook_test_running"
+    return redirect("/settings", msg, _anchor="webhooks")
+
+
 # --- Admin --------------------------------------------------------------------------
 
 
@@ -1756,6 +1816,10 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "lookup_missing": (
         "Look up missing",
         "Queues weather and air quality for recent activities without them. No Strava calls.",
+    ),
+    "webhook": (
+        "Webhooks",
+        "POSTs a new activity, with its weather and air quality, to a URL its owner set.",
     ),
 }
 

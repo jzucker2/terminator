@@ -69,6 +69,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (followups.fetch_weather, ("nws", "weather")),
         (followups.fetch_air_quality, ("airnow", "air_quality")),
         (followups.lookup_missing, ("conditions", "lookup_missing")),
+        (followups.send_webhook, ("webhooks", "webhook")),
     )
 }
 

@@ -117,14 +117,22 @@ async def set_switches(
     return await aswitches(session)
 
 
+def recent(activity: StravaActivity, now: datetime) -> bool:
+    """Whether an activity started recently enough for follow-ups (FOLLOWUP_MAX_AGE_DAYS), so
+    a full sync's history gets none."""
+    if activity.start_date is None:
+        return False
+    age = now - activity.start_date
+    return timedelta(0) <= age <= timedelta(days=get_settings().followup_max_age_days)
+
+
 def outdoors_and_recent(activity: StravaActivity, now: datetime) -> bool:
     """Whether an activity is one to look conditions up for (its owner's choice aside)."""
     if activity.trainer or activity.start_lat is None or activity.start_lng is None:
         return False
-    if activity.sport_type not in OUTDOOR_SPORTS or activity.start_date is None:
+    if activity.sport_type not in OUTDOOR_SPORTS:
         return False
-    age = now - activity.start_date
-    return timedelta(0) <= age <= timedelta(days=get_settings().followup_max_age_days)
+    return recent(activity, now)
 
 
 @dataclass(frozen=True)

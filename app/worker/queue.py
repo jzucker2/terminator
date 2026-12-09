@@ -8,7 +8,7 @@ from redis import Redis
 from redis.exceptions import WatchError
 from rq import Queue, RateLimit, Retry
 from rq.exceptions import NoSuchJobError
-from rq.job import Job, JobStatus
+from rq.job import Dependency, Job, JobStatus
 
 from app.core.config import get_settings
 
@@ -46,6 +46,7 @@ def enqueue(
     job_id: str | None = None,
     rate_limit: RateLimit | None = None,
     retry: Retry | None = None,
+    after: list[str] | None = None,
 ) -> Job:
     """Enqueue a job the way GET /jobs expects: owner in meta, kept for `job_result_ttl_s`.
 
@@ -54,7 +55,9 @@ def enqueue(
     once (RQ's RateLimit, kept in Redis, so it holds across workers); the rest wait with
     status "rate_limited" and are queued oldest first as slots free up. A synchronous queue
     (tests) runs jobs inline, one at a time, so the limit isn't passed there. With `retry`, a
-    failed job runs again after its intervals.
+    failed job runs again after its intervals. With `after` (job ids), it waits (status
+    "deferred") until each of those has finished or failed for good; one waiting for a retry
+    still holds it back, and one that no longer exists doesn't.
     """
     meta = {"user_id": str(user_id)} if user_id is not None else {}
     return queue.enqueue(
@@ -65,6 +68,7 @@ def enqueue(
         job_id=job_id,
         rate_limit=rate_limit if queue.is_async else None,
         retry=retry,
+        depends_on=Dependency(jobs=after, allow_failure=True) if after else None,
     )
 
 
@@ -76,6 +80,7 @@ def enqueue_unless_active(
     user_id: uuid.UUID | str | None = None,
     rate_limit: RateLimit | None = None,
     retry: Retry | None = None,
+    after: list[str] | None = None,
 ) -> Job | None:
     """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
@@ -93,7 +98,14 @@ def enqueue_unless_active(
         # expired, perhaps before it ran.
         old.delete()
     return enqueue(
-        queue, func, *args, user_id=user_id, job_id=job_id, rate_limit=rate_limit, retry=retry
+        queue,
+        func,
+        *args,
+        user_id=user_id,
+        job_id=job_id,
+        rate_limit=rate_limit,
+        retry=retry,
+        after=after,
     )
 
 
