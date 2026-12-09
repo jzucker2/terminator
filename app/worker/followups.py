@@ -111,7 +111,7 @@ def details_job_id(activity_id: uuid.UUID) -> str:
 def queue_details(
     queue: Queue,
     activity_id: uuid.UUID,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     *,
     only_missing: bool = True,
     at: datetime | None = None,

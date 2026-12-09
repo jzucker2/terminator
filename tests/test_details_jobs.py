@@ -354,3 +354,38 @@ async def test_backfills_stop_choosing_what_strava_no_longer_has(linked, fake):
     fake.missing.discard(10)  # back (made public again, say): fetching it clears the mark
     assert followups.fetch_details(str(_activity(10).id), False) == "fetched"
     assert _activity(10).details_gone_at is None
+
+
+async def test_a_revoked_grant_ends_the_job_rather_than_retrying(linked, fake):
+    def revoked(activity_id, include_all_efforts=False):
+        raise exc.AccessUnauthorized("Unauthorized")
+
+    fake.get_activity = revoked  # type: ignore[method-assign]
+    activity = _activity(10)
+    assert followups.fetch_details(str(activity.id)) == "revoked"
+    url = f"/activities/{activity.id}"
+    r = await linked.post(f"{url}/details", data={"csrf": csrf(linked)})
+    assert r.headers["location"] == f"{url}?msg=strava_revoked"
+
+
+async def test_retried_details_jobs_are_spaced_out(linked, fake, async_queue, monkeypatch):
+    def down(activity_id, include_all_efforts=False):
+        raise exc.Fault("500 Server Error")
+
+    fake.get_activity = down  # type: ignore[method-assign]
+    monkeypatch.setattr(followups, "DETAILS_RETRY", None)  # fail for good at once
+    uid = _user_id()
+    for n in (10, 11, 12):
+        followups.queue_details(async_queue, _activity(n).id, uid)
+    SimpleWorker([async_queue], connection=async_queue.connection).work(burst=True)
+    assert async_queue.failed_job_registry.count == 3
+
+    assert job_service.retry_failed(async_queue, "details") == 3
+    assert async_queue.failed_job_registry.count == 0
+    registry = ScheduledJobRegistry(queue=async_queue)
+    ids = [followups.details_job_id(_activity(n).id) for n in (10, 11, 12)]
+    times = sorted(registry.get_scheduled_time(i) for i in ids)
+    gaps = {(b - a).total_seconds() for a, b in itertools.pairwise(times)}
+    assert gaps == {followups.DETAILS_SPACING_S}
+    job = Job.fetch(ids[0], connection=async_queue.connection)
+    assert job.args == (str(_activity(10).id), True) and job.meta["user_id"] == str(uid)

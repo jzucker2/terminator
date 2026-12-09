@@ -749,6 +749,7 @@ EDIT_ERROR_STATUS = {
     "edit_refused": (403, "Strava refused the change: link again with the activity:write scope"),
     "edit_not_found": (404, "Strava doesn't have that activity any more"),
     "edit_rate_limited": (429, "Strava's rate limit is used up; try again later"),
+    "strava_revoked": (409, "Strava no longer allows access: link Strava again"),
     "edit_failed": (502, "Changing it on Strava failed; nothing changed"),
 }
 
@@ -842,6 +843,8 @@ def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> D
     except Exception as error:
         if getattr(getattr(error, "response", None), "status_code", None) == 429:
             raise EditError("edit_rate_limited") from None
+        if grant_revoked(error):
+            raise EditError("strava_revoked") from None
         log.warning("strava.activity_fetch_failed", strava_id=strava_id, exc_info=True)
         raise EditError("edit_failed") from None
     if current.athlete is None or current.athlete.id != account.athlete_id:
@@ -887,7 +890,8 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
     """Fetch one stored activity's full details from Strava and store them, for a details
     job. With `only_missing`, an activity that has them already is left alone (no Strava
     call). Returns what happened: "fetched", "had_details", "gone" (not stored, or Strava no
-    longer has it) or "not_linked" (its athlete isn't linked any more). Raises
+    longer has it), "not_linked" (its athlete isn't linked any more) or "revoked" (Strava
+    refuses our tokens: the athlete took back access; retrying wouldn't help). Raises
     DetailsRateLimitedError or DetailsFailedError when trying again later could work."""
     row = session.get(StravaActivity, activity_id)
     if row is None:
@@ -910,6 +914,8 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
             )
             session.commit()
             return "gone"
+        if error.code == "strava_revoked":
+            return "revoked"
         if error.code == "edit_rate_limited":
             raise DetailsRateLimitedError from None
         raise DetailsFailedError(error.code) from None

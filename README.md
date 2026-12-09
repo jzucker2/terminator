@@ -510,8 +510,9 @@ many are waiting (queued, rate limited, scheduled for a retry), running, failed 
 across all users:
 
 - **Retry failed** (`POST /admin/jobs/{kind}/retry-failed`) runs a kind's failed jobs again.
-  Syncs, missing-lookups and details backfills go back through the one-per-user rule, so retrying never starts a
-  second sync for a user who already has one; their failed copies are removed. Only kinds
+  Syncs, missing-lookups and details backfills go back through the one-per-user rule, so
+  retrying never starts a second sync for a user who already has one; their failed copies are
+  removed. Details jobs go back spaced out (see [Full details](#full-details)). Only kinds
   this release knows can be retried.
 - **Clear failed** (`POST /admin/jobs/{kind}/clear-failed`, `{"cleared": 3}`) deletes a
   kind's failed jobs and their errors, which are otherwise kept for a year: for failures
@@ -558,7 +559,7 @@ code never runs against an old schema.
 | Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
 | Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way, and outbound webhook deliveries too (1 minute, 10 minutes, 1 hour, 6 hours). |
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. |
-| Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** or another backfill gets it later. |
+| Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
@@ -876,13 +877,16 @@ app) is what shapes how they're fetched:
   When Strava's rate limit is used up, the job is retried after 15 minutes, 30 minutes and
   1 hour, and for the next 15 minutes other details jobs fail without asking Strava (they're
   retried the same way). Other failures (Strava down) are retried the same way too. An
-  activity Strava no longer has, or whose athlete was unlinked, isn't a failure.
+  activity Strava no longer has, one whose athlete was unlinked, or one whose athlete took
+  back the app's access on Strava (`revoked`: link Strava again) isn't a failure, so it isn't
+  retried. **Retry failed** in Admin › Jobs puts failed details jobs back spaced out like a
+  backfill's, not all at once.
 - **On one activity:** the activity page's "Get full details from Strava" (or "Refresh
   details") fetches them at once; if Strava's rate limit is used up it queues a details job
   instead and says so, and the page says when one is queued. In the API,
   `POST /activities/{id}/fetch-details` waits for them, and
   `POST /activities/{id}/details-job` queues the job (`202`; poll `GET /jobs/{job_id}`,
-  whose result is `fetched`, `had_details`, `gone` or `not_linked`).
+  whose result is `fetched`, `had_details`, `gone`, `not_linked` or `revoked`).
 - **The last N (a backfill):** Settings › Full details (10, 50 or 100; it says how many of
   yours have none), or `POST /activities/details/backfill` `{"count": 100}`. Superusers:
   Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which

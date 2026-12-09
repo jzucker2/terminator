@@ -188,6 +188,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "edit_not_found": ("error", "Strava doesn't have that activity any more."),
     "edit_rate_limited": ("error", "Strava's rate limit is used up. Try again in a while."),
+    "strava_revoked": (
+        "error",
+        "Strava no longer allows this app access. Link Strava again on the Account page.",
+    ),
     "edit_failed": ("error", "Changing it on Strava failed. Nothing changed; please try again."),
     "edited": ("ok", "Changed on Strava and here."),
 }
