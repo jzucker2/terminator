@@ -43,3 +43,9 @@ class ConditionsSwitches(SQLModel):
 class ConditionsSwitchesUpdate(SQLModel):
     weather: bool | None = None
     air_quality: bool | None = None
+
+
+class WebhooksSwitch(SQLModel):
+    """Outbound webhook deliveries, server-wide (GET/PATCH /admin/webhooks)."""
+
+    enabled: bool  # on by default; off: nothing is queued or sent, tests included

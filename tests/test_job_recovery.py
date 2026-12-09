@@ -187,9 +187,10 @@ def test_an_abandoned_job_without_retries_fails(q):
     start_and_die(q, job)
     maintenance(q, job, after_expiry_s=1)
     assert status(q, job.id) == "failed"
-    assert "AbandonedJobError" in (
-        job_service.error_line(Job.fetch(job.id, connection=q.connection)) or ""
-    )
+    # Said plainly, with no UTC time in it (the page shows when it ended, in local time).
+    error = job_service.error_line(Job.fetch(job.id, connection=q.connection))
+    assert error == job_service.ABANDONED_TEXT
+    assert "+00:00" not in error
 
 
 def test_syncs_and_webhook_events_have_retries():

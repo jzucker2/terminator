@@ -69,6 +69,8 @@ app/
   services/airnow.py    Air quality from AirNow (httpx, sync; jobs only). Key is in the URL.
   services/conditions.py  Which activities get weather/air quality, the lookups, the reads
   services/server_settings.py  Runtime switches superusers change (server_settings table)
+  services/webhooks.py  Users' outbound webhooks: add/list/remove (async), signed delivery
+                        (sync; jobs only), and the private-address check
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key (make targets)
@@ -133,6 +135,19 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   in Redis per activity; each re-checks eligibility when it runs (all three switches below),
   a `RateLimit` per source, and `Retry` for outages. Anything that sends a user's location to
   a third party is opt-in per user, off by default.
+- **Outbound webhooks** (`services/webhooks.py`): users' own URLs, so every address is
+  untrusted. Every request goes through `target()` (refuses non-public addresses unless
+  `WEBHOOKS_ALLOW_PRIVATE`, and http to public ones) and `_post`, which connects to a checked
+  IP, never follows redirects and ignores proxy env vars; don't add another way to send. A
+  payload change that could break receivers bumps `PAYLOAD_VERSION`. Paused webhooks
+  (`paused_at`) get nothing but tests: `ids_for` skips them and `deliver` refuses them. The
+  superusers' switch (`webhooks.enabled`, server setting `webhooks_enabled`) is checked both
+  when queuing (`followups.new_activities`) and when sending (`deliver`), like the conditions
+  switches. Never log a webhook's
+  URL or put httpx's error text (which holds it) in `last_error`. Deliveries are queued per
+  webhook and activity by `followups.queue_webhook`, after the activity's lookups (`after=`,
+  RQ dependencies with failures allowed); the payload is built when it's sent, so it has
+  whatever weather and air quality were stored by then.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place

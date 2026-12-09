@@ -33,12 +33,12 @@ the GUI, uv, Docker Compose.
   - [Looking up missing weather and air quality](#looking-up-missing-weather-and-air-quality)
   - [Weather (National Weather Service)](#weather-national-weather-service)
   - [Air quality (EPA AirNow)](#air-quality-epa-airnow)
+  - [Outbound webhooks for new activities](#outbound-webhooks-for-new-activities)
   - [Adding a follow-up](#adding-a-follow-up)
   - [Why our own clients](#why-our-own-clients)
 - [Accounts and sign-ups](#accounts-and-sign-ups)
 - [Phone app devices](#phone-app-devices)
 - [To do](#to-do)
-  - [Outbound webhook for new activities](#outbound-webhook-for-new-activities)
 - [Strava webhook (optional, off by default)](#strava-webhook-optional-off-by-default)
 - [Development](#development)
   - [Upgrading from 0.4.x: the Compose project is now `terminator`](#upgrading-from-04x-the-compose-project-is-now-terminator)
@@ -484,12 +484,13 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 ```
 
 - `source` is where the work comes from (`strava`); `kind` is what it does (`strava_sync`,
-  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `started`, `finished`, `failed`, ...)
+  `strava_webhook`). Filter on either, on `status` (`queued`, `rate_limited`, `scheduled` (waiting for a retry), `deferred` (a webhook delivery waiting for its activity's lookups), `ready_to_enqueue` (on its way to the queue once they've ended), `started`, `finished`, `failed`, ...)
   and on `since` (enqueued at or after; `TIMEZONE` if no offset). `limit` (0-100, default 20) caps `items`.
 - Counts cover only jobs Redis still holds: finished jobs for `JOB_RESULT_TTL_S` (default 7 days),
   failed jobs for a year.
-- Webhook jobs belong to no user, so only superusers see them, with `all_users=true`
-  (see [Superusers](#superusers)).
+- Strava webhook events belong to no user, so only superusers see them, with
+  `all_users=true` (see [Superusers](#superusers)). Outbound webhook deliveries (`source`
+  `webhooks`) belong to the webhook's owner, like syncs.
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour).
@@ -526,8 +527,8 @@ Three services do the work, and each keeps a different part of it:
   Sync button, a webhook event). It never runs them, and it holds nothing a job needs.
 - **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
-  the follow-ups for new activities (weather, air quality), which it queues itself from inside
-  a sync. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
+  the follow-ups for new activities (weather, air quality, outbound webhooks), which it
+  queues itself from inside a sync. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
   renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
   jobs whose heartbeat has expired (their worker died).
 - **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
@@ -545,7 +546,7 @@ code never runs against an old schema.
 | --- | --- |
 | API dies or updates, worker keeps going | Running jobs aren't affected; the API only queues jobs and reads results. The Jobs page and Sync button come back with the API. |
 | Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
-| Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way. |
+| Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way, and outbound webhook deliveries too (1 minute, 10 minutes, 1 hour, 6 hours). |
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
@@ -741,15 +742,16 @@ scrape_configs:
 ## Activity follow-ups
 
 Follow-ups are work that starts by itself when a **new** activity arrives (from a sync or a
-Strava webhook event), as background jobs of their own. Each one is optional: every user turns
-on the ones they want, a superuser can turn any off for everyone, and the server has to be set
-up for it.
+Strava webhook event), as background jobs of their own. Each one is optional. Weather and air
+quality: every user turns on the ones they want, a superuser can turn either off for everyone,
+and the server has to be set up for it. Outbound webhooks: a user adds them for their own
+activities, and a superuser can turn them all off for everyone.
 
 | Follow-up | What it adds | Server setup | Status |
 | --- | --- | --- | --- |
 | [Weather](#weather-national-weather-service) | The weather at the start: conditions, temperature, humidity, dew point, wind | `NWS_USER_AGENT` | built |
 | [Air quality](#air-quality-epa-airnow) | The AQI at the start, its category and pollutant | `AIRNOW_API_KEY` | built |
-| [Outbound webhook](#outbound-webhook-for-new-activities) | POSTs the activity (with its weather and air quality) to a URL you choose | | planned |
+| [Outbound webhooks](#outbound-webhooks-for-new-activities) | POSTs each new activity (with its weather and air quality) to URLs you choose, signed | none (`WEBHOOKS_ALLOW_PRIVATE` optional) | built |
 
 Results show on the activity page under "Conditions at the start", and in the API:
 
@@ -787,6 +789,7 @@ Server settings, in `.env` (both examples, `.env.example` for development and
 | `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](#weather-national-weather-service). |
 | `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](#air-quality-epa-airnow). |
 | `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
+| `WEBHOOKS_ALLOW_PRIVATE` | `false` | Lets outbound webhooks reach private addresses (and use plain `http://` there). See [Outbound webhooks](#outbound-webhooks-for-new-activities). |
 
 Settings are read when the API and worker start, so after changing `.env` run
 `docker compose up -d` on a server (or `make up` locally) to recreate both. A blank value
@@ -872,6 +875,132 @@ from `/aq/observation/latLong/historical/` (within 25 miles). AirNow's 2026 chan
 mention that endpoint; if it's been retired, those activities just get no air quality (a 404
 or 410 there counts as nothing found, not as an outage to retry). The key travels in the
 request URL, so request URLs are never logged and AirNow's errors never include them.
+
+### Outbound webhooks for new activities
+
+Each user can add up to 10 webhooks (Settings › Webhooks, or the API below). Every new activity
+of theirs that started within `FOLLOWUP_MAX_AGE_DAYS` (any sport, indoors too) is POSTed to
+each one as JSON, once its weather and air quality lookups are done, so it includes them (or
+`null`, if a lookup is off, found nothing or failed).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /webhooks` | Your webhooks, with how each one's last delivery went (`last_status`, `last_error`, `last_success_at`), its `failed_deliveries` in a row, and `paused_at` |
+| `POST /webhooks` `{"url": "https://...", "description": "..."}` | Add one. The response holds its `secret`, shown only this once |
+| `POST /webhooks/{id}/test` | Send a `ping` event, signed like the rest (even while it's paused) |
+| `POST /webhooks/{id}/resume` | Unpause one (see [Pausing](#pausing-a-webhook-that-keeps-failing)) |
+| `DELETE /webhooks/{id}` | Remove one; deliveries still queued for it are dropped |
+
+#### What a delivery looks like
+
+The activity is as `GET /activities` lists it (SI units, without Strava's `raw` payload); the
+weather and air quality as `GET /activities/{id}/conditions` gives them:
+
+```http
+POST /hooks/terminator HTTP/1.1
+Content-Type: application/json
+User-Agent: terminator/0.17.0
+Terminator-Event: activity.created
+Terminator-Delivery: 7f7a8f4c344745339fa5ac16fd745f88
+Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
+
+{"version": 1, "id": "7f7a8f4c...", "event": "activity.created",
+ "created_at": "2026-12-09T06:40:00+00:00", "webhook_id": "...",
+ "activity": {"id": "...", "name": "Morning Run", "distance_m": 5000.0, ...},
+ "weather": {"temperature_c": 5.0, ...}, "air_quality": {"aqi": 57, ...}}
+```
+
+- `event` is `activity.created` (an activity stored here for the first time, not
+  necessarily just created on Strava) or `ping` (a test, with no activity).
+- `version` is the payload's shape. It goes up only for a change that could break a receiver
+  (a field removed, renamed or retyped); new fields can appear without it, so ignore ones you
+  don't know.
+- `id` (also `Terminator-Delivery`) is the same on every retry of a delivery, so a receiver
+  can ignore one it has already handled.
+- `created_at` is when that attempt was sent (new on each retry, like `t` below).
+- What's sent is read when it's sent, so it's the activity as stored then.
+
+#### Checking the signature
+
+`v1` is the HMAC-SHA256, keyed with the webhook's secret, of `<t>.` followed by the raw body.
+Check it on the bytes you received (before parsing the JSON), compare in constant time, and
+refuse a `t` more than a few minutes old so a captured request can't be replayed:
+
+```python
+import hashlib, hmac, time
+
+
+def valid(secret: str, header: str, body: bytes) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(","))
+    expected = hmac.new(secret.encode(), f"{parts['t']}.".encode() + body, hashlib.sha256)
+    fresh = abs(time.time() - int(parts["t"])) < 300
+    return fresh and hmac.compare_digest(expected.hexdigest(), parts["v1"])
+```
+
+`t` is when that attempt was sent, so it's new on each retry.
+
+#### Delivery and retries
+
+- **Success** is any 2xx. Connecting and each read get 10 seconds, and the whole attempt 60
+  (RQ's job timeout), so a receiver can't hold the worker by answering a byte at a time.
+  Anything else (a timeout, a 4xx or 5xx, or a redirect, which is never followed) is a failed
+  attempt: it's recorded on the webhook
+  (Settings shows it, in the server's time zone) and retried after 1 minute, 10 minutes, 1
+  hour and 6 hours. After the last, the job shows as failed in Admin › Jobs (`source`
+  `webhooks`, `kind` `webhook`).
+- **It waits for the lookups.** A delivery is an RQ job that depends on its activity's
+  weather and air quality jobs, with failures allowed: it goes once each has finished or
+  failed for good. A lookup waiting for a retry holds it back, so a weather outage can delay
+  it by over an hour. Retrying a failed lookup by hand doesn't send it again.
+- **At most 4 deliveries run at once** across all users (an RQ `RateLimit`). They share the
+  worker with Strava syncs; a slow or silent receiver holds it for at most 60 seconds an
+  attempt.
+- **Nothing is sent** for a deactivated user, a webhook removed meanwhile, a paused one
+  (tests aside), or while a superuser has [turned webhooks off](#turning-webhooks-off-for-everyone).
+
+#### Pausing a webhook that keeps failing
+
+When 3 deliveries in a row fail every attempt (each about 7 hours of retries), the webhook is
+paused (`paused_at`), so a receiver that's gone for good stops getting tries and filling the
+failed jobs. Attempts with retries left and tests don't count; any success resets the count.
+While it's paused, new activities aren't queued for it and deliveries already queued are
+skipped. Settings shows it as paused, with the last error. Fix the receiver, send a test (tests
+still go), then resume it (Resume, or `POST /webhooks/{id}/resume`). Activities that arrived
+while it was paused aren't sent afterwards.
+
+#### Turning webhooks off for everyone
+
+A superuser can stop every user's deliveries at once (say, while a receiver misbehaves):
+**Admin › Users and invites › Webhooks**, or `PATCH /admin/webhooks` `{"enabled": false}`
+(`GET /admin/webhooks` shows it). It's on by default and kept in `server_settings`, like the
+weather and air quality switches. While it's off, new activities queue no deliveries, and those
+already queued, tests included, are skipped when they run (no failure, nothing counted towards
+pausing); they aren't sent once it's back on. Users keep their webhooks, and Settings tells them
+it's off.
+
+#### Addresses, https and secrets
+
+- **Private addresses are refused.** A webhook's host must resolve only to public addresses,
+  not localhost, 10.x, 172.16-31.x, 192.168.x, 100.64.x (Tailscale), link-local or cloud
+  metadata addresses, or the Compose services, so a user can't use one to reach the server's
+  own network. IPv6 forms that carry an IPv4 address (mapped, compatible, NAT64, 6to4, Teredo)
+  are judged by that address. Every address the host has must be public, not just one.
+- **Checked twice, then pinned.** It's checked when the webhook is added and again for each
+  delivery, and the request goes to an address that was checked (keeping the host name for TLS
+  and the `Host` header, in ASCII for an international name), so a DNS answer that changes in
+  between can't redirect it. If an address can't be connected to (an IPv6 one in a container
+  without IPv6, say), the next is tried, up to 3; a request is never sent twice.
+- **https on the internet.** A public address needs `https://`, so the activity, its start
+  location included, never crosses the internet unencrypted. Plain `http://` is accepted only
+  for a private address.
+- **`WEBHOOKS_ALLOW_PRIVATE=true`** lifts the private-address rule, on a server where every
+  user is trusted (say, to post to Home Assistant on your network, where `http://` is fine).
+- **Proxy settings are ignored** (`HTTPS_PROXY` and the like), since the request must go to
+  the checked address. A server that can reach the internet only through a proxy can't deliver
+  webhooks.
+- **Secrets** are stored encrypted (like Strava tokens) and never shown again. There's no
+  editing or rotating yet: to change a URL or secret, add the webhook again and remove the old
+  one (its id changes). Webhook URLs are never logged, since some carry a token.
 
 ### Adding a follow-up
 
@@ -1058,21 +1187,28 @@ Bigger features, roughly in order:
   claims, a stuck-jobs check, the `jobs` metric and failure-mode tests. Still open:
   re-fetching one activity's details or gear as a job of its own, and testing a real Redis
   restart.
-- [ ] **Outbound webhook for new activities** (planned below). Weather and air quality, the
-  first follow-ups, are built (see [Activity follow-ups](#activity-follow-ups)).
-
-### Outbound webhook for new activities
-
-Follow-ups for new activities start in `app/worker/followups.py` (`new_activities`), which
-already queues the weather and air quality lookups. The next would be a **webhook**: a
-`send_webhook` job POSTs JSON about the activity to a URL you set. To include the weather and
-air quality, it waits for those jobs (RQ's `depends_on`, with
-`allow_dependency_failures=True`, so it still goes, without them, if one fails or is skipped).
-Each webhook gets a secret, and every request is signed with it (an HMAC header), so the
-receiver can tell it's really from here; it has a timeout and retries with backoff. If users
-other than superusers can set one, private addresses (localhost, 192.168.x.x, the Compose
-services) are refused unless a server setting allows them, so it can't be used to reach the
-server's own network.
+- [x] **Outbound webhooks for new activities** (0.17.0): see
+  [Outbound webhooks](#outbound-webhooks-for-new-activities).
+- [ ] **Full details as jobs, for new activities and as a backfill.** Syncs store Strava's
+  summaries; full details (calories, temperature, perceived exertion, the description, laps,
+  splits, best efforts) come only from "Get full details from Strava" (one call, inline in the
+  request) and from Strava webhook events. Strava's read limit (about 1,000 a day, shared by
+  every user) is what shapes this:
+  1. **A details job** per activity (`enqueue_unless_active`, id `details-<activity id>`):
+     one at a time across all users (a `RateLimit`), retried after 15 minutes when Strava
+     rate-limits it, and the existing button and `POST /activities/{id}/fetch-details` able
+     to queue it rather than wait.
+  2. **A follow-up for new activities**: each new one gets a details job from
+     `followups.new_activities`, skipped when a Strava webhook event already fetched them.
+     Outbound webhook deliveries wait for it too (`after=`), so they include calories and the
+     description.
+  3. **A backfill of the last N**: "Get full details for the last N activities" (say 10 or
+     100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
+     without `details_fetched_at` from what's stored (no Strava calls to choose), then one
+     details job each. Capped per run, so one press can't use up the day's quota.
+  4. **Automatic trickle**: a server setting to backfill N activities a night within the
+     quota left. Needs a scheduled task, which RQ alone doesn't give us (a small scheduler
+     process, or a cron calling an admin endpoint); after 1 to 3.
 
 ## Strava webhook (optional, off by default)
 

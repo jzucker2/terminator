@@ -38,6 +38,68 @@
   {% endif %}
 </section>
 
+<section class="card" id="webhooks">
+  <h2>Webhooks</h2>
+  <p class="muted">Each new activity that started in the last {{ followup_max_age_days }} days is POSTed as JSON to every URL here, with its weather and air quality when they're on (it waits for those). Each request is signed with the webhook's secret: see <a href="{{ repo_url }}#outbound-webhooks-for-new-activities">Outbound webhooks</a> for what's sent and how to check the signature. A failed delivery is tried again over about 7 hours; after {{ webhook_pause_after }} deliveries in a row fail, the webhook is paused until you resume it.</p>
+  {% if not webhooks_on %}<p class="flash error">An admin turned webhooks off for everyone: nothing is sent to these for now, tests included, and activities that arrive meanwhile won't be sent later. They're kept for when it's back on.</p>{% endif %}
+  {% if new_webhook_secret %}
+  <div class="flash ok">
+    <p>Webhook added. Its secret, for checking signatures: copy it now, it won't be shown again.</p>
+    <input class="key" type="text" value="{{ new_webhook_secret }}" readonly>
+  </div>
+  {% endif %}
+  {% if webhook_error %}<p class="flash error">{{ webhook_error }}</p>{% endif %}
+  {% if webhooks %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>URL</th><th>Description</th><th>Last delivery</th><th></th></tr></thead>
+    <tbody>
+    {% for w in webhooks %}
+    <tr>
+      <td class="url">{{ w.url }}</td>
+      <td>{{ w.description or "" }}</td>
+      <td>
+        {% if w.paused_at %}<span class="status failed">paused</span> {{ w.paused_at | local }}, after {{ webhook_pause_after }} deliveries in a row failed{% if w.last_error %} (last: {{ w.last_error }}){% endif %}. New activities aren't sent to it; send a test, then resume it.
+        {% elif not w.last_attempt_at %}<span class="muted">none yet</span>
+        {% elif w.last_error %}<span class="status failed">failed</span> {{ w.last_attempt_at | local }}: {{ w.last_error }}
+        {% else %}<span class="status finished">delivered</span> {{ w.last_attempt_at | local }}{% endif %}
+      </td>
+      <td><div class="row-actions">
+        {% if w.paused_at %}
+        <form method="post" action="/settings/webhooks/{{ w.id }}/resume">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small">Resume</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/settings/webhooks/{{ w.id }}/test">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small secondary-btn">Send test</button>
+        </form>
+        <form method="post" action="/settings/webhooks/{{ w.id }}/delete">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small danger" data-confirm="Remove this webhook?"
+                  data-confirm-detail="Nothing more is sent to it, including deliveries still queued." data-confirm-button="Remove">Remove</button>
+        </form>
+      </div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% if webhooks | length < webhook_max %}
+  <form method="post" action="/settings/webhooks" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>URL <input type="url" name="url" value="{{ webhook_url or '' }}" maxlength="2000" placeholder="https://example.com/hooks/terminator" required></label>
+    <label>Description <input type="text" name="description" value="{{ webhook_description or '' }}" maxlength="100" placeholder="optional"></label>
+    <p class="hint muted">An https:// URL on the public internet{% if webhooks_allow_private %}, or a private address (http:// is fine there){% else %}: addresses on a private network or this server are refused{% endif %}. Include any token the receiver needs in the URL.</p>
+    <button type="submit">Add webhook</button>
+  </form>
+  {% else %}
+  <p class="muted">You have the most webhooks allowed ({{ webhook_max }}). Remove one to add another.</p>
+  {% endif %}
+</section>
+
 <section class="card" id="strava-edits">
   <h2>Strava edits</h2>
   <form method="post" action="/settings/strava-edits" class="stack">

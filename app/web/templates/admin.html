@@ -57,6 +57,16 @@
   </form>
 </section>
 
+<section class="card" id="webhooks">
+  <h2>Webhooks</h2>
+  <form method="post" action="/admin/webhooks" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" value="true" {% if webhooks_on %}checked{% endif %}> Outbound webhooks for everyone</label>
+    <p class="hint muted">On by default. Turning it off stops every user's webhook deliveries at once, including those already queued and tests (say, while a receiver misbehaves); they aren't sent later. Users keep their webhooks, and Settings tells them it's off. Admin › Jobs shows the deliveries.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="invites">
   <h2>Invites</h2>
   {% if new_code %}

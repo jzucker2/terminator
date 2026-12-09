@@ -401,3 +401,6 @@ form.unlink { margin-top: 1rem; }
 .admin-tabs a[aria-current="page"] { color: var(--text); border-bottom: 2px solid var(--admin); }
 .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .job-kind .stats { margin-bottom: 0.75rem; }
+/* Settings › Webhooks. */
+td.url { overflow-wrap: anywhere; min-width: 12rem; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }

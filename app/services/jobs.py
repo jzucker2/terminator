@@ -29,6 +29,7 @@ _REGISTRIES = (
     "finished_job_registry",
     "failed_job_registry",
     "deferred_job_registry",
+    "ready_job_registry",
     "scheduled_job_registry",
     "canceled_job_registry",
 )
@@ -44,12 +45,23 @@ class JobFilters:
     since: datetime | None = None  # enqueued at or after; naive values use TIMEZONE
 
 
+# What RQ records for a job whose worker died, with a UTC time ("Moved to FailedJobRegistry,
+# due to AbandonedJobError, at 2026-12-09 00:34:57+00:00"): said plainly instead, without the
+# time, which is the job's `ended_at` (shown in local time beside it).
+ABANDONED = "AbandonedJobError"
+ABANDONED_TEXT = (
+    "The worker stopped while running it (a restart or crash), and it had no retries left "
+    f"({ABANDONED})."
+)
+
+
 def error_line(job: Job) -> str | None:
     """Last line of a failed job's traceback, e.g. "LookupError: ..."."""
     latest = job.latest_result()
     if latest is None or not latest.exc_string:
         return None
-    return latest.exc_string.strip().splitlines()[-1]
+    line = latest.exc_string.strip().splitlines()[-1]
+    return ABANDONED_TEXT if f"due to {ABANDONED}" in line else line
 
 
 def _job_ids(queue: Queue) -> list[str]:
@@ -123,7 +135,7 @@ def summarize(queue: Queue, filters: JobFilters, limit: int) -> JobSummary:
 
 
 # Statuses as the admin Jobs page groups them.
-_WAITING = {"queued", "rate_limited", "scheduled", "deferred"}
+_WAITING = {"queued", "rate_limited", "scheduled", "deferred", "ready_to_enqueue"}
 
 
 def _all_infos(queue: Queue) -> list[tuple[JobInfo, Job]]:

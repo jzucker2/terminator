@@ -14,7 +14,8 @@ from app.models import ServerSetting
 
 WEATHER = "weather_enabled"  # NWS lookups for everyone (users still opt in)
 AIR_QUALITY = "air_quality_enabled"  # AirNow lookups for everyone (likewise)
-DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True}
+WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users add their own)
+DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True, WEBHOOKS: True}
 
 
 def _with_defaults(rows: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
