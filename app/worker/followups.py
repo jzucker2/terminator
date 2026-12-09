@@ -367,16 +367,37 @@ def maybe_start_trickle(queue: Queue, now: datetime | None = None) -> bool:
     return True
 
 
+def claim_trickle(redis: Redis, tally: str, per_night: int) -> int:
+    """Claim what's left of the night's number (per_night less what `tally` says is claimed),
+    in one transaction: nothing is added that has to be given back. Returns the claim."""
+    for _ in range(10):
+        with redis.pipeline() as pipe:
+            try:
+                pipe.watch(tally)  # type: ignore[no-untyped-call]
+                claim = max(0, per_night - int(pipe.get(tally) or 0))
+                if claim == 0:
+                    pipe.unwatch()
+                    return 0
+                pipe.multi()
+                pipe.incrby(tally, claim)
+                pipe.expire(tally, 3 * 86400)
+                pipe.execute()
+                return claim
+            except WatchError:
+                continue  # another run claimed meanwhile: read again
+    return 0  # contended ten times over: leave it to the next run
+
+
 def trickle_details(day: str | None = None) -> dict[str, int]:
     """The night of `day` (local date; today's in the server's TIMEZONE if not given, as for
     a job queued by a version that didn't pass it): full details for DETAILS_PER_NIGHT older
     activities (read now, so turning it off stops one not yet started), users taking turns.
 
-    It claims its share of the night's number before queueing anything (one atomic INCRBY on
-    trickle_tally_key), so runs that overlap (a lost start key) can't claim more than that
+    It claims what's left of the night's number before queueing anything (claim_trickle, one
+    Redis transaction), so runs that overlap (a lost start key) can't claim more than that
     between them, and gives back what it didn't queue when it ends, even by an error, so a
-    retry queues the rest. A worker killed partway can't give its claim back: that night
-    queues fewer, never more."""
+    retry queues the rest. If it can't give it back (the worker killed, Redis down just then),
+    that night queues fewer, never more."""
     with sync_session() as session:
         per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
     if per_night <= 0:
@@ -385,11 +406,7 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
         day = server_time.now().astimezone(get_settings().timezone).date().isoformat()
     tally = trickle_tally_key(day)
     redis: Redis = get_queue().connection
-    redis.set(tally, 0, nx=True, ex=3 * 86400)  # kept for a while; INCRBY keeps the expiry
-    claimed_before = int(redis.incrby(tally, per_night)) - per_night
-    claim = max(0, min(per_night, per_night - claimed_before))
-    if claim < per_night:
-        redis.decrby(tally, per_night - claim)  # over the night's number: give the rest back
+    claim = claim_trickle(redis, tally, per_night)
     if claim == 0:
         return {"queued": 0, "no_slot": 0}
     progress = Progress()

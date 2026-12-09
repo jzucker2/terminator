@@ -973,6 +973,10 @@ versions existed are version 1.
 - **The overnight trickle shares the day's start times.** It counts towards
   `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave
   people's own backfills waiting for the next day; nothing is set aside for them.
+- **A night can come up short, never over.** Each trickle run claims its share of the night's
+  number before queueing and gives back what it didn't queue. If it can't give it back (the
+  worker killed partway, or Redis failing at that moment), the rest of that night's number
+  stays claimed and isn't queued; the next night starts afresh.
 
 ### Weather (National Weather Service)
 
