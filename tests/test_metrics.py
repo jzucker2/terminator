@@ -464,6 +464,8 @@ async def test_worker_counters_and_details_state_are_served(metrics_app, mclient
     assert "details_paused 0.0" in body
     assert "details_slots_per_day " in body
     assert "details_trickle_per_night 0.0" in body
+    assert 'activities{state="stored"} 0.0' in body
+    assert 'activities{state="missing_details"} 0.0' in body
 
     counters.add(redis, counters.FOLLOWUPS, 3, kind="weather", result="stored")
     followups.pause_details(redis)

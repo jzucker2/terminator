@@ -50,6 +50,7 @@ from app.core import counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
 from app.services import server_settings, webhooks
+from app.services.activities import activity_counts
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
 from app.worker import followups
@@ -181,6 +182,15 @@ class Metrics:
             ["source", "kind", "state"],
             registry=self.registry,
         )
+        # Two counts over strava_activities at each scrape: they grow with it, the one
+        # exception to keeping scrapes cheap (agreed; see AGENTS.md's metrics rules).
+        self.activities = Gauge(
+            "activities",
+            "Stored Strava activities (stored), and how many still need full details "
+            "(missing_details: none yet, or from an older details version), at scrape time",
+            ["state"],
+            registry=self.registry,
+        )
         self.webhooks = Gauge(
             "webhooks",
             "Users' outbound webhooks by state (active, paused), at scrape time",
@@ -246,6 +256,8 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
         for state, n in (await user_counts(session)).items():
             metrics.users.labels(state).set(n)
+        for state, n in (await activity_counts(session)).items():
+            metrics.activities.labels(state).set(n)
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(state).set(n)
         metrics.details_slots_per_day.set(get_settings().strava_details_per_day)

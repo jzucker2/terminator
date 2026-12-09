@@ -616,3 +616,20 @@ async def test_refusals_are_counted_even_if_queueing_then_fails(linked, queue, m
         followups.backfill_details(None, 3)
     assert count(queue.connection, counters.DETAILS_NO_SLOT, by="backfill") == 2
     assert count(queue.connection, counters.DETAILS_QUEUED, by="backfill") == 0
+
+
+async def test_activity_counts_for_the_activities_gauge(linked, fake):
+    from app.core.db import get_async_session
+    from app.services.activities import activity_counts
+
+    async for session in get_async_session():
+        # Six stored; the recent one got its full details when it was first synced.
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}
+    followups.fetch_details(str(_activity(10).id))
+    with sync_session() as s:  # outdated details count as missing again
+        row = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 1)).one()
+        row.details_version = 0
+        s.add(row)
+        s.commit()
+    async for session in get_async_session():
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}

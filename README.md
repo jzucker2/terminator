@@ -763,6 +763,12 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   `details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
 - `webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
+- `activities{state}`: stored Strava activities (`stored`), and how many backfills and the
+  trickle would still fetch full details for (`missing_details`: none yet, or from an older
+  details version), counted at each scrape. Watch `missing_details` fall as a backfill or the
+  trickle catches up. Both count across `strava_activities`, so a scrape takes longer as it
+  grows; at tens of thousands of activities it's milliseconds, but scrape no more often than
+  you need (every 30 to 60 seconds is plenty).
 - Without Redis, the scrape still succeeds, without `jobs` and everything read from Redis
   above (alert on `absent(followups_total)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
@@ -1343,8 +1349,8 @@ Bigger features, roughly in order:
   so it waits on HTTPS for the deployment.
 - [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
   activities, details jobs queued and refused by backfills and the trickle, the trickle's
-  start, where details jobs stand (paused, the day's start times, tonight's trickle), and
-  paused webhooks, counted by the worker in Redis and served by `/metrics`. See
+  start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
+  webhooks, and activities stored and still missing full details, served by `/metrics`. See
   [Metrics](#metrics).
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
   429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
