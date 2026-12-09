@@ -1,9 +1,12 @@
 {% macro period_name(start) %}{% if period == "year" %}{{ start.year }}{% elif period == "month" %}{{ start.strftime("%b %Y") }}{% else %}Week of {{ start.isoformat() }}{% endif %}{% endmacro %}
+{#- What the chart shows: one sport or preset, or every one, split by sport or by preset. #}
+{%- set split_name = "preset" if split == "preset" else "sport" %}
+{%- set only = [preset, sport_label(sport) if sport else None] | select | join(", ") %}
 {% if chart or stacked %}
-<p class="muted">{{ metric_label }} per {{ period }}{% if sport %}, {{ sport }} only{% else %}, by sport{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.</p>
+<p class="muted">{{ metric_label }} per {{ period }}{% if only %}, {{ only }} only{% endif %}{% if stacked %}, by {{ split_name }}{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.{% if split == "preset" or preset %} Only activities renamed with a preset or named like one count.{% endif %}</p>
 {% if stacked %}
 <div class="scroll chart-box">
-  <svg class="chart" width="{{ stacked.width }}" height="{{ stacked.height }}" viewBox="0 0 {{ stacked.width }} {{ stacked.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}, by sport">
+  <svg class="chart" width="{{ stacked.width }}" height="{{ stacked.height }}" viewBox="0 0 {{ stacked.width }} {{ stacked.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}, by {{ split_name }}">
     <line class="grid" x1="0" x2="{{ stacked.width }}" y1="8" y2="8"/>
     <text class="axis max" x="4" y="20">{{ stacked.max_label }}</text>
     <line class="base" x1="0" x2="{{ stacked.width }}" y1="{{ stacked.baseline }}" y2="{{ stacked.baseline }}"/>
@@ -15,14 +18,14 @@
     {% endfor %}
   </svg>
 </div>
-<ul class="legend" aria-label="Sports">
-  {% for css, name, sport in legend %}<li><span class="swatch {{ css }}" aria-hidden="true"></span>{{ sport_icon(sport) }}{{ name }}</li>{% endfor %}
+<ul class="legend" aria-label="{{ split_name | capitalize }}s">
+  {% for css, name, icon in legend %}<li><span class="swatch {{ css }}" aria-hidden="true"></span>{{ icon }}{{ name }}</li>{% endfor %}
 </ul>
 <details class="by-sport">
-  <summary>{{ metric_label }} by sport, as a table</summary>
+  <summary>{{ metric_label }} by {{ split_name }}, as a table</summary>
   <div class="scroll">
   <table>
-    <thead><tr><th>{{ period | capitalize }}</th>{% for css, name, sport in legend %}<th class="num">{{ name }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
+    <thead><tr><th>{{ period | capitalize }}</th>{% for css, name, icon in legend %}<th class="num">{{ name }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
     <tbody>
     {% for start, values, total in by_sport_rows %}
     <tr><td class="nowrap">{{ period_name(start) }}</td>{% for v in values %}<td class="num">{{ metric_fmt(v) if v else "–" }}</td>{% endfor %}<td class="num">{{ metric_fmt(total) }}</td></tr>
@@ -66,6 +69,8 @@
   </tbody>
 </table>
 </div>
+{% elif split == "preset" and not all_presets %}
+<p class="card">You have no name presets, so nothing counts as one. <a href="/settings#presets">Add some in Settings</a>.</p>
 {% else %}
-<p class="card">No activities in this range.</p>
+<p class="card">No activities in this range{% if split == "preset" or preset %} that are a preset (renamed with one, or named like one){% endif %}.</p>
 {% endif %}

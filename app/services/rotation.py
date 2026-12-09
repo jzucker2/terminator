@@ -45,7 +45,7 @@ def rules(user: User) -> RotationRules:
 
 
 def _key(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    return presets.key(name)
 
 
 def _workout_key(activity: StravaActivity) -> str:

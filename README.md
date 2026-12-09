@@ -61,7 +61,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | --- | --- |
 | Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: "Get full details from Strava"), route shape, a link to Strava, Rename and Edit |
-| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars |
+| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars. Or split by name preset (each preset its colour, in your presets' order, with its icon; only activities renamed with a preset or named like one count), or pick one preset |
 | Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
 | Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
@@ -257,6 +257,7 @@ combined with AND:
 | `after` | `after=2026-01-01` | Started at or after this time |
 | `before` | `before=2026-02-01` | Started before this time |
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+| `preset` | `preset=Leg Day` | Renamed with that name preset, or named like it (case and spacing don't count); repeat for several |
 | `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
@@ -274,8 +275,8 @@ combined with AND:
 `GET /activities/totals` adds up matching activities per period, for charts and training logs:
 
 ```json
-{"period": "month", "timezone": "America/Los_Angeles", "by_sport": false,
- "buckets": [{"start": "2026-01-01", "sport_type": null, "count": 30, "distance_m": 307012.4,
+{"period": "month", "timezone": "America/Los_Angeles", "by_sport": false, "by_preset": false,
+ "buckets": [{"start": "2026-01-01", "sport_type": null, "preset": null, "count": 30, "distance_m": 307012.4,
               "moving_time_s": 101520, "elapsed_time_s": 108300, "total_elevation_gain_m": 1820.0}],
  "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...}}
 ```
@@ -284,6 +285,11 @@ combined with AND:
   each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
   started in there.
 - `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
+- `by_preset=true` gives one bucket per period and name preset, in `preset`, spelled as in your
+  presets and in their order within a period. An activity counts as a preset when it was
+  renamed with one (`preset_name`), or else when its name is one, ignoring case and spacing (so
+  activities named on Strava count too); the workout rotation uses the same rule. Activities
+  that aren't a preset are left out, totals included. Not with `by_sport` (422).
 - Buckets are oldest first. Periods with no activities are left out, so fill gaps with zeros
   when charting.
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
@@ -716,23 +722,9 @@ Bigger features, roughly in order:
   types without their own icon get a generic one. The default name presets have icons too
   (beside activities renamed with one or named like one, in the rename dialog and the
   rotation); presets you add don't.
-- [ ] **Totals by preset**: split totals by name preset as well as by sport. An activity counts
-  as a preset by the rotation's rule (`_workout_key` in `services/rotation.py`): the preset it
-  was renamed with (`preset_name`), or else a name matching one of your presets, ignoring case
-  and extra spaces. So activities named on Strava count too.
-  - API, additions only (existing callers unchanged): `GET /activities/totals?by_preset=true`,
-    one bucket per period and preset, each with a `preset` field, and `by_preset` on the
-    response, alongside `by_sport` (asking for both is a 422). An optional `preset=` filter on
-    `/activities`, `/activities/count` and `/activities/totals`, like the sport filter.
-  - The query matches names in SQL, normalized as the rotation normalizes them; keep the two
-    in step (or share one helper).
-  - Totals page: "Split by: Sport / Preset". Bars stacked by preset, coloured in the order of
-    your presets (the five defaults fill the five colour slots), the legend with the preset
-    icons, and the per-preset table. Moving time suits it better than distance (workouts have
-    none).
-  - Undecided: activities that aren't a preset (runs, rides, ...) are either left out (the
-    chart covers preset workouts only, and says so) or shown as "Other" (bars still add up to
-    everything, but runs would swamp them). Leaning towards leaving them out.
+- [x] **Totals by preset** (0.14.0): the Totals page and `GET /activities/totals` split by name
+  preset as well as by sport, and a `preset` filter on the activity endpoints. See
+  [Totals](#totals). Activities that aren't a preset are left out of preset totals.
 - [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
   finishes or a new activity arrives.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and

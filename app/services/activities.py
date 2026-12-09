@@ -1,11 +1,12 @@
 """Read stored activities from Postgres. Never calls Strava; only returns what's been synced."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, literal_column, or_
+from sqlalchemy import ColumnElement, literal, literal_column, or_
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -23,6 +24,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import User, WeekStart
+from app.services import presets as preset_service
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
 
@@ -50,6 +52,23 @@ class ActivityFilters:
     # True: only activities still named as Strava names new ones ("Morning Run"), so not
     # renamed yet. False: only renamed ones. None means either.
     generic_name: bool | None = None
+    # Any of these name presets: activities renamed with one, or named like one (see
+    # workout_key). None means all; empty means none (a user without presets).
+    presets: tuple[str, ...] | None = None
+
+
+def workout_key() -> ColumnElement[str]:
+    """The preset an activity counts as, as `presets.key` spells it: the preset it was renamed
+    with (preset_name), or else its name (a local rename first). The rotation's rule
+    (`rotation._workout_key`), in SQL: keep the two in step."""
+    name = func.coalesce(
+        func.nullif(col(StravaActivity.preset_name), ""),
+        func.nullif(col(StravaActivity.local_name), ""),
+        func.nullif(col(StravaActivity.name), ""),
+        "",
+    )
+    # Python's str.split() trims and splits on any whitespace; \s+ and btrim do the same.
+    return func.lower(func.btrim(func.regexp_replace(name, r"\s+", " ", "g")))
 
 
 def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
@@ -88,6 +107,10 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
         shown = func.coalesce(col(StravaActivity.local_name), col(StravaActivity.name), "")
         generic = shown.regexp_match(GENERIC_NAME_PATTERN)
         conds.append(generic if f.generic_name else ~generic)
+    if f.presets is not None:
+        # A blank name is never a preset (untitled activities have the key "").
+        keys = {preset_service.key(p) for p in f.presets} - {""}
+        conds.append(workout_key().in_(keys) if keys else literal(False))
     return conds
 
 
@@ -140,14 +163,27 @@ async def activity_totals(
     period: Period,
     *,
     by_sport: bool = False,
+    by_preset: Sequence[str] | None = None,
     filters: ActivityFilters | None = None,
     week_start: WeekStart = WeekStart.monday,
 ) -> ActivityTotals:
-    """Sums per week, month or year (optionally per sport), bucketed in the server TIMEZONE.
-    Weeks start on `week_start`.
+    """Sums per week, month or year (optionally per sport, or per preset), bucketed in the
+    server TIMEZONE. Weeks start on `week_start`.
 
+    `by_preset` (the user's presets, in order) gives one bucket per period and preset, named
+    as spelled there; activities that aren't one of them are left out.
     Activities without a start time can't be placed in a period, so they're left out.
     """
+    if by_sport and by_preset is not None:
+        raise ValueError("by_sport and by_preset can't be combined")
+    spelling: dict[str, str] = {}
+    for name in by_preset or ():
+        if preset_service.key(name):  # never a blank one: untitled activities would match
+            spelling.setdefault(preset_service.key(name), name)
+    conditions = _conditions(user_id, filters or ActivityFilters())
+    if by_preset is not None:
+        # No presets at all: nothing counts as one.
+        conditions.append(workout_key().in_(spelling) if spelling else literal(False))
     tz = get_settings().timezone.key
     local = func.timezone(tz, col(StravaActivity.start_date))
     # Postgres weeks start on Monday. For another first day, shift every time forward so that
@@ -169,18 +205,24 @@ async def activity_totals(
         select(  # type: ignore[call-overload]
             bucket.label("start"),
             func.coalesce(col(StravaActivity.sport_type), "").label("sport"),
+            workout_key().label("workout"),
             col(StravaActivity.distance_m).label("distance_m"),
             col(StravaActivity.moving_time_s).label("moving_time_s"),
             col(StravaActivity.elapsed_time_s).label("elapsed_time_s"),
             col(StravaActivity.total_elevation_gain_m).label("gain_m"),
         )
         .where(
-            *_conditions(user_id, filters or ActivityFilters()),
+            *conditions,
             col(StravaActivity.start_date).is_not(None),
         )
         .subquery()
     )
-    keys = [rows.c.start, rows.c.sport] if by_sport else [rows.c.start]
+    if by_sport:
+        keys = [rows.c.start, rows.c.sport]
+    elif by_preset is not None:
+        keys = [rows.c.start, rows.c.workout]
+    else:
+        keys = [rows.c.start]
     result = await session.exec(
         select(  # type: ignore[call-overload]
             *keys,
@@ -196,11 +238,12 @@ async def activity_totals(
 
     buckets: list[ActivityTotalsBucket] = []
     for row in result:
-        start, *sport, n, dist, moving, elapsed, gain = row
+        start, *group, n, dist, moving, elapsed, gain = row
         buckets.append(
             ActivityTotalsBucket(
                 start=start.date(),
-                sport_type=(sport[0] or UNKNOWN_SPORT) if by_sport else None,
+                sport_type=(group[0] or UNKNOWN_SPORT) if by_sport else None,
+                preset=spelling[group[0]] if by_preset is not None else None,
                 count=n,
                 distance_m=float(dist),
                 moving_time_s=int(moving),
@@ -208,8 +251,10 @@ async def activity_totals(
                 total_elevation_gain_m=float(gain),
             )
         )
-    # By period, then sport label, so "unknown" sorts with the names, not first.
-    buckets.sort(key=lambda b: (b.start, b.sport_type or ""))
+    # By period, then sport label (so "unknown" sorts with the names, not first), or then
+    # presets in the order given.
+    order = {name: n for n, name in enumerate(spelling.values())}
+    buckets.sort(key=lambda b: (b.start, b.sport_type or "", order.get(b.preset or "", 0)))
     total = ActivitySums(
         count=sum(b.count for b in buckets),
         distance_m=sum(b.distance_m for b in buckets),
@@ -222,6 +267,7 @@ async def activity_totals(
         timezone=tz,
         week_start=week_start,
         by_sport=by_sport,
+        by_preset=by_preset is not None,
         buckets=buckets,
         total=total,
     )

@@ -23,6 +23,13 @@ class PresetError(ValueError):
     """Presets that can't be saved as given."""
 
 
+def key(name: str) -> str:
+    """What makes two names the same preset: spacing and case don't count. Lowercased (not
+    casefolded) to match Postgres's lower(), which totals use to match names in SQL
+    (`services/activities.workout_key`)."""
+    return " ".join(name.split()).lower()
+
+
 def presets(user: User) -> dict[str, list[str]]:
     """The user's presets by sport type, sorted by sport type."""
     stored = user.name_presets if user.name_presets is not None else DEFAULT_PRESETS
@@ -37,12 +44,21 @@ def state(user: User) -> NamePresets:
 def find(user: User, name: str) -> str | None:
     """The preset (of any sport type) `name` is, ignoring case and spacing, as spelled in the
     presets; None if it's not one."""
-    key = " ".join(name.split()).casefold()
+    wanted = key(name)
     for names in presets(user).values():
         for preset in names:
-            if " ".join(preset.split()).casefold() == key:
+            if key(preset) == wanted:
                 return preset
     return None
+
+
+def ordered(user: User) -> list[str]:
+    """Every preset once (the first spelling of each), by sport type, then in their order."""
+    found: dict[str, str] = {}
+    for names in presets(user).values():
+        for name in names:
+            found.setdefault(key(name), name)
+    return list(found.values())
 
 
 def for_sport(user: User, sport_type: str | None) -> list[str]:

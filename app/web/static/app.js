@@ -105,3 +105,17 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {}); // the site works without it
   });
 }
+
+// Totals: switching to "Split by: Preset" shows moving time instead of distance, which preset
+// workouts mostly don't have (any other measure you chose stays). Runs before htmx sends the
+// form, as a capturing listener.
+document.addEventListener(
+  "change",
+  (event) => {
+    const split = event.target;
+    if (split.name !== "split" || !split.form || !split.form.elements.metric) return;
+    const metric = split.form.elements.metric;
+    if (split.value === "preset" && metric.value === "distance") metric.value = "time";
+  },
+  true,
+);

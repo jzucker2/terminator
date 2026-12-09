@@ -20,6 +20,20 @@
       {% for name, n in sports.items() %}<option value="{{ name }}" {% if sport == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
     </select>
   </label>
+  <label>Split by
+    <select name="split">
+      <option value="sport" {% if split == "sport" %}selected{% endif %}>Sport</option>
+      <option value="preset" {% if split == "preset" %}selected{% endif %}>Preset</option>
+    </select>
+  </label>
+  {% if all_presets %}
+  <label>Preset
+    <select name="preset">
+      <option value="">All</option>
+      {% for name in all_presets %}<option value="{{ name }}" {% if preset == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <label>Range
     <select name="span">
       <option value="default" {% if span == "default" %}selected{% endif %}>Recent</option>

@@ -59,6 +59,13 @@ def activity_filters(
             'Run", "Lunch Activity"), so not renamed yet. false: only renamed ones.'
         ),
     ] = None,
+    preset: Annotated[
+        list[str] | None,
+        Query(
+            description="Name preset, e.g. Leg Day. Repeat for several. Matches activities "
+            "renamed with it or named like it (case and spacing don't count)."
+        ),
+    ] = None,
 ) -> ActivityFilters:
     """Query filters shared by the list, count and totals endpoints."""
     return ActivityFilters(
@@ -71,7 +78,14 @@ def activity_filters(
         manual=manual,
         private=private,
         generic_name=generic_name,
+        presets=_presets(preset),
     )
+
+
+def _presets(preset: list[str] | None) -> tuple[str, ...] | None:
+    """The preset filter. Blank values (?preset=) are dropped: none left means no filter."""
+    named = tuple(p for p in preset or () if p.strip())
+    return named or None
 
 
 FiltersDep = Annotated[ActivityFilters, Depends(activity_filters)]
@@ -108,6 +122,13 @@ async def activity_totals(
     filters: FiltersDep,
     period: Period = Period.month,
     by_sport: Annotated[bool, Query(description="One bucket per period and sport")] = False,
+    by_preset: Annotated[
+        bool,
+        Query(
+            description="One bucket per period and name preset (yours, see /users/me/"
+            "name-presets). Activities that aren't a preset are left out. Not with by_sport."
+        ),
+    ] = False,
     week_start: Annotated[
         WeekStart | None, Query(description="First day of a week; default: your preference")
     ] = None,
@@ -116,12 +137,18 @@ async def activity_totals(
 
     Periods follow the server TIMEZONE. Weeks start on your preference (Monday unless you
     chose Sunday in the GUI's settings), or on `week_start`. Empty periods are left out.
+    An activity counts as a preset when it was renamed with it, or is named like it.
     """
+    if by_sport and by_preset:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose by_sport or by_preset, not both"
+        )
     return await activities.activity_totals(
         session,
         user.id,
         period,
         by_sport=by_sport,
+        by_preset=presets.ordered(user) if by_preset else None,
         filters=filters,
         week_start=week_start or user.week_start,
     )
