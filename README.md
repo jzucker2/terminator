@@ -252,8 +252,10 @@ are upserts keyed on Strava's id, so syncing the same activity twice just update
   partway is finished by the next run instead of leaving a gap.
 - **Full syncs resume.** A full sync saves its place after each batch (the oldest activity
   it has stored so far, in `strava_accounts.backfill_before`). If it's interrupted (the
-  worker restarts, Strava fails) and runs again, by its retry or the next sync, it carries on
-  from there instead of paging through years of activities again. Once it completes, the
+  worker restarts, Strava fails) and runs again within a day, by its retry or the next sync,
+  it carries on from there instead of paging through years of activities again. A place older
+  than that (`RESUME_WITHIN`) is dropped and the full sync starts over, so a `full=true` asked
+  for later really re-reads everything. Once it completes, the
   place is cleared, and the next incremental sync starts from when that full sync *began*, so
   activities uploaded meanwhile aren't missed. Relinking to a different athlete clears it.
 
@@ -548,7 +550,9 @@ interrupted one is found within minutes and retried; a full sync picks up where 
 `tests/test_job_recovery.py` covers it with a real (fake-Redis) worker: a job abandoned
 mid-run is retried or failed, its rate-limit slot and claim are freed or held as described,
 and a lost claim or job doesn't block the next sync. `tests/test_sync_resume.py` covers
-resuming. A real Redis restart isn't tested.
+resuming. Checked once by hand against a real Redis too (not in the suite: it takes
+minutes): a worker killed mid-job while the only other worker ran a long job was found and
+retried after about 2 minutes. A real Redis restart isn't tested.
 
 ### Why RQ
 

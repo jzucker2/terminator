@@ -119,3 +119,30 @@ async def test_linking_another_athlete_forgets_the_place(client, auth_headers, f
     account = _account()
     assert account.backfill_before is None and account.backfill_started_at is None
     assert _stored() == {9}
+
+
+async def test_a_stale_place_is_dropped_and_the_full_sync_starts_over(client, auth_headers, fake):
+    from datetime import timedelta
+
+    fake.fail_after = 3
+    await _link(client, auth_headers, fake)
+    # That full sync began longer ago than RESUME_WITHIN.
+    long_ago = _account().backfill_started_at - strava.RESUME_WITHIN - timedelta(minutes=1)
+    with sync_session() as s:
+        row = s.exec(select(StravaAccount)).one()
+        row.backfill_started_at = long_ago
+        s.add(row)
+        s.commit()
+
+    fake.fail_after = 4  # the fresh one stops partway too, after two batches (1, 2), (3, 4)
+    await client.post(SYNC, headers=auth_headers)
+    assert _listings(fake)[-1]["before"] is None  # from the newest activity again
+    account = _account()
+    # Its own place, not the stale one (activity 2's, which would otherwise stay).
+    assert account.backfill_before == _start(fake, 4)
+    assert account.backfill_started_at is not None and account.backfill_started_at > long_ago
+    fake.fail_after = None
+    await client.post(SYNC, headers=auth_headers)
+    assert _listings(fake)[-1]["before"] is not None  # and that one resumes
+    assert _stored() == {1, 2, 3, 4, 5}
+    assert _account().last_synced_at == account.backfill_started_at

@@ -3,7 +3,7 @@ they're noticed, and what happens to them, their claims and their rate limit slo
 
 A real worker can't be killed under fakeredis (a forked work horse doesn't share its memory),
 so these start a job the way a worker does, leave it there as a dead worker would, and run the
-maintenance that a live worker runs every minute (app/worker/worker.py).
+maintenance that a live worker runs every minute, idle or busy (app/worker/worker.py).
 """
 
 import time
@@ -44,6 +44,22 @@ def maintenance(q: Queue, after_s: float) -> None:
     q.started_job_registry.cleanup(timestamp=time.time() + after_s)
 
 
+def expire(q: Queue, job: Job) -> None:
+    """Make `job`'s heartbeat have expired a while ago, for maintenance that uses the clock."""
+    registry = q.started_job_registry
+    for member in q.connection.zrange(registry.key, 0, -1):
+        if member.decode().startswith(f"{job.id}:"):
+            q.connection.zadd(registry.key, {member: time.time() - 1})
+
+
+def score(q: Queue, job: Job) -> float:
+    registry = q.started_job_registry
+    for member, value in q.connection.zrange(registry.key, 0, -1, withscores=True):
+        if member.decode().startswith(f"{job.id}:"):
+            return float(value)
+    raise AssertionError(f"{job.id} isn't in the started registry")
+
+
 def status(q: Queue, job_id: str) -> str:
     return Job.fetch(job_id, connection=q.connection).get_status().value
 
@@ -54,7 +70,7 @@ def status(q: Queue, job_id: str) -> str:
 def test_worker_settings(q):
     worker = TerminatorWorker([q], connection=q.connection)
     job = enqueue(q, work)
-    # A heartbeat-sized expiry, not the job's whole timeout plus a minute (31 minutes).
+    # A heartbeat-sized expiry, not the job's whole timeout (RQ's SimpleWorker does that).
     assert worker.get_heartbeat_ttl(job) == HEARTBEAT_TTL_S < job.timeout
     assert worker.dequeue_timeout == worker.maintenance_interval == MAINTENANCE_S
     assert HEARTBEAT_TTL_S + MAINTENANCE_S <= 3 * 60  # noticed within a few minutes
@@ -78,6 +94,61 @@ def test_heartbeats_keep_a_running_job_alive(q):
         pipe.execute()
     maintenance(q, after_s=HEARTBEAT_TTL_S + 5)
     assert status(q, job.id) == "started"
+
+
+def test_an_idle_workers_own_maintenance_finds_an_abandoned_job(q):
+    job = enqueue(q, work, retry=Retry(max=1))
+    start_and_die(q, job)
+    expire(q, job)
+    # What a new worker does on startup and then every MAINTENANCE_S while idle.
+    TerminatorWorker([q], connection=q.connection).run_maintenance_tasks()
+    assert status(q, job.id) == "queued"
+
+
+def test_a_busy_worker_finds_an_abandoned_job_between_heartbeats(q):
+    """With one worker, the dead worker's job is found while the new one runs a long sync,
+    not only when that sync ends (RQ's own worker does no maintenance during a job)."""
+    dead = enqueue(q, work, retry=Retry(max=1))
+    start_and_die(q, dead)
+    expire(q, dead)
+    mine = enqueue(q, work)
+    worker = start_and_die(q, mine)  # alive this time: it's running `mine`
+    execution = next(iter(worker.executions.values()))
+    worker.last_cleaned_at = None  # maintenance is due
+    worker.maintain_heartbeats(mine, execution)
+    assert status(q, dead.id) == "queued"  # retried
+    assert status(q, mine.id) == "started"  # its own job is untouched
+    assert score(q, mine) > time.time() + HEARTBEAT_TTL_S - 5  # and its heartbeat renewed
+
+
+def test_a_busy_worker_runs_maintenance_only_when_due(q, monkeypatch):
+    from datetime import UTC, datetime
+
+    mine = enqueue(q, work)
+    worker = start_and_die(q, mine)
+    execution = next(iter(worker.executions.values()))
+    ran: list[bool] = []
+    monkeypatch.setattr(worker, "run_maintenance_tasks", lambda: ran.append(True))
+    worker.last_cleaned_at = datetime.now(UTC)  # it just ran
+    worker.maintain_heartbeats(mine, execution)
+    assert ran == []
+
+
+def test_failed_maintenance_doesnt_stop_a_busy_workers_heartbeats(q, monkeypatch):
+    mine = enqueue(q, work)
+    worker = start_and_die(q, mine)
+    execution = next(iter(worker.executions.values()))
+    before = score(q, mine)
+
+    def broken() -> None:
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(worker, "run_maintenance_tasks", broken)
+    worker.last_cleaned_at = None
+    time.sleep(1.1)  # so a renewed expiry is visibly later
+    worker.maintain_heartbeats(mine, execution)  # doesn't raise
+    assert score(q, mine) > before
+    assert status(q, mine.id) == "started"
 
 
 # --- What happens -----------------------------------------------------------------------

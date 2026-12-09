@@ -35,6 +35,10 @@ REFRESH_MARGIN = timedelta(minutes=5)
 # Incremental syncs re-scan this far back from the last completed sync, to pick up
 # edits and activities uploaded late (e.g. a watch synced days after the workout).
 INCREMENTAL_OVERLAP = timedelta(days=7)
+# An unfinished full sync resumes only if it began this recently: long enough for its retries
+# (about 1¼ hours) and a next sync the same day. An older place is dropped and the full sync
+# starts over, so a `full=true` asked for later really re-reads everything.
+RESUME_WITHIN = timedelta(days=1)
 
 
 def new_client(access_token: str | None = None) -> Client:
@@ -518,9 +522,9 @@ def sync_activities(
 
     A full sync keeps its place (the oldest start stored, committed with each batch), so a
     full sync that was stopped (a deploy, a crash, a Strava outage) resumes there instead of
-    paging through Strava from the newest activity again. When it finishes, `last_synced_at`
-    is when the *first* attempt began, so anything uploaded meanwhile is still within the next
-    incremental sync's window.
+    paging through Strava from the newest activity again, if it began within RESUME_WITHIN.
+    When it finishes, `last_synced_at` is when the *first* attempt began, so anything uploaded
+    meanwhile is still within the next incremental sync's window.
 
     If the account is relinked or unlinked mid-sync, the sync stops and writes nothing
     more, rather than writing the old link's data back.
@@ -535,17 +539,25 @@ def sync_activities(
     if not full and account.last_synced_at is not None:
         after = account.last_synced_at - INCREMENTAL_OVERLAP
     is_full = after is None
-    # Resume an unfinished full sync: Strava lists activities before a time newest first. A
-    # second's overlap re-reads the activities at the boundary (upserts are idempotent).
-    before = (
-        account.backfill_before + timedelta(seconds=1)
-        if is_full and account.backfill_before is not None
-        else None
+    # Resume an unfinished, recent full sync: Strava lists activities before a time newest
+    # first. A second's overlap re-reads the activities at the boundary (upserts are idempotent).
+    place, place_began = account.backfill_before, account.backfill_started_at
+    resume = (
+        is_full
+        and place is not None
+        and place_began is not None
+        and started_at - place_began <= RESUME_WITHIN
     )
-    began = (account.backfill_started_at or started_at) if before is not None else started_at
+    before = place + timedelta(seconds=1) if resume and place is not None else None
+    began = place_began if resume and place_began is not None else started_at
     backfill_from = began if is_full else None
 
     client = authed_client(session, account)
+    if is_full and not resume and (place is not None or place_began is not None):
+        # A stale place: start over, and forget it (a place only ever moves earlier, so the
+        # new sync's batches couldn't replace it).
+        account.backfill_before = account.backfill_started_at = None
+        session.add(account)
     session.commit()  # hold no locks or snapshot while paging through Strava
     count = gear_count = new_count = 0
     batch: list[SummaryActivity] = []

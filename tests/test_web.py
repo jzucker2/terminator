@@ -288,6 +288,25 @@ async def test_other_users_data_is_hidden(client, fake):
         assert "0 activities" in r.text
 
 
+async def test_a_sync_from_the_account_page_has_retries(app, client, fake, queue):
+    import fakeredis
+    from rq import Queue
+    from rq.job import Job
+
+    from app.worker import jobs
+    from app.worker.queue import get_queue
+
+    await signup(client)
+    await link_strava(client)  # runs its backfill on the inline queue
+    q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    job_id = parse_qs(urlparse(r.headers["location"]).query)["job"][0]
+    job = Job.fetch(job_id, connection=q.connection)
+    assert job.retries_left == jobs.SYNC_RETRY.max
+    assert job.retry_intervals == jobs.SYNC_RETRY.intervals
+
+
 async def test_sync_from_the_account_page(client, fake):
     await signup(client)
     r = await client.post("/account/sync", data={"csrf": csrf(client)})

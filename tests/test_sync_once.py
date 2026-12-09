@@ -293,3 +293,35 @@ async def test_webhook_events_are_not_held_back(client, auth_headers, fake, asyn
     assert r.status_code == 200
     statuses = sorted(_status(async_queue, job_id) for job_id in async_queue.get_job_ids())
     assert statuses == ["queued", "queued"]  # the first sync and the webhook event
+
+
+def _has_retry(q: Queue, job_id: str, retry) -> bool:
+    job = Job.fetch(job_id, connection=q.connection)
+    return job.retries_left == retry.max and job.retry_intervals == retry.intervals
+
+
+async def test_syncs_and_webhook_events_are_queued_with_retries(
+    client, auth_headers, fake, async_queue
+):
+    """Every way a sync or webhook event is queued attaches its Retry, so an interrupted or
+    failed one runs again (see test_job_recovery.py for what then happens)."""
+    body = await _link(client, auth_headers, fake)  # the link's backfill
+    assert _has_retry(async_queue, body["sync_job_id"], jobs.SYNC_RETRY)
+    run_jobs(async_queue)
+
+    r = await client.post("/api/v1/strava/sync", headers=auth_headers)
+    assert _has_retry(async_queue, r.json()["job_id"], jobs.SYNC_RETRY)
+    run_jobs(async_queue)
+
+    event = {
+        "object_type": "activity",
+        "aspect_type": "create",
+        "object_id": 555,
+        "owner_id": fake.athlete_id,
+        "subscription_id": 1,
+        "event_time": 1700000000,
+        "updates": {},
+    }
+    assert (await client.post("/api/v1/strava/webhook", json=event)).status_code == 200
+    [event_job] = [j for j in async_queue.get_jobs() if j.func_name.endswith("handle_strava_event")]
+    assert _has_retry(async_queue, event_job.id, jobs.WEBHOOK_RETRY)

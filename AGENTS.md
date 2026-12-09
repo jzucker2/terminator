@@ -113,11 +113,14 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   claim for one-per-user kinds (`_resubmit`); add a branch there for a new `enqueue_once` kind.
   A new kind also needs a title in `JOB_TITLES` (`app/web/routes.py`) for Admin > Jobs.
   Jobs run in `TerminatorWorker` (`app/worker/worker.py`), whose short heartbeat and
-  minute-long maintenance make RQ notice dead jobs quickly; don't swap in RQ's `Worker`.
+  maintenance every minute, idle or busy (`maintain_heartbeats`), make RQ notice dead jobs
+  within about 2½ minutes even while the only worker runs a long sync; don't swap in RQ's
+  `Worker`.
 - **Resumable full syncs**: a full sync stores its place (`backfill_before`, the oldest start
   date stored, and `backfill_started_at`) in `strava_accounts` after each batch, via
   `write_if_still_linked(..., backfill_from=...)`, and resumes from it; completing clears it
-  and sets `last_synced_at` to when it began. Anything else that pages through Strava newest
+  and sets `last_synced_at` to when it began. It resumes only within `RESUME_WITHIN` of when
+  it began; an older place is cleared first (a place only ever moves earlier). Anything else that pages through Strava newest
   first can do the same; tests use `FakeStrava`, which lists like Strava (oldest first with
   `after`, else newest first honouring `before`).
 - **New activities**: `upsert_activity` returns the row's id only when it inserted it, and
