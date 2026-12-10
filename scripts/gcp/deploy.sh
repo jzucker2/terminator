@@ -65,6 +65,13 @@ ENV="ENVIRONMENT=production,SECURE_COOKIES=true,FORWARDED_ALLOW_IPS=169.254.0.0/
 ENV+=",STRAVA_REDIRECT_URI=$PUBLIC_URL/api/v1/strava/callback"
 # A run.app address is public from the start: sign-ups by invite, unless you change it later.
 [[ -n $NEW_SERVICE ]] && ENV+=",SIGNUPS=invite"
+# A secret changed since the API and worker last started (setup.sh's note): a new revision
+# for both, which this makes anyway unless nothing else changed.
+RESTART=""
+if restart_pending; then
+  RESTART=1
+  ENV+=",$(restart_setting)"
+fi
 SECRETS=$(secrets_flag)
 # Postgres through the Cloud SQL connector's unix socket; Redis over the VPC.
 DATA=(--set-cloudsql-instances="$CONNECTION" --service-account="$SA")
@@ -90,6 +97,9 @@ g run worker-pools deploy "$WORKER" --region="$REGION" --image="$IMAGE" "${DATA[
   --update-secrets="$SECRETS" --update-env-vars="$ENV" \
   --command=python --args="-m,app.worker" --instances=1 \
   --cpu="$WORKER_CPU" --memory="$WORKER_MEMORY"
+
+# Both run with the latest secrets now.
+[[ -z $RESTART ]] || restart_done
 
 cat <<EOF
 

@@ -30,6 +30,7 @@ BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
 BASE = ["--project", "my-proj", "--region", "us-central1"]
 STRAVA_SECRET = "made-up-strava-secret-0123456789abcdef"
 PASSWORD = "made-up-pass-word-42"
+MARKER = "terminator-restart-pending"  # a restart is pending (lib.sh note_restart)
 
 Call = dict[str, Any]
 
@@ -110,6 +111,7 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
         "terminator-secret-key", "terminator-token-encryption-key",
         "terminator-strava-client-id", "terminator-strava-client-secret",
         "terminator-database-url", "terminator-redis-url", "terminator-redis-ca",
+        MARKER,  # nothing to restart yet: the first deploy clears it
     }  # fmt: skip
     Fernet(secrets["terminator-token-encryption-key"].encode())  # a valid key
     assert len(secrets["terminator-secret-key"]) >= 60
@@ -143,7 +145,7 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
 
     # Every secret is readable by the service account, and the instances are as intended.
     granted = {c["argv"][4] for c in cloud.where("secrets", "add-iam-policy-binding")}
-    assert granted == set(secrets)
+    assert granted == set(secrets) - {MARKER}  # the note is for the scripts only
     (sql,) = cloud.where("sql", "instances", "create")
     for f in ["--database-version=POSTGRES_17", "--edition=ENTERPRISE", "--deletion-protection"]:
         assert f in sql["argv"]
@@ -197,12 +199,25 @@ def test_setup_stops_if_cloud_sql_cant_set_the_password(
     assert "terminator-database-url" not in cloud.secrets()
 
 
+def test_the_first_deploy_starts_with_the_latest_secrets_and_clears_the_note(
+    cloud: Cloud,
+) -> None:
+    set_up(cloud)
+    calls = deploy(cloud)
+    apps = (["run", "deploy"], ["run", "worker-pools"])
+    service, worker = [c for c in calls if c["argv"][2:4] in apps]
+    assert "SECRETS_UPDATED_AT=" in flag(service, "--update-env-vars")
+    assert "SECRETS_UPDATED_AT=" in flag(worker, "--update-env-vars")
+    assert MARKER not in cloud.secrets()
+    cloud.run("setup.sh")
+    assert not cloud.where("update")  # nothing changed: no restart
+    later = deploy(cloud)
+    assert not [a for c in later for a in c["argv"] if "SECRETS_UPDATED_AT" in a]
+
+
 def test_changed_secrets_restart_the_api_and_worker(cloud: Cloud) -> None:
     set_up(cloud)
-    assert not cloud.where("update")  # nothing deployed yet: nothing to restart
     deploy(cloud)
-    cloud.run("setup.sh")
-    assert not cloud.where("update")  # Redis as it was: no restart
     cloud.run("setup.sh", FAKE_REDIS_AUTH="a-new-auth-string")
     assert "a-new-auth-string" in cloud.secrets()["terminator-redis-url"]
     service, worker = cloud.where("update")
@@ -213,8 +228,33 @@ def test_changed_secrets_restart_the_api_and_worker(cloud: Cloud) -> None:
     assert flag(service, "--update-env-vars").startswith("SECRETS_UPDATED_AT=")
     assert flag(service, "--update-env-vars") == flag(worker, "--update-env-vars")
     assert not [a for a in service["argv"] + worker["argv"] if "--revision-suffix" in a]
+    assert MARKER not in cloud.secrets()
+    calls = cloud.calls()
+    noted = next(i for i, c in enumerate(calls) if "create" in c["argv"] and MARKER in c["argv"])
+    stored = next(
+        i for i, c in enumerate(calls) if "terminator-redis-url" in c["argv"] and "add" in c["argv"]
+    )
+    assert noted < stored  # noted before the secret changes
     cloud.run("setup.sh", "--replace-strava-secret", stdin="a-new-strava-secret\n")
     assert len(cloud.where("update")) == 2  # a new Strava secret too
+
+
+@pytest.mark.parametrize("fails", ["worker-pools update", "worker-pools describe"])
+def test_a_restart_that_didnt_happen_happens_next_time(cloud: Cloud, fails: str) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    # The worker's restart fails, or the worker can't be seen (so it isn't restarted).
+    cloud.run("setup.sh", check=False, FAKE_REDIS_AUTH="a-new-auth-string", FAKE_FAIL=fails)
+    assert MARKER in cloud.secrets()
+    cloud.run("setup.sh", FAKE_REDIS_AUTH="a-new-auth-string")  # the secrets match now
+    assert len(cloud.where("update")) == 2
+    assert MARKER not in cloud.secrets()
+
+
+def test_setup_stops_if_it_cant_tell_whether_a_restart_is_pending(cloud: Cloud) -> None:
+    set_up(cloud)
+    done = cloud.run("setup.sh", check=False, FAKE_FAIL=f"secrets describe {MARKER}")
+    assert done.returncode != 0 and "couldn't check" in done.stderr
 
 
 def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:

@@ -109,8 +109,6 @@ secret_differs() {
 }
 
 echo "== Secrets"
-# Set when a secret the running app reads gets a new version (it's restarted at the end).
-SECRETS_CHANGED=""
 # Made here once, never again.
 if ! exists secrets describe "$(secret_name DATABASE_URL)"; then
   echo "+ (a new database password, for user $DB_USER)" >&2
@@ -134,16 +132,16 @@ if [[ -n $STRAVA_CLIENT_ID ]] || ! exists secrets describe "$(secret_name STRAVA
   fi
   [[ $STRAVA_CLIENT_ID =~ ^[0-9]+$ ]] || die "the Strava client ID is a number"
   if secret_differs "$(secret_name STRAVA_CLIENT_ID)" "$STRAVA_CLIENT_ID"; then
+    note_restart
     printf '%s' "$STRAVA_CLIENT_ID" | put_secret "$(secret_name STRAVA_CLIENT_ID)"
-    SECRETS_CHANGED=1
   fi
 fi
 if [[ -n $REPLACE_STRAVA ]] || ! exists secrets describe "$(secret_name STRAVA_CLIENT_SECRET)"; then
   strava_secret=$(read_secret "Strava client secret (https://www.strava.com/settings/api)")
   [[ -n $strava_secret ]] || die "no Strava client secret given"
+  note_restart
   printf '%s' "$strava_secret" | put_secret "$(secret_name STRAVA_CLIENT_SECRET)"
   unset strava_secret
-  SECRETS_CHANGED=1
 fi
 
 echo "== Memorystore: $REDIS (Redis 7.2, AUTH and TLS; takes several minutes the first time)"
@@ -166,13 +164,13 @@ redis_url=$(printf 'rediss://:%s@%s:%s/0?ssl_ca_certs=%s&ssl_cert_reqs=required&
 unset redis_auth
 redis_ca=$(gq redis instances describe "$REDIS" --region="$REGION" --format="value(serverCaCerts[0].cert)")
 if secret_differs "$(secret_name REDIS_URL)" "$redis_url"; then
+  note_restart
   printf '%s' "$redis_url" | put_secret "$(secret_name REDIS_URL)"
-  SECRETS_CHANGED=1
 fi
 unset redis_url
 if secret_differs "$REDIS_CA_SECRET" "$redis_ca"; then
+  note_restart
   printf '%s' "$redis_ca" | put_secret "$REDIS_CA_SECRET"
-  SECRETS_CHANGED=1
 fi
 
 # Grants are tied to the service account as it was when granted: after it's recreated (a
@@ -185,20 +183,24 @@ done
 g secrets add-iam-policy-binding "$REDIS_CA_SECRET" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
 
-# Cloud Run reads secrets when an instance starts, so running ones (the worker always runs)
-# keep a secret's old value (a new Strava secret, Redis address, password or CA) until
-# they're replaced, if the app is deployed already. A new revision does that; changing a
-# setting the app ignores makes one (not --revision-suffix, which would stay in the template
-# and make the next deploy reuse the revision's name).
-if [[ -n $SECRETS_CHANGED ]]; then
-  restart="--update-env-vars=SECRETS_UPDATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# The API and worker read secrets when they start: after one changed (in this run or an earlier
+# one whose restart failed), give both a new revision (note_restart in lib.sh). Before the
+# first deploy there's nothing to restart, and the note stays for deploy.sh.
+if restart_pending; then
+  restart="--update-env-vars=$(restart_setting)"
+  restarted=0
   if exists run services describe "$SERVICE" --region="$REGION"; then
     echo "== Restarting $SERVICE with the new secrets"
     g run services update "$SERVICE" --region="$REGION" "$restart"
+    restarted=$((restarted + 1))
   fi
   if exists run worker-pools describe "$WORKER" --region="$REGION"; then
     echo "== Restarting $WORKER with the new secrets"
     g run worker-pools update "$WORKER" --region="$REGION" "$restart"
+    restarted=$((restarted + 1))
+  fi
+  if [[ $restarted == 2 ]]; then
+    restart_done
   fi
 fi
 

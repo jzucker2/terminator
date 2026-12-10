@@ -59,6 +59,9 @@ common_args() {
     DATABASE_URL REDIS_URL)
   REDIS_CA_SECRET="$NAME-redis-ca"
   REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
+  # A secret that exists while the API and worker still run with an older version of one of
+  # the app's secrets (see restart_pending).
+  RESTART_MARKER="$NAME-restart-pending"
 }
 
 # A setting's secret: SECRET_KEY -> terminator-secret-key.
@@ -93,6 +96,36 @@ put_secret() {
   fi
   g secrets add-iam-policy-binding "$name" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
+}
+
+# Cloud Run reads secrets when an instance starts, so after a secret changes the API and worker
+# run with its old value until they get a new revision. setup.sh notes that before it changes
+# one (note_restart), and the note goes only once both have one (setup.sh restarting them, or
+# deploy.sh): a restart that fails, or that a run skips, is made by the next run.
+note_restart() {
+  restart_pending ||
+    printf 'the API and worker need restarting: a secret changed' |
+    g secrets create "$RESTART_MARKER" --replication-policy=automatic --data-file=- >/dev/null
+}
+
+# Whether a restart is pending. Only "not found" counts as no: any other error stops the
+# script, rather than skip a restart that's needed.
+restart_pending() {
+  local out
+  out=$(gcloud --project "$PROJECT" --quiet secrets describe "$RESTART_MARKER" \
+    --format="value(name)" 2>&1) && return 0
+  [[ $out == *NOT_FOUND* || $out == *"not found"* ]] && return 1
+  die "couldn't check for $RESTART_MARKER: $out"
+}
+
+restart_done() {
+  g secrets delete "$RESTART_MARKER" --quiet >/dev/null
+}
+
+# The setting that makes a new revision (one the app ignores; not --revision-suffix, which
+# would stay in the template and make the next deploy reuse the revision's name).
+restart_setting() {
+  echo "SECRETS_UPDATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
 # --set-secrets for the app: each secret setting, and the Redis CA as a file.

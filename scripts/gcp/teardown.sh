@@ -77,6 +77,7 @@ for setting in "${SECRET_SETTINGS[@]}"; do
 done
 delete_secret "$REDIS_CA_SECRET"
 delete_secret "$NAME-new-user-password"
+delete_secret "$RESTART_MARKER"
 if exists artifacts repositories describe "$REPO" --location="$REGION"; then
   g artifacts repositories delete "$REPO" --location="$REGION" --quiet
 fi

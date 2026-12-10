@@ -74,9 +74,10 @@ Running it again is safe: it skips what exists, and never makes new secrets (a n
 `TOKEN_ENCRYPTION_KEY` would make the stored Strava tokens unreadable). To change the Strava
 secret later: `setup.sh ... --replace-strava-secret`. It also picks up a changed Memorystore
 (a new address, AUTH string or certificate). Cloud Run reads secrets only when an instance
-starts, so when a secret changes and the app is already deployed, `setup.sh` restarts the API and
-the worker on a new revision (made by setting `SECRETS_UPDATED_AT`, which the app ignores,
-to when it happened).
+starts, so when a secret changes, `setup.sh` restarts the API and the worker on a new revision
+(made by setting `SECRETS_UPDATED_AT`, which the app ignores, to when it happened). Until both
+have restarted, the secret `terminator-restart-pending` says one is due: if a restart fails,
+the next `setup.sh` or `deploy.sh` makes it.
 
 ## 2. Deploy a release
 
