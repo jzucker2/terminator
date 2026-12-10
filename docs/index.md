@@ -28,6 +28,7 @@ always match it. The source is on [GitHub](https://github.com/jzucker2/terminato
 quick-start
 web-gui
 deploy/index
+deploy/reverse-proxy
 ```
 
 ```{toctree}

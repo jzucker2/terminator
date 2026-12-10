@@ -39,7 +39,8 @@ count as 0, so upgrading logs no one out.
 A successful login clears that email's count. Responses carry `Retry-After`. Behind a reverse
 proxy every request seems to come from the proxy, so per-address limits would lump everyone
 together: set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then trusts its
-`X-Forwarded-For`). Per-email limits work either way.
+`X-Forwarded-For`); the setups in [Running behind a reverse proxy](deploy/reverse-proxy.md) do.
+Per-email limits work either way.
 
 **Metrics.** With metrics on, `/metrics` also has `terminator_auth_logins_total{via,result}` (`via`: web,
 api, device, refresh; `result`: success, failure, inactive, rate_limited), `terminator_auth_signups_total{result}`,

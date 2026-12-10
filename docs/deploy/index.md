@@ -73,21 +73,9 @@ a network you trust. The only feature that needs more is the Strava webhook (pus
 because Strava must reach the server from the internet. Without it, syncs run when you
 start them.
 
-To add HTTPS later, put a reverse proxy in front, for example [Caddy](https://caddyserver.com),
-which gets certificates by itself:
-
-```caddyfile
-terminator.example.com {
-    reverse_proxy 127.0.0.1:8847
-}
-```
-
-Then:
-
-- publish the API only on localhost, in `compose.yaml`: `"127.0.0.1:8847:8847"`;
-- update `STRAVA_REDIRECT_URI` and the Strava app's callback domain;
-- set `SECURE_COOKIES=true`, so browsers send the login cookie only over HTTPS;
-- run `docker compose up -d`.
+For HTTPS, put a reverse proxy in front: [Running behind a reverse proxy](reverse-proxy.md)
+has tested setups for Caddy, nginx with certbot, and Nginx Proxy Manager, each a file to add
+beside `compose.yaml`. You can add one any time.
 
 ## 4. First user and admin commands
 
@@ -102,9 +90,6 @@ page in the GUI. Use `open` to let anyone who can reach the site sign up, or `cl
 every account with `create-user`. The other admin commands work the same way:
 `python -m app.cli --help`. Superusers manage API keys (for Prometheus) under Settings, and
 accounts and invites under Admin.
-
-If a reverse proxy runs on the same machine, set `FORWARDED_ALLOW_IPS` in `.env` to its address
-as the containers see it, so the login rate limits count real client addresses.
 
 ## 5. Upgrading
 

@@ -4,7 +4,8 @@
   Rotating that key makes stored tokens unreadable, so users would need to reconnect.
 - Change `SECRET_KEY` and the Postgres password for any non-local deployment.
 - Failed logins and sign-ups are rate limited (see [Accounts and sign-ups](accounts.md#accounts-and-sign-ups));
-  behind a proxy, set `FORWARDED_ALLOW_IPS` so per-address limits see real addresses. On a public
+  behind a proxy, set `FORWARDED_ALLOW_IPS` so per-address limits see real addresses (see
+  [Running behind a reverse proxy](deploy/reverse-proxy.md)). On a public
   server, consider `SIGNUPS=invite` or `closed`.
 - Logging out ends the session in that browser. If a login may have leaked (a lost phone, a
   shared computer), use "Log out everywhere", or a superuser can do it for any account.
