@@ -137,7 +137,7 @@ class RedisCollector(Collector):
             yield family
         yield _api_gauge(
             f"{NAMESPACE}_counters_unreadable",
-            "Fields of the worker's counters in Redis (metrics:counters) that couldn't be read "
+            "Fields of the counters in Redis (metrics:counters) that couldn't be read "
             "at this scrape, so were skipped; should be 0 (see the logs: counters.unreadable)",
             reading.counters.unreadable,
         )
@@ -155,14 +155,14 @@ class RedisCollector(Collector):
         )
         limit = GaugeMetricFamily(
             f"{NAMESPACE}_strava_rate_limit",
-            "Strava's rate limit, as of its last answer, by scope (all requests, or reads) and "
-            "window (15m, daily); absent until Strava has answered",
+            "Strava's rate limit, as of its last answer for that scope, by scope (all requests, "
+            "or reads) and window (15m, daily); absent until Strava has answered",
             labels=["component", "scope", "window"],
         )
         used = GaugeMetricFamily(
             f"{NAMESPACE}_strava_rate_limit_used",
-            "How much of terminator_strava_rate_limit is used, as of Strava's last answer (0 "
-            "once that window has reset: 15 minutes, or midnight UTC)",
+            "How much of terminator_strava_rate_limit is used, as of Strava's last answer for "
+            "that scope (0 once that window has reset: 15 minutes, or midnight UTC)",
             labels=["component", "scope", "window"],
         )
         for r in reading.strava_limits:
@@ -206,7 +206,7 @@ class Metrics:
         # Recorded through app.core.auth_events, which works with metrics on or off.
         self.logins = Counter(
             "auth_logins",
-            "Login attempts, by how (web, api, refresh) and outcome",
+            "Login attempts, by how (web, api, device, refresh) and outcome",
             ["component", "via", "result"],
             namespace=NAMESPACE,
             registry=self.registry,
