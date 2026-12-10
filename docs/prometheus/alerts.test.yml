@@ -1,0 +1,148 @@
+# Unit tests for alerts.yml: `promtool test rules alerts.test.yml` (`make alerts-check` runs
+# them). Each feeds Prometheus made-up series and checks which alerts fire. Add one for any
+# rule that joins series (`and`, `unless`, `on`): label mismatches make those silently never
+# fire, and only a test like this notices.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The trickle is on (per night, from the API) but the worker never started it: fires.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 100x30
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: worker
+              job: terminator
+              instance: api:8847
+            exp_annotations:
+              summary: The nightly full details trickle didn't start
+              description: "It's on, but hasn't been queued in over a day: is the worker running?"
+
+  # It started each night: quiet.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 100x30
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # It's off: quiet, even though it never started.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 0x30
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # Turned on a few hours ago (off before): quiet, it hasn't had a night yet.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 0x24 100x6
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # Just deployed (no history at all), with the trickle on: quiet until a day has passed.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: _x24 100x6
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: _x24 0x6
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # Scrapes stopped after the night's start (the API went down): quiet, TerminatorDown is
+  # the alert for that, not this one.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 100x10 _x20
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 0 1x7 _x20
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # The worker's counts went missing (Redis) while the setting is still scraped: quiet,
+  # TerminatorRedisUnavailable is the alert for that.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 100x30
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 0 1x7 _x20
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # Redis lost the counts (back at 0) after the night's start: quiet, increase() still sees
+  # the start before the reset.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 100x30
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x9 1x5 0x16
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # The API answers but nothing read from Redis is there: fires after 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: up{job="terminator",instance="api:8847"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TerminatorRedisUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: infra
+              job: terminator
+              instance: api:8847
+            exp_annotations:
+              summary: terminator can't read Redis
+              description: >-
+                The API answers, but the metrics read from Redis are missing: jobs can't be
+                queued or run until Redis is back.
+
+  # Redis is fine: quiet.
+  - interval: 1m
+    input_series:
+      - series: up{job="terminator",instance="api:8847"}
+        values: 1x10
+      - series: terminator_followups_total{component="worker",kind="details",result="fetched",job="terminator",instance="api:8847"}
+        values: 0x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TerminatorRedisUnavailable
+        exp_alerts: []

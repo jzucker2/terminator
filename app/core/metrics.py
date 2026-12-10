@@ -18,7 +18,8 @@ complete. With several worker processes each would report only its own counts an
 prometheus_client's multiprocess mode would be needed.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import structlog
 from fastapi import APIRouter, Depends, FastAPI, Response
@@ -31,24 +32,42 @@ from prometheus_client import (
     Info,
     generate_latest,
 )
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
 from prometheus_client.gc_collector import GCCollector
 from prometheus_client.platform_collector import PlatformCollector
 from prometheus_client.process_collector import ProcessCollector
+from prometheus_client.registry import Collector
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
 from prometheus_fastapi_instrumentator.routing import get_route_name
+from redis import Redis
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.api.deps import QueueDep, SessionDep, require_api_key
+from app.core import counters
+from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
+from app.services import server_settings, webhooks
+from app.services.activities import activity_counts
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
+from app.worker import followups
 
 log = structlog.get_logger(__name__)
 
 METRICS_PATH = "/metrics"
+# Every metric of terminator's own starts with this (Prometheus's naming guide: one application
+# prefix, then the subject). The HTTP metrics keep the instrumentator's standard names, and
+# prometheus_client's process_* and python_* theirs, so ready-made dashboards work.
+NAMESPACE = "terminator"
+# Which process counted or measured each of terminator's own metrics, as their `component`
+# label: everything is served by the API's /metrics, so the scrape target can't tell. "worker":
+# the counters jobs keep in Redis (app/core/counters.py). "api": what the API counts as it
+# happens, and what it reads from the database or Redis at each scrape.
+API = "api"
+WORKER = "worker"
 AUTH_VIAS = ("web", "api", "device", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
@@ -78,6 +97,68 @@ def handler_label(info: instrumentator_metrics.Info) -> str:
     return target or UNMATCHED
 
 
+def _api_gauge(name: str, documentation: str, value: float) -> GaugeMetricFamily:
+    """A gauge the API measured at this scrape (component="api")."""
+    family = GaugeMetricFamily(name, documentation, labels=["component"])
+    family.add_metric([API], value)
+    return family
+
+
+@dataclass(frozen=True)
+class RedisReading:
+    """What a scrape read from Redis about the worker's side."""
+
+    counters: counters.Values
+    details: followups.DetailsState
+
+
+class RedisCollector(Collector):
+    """Serves the last scrape's RedisReading: the worker's counters (app/core/counters.py)
+    and where full details jobs stand. Nothing at all when Redis couldn't be read, so
+    alerts on absent() notice, rather than counts that look current."""
+
+    def __init__(self) -> None:
+        self.reading: RedisReading | None = None
+
+    def collect(self) -> Iterator[Metric]:
+        reading = self.reading
+        if reading is None:
+            return
+        for counter in counters.COUNTERS:
+            family = CounterMetricFamily(
+                f"{NAMESPACE}_{counter.name}",
+                counter.help,
+                labels=("component", *counter.labels),
+            )
+            for values, value in counters.label_values(reading.counters.samples, counter):
+                family.add_metric([WORKER, *values], value)
+            yield family
+        yield _api_gauge(
+            f"{NAMESPACE}_counters_unreadable",
+            "Fields of the worker's counters in Redis (metrics:counters) that couldn't be read "
+            "at this scrape, so were skipped; should be 0 (see the logs: counters.unreadable)",
+            reading.counters.unreadable,
+        )
+        d = reading.details
+        yield _api_gauge(
+            f"{NAMESPACE}_details_paused",
+            "1 while full details jobs wait out a Strava rate limit (15 minutes), else 0",
+            int(d.paused),
+        )
+        yield _api_gauge(
+            f"{NAMESPACE}_details_slots_used",
+            "Full details start times given out for today (UTC), of "
+            "terminator_details_slots_per_day",
+            d.slots_today,
+        )
+        yield _api_gauge(
+            f"{NAMESPACE}_details_trickle_claimed",
+            "How much of tonight's terminator_details_trickle_per_night the nightly trickle "
+            "has claimed",
+            d.trickle_claimed,
+        )
+
+
 class Metrics:
     """The API's metrics, on a registry of their own."""
 
@@ -86,7 +167,9 @@ class Metrics:
         ProcessCollector(registry=self.registry)
         PlatformCollector(registry=self.registry)
         GCCollector(registry=self.registry)
-        Info("app", "Running app version", registry=self.registry).info({"version": version})
+        Info("build", "The running version", namespace=NAMESPACE, registry=self.registry).info(
+            {"component": API, "version": version}
+        )
         self.requests = Counter(
             "http_requests",
             "HTTP requests handled, by route template and response status",
@@ -105,41 +188,82 @@ class Metrics:
         self.logins = Counter(
             "auth_logins",
             "Login attempts, by how (web, api, refresh) and outcome",
-            ["via", "result"],
+            ["component", "via", "result"],
+            namespace=NAMESPACE,
             registry=self.registry,
         )
         self.signups = Counter(
-            "auth_signups", "Sign-up attempts, by outcome", ["result"], registry=self.registry
+            "auth_signups",
+            "Sign-up attempts, by outcome",
+            ["component", "result"],
+            namespace=NAMESPACE,
+            registry=self.registry,
         )
         self.logouts_everywhere = Counter(
             "auth_logouts_everywhere",
             'Times every login of a user was ended, by who did it ("self" or "admin")',
-            ["by"],
+            ["component", "by"],
+            namespace=NAMESPACE,
             registry=self.registry,
         )
         self.users = Gauge(
             "users",
             "Accounts by state (active, inactive, superuser, strava_linked), at scrape time",
-            ["state"],
+            ["component", "state"],
+            namespace=NAMESPACE,
             registry=self.registry,
         )
         self.jobs = Gauge(
             "jobs",
             "Background jobs by source, kind and state (waiting, running, failed, finished), "
             "across all users, at scrape time",
-            ["source", "kind", "state"],
+            ["component", "source", "kind", "state"],
+            namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Two counts over strava_activities at each scrape: they grow with it, the one
+        # exception to keeping scrapes cheap (agreed; see AGENTS.md's metrics rules).
+        self.activities = Gauge(
+            "activities",
+            "Stored Strava activities (stored), and how many still need full details "
+            "(missing_details: none yet, or from an older details version), at scrape time",
+            ["component", "state"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.webhooks = Gauge(
+            "webhooks",
+            "Users' outbound webhooks by state (active, paused), at scrape time",
+            ["component", "state"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.details_slots_per_day = Gauge(
+            "details_slots_per_day",
+            "STRAVA_DETAILS_PER_DAY: full details start times given out a day, at most",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.trickle_per_night = Gauge(
+            "details_trickle_per_night",
+            "The nightly full details trickle's number (server setting; 0 = off)",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.redis = RedisCollector()
+        self.registry.register(self.redis)
         # The jobs series the last scrape set, so the next can drop any that went away.
-        self.jobs_labels: set[tuple[str, str, str]] = set()
+        self.jobs_labels: set[tuple[str, str, str, str]] = set()
         # Start every series at 0, so rates and alerts work before the first event.
         for via in AUTH_VIAS:
             for result in LOGIN_RESULTS:
-                self.logins.labels(via, result)
+                self.logins.labels(API, via, result)
         for result in SIGNUP_RESULTS:
-            self.signups.labels(result)
+            self.signups.labels(API, result)
         for by in ("self", "admin"):
-            self.logouts_everywhere.labels(by)
+            self.logouts_everywhere.labels(API, by)
 
     def record(self) -> Callable[[instrumentator_metrics.Info], None]:
         """The instrumentator calls this once per finished request."""
@@ -164,6 +288,10 @@ class Metrics:
         return generate_latest(self.registry)
 
 
+def _read_redis(redis: Redis) -> RedisReading:
+    return RedisReading(counters.read(redis), followups.details_state(redis))
+
+
 def metrics_router(metrics: Metrics) -> APIRouter:
     router = APIRouter()
     # Only an API key with the metrics scope gets in (see app/services/api_keys.py).
@@ -172,7 +300,13 @@ def metrics_router(metrics: Metrics) -> APIRouter:
     @router.get(METRICS_PATH, include_in_schema=False, dependencies=[scraper])
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
         for state, n in (await user_counts(session)).items():
-            metrics.users.labels(state).set(n)
+            metrics.users.labels(API, state).set(n)
+        for state, n in (await activity_counts(session)).items():
+            metrics.activities.labels(API, state).set(n)
+        for state, n in (await webhooks.webhook_counts(session)).items():
+            metrics.webhooks.labels(API, state).set(n)
+        metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
+        metrics.trickle_per_night.labels(API).set(await server_settings.adetails_per_night(session))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
         # Without Redis the other metrics still matter, so the jobs gauge just goes missing
         # (rather than showing stale counts) and the scrape succeeds.
@@ -182,17 +316,23 @@ def metrics_router(metrics: Metrics) -> APIRouter:
             log.warning("metrics.jobs_unavailable", error=type(e).__name__)
             metrics.jobs.clear()
             metrics.jobs_labels = set()
+            metrics.redis.reading = None
         else:
-            current: set[tuple[str, str, str]] = set()
+            current: set[tuple[str, str, str, str]] = set()
             for row in rows:
                 for state in ("waiting", "running", "failed", "finished"):
-                    metrics.jobs.labels(row.source, row.kind, state).set(getattr(row, state))
-                    current.add((row.source, row.kind, state))
+                    metrics.jobs.labels(API, row.source, row.kind, state).set(getattr(row, state))
+                    current.add((API, row.source, row.kind, state))
             # A kind no longer reported (an old release's job, now expired from Redis) would
             # otherwise keep its last count until the API restarts.
             for labels in metrics.jobs_labels - current:
                 metrics.jobs.remove(*labels)
             metrics.jobs_labels = current
+            try:
+                metrics.redis.reading = await run_in_threadpool(_read_redis, queue.connection)
+            except RedisError as e:
+                log.warning("metrics.counters_unavailable", error=type(e).__name__)
+                metrics.redis.reading = None
         # Collecting reads /proc for the process metrics, so do it off the event loop.
         body = await run_in_threadpool(metrics.render)
         return Response(body, media_type=CONTENT_TYPE_LATEST)

@@ -14,20 +14,24 @@ LoginResult = Literal["success", "failure", "inactive", "rate_limited"]
 SignupResult = Literal["success", "rejected", "rate_limited"]
 
 
+# The `component` label of these metrics (app.core.metrics.API, not imported: see above).
+API = "api"
+
+
 def _metrics(request: Request) -> Any:
     return getattr(request.app.state, "metrics", None)
 
 
 def login(request: Request, via: Via, result: LoginResult) -> None:
     if (m := _metrics(request)) is not None:
-        m.logins.labels(via, result).inc()
+        m.logins.labels(API, via, result).inc()
 
 
 def signup(request: Request, result: SignupResult) -> None:
     if (m := _metrics(request)) is not None:
-        m.signups.labels(result).inc()
+        m.signups.labels(API, result).inc()
 
 
 def logout_everywhere(request: Request, by: Literal["self", "admin"]) -> None:
     if (m := _metrics(request)) is not None:
-        m.logouts_everywhere.labels(by).inc()
+        m.logouts_everywhere.labels(API, by).inc()

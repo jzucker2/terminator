@@ -90,11 +90,14 @@ async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, s
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/plain")
     body = r.text
-    assert f'app_info{{version="{get_version()}"}} 1.0' in body
+    assert f'terminator_build_info{{component="api",version="{get_version()}"}} 1.0' in body
     assert "http_request_duration_seconds_bucket" in body
     # Every kind of job, even with none yet.
-    assert 'jobs{kind="weather",source="nws",state="failed"} 0.0' in body
-    assert 'jobs{kind="strava_sync",source="strava",state="waiting"} 0.0' in body
+    assert 'terminator_jobs{component="api",kind="weather",source="nws",state="failed"} 0.0' in body
+    assert (
+        'terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting"} 0.0'
+        in body
+    )
 
     assert any(m.cls is PrometheusInstrumentatorMiddleware for m in metrics_app.user_middleware)
     assert _requests(metrics_app, "/health/live", "200") == 2
@@ -405,8 +408,14 @@ async def test_jobs_gauge_counts_by_kind_and_state(metrics_app, mclient, scrape_
     enqueue(queue, jobs.sync_strava_activities, "u1")
     enqueue(queue, jobs.sync_strava_activities, "u2")
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
-    assert 'jobs{kind="strava_sync",source="strava",state="waiting"} 2.0' in body
-    assert 'jobs{kind="strava_sync",source="strava",state="running"} 0.0' in body
+    assert (
+        'terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting"} 2.0'
+        in body
+    )
+    assert (
+        'terminator_jobs{component="api",kind="strava_sync",source="strava",state="running"} 0.0'
+        in body
+    )
 
 
 async def test_scrape_works_without_redis(metrics_app, mclient, scrape_headers):
@@ -425,8 +434,8 @@ async def test_scrape_works_without_redis(metrics_app, mclient, scrape_headers):
     metrics_app.dependency_overrides[get_queue] = DownQueue
     r = await mclient.get("/metrics", headers=scrape_headers)
     assert r.status_code == 200
-    assert "users{" in r.text
-    assert "jobs{" not in r.text
+    assert "terminator_users{" in r.text
+    assert "terminator_jobs{" not in r.text
 
 
 async def test_jobs_gauge_drops_kinds_that_went_away(
@@ -442,9 +451,111 @@ async def test_jobs_gauge_drops_kinds_that_went_away(
     )
     monkeypatch.setattr(metrics_module, "kind_counts", lambda q: [*kind_counts(q), old])
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
-    assert 'jobs{kind="old_kind",source="strava",state="failed"} 3.0' in body
+    assert (
+        'terminator_jobs{component="api",kind="old_kind",source="strava",state="failed"} 3.0'
+        in body
+    )
 
     monkeypatch.setattr(metrics_module, "kind_counts", kind_counts)
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert "old_kind" not in body
-    assert 'jobs{kind="strava_sync",source="strava",state="failed"} 0.0' in body
+    assert (
+        'terminator_jobs{component="api",kind="strava_sync",source="strava",state="failed"} 0.0'
+        in body
+    )
+
+
+async def test_worker_counters_and_details_state_are_served(metrics_app, mclient, scrape_headers):
+    """What the worker counts in Redis, and where details jobs stand, at scrape time."""
+    from app.core import counters
+    from app.worker import followups
+
+    redis = metrics_app.state.test_queue.connection
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    # Every known series from the start, at 0, so alerts work before anything happens.
+    assert (
+        'terminator_followups_total{component="worker",kind="details",result="rate_limited"} 0.0'
+        in body
+    )
+    assert 'terminator_details_queued_total{by="trickle",component="worker"} 0.0' in body
+    assert 'terminator_details_trickle_started_total{component="worker"} 0.0' in body
+    assert 'terminator_details_paused{component="api"} 0.0' in body
+    assert "terminator_details_slots_per_day " in body
+    assert 'terminator_details_trickle_per_night{component="api"} 0.0' in body
+    assert 'terminator_activities{component="api",state="stored"} 0.0' in body
+    assert 'terminator_activities{component="api",state="missing_details"} 0.0' in body
+
+    counters.add(redis, counters.FOLLOWUPS, 3, kind="weather", result="stored")
+    followups.pause_details(redis)
+    followups.reserve_slots(redis, 2)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert (
+        'terminator_followups_total{component="worker",kind="weather",result="stored"} 3.0' in body
+    )
+    assert 'terminator_details_paused{component="api"} 1.0' in body
+    assert 'terminator_details_slots_used{component="api"} 2.0' in body
+    assert "# TYPE terminator_followups_total counter" in body
+
+
+async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, scrape_headers):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.worker.queue import get_queue
+
+    assert (
+        "terminator_followups_total" in (await mclient.get("/metrics", headers=scrape_headers)).text
+    )
+
+    class DownQueue:
+        def __getattr__(self, name: str) -> object:
+            raise RedisConnectionError("down")
+
+    metrics_app.dependency_overrides[get_queue] = DownQueue
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert "terminator_followups_total" not in r.text and "terminator_details_paused" not in r.text
+    assert "terminator_details_trickle_per_night" in r.text  # from the database, still there
+
+
+async def test_webhooks_gauge_counts_active_and_paused(metrics_app, mclient, scrape_headers):
+    from datetime import UTC, datetime
+
+    from sqlmodel import select
+
+    from app.core.db import sync_session
+    from app.core.security import encrypt
+    from app.models import User, Webhook
+
+    with sync_session() as s:
+        user = s.exec(select(User)).first()
+        assert user is not None  # the key's owner
+        for paused in (None, None, datetime.now(UTC)):
+            s.add(
+                Webhook(
+                    user_id=user.id,
+                    url="https://hooks.example.com/in",
+                    secret_enc=encrypt("s"),
+                    paused_at=paused,
+                )
+            )
+        s.commit()
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'terminator_webhooks{component="api",state="active"} 2.0' in body
+    assert 'terminator_webhooks{component="api",state="paused"} 1.0' in body
+
+
+async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient, scrape_headers):
+    from app.core import counters
+
+    redis = metrics_app.state.test_queue.connection
+    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'terminator_counters_unreadable{component="api"} 0.0' in body
+    redis.hset(counters.COUNTERS_KEY, "followups{garbage", "x")
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert 'terminator_counters_unreadable{component="api"} 1.0' in r.text
+    assert (
+        'terminator_followups_total{component="worker",kind="weather",result="stored"} 1.0'
+        in r.text
+    )

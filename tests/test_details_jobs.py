@@ -550,3 +550,86 @@ async def test_retrying_keeps_the_failure_until_its_job_is_queued(
     # Queueing the new job (same id) took the failed one off the failed list.
     assert async_queue.failed_job_registry.get_job_ids() == []
     assert Job.fetch(failed, connection=async_queue.connection).get_status() == "scheduled"
+
+
+# --- Metrics -----------------------------------------------------------------------------
+
+
+async def test_details_jobs_count_what_happened(linked, fake, queue):
+    from app.core import counters
+    from tests.test_counters import count
+
+    redis = queue.connection
+    before = count(redis, counters.FOLLOWUPS, kind="details", result="fetched")
+    old = _activity(10).id
+    followups.fetch_details(str(old))
+    followups.fetch_details(str(old))
+
+    def limited(activity_id, include_all_efforts=False):
+        raise exc.RateLimitExceeded("Rate limit exceeded")
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    with pytest.raises(strava.DetailsRateLimitedError):
+        followups.fetch_details(str(_activity(11).id))
+    with pytest.raises(followups.DetailsPausedError):
+        followups.fetch_details(str(_activity(12).id))
+    redis.delete(followups.DETAILS_PAUSE_KEY)
+
+    def down(activity_id, include_all_efforts=False):
+        raise exc.Fault("500 Server Error")
+
+    fake.get_activity = down  # type: ignore[method-assign]
+    with pytest.raises(strava.DetailsFailedError):
+        followups.fetch_details(str(_activity(13).id))
+
+    def n(result: str) -> int:
+        return count(redis, counters.FOLLOWUPS, kind="details", result=result)
+
+    assert n("fetched") == before + 1
+    assert (n("had_details"), n("rate_limited"), n("paused"), n("error")) == (1, 1, 1, 1)
+
+
+async def test_backfills_count_what_they_queued(linked, fake, queue):
+    from app.core import counters
+    from tests.test_counters import count
+
+    headers = await _api_headers(linked)
+    r = await linked.post(f"{API}/activities/details/backfill", headers=headers, json={"count": 2})
+    assert r.status_code == 202, r.text
+    assert count(queue.connection, counters.DETAILS_QUEUED, by="backfill") == 2
+    assert count(queue.connection, counters.DETAILS_QUEUED, by="trickle") == 0
+    assert count(queue.connection, counters.DETAILS_NO_SLOT, by="backfill") == 0
+
+
+async def test_refusals_are_counted_even_if_queueing_then_fails(linked, queue, monkeypatch):
+    from app.core import counters
+    from tests.test_counters import count
+
+    real = followups.reserve_slots
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, n: real(redis, 1))
+
+    def fails(*args, **kwargs):
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(followups, "queue_details", fails)
+    with pytest.raises(ConnectionError):
+        followups.backfill_details(None, 3)
+    assert count(queue.connection, counters.DETAILS_NO_SLOT, by="backfill") == 2
+    assert count(queue.connection, counters.DETAILS_QUEUED, by="backfill") == 0
+
+
+async def test_activity_counts_for_the_activities_gauge(linked, fake):
+    from app.core.db import get_async_session
+    from app.services.activities import activity_counts
+
+    async for session in get_async_session():
+        # Six stored; the recent one got its full details when it was first synced.
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}
+    followups.fetch_details(str(_activity(10).id))
+    with sync_session() as s:  # outdated details count as missing again
+        row = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 1)).one()
+        row.details_version = 0
+        s.add(row)
+        s.commit()
+    async for session in get_async_session():
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}

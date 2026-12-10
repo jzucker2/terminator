@@ -139,10 +139,19 @@ async def list_activities(
     )
 
 
-async def count_missing_details(session: AsyncSession, user_id: uuid.UUID) -> int:
-    """How many of the user's activities have no full details yet (as a backfill sees it)."""
+async def count_missing_details(session: AsyncSession, user_id: uuid.UUID | None) -> int:
+    """How many of the user's activities (everyone's, with None) have no full details yet, or
+    outdated ones, as a backfill sees it."""
     query = strava_service.missing_details_query(user_id).subquery()
     return (await session.exec(select(func.count()).select_from(query))).one()
+
+
+async def activity_counts(session: AsyncSession) -> dict[str, int]:
+    """For the activities gauge: every stored activity, and how many of them backfills and
+    the trickle would still fetch full details for. Two counts over strava_activities, so
+    they grow with it (see README's Metrics)."""
+    stored = (await session.exec(select(func.count()).select_from(StravaActivity))).one()
+    return {"stored": stored, "missing_details": await count_missing_details(session, None)}
 
 
 async def count_activities(

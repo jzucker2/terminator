@@ -51,7 +51,18 @@ test-cov: ## Run tests with coverage
 	$(RUN) pytest --cov=app --cov-report=term-missing
 
 .PHONY: check
-check: lint test ## Everything CI runs
+check: lint test ## Lint and tests (CI also runs alerts-check)
+
+# promtool from Prometheus's official image, so nothing is installed. Pinned: bump it by hand
+# with Prometheus releases (the alert rules only need to load in the versions people run).
+PROMETHEUS_IMAGE ?= prom/prometheus:v3.16.0
+
+.PHONY: alerts-check
+alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tests (needs Docker)
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" \
+		$(PROMETHEUS_IMAGE) check rules /rules/alerts.yml
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
+		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
 ##@ Run (Docker)
 .PHONY: up
