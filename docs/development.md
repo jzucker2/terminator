@@ -43,9 +43,10 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   no warnings: no broken links between pages) and `make docs-linkcheck` (links elsewhere), and gitleaks scans of every commit and of
   the built site (`make secrets-check`, `make docs-secrets-check`).
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
-  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver). It also attaches a
-  build provenance attestation, but only when the repo is public: GitHub doesn't offer them for
-  private repos on personal accounts.
+  multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver), with OCI labels,
+  and the same as annotations on the image index (ghcr.io's package page reads those). It also
+  attaches a signed build provenance attestation (GitHub only offers them for public repos on
+  personal accounts; see [Deploying](deploy/index.md#check-the-image) to verify one).
 - `.github/workflows/release.yml`: when `VERSION` changes on `master`, creates the GitHub
   release (see below) and starts the Docker build and the docs for its tag.
 - `.github/workflows/docs.yml`: builds this site from a release tag (the latest, unless you

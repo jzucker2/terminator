@@ -45,10 +45,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # OCI labels (on each platform's image) and the same as annotations, on the index too:
+      # ghcr.io's package page reads a multi-platform image's description and license from
+      # the index's annotations, not the labels. Title, description, license, source and
+      # url come from the repository; version, created and revision from the build.
       - id: meta
         uses: docker/metadata-action@v6
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          labels: |
+            org.opencontainers.image.documentation=https://jzucker2.github.io/terminator/
+          annotations: |
+            org.opencontainers.image.documentation=https://jzucker2.github.io/terminator/
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha
@@ -70,17 +80,19 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
             BUILD_SHA=${{ steps.info.outputs.sha }}
             BUILD_DATE=${{ steps.info.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # GitHub only stores attestations for public repos (or Enterprise Cloud orgs). On a
-      # user-owned private repo the step fails after the image is already pushed, so skip it
-      # there; it turns itself on if the repo is made public.
+      # Signed provenance (which workflow and commit built this digest), stored by GitHub and
+      # pushed to ghcr.io. Check it: gh attestation verify oci://ghcr.io/jzucker2/terminator:<tag>
+      # --owner jzucker2. GitHub only stores attestations for public repos (or Enterprise
+      # Cloud orgs): if this repo is ever made private, this step fails after the push.
       - name: Attest build provenance
-        if: github.event_name != 'pull_request' && !github.event.repository.private
+        if: github.event_name != 'pull_request'
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
