@@ -39,8 +39,8 @@ from app.core.config import get_settings
 log = structlog.get_logger(__name__)
 
 RATE_LIMIT_KEY = "strava:rate-limit"
-# How long the hook waits for Redis, at most, per write: it runs inside every Strava call
-# (renames and edits in the API too), which a hung Redis mustn't hold up.
+# How long the hook waits for Redis to connect, and then to answer: it runs inside every
+# Strava call (renames and edits in the API too), which a hung Redis mustn't hold up.
 REDIS_TIMEOUT_S = 0.5
 # (header prefix, scope label): all requests, and reads only.
 _SCOPES = (("X-RateLimit", "all"), ("X-ReadRateLimit", "read"))

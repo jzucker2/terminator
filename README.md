@@ -568,7 +568,7 @@ code never runs against an old schema.
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. If queueing it fails, the next maintenance run (a minute later) tries again; if the trickle job itself fails, it's retried like a follow-up (after 1, 10 and 60 minutes). Each run claims its share of the night's number in Redis before queueing (atomically) and gives back what it didn't queue, so a retry, or a second run that night, only queues what's left; a worker killed partway leaves that night short, never over. |
-| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The counts for `/metrics` (in Redis) lose the same second at most; a count that can't be written is skipped, never failing the job it counts. Counting calls to Strava waits for Redis at most half a second, so a hung Redis doesn't hold up renames and edits either. The containers restart on their own (`unless-stopped`). |
+| Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The counts for `/metrics` (in Redis) lose the same second at most; a count that can't be written is skipped, never failing the job it counts. Counting calls to Strava gives up on Redis within about a second (half a second to connect, half to answer), so a hung Redis doesn't hold up renames and edits either. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
 | Database changes | The `migrate` service runs before the API and worker start. |
@@ -805,8 +805,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     process, for alerts.
   - `terminator_strava_rate_limit{scope, window}` and `terminator_strava_rate_limit_used{scope,
     window}`: Strava's rate limits and how much of them is used, from the headers of its last
-    answer that had them (each scope on its own) (`X-RateLimit-*` is `scope="all"`, `X-ReadRateLimit-*` `scope="read"`; `window`
-    `15m` or `daily`). Usage reads as 0 once its window has reset (Strava's 15 minutes start
+    answer that had them, each scope on its own (`X-RateLimit-*` is `scope="all"`,
+    `X-ReadRateLimit-*` `scope="read"`; `window` `15m` or `daily`). Usage reads as 0 once its window has reset (Strava's 15 minutes start
     on the quarter hour, its days at midnight UTC). Shared by every user. Absent until Strava
     has answered once (kept in Redis, so a restart keeps them). Divide them in PromQL:
     `terminator_strava_rate_limit_used / terminator_strava_rate_limit > 0.9`.
@@ -816,12 +816,12 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   `terminator_details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
-- `terminator_activities` (stored Strava activities) and `terminator_activities_missing_details`
-  (how many of them backfills and the trickle would still fetch full details for: none yet,
-  or from an older details version), counted at each scrape. Watch the second fall as a backfill or the
-  trickle catches up. Both count across `strava_activities`, so a scrape takes longer as it
-  grows; at tens of thousands of activities it's milliseconds, but scrape no more often than
-  you need (every 30 to 60 seconds is plenty).
+- `terminator_activities` (stored Strava activities) and
+  `terminator_activities_missing_details` (how many of them backfills and the trickle would
+  still fetch full details for: none yet, or from an older details version), counted at each
+  scrape. Watch the second fall as a backfill or the trickle catches up. Both count across
+  `strava_activities`, so a scrape takes longer as it grows; at tens of thousands of activities
+  it's milliseconds, but scrape no more often than you need (every 30 to 60 seconds is plenty).
 - Without Redis, the scrape still succeeds, without `terminator_jobs` and everything read from Redis
   above (alert on `absent(terminator_counters_unreadable)`, which is there whenever Redis
   could be read).

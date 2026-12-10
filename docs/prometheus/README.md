@@ -97,10 +97,10 @@ Every series of a counter or gauge is reported from the start, at 0, so an alert
 
 [`grafana-dashboard.json`](grafana-dashboard.json) has rows for an overview (up, version,
 users, activities), the API (requests by status, the slowest routes, logins and sign-ups),
-jobs (by state, failures, syncs, Strava webhook events, follow-ups), Strava's API (answers by
-status, caller and endpoint, rate limits used, 429s), full details (today's quota, the nightly
-trickle, what was queued or refused, pauses and activities still missing details), and
-webhooks and Redis.
+jobs (by state, failures, syncs, Strava webhook events, weather and air quality lookups,
+webhook deliveries), Strava's API (answers by status, caller and endpoint, rate limits used,
+429s), full details (today's quota, the nightly trickle, what was queued or refused, details
+jobs' results, pauses and activities still missing details), and webhooks and Redis.
 
 Import it in Grafana (Dashboards › New › Import, upload the file), then pick your Prometheus
 data source at the top. The `job` box is the scrape job's name (`terminator`, as in the main

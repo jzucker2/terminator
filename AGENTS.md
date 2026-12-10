@@ -221,9 +221,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `exc.Fault` with status 429, not `RateLimitExceeded`, with the limiter off). It also adds
   `strava_metrics.record_response`, which counts every answer; a new function that calls
   Strava gets `@calls_strava_as("<caller>")`, with the caller in `counters.STRAVA_CALLERS`
-  for its process (a test checks), or its calls count as `other`. The hook runs inside every
-  Strava call, renames and edits in the API included: keep it to one Redis round trip (a
-  pipeline) on its own client with short timeouts (`REDIS_TIMEOUT_S`), never raising.
+  for the process that runs it (a test checks it's a known caller), or its calls count as
+  `other`. The hook runs inside every Strava call, renames and edits in the API included:
+  keep it to one Redis round trip (a pipeline) on its own client with short timeouts
+  (`REDIS_TIMEOUT_S`), never raising.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
