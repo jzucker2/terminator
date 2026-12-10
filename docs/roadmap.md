@@ -142,3 +142,9 @@ Bigger features, roughly in order:
 - [ ] **Server commands in [Admin](admin.md)**: it shows only `make superuser`, `make api-key`
   and the like, which need a checkout; add each one's `docker compose exec api python -m
   app.cli ...` form for a server running the published image.
+- [ ] **`setup.sh` reads secrets strictly**: `secret_differs` (scripts/gcp/setup.sh) counts any
+  failure to read a secret as "different", so a passing error (a network blip) writes an
+  identical new version and restarts the API and worker for nothing. Like `restart_pending`,
+  only "not found" and a disabled or destroyed latest version should count, and anything else
+  stop with gcloud's message. Waits for a run against a real project, to see how gcloud words
+  those errors: a wrong guess would stop setup when it shouldn't.
