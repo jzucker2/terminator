@@ -31,14 +31,15 @@ Bigger features, roughly in order:
 - [x] **Totals by preset** (0.14.0): the Totals page and `GET /activities/totals` split by name
   preset as well as by sport, and a `preset` filter on the activity endpoints. See
   [Totals](api.md#totals). Activities that aren't a preset are left out of preset totals.
-- [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
+- [ ] **Push notifications**: send them (APNs) to the
+  [phone app devices](accounts.md#phone-app-devices), for example when a sync
   finishes or a new activity arrives.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and
   a service worker that shows an offline page and caches scripts and styles. See
   [Installing it as an app](web-gui.md#installing-it-as-an-app).
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
-- [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
+- [ ] **Strava webhook in production**: it's built (see [Strava webhook](strava-webhook.md)) but needs a public HTTPS address,
   so it waits on HTTPS for the deployment.
 - [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
   activities, details jobs queued and refused by backfills and the trickle, the trickle's

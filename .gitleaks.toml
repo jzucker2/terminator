@@ -8,7 +8,10 @@ useDefault = true
 [[rules]]
 id = "terminator-api-key"
 description = "A terminator API key (tk_<prefix>_<secret>, app/services/api_keys.py)"
-regex = '''\btk_[0-9a-f]{12}_[A-Za-z0-9_-]{43}\b'''
+# The secret can end in "-", after which \b never matches, and RE2 has no lookahead: so match
+# the character after the key (or the end), and report only the key (group 1).
+regex = '''\b(tk_[0-9a-f]{12}_[A-Za-z0-9_-]{43})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
 keywords = ["tk_"]
 
 [[rules]]

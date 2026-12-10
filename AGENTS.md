@@ -407,7 +407,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 
 ## Sensitive information
 
-This repo may be public, and its docs site is (GitHub Pages sites are public). Treat everything
+This repo is public, and so is its docs site (GitHub Pages). Treat everything
 committed, and everything the site shows, as published: git keeps a secret in the history even
 after a later commit removes it.
 
@@ -429,7 +429,10 @@ after a later commit removes it.
   Fernet keys): the pre-commit hook scans staged changes; CI scans every commit (`make
   secrets-check`) and the built docs site (`make docs-secrets-check`), and the Pages workflow
   scans the site again before publishing. When the app gets a new kind of secret, add a rule
-  for it to `.gitleaks.toml`, and check it catches a made-up one.
+  for it to `.gitleaks.toml`, with a test in `tests/test_secret_rules.py` that it catches made-up
+  ones however they end and wherever they sit (gitleaks' regexes are RE2: no lookahead, so a
+  trailing `\b` misses a secret ending in `-`). gitleaks reads `git diff`, so the hook and
+  `make secrets-check` turn git's colour off for it (colour codes make it pass silently).
 - A finding that isn't a secret (a test key, a sample) goes in `.gitleaksignore` by fingerprint,
   with a comment saying why, only after checking it. Never weaken the rules to get a commit
   through.

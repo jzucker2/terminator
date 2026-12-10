@@ -65,7 +65,10 @@ alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tes
 		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
-GITLEAKS = docker run --rm -v "$(CURDIR):/repo:ro" -w /repo $(GITLEAKS_IMAGE)
+# Colour off for gitleaks' git: colour codes in its diffs make it see no files and pass.
+GITLEAKS = docker run --rm -e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=color.ui \
+	-e GIT_CONFIG_VALUE_0=never -e GIT_CONFIG_KEY_1=color.diff -e GIT_CONFIG_VALUE_1=never \
+	-v "$(CURDIR):/repo:ro" -w /repo $(GITLEAKS_IMAGE)
 GITLEAKS_ARGS = --redact --no-banner --log-level warn --config .gitleaks.toml \
 	--gitleaks-ignore-path .gitleaksignore
 

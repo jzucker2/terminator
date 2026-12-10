@@ -11,3 +11,10 @@
 - API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
   key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
   `make revoke-api-key`.
+
+## Reporting a vulnerability
+
+Please don't open a public issue. Report it privately on GitHub instead: the repository's
+**Security** tab, then **Report a vulnerability**
+(<https://github.com/jzucker2/terminator/security/advisories/new>). Say what's affected and
+how to reproduce it; you'll get an answer there.

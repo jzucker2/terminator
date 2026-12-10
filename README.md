@@ -11,14 +11,18 @@ the GUI, uv, Docker Compose.
 
 **Documentation: <https://jzucker2.github.io/terminator/>**, for the latest release. Its pages
 are the Markdown files in [`docs/`](docs/), so they read on GitHub too; the reference pages
-(API, settings, metrics, jobs, code) are generated from the code when the site is built.
+(API, settings, metrics, jobs, code) are generated from the code when the site is built, so
+they're only on the site.
 
 ## Quick start
 
-1. Create a Strava API app at <https://www.strava.com/settings/api>. Set
+You need Docker (with Compose), [uv](https://docs.astral.sh/uv/) and `make`.
+
+1. Get the code: `git clone https://github.com/jzucker2/terminator.git && cd terminator`
+2. Create a Strava API app at <https://www.strava.com/settings/api>. Set
    **Authorization Callback Domain** to `localhost`. When you connect, leave the activity
    permission checked; the callback refuses links without it.
-2. Set up and run:
+3. Set up and run:
 
    ```bash
    make env          # creates .env with generated SECRET_KEY / TOKEN_ENCRYPTION_KEY
@@ -26,7 +30,7 @@ are the Markdown files in [`docs/`](docs/), so they read on GitHub too; the refe
    make up           # db, redis, migrations, api, worker
    ```
 
-3. Open <http://localhost:8847/> for the web GUI (sign up, then link Strava from Account),
+4. Open <http://localhost:8847/> for the web GUI (sign up, then link Strava from Account),
    or <http://localhost:8847/docs> for the API.
 
 To run the published image on a server instead, see [Deploying](docs/deploy/index.md).
@@ -41,7 +45,7 @@ To run the published image on a server instead, see [Deploying](docs/deploy/inde
   [outbound webhooks](docs/webhooks.md), [the Strava webhook](docs/strava-webhook.md)
 - Running it: [jobs](docs/jobs.md), [superusers and API keys](docs/admin.md),
   [metrics](docs/metrics.md), [Prometheus alerts and dashboard](docs/prometheus/index.md),
-  [security](docs/security.md)
+  [security](docs/security.md) (and [reporting a vulnerability](SECURITY.md))
 - Development: [development and releases](docs/development.md), [to do](docs/roadmap.md),
   and [AGENTS.md](AGENTS.md) for the code's layout and conventions
 
