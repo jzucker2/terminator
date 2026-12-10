@@ -126,3 +126,13 @@ docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | g
 ```
 
 Keep a copy of `.env` with the backups; `TOKEN_ENCRYPTION_KEY` and `SECRET_KEY` are in it.
+
+## Check the image
+
+Each published image has a signed build provenance attestation: a record, signed through
+GitHub, that this repository's Docker workflow built that exact image, and from which commit.
+To check one before you run it, with the [GitHub CLI](https://cli.github.com/) (logged in):
+
+```sh
+gh attestation verify oci://ghcr.io/jzucker2/terminator:0.22.0 --owner jzucker2
+```
