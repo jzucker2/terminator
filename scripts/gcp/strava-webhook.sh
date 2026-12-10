@@ -95,7 +95,8 @@ fi
 if [[ -n $current ]] && ! ours "$current_url" "$token"; then
   die "the Strava app already has a webhook subscription ($current_id, for $(shown "$current_url")),
 and Strava allows one. Remove it where it was made (python -m app.strava_webhook_cli delete
-$current_id, or that deployment's strava-webhook.sh --off), then run this again."
+$current_id, or that deployment's strava-webhook.sh --off), then run this again. If it's this
+deployment's from before its token changed, see the guide's \"The Strava webhook\"."
 fi
 
 exists run services describe "$SERVICE" --region="$REGION" ||

@@ -180,6 +180,29 @@ scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
 scripts/gcp/deploy.sh ... --min-instances 0    # to let the API sleep when idle again
 ```
 
+To change the token (if it leaked), turn the webhook off first: the script knows the
+subscription is this deployment's by the token at the end of its address, so after a change it
+would take it for another's. Then store a new token and turn the webhook on again, which
+restarts the API and worker with it and subscribes the new address:
+
+```sh
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
+openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add \
+  terminator-strava-webhook-verify-token --project my-project --data-file=-
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1
+```
+
+If you changed it without turning the webhook off first, the script stops at the old
+subscription. Make the old token the latest again (Secret Manager keeps every version;
+`gcloud secrets versions list terminator-strava-webhook-verify-token --project my-project`
+shows them), then go through the steps above:
+
+```sh
+gcloud secrets versions access <old version> --secret=terminator-strava-webhook-verify-token \
+  --project my-project | gcloud secrets versions add terminator-strava-webhook-verify-token \
+  --project my-project --data-file=-
+```
+
 ## Backups
 
 Cloud SQL backs up the database every day and keeps 7 backups. To take one now, or restore:

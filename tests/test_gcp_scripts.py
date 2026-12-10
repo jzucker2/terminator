@@ -509,6 +509,32 @@ def test_the_webhook_goes_off_again(cloud: Cloud) -> None:
     assert "strava subscription" not in json.loads(cloud.state.read_text())
 
 
+def test_a_new_token_goes_in_with_the_webhook_off(cloud: Cloud) -> None:
+    """The guide's order: --off, a new token, on. Without --off, the script stops at the old
+    subscription; the old token back as the latest gets it going again."""
+    set_up(cloud)
+    deploy(cloud)
+    webhook_on(cloud)
+    old = cloud.secrets()["terminator-strava-webhook-verify-token"]
+
+    def token(value: str) -> None:
+        state = json.loads(cloud.state.read_text())
+        state["secrets/terminator-strava-webhook-verify-token"] = value
+        cloud.state.write_text(json.dumps(state))
+
+    new = "new-token-0123456789abcdef"
+    token(new)
+    done = webhook_on(cloud, check=False)
+    assert done.returncode != 0 and "before its token changed" in done.stderr
+
+    token(old)
+    webhook_on(cloud, "--off")
+    token(new)
+    webhook_on(cloud)
+    sub = json.loads(cloud.state.read_text())["strava subscription"]
+    assert sub["callback_url"] == f"{RUN_APP}/api/v1/strava/webhook/{new}"
+
+
 def test_the_webhook_needs_the_service_deployed(cloud: Cloud) -> None:
     set_up(cloud)
     done = webhook_on(cloud, check=False)

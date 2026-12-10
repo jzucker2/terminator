@@ -38,7 +38,7 @@ The first works on a server whether the API is running or not (it reads no setti
 - A reverse proxy's access logs show it: nginx's and Nginx Proxy Manager's log every request's
   address (Caddy's setup here keeps no access log), as do Cloud Run's request logs. Keep those
   logs to people you'd trust with the token.
-- If it leaks, set a new one, restart, and subscribe again (delete the old subscription first).
+- If it leaks, change it: see [changing the token](#changing-the-token).
 
 Refused requests (a wrong token, another subscription) count in `http_requests_total` as
 `403` and `404` for the handler `/api/v1/strava/webhook/{token}`, and the suggested alert
@@ -69,6 +69,18 @@ that gives it HTTPS:
 `python -m app.strava_webhook_cli list` shows the subscription, and `delete <id>` removes it.
 Strava allows one subscription per Strava app: delete an old one before subscribing another
 address.
+
+## Changing the token
+
+If the token leaks, replace it, and the subscription with it (its address holds the token):
+
+1. `docker compose exec api python -m app.strava_webhook_cli list` shows the subscription's
+   id; `delete <id>` it.
+2. Put a new `STRAVA_WEBHOOK_VERIFY_TOKEN` in `.env` (as above), and `docker compose up -d`.
+3. Subscribe again, put the new id in `.env` as `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, and
+   `docker compose up -d` again, as in steps 2 and 3 above.
+
+On Google Cloud, see [changing the token there](deploy/google-cloud.md#the-strava-webhook).
 
 ## On Google Cloud
 
