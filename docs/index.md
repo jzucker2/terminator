@@ -1,5 +1,12 @@
 # terminator
 
+[![CI](https://github.com/jzucker2/terminator/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/jzucker2/terminator/actions/workflows/ci.yml?query=branch%3Amaster)
+[![Docs](https://github.com/jzucker2/terminator/actions/workflows/docs.yml/badge.svg)](https://github.com/jzucker2/terminator/actions/workflows/docs.yml)
+[![Docker image](https://github.com/jzucker2/terminator/actions/workflows/docker.yml/badge.svg?branch=master)](https://github.com/jzucker2/terminator/pkgs/container/terminator)
+[![Latest release](https://img.shields.io/github/v/release/jzucker2/terminator)](https://github.com/jzucker2/terminator/releases/latest)
+[![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fjzucker2%2Fterminator%2Fmaster%2Fpyproject.toml)](https://github.com/jzucker2/terminator/blob/master/pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/jzucker2/terminator/blob/master/LICENSE)
+
 A FastAPI service that links users' Strava accounts and syncs their activities into
 Postgres, with background jobs on Redis. It has a JSON API and a web GUI, and can add the
 weather, air quality and Strava's full details to each new activity, and send them on to
