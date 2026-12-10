@@ -3,59 +3,60 @@
 # Load it from prometheus.yml (rule_files: [/etc/prometheus/terminator-alerts.yml]) and check
 # it with `promtool check rules alerts.yml`. `job="terminator"` matches the scrape config in
 # the main README; change it if yours differs. Thresholds suit a small server: tune them.
+#
+# Grouped by what needs looking at: the api, the worker, or the infra under them. Each alert
+# has a matching `component` label (api, worker, infra) to route on in Alertmanager.
 groups:
-  - name: terminator-availability
+  # The API itself: is it up and answering, and are its rate limits being hit.
+  - name: terminator-api
     rules:
       - alert: TerminatorDown
         expr: up{job="terminator"} == 0
         for: 5m
         labels:
+          component: api
           severity: critical
         annotations:
           summary: Prometheus can't scrape terminator's API
           description: >-
             The API is down, unreachable, or refusing the metrics API key (expired or revoked).
 
-      - alert: TerminatorRedisUnavailable
-        expr: up{job="terminator"} == 1 and absent(followups_total)
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: terminator can't read Redis
-          description: >-
-            The API answers, but the metrics read from Redis are missing: jobs can't be queued
-            or run until Redis is back.
-
       - alert: TerminatorServerErrors
         expr: sum(rate(http_requests_total{status=~"5.."}[5m])) > 0.1
         for: 10m
         labels:
+          component: api
           severity: warning
         annotations:
           summary: terminator is answering with server errors
           description: >-
             More than one 5xx response every 10 seconds, for 10 minutes. See the API's logs.
 
-  - name: terminator-metrics
-    rules:
-      - alert: TerminatorCountersUnreadable
-        expr: counters_unreadable > 0
-        for: 5m
+      - alert: TerminatorLoginRateLimited
+        expr: sum by (via) (increase(terminator_auth_logins_total{result="rate_limited"}[15m])) > 0
         labels:
-          severity: warning
+          component: api
+          severity: info
         annotations:
-          summary: "{{ $value }} of terminator's worker counts in Redis can't be read"
-          description: >-
-            A field of the metrics:counters hash in Redis is damaged, so it's skipped (every
-            other count is still served). The API's logs name it (counters.unreadable); remove
-            it with: redis-cli HDEL metrics:counters '<field>'.
+          summary: "Login rate limit hit ({{ $labels.via }})"
+          description: Someone tried too many logins; a burst may be someone guessing passwords.
 
-  - name: terminator-jobs
+      - alert: TerminatorSignupRateLimited
+        expr: increase(terminator_auth_signups_total{result="rate_limited"}[1h]) > 0
+        labels:
+          component: api
+          severity: info
+        annotations:
+          summary: The sign-up rate limit was hit
+          description: Many sign-ups from one address in a short time.
+
+  # Background work: jobs, Strava syncs and events, follow-ups, full details and the trickle.
+  - name: terminator-worker
     rules:
       - alert: TerminatorJobsFailing
-        expr: sum by (kind) (delta(jobs{state="failed"}[15m])) > 0
+        expr: sum by (kind) (delta(terminator_jobs{state="failed"}[15m])) > 0
         labels:
+          component: worker
           severity: warning
         annotations:
           summary: "{{ $labels.kind }} jobs failed for good"
@@ -63,9 +64,10 @@ groups:
             Jobs ran out of retries. Admin › Jobs shows them, and can retry or clear them.
 
       - alert: TerminatorSyncBacklog
-        expr: jobs{kind="strava_sync", state="waiting"} > 5
+        expr: terminator_jobs{kind="strava_sync", state="waiting"} > 5
         for: 30m
         labels:
+          component: worker
           severity: warning
         annotations:
           summary: "{{ $value }} Strava syncs waiting for 30 minutes"
@@ -73,8 +75,9 @@ groups:
             Syncs are queued faster than they run: is the worker up, or Strava rate-limiting?
 
       - alert: TerminatorSyncsFailing
-        expr: sum(increase(strava_syncs_total{result="error"}[1h])) > 3
+        expr: sum(increase(terminator_strava_syncs_total{result="error"}[1h])) > 3
         labels:
+          component: worker
           severity: warning
         annotations:
           summary: Strava syncs are failing
@@ -83,18 +86,29 @@ groups:
             logs (Strava down, rate limits, expired grants).
 
       - alert: TerminatorStravaEventsFailing
-        expr: sum(increase(strava_events_total{result="error"}[1h])) > 3
+        expr: sum(increase(terminator_strava_events_total{result="error"}[1h])) > 3
         labels:
+          component: worker
           severity: warning
         annotations:
           summary: Strava webhook events are failing
           description: More than 3 Strava webhook events raised in an hour (they're retried).
 
-  - name: terminator-full-details
-    rules:
-      - alert: TerminatorDetailsRateLimited
-        expr: increase(followups_total{kind="details", result="rate_limited"}[1h]) > 0
+      - alert: TerminatorFollowupsFailing
+        expr: sum by (kind) (increase(terminator_followups_total{result=~"error|failed"}[1h])) > 5
         labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: "{{ $labels.kind }} follow-ups are failing"
+          description: >-
+            More than 5 runs failed in an hour (they're retried). For webhooks, "failed" means
+            the receiver answered with an error.
+
+      - alert: TerminatorDetailsRateLimited
+        expr: increase(terminator_followups_total{kind="details", result="rate_limited"}[1h]) > 0
+        labels:
+          component: worker
           severity: info
         annotations:
           summary: Strava rate-limited full details jobs
@@ -103,8 +117,9 @@ groups:
             or the trickle's number may be too high for Strava's limits.
 
       - alert: TerminatorDetailsOutOfSlots
-        expr: sum(increase(details_no_slot_total[1d])) > 0
+        expr: sum(increase(terminator_details_no_slot_total[1d])) > 0
         labels:
+          component: worker
           severity: info
         annotations:
           summary: Full details backfills ran out of start times
@@ -113,49 +128,49 @@ groups:
             queued. They'll be picked up later; raise the limit only if Strava's allows it.
 
       - alert: TerminatorTrickleNotStarting
-        expr: details_trickle_per_night > 0 and increase(details_trickle_started_total[26h]) == 0
+        expr: terminator_details_trickle_per_night > 0 and increase(terminator_details_trickle_started_total[26h]) == 0
         labels:
+          component: worker
           severity: warning
         annotations:
           summary: The nightly full details trickle didn't start
           description: >-
             It's on, but hasn't been queued in over a day: is the worker running?
 
-  - name: terminator-follow-ups
-    rules:
-      - alert: TerminatorFollowupsFailing
-        expr: sum by (kind) (increase(followups_total{result=~"error|failed"}[1h])) > 5
-        labels:
-          severity: warning
-        annotations:
-          summary: "{{ $labels.kind }} follow-ups are failing"
-          description: >-
-            More than 5 runs failed in an hour (they're retried). For webhooks, "failed" means
-            the receiver answered with an error.
-
       - alert: TerminatorWebhookPaused
-        expr: delta(webhooks{state="paused"}[1h]) > 0
+        expr: delta(terminator_webhooks{state="paused"}[1h]) > 0
         labels:
+          component: worker
           severity: info
         annotations:
           summary: A user's webhook was paused
           description: >-
             Its deliveries kept failing, so it was paused until its owner resumes it.
 
-  - name: terminator-auth
+  # What the app runs on: Redis (and, later, Postgres or the host).
+  - name: terminator-infra
     rules:
-      - alert: TerminatorLoginRateLimited
-        expr: sum by (via) (increase(auth_logins_total{result="rate_limited"}[15m])) > 0
+      - alert: TerminatorRedisUnavailable
+        expr: up{job="terminator"} == 1 and absent(terminator_followups_total)
+        for: 5m
         labels:
-          severity: info
+          component: infra
+          severity: critical
         annotations:
-          summary: "Login rate limit hit ({{ $labels.via }})"
-          description: Someone tried too many logins; a burst may be someone guessing passwords.
+          summary: terminator can't read Redis
+          description: >-
+            The API answers, but the metrics read from Redis are missing: jobs can't be queued
+            or run until Redis is back.
 
-      - alert: TerminatorSignupRateLimited
-        expr: increase(auth_signups_total{result="rate_limited"}[1h]) > 0
+      - alert: TerminatorCountersUnreadable
+        expr: terminator_counters_unreadable > 0
+        for: 5m
         labels:
-          severity: info
+          component: infra
+          severity: warning
         annotations:
-          summary: The sign-up rate limit was hit
-          description: Many sign-ups from one address in a short time.
+          summary: "{{ $value }} of terminator's worker counts in Redis can't be read"
+          description: >-
+            A field of the metrics:counters hash in Redis is damaged, so it's skipped (every
+            other count is still served). The API's logs name it (counters.unreadable); remove
+            it with: redis-cli HDEL metrics:counters '<field>'.

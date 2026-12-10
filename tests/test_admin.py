@@ -377,12 +377,14 @@ async def test_auth_metrics(_migrated_db, queue):
         await _login(c, "a@example.com")
         await _login(c, "a@example.com", "wrong-password")
         body = (await c.get("/metrics", headers={"Authorization": f"Bearer {key}"})).text
-    assert 'auth_logins_total{result="success",via="api"} 1.0' in body
-    assert 'auth_logins_total{result="failure",via="api"} 1.0' in body
-    assert 'auth_logins_total{result="rate_limited",via="web"} 0.0' in body
-    assert 'auth_signups_total{result="success"} 1.0' in body
-    assert 'users{state="active"} 2.0' in body  # a@ and the key's owner
-    assert 'users{state="superuser"} 1.0' in body
+    assert 'terminator_auth_logins_total{component="api",result="success",via="api"} 1.0' in body
+    assert 'terminator_auth_logins_total{component="api",result="failure",via="api"} 1.0' in body
+    assert (
+        'terminator_auth_logins_total{component="api",result="rate_limited",via="web"} 0.0' in body
+    )
+    assert 'terminator_auth_signups_total{component="api",result="success"} 1.0' in body
+    assert 'terminator_users{component="api",state="active"} 2.0' in body  # a@ and the key's owner
+    assert 'terminator_users{component="api",state="superuser"} 1.0' in body
 
 
 # --- CLI and icons -----------------------------------------------------------------------------

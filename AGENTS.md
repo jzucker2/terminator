@@ -237,12 +237,37 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   one (so no instrumentator feature that registers there, such as its in-progress gauge).
   Add HTTP metrics as functions passed to `Instrumentator.add`. Label routes by template,
   never by raw path or ids.
+- **Metric names and labels** follow Prometheus's best practices
+  ([naming](https://prometheus.io/docs/practices/naming/),
+  [instrumentation](https://prometheus.io/docs/practices/instrumentation/)); when unsure,
+  check them rather than copying what's here. In this repo:
+  - Our own metrics are `terminator_` (`NAMESPACE` in `app/core/metrics.py`) plus what they're
+    about, never the process that counts them: `terminator_strava_syncs_total`,
+    `terminator_details_slots_used`. Pass `namespace=NAMESPACE` to prometheus_client; Redis
+    counters (`app/core/counters.py`) are declared without it and get it when served.
+  - Don't rename metrics with standard names: the HTTP metrics (the instrumentator's
+    `http_requests_total`, `http_request_duration_seconds`) and prometheus_client's
+    `process_*` and `python_*`, so ready-made dashboards keep working.
+  - Every metric of ours has a `component` label, first: `API` (`"api"`) for what the API
+    counts or reads at scrape time, `WORKER` (`"worker"`) for Redis counters, which
+    `RedisCollector` adds itself. Everything is served by the API's `/metrics`, so this label
+    is what says where a number came from.
+  - Counters only go up and end in `_total` (prometheus_client adds it: name the `Counter`
+    without it); gauges are current values and never end in `_total`. Base units in the name
+    when there's a unit (`_seconds`, `_bytes`), never milliseconds or minutes. Help text says
+    what's counted and, for a gauge, against what. No ratios or percentages: export both
+    numbers and divide in PromQL. Every series starts at 0 (`KNOWN`, or `.labels(...)` in
+    `Metrics.__init__`).
+  - Renaming or removing a metric breaks dashboards and alerts: do it only when it's worth
+    it, list the old and new names in README's Metrics section ("Renamed in ..."), and fix
+    `docs/prometheus/alerts.yml` in the same change.
 - **New features come with metrics.** When you add or change something that runs on its own
   or can fail, be limited or run out (jobs, follow-ups, third-party calls, quotas, rate
   limits, scheduled work, claims), add the metrics an operator would alert on, in the same
   change: what happened (a counter by result, including failures and refusals), and how close
-  a limit is (a gauge of used against the limit). Skip what the HTTP metrics or the `jobs`
-  gauge already show. Where to count:
+  a limit is (a gauge of used against the limit). Skip what the HTTP metrics or the
+  `terminator_jobs`
+  gauge already show. Name them as above. Where to count:
   - In the API process: a metric on `Metrics` (`app/core/metrics.py`), recorded through a
     module that doesn't import prometheus_client (as `app.core.auth_events` does).
   - In the worker or anything else without `/metrics`: `counters.add(redis, COUNTER, ...)`
@@ -267,9 +292,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   - anything that could expose personal data or secrets, or changes who can read `/metrics`.
   Document every new metric in README's Metrics section, and test it: that it counts
   (`tests/test_counters.py`'s `count`) and that `/metrics` serves it (`tests/test_metrics.py`).
-  Keep `docs/prometheus/` in step too: add an alert to `alerts.yml` for one worth alerting on
-  (and to its README's table), and update the README's sample of each kind of metric when you
-  add a new kind or rename one it shows. `tests/test_prometheus_alerts.py` fails if an alert
+  Keep `docs/prometheus/` in step too: add an alert to `alerts.yml` for one worth alerting on,
+  in the group for what needs looking at (`terminator-api`, `terminator-worker` or
+  `terminator-infra`, with the matching `component` label; the test checks it), and to its
+  README's table; and update the README's sample of each kind of metric when you add a new
+  kind or rename one it shows. `tests/test_prometheus_alerts.py` fails if an alert
   uses a metric `/metrics` doesn't serve, so renaming or removing a metric means fixing its
   alerts in the same change. After changing `alerts.yml`, run `make alerts-check` (promtool:
   is the PromQL valid?) as well as `make check`.

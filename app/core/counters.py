@@ -12,7 +12,7 @@ every distinct set is a time series kept forever. List a counter's expected labe
 
 Counting must never break the work it counts: `add` logs and carries on if Redis fails.
 Nor may a bad field break /metrics: `read` skips one it can't parse (logged, and counted in
-the counters_unreadable gauge); remove it with `HDEL metrics:counters <field>`.
+the terminator_counters_unreadable gauge); remove it with `HDEL metrics:counters <field>`.
 """
 
 import json
@@ -150,7 +150,7 @@ class Sample:
 class Values:
     samples: list[Sample]
     # Fields of the hash that couldn't be read (not `name{json labels}` with a whole-number
-    # value): skipped, logged, and reported as the counters_unreadable gauge.
+    # value): skipped, logged, and reported as the terminator_counters_unreadable gauge.
     unreadable: int
 
 
