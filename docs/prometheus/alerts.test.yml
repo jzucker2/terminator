@@ -204,6 +204,16 @@ tests:
         alertname: TerminatorServerErrors
         exp_alerts: []
 
+  # Another app's 5xx (same standard metric name, another scrape job): quiet.
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/x",method="GET",status="500",job="other-app",instance="other:8000"}
+        values: 0+60x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TerminatorServerErrors
+        exp_alerts: []
+
   # A login was refused by the rate limit: fires, per way in (via).
   - interval: 1m
     input_series:

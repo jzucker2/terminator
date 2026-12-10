@@ -22,7 +22,8 @@ groups:
             The API is down, unreachable, or refusing the metrics API key (expired or revoked).
 
       - alert: TerminatorServerErrors
-        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) > 0.1
+        # job="terminator": http_requests_total is a standard name other apps use too.
+        expr: sum(rate(http_requests_total{job="terminator", status=~"5.."}[5m])) > 0.1
         for: 10m
         labels:
           component: api
@@ -161,6 +162,8 @@ groups:
             caller) before the limit is reached.
 
       - alert: TerminatorStravaErrors
+        # Its series aren't reported at 0 before they happen, so increase() misses the first
+        # answer of a new status, endpoint and caller: fine for "more than 5".
         expr: sum(increase(terminator_strava_responses_total{status=~"5.."}[30m])) > 5
         labels:
           component: worker
