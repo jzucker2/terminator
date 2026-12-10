@@ -20,9 +20,9 @@ curl -fsSL -o .env https://raw.githubusercontent.com/jzucker2/terminator/master/
 chmod 600 .env
 ```
 
-(Or copy the two files over by hand. If the repository is private, `curl` can't fetch them
-and `docker` needs a login to pull: `docker login ghcr.io` with a GitHub token that has
-`read:packages`.)
+(Or copy the two files over by hand.) If the image on ghcr.io isn't public (its visibility is
+set on the package, apart from the repository's), `docker` needs a login to pull it:
+`docker login ghcr.io` with a GitHub token that has `read:packages`.
 
 Fill in `.env`:
 

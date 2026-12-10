@@ -50,9 +50,12 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "# Docs for $TAG" >> "$GITHUB_STEP_SUMMARY"
+      # No token left in .git/config: the builds run the checked-out code (the preview's
+      # branch included), and nothing after checkout needs it.
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -73,6 +76,7 @@ jobs:
         with:
           ref: refs/heads/${{ inputs.preview }}
           path: preview-src
+          persist-credentials: false
       - name: Build the preview into /preview/
         if: inputs.preview != ''
         env:
