@@ -221,7 +221,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `exc.Fault` with status 429, not `RateLimitExceeded`, with the limiter off). It also adds
   `strava_metrics.record_response`, which counts every answer; a new function that calls
   Strava gets `@calls_strava_as("<caller>")`, with the caller in `counters.STRAVA_CALLERS`
-  for its process (a test checks), or its calls count as `other`.
+  for its process (a test checks), or its calls count as `other`. The hook runs inside every
+  Strava call, renames and edits in the API included: keep it to one Redis round trip (a
+  pipeline) on its own client with short timeouts (`REDIS_TIMEOUT_S`), never raising.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
@@ -269,10 +271,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
     numbers and divide in PromQL. Summing a metric over any label must mean something: a
     `state` label only for states that don't overlap (a subset, such as superusers among
     active users, is a metric of its own), and one set of `result`s per counter (different
-    things get different counters, not a `kind` with its own results). Every series starts at 0 (`KNOWN`, with `component`, or
-    `.labels(...)` in `Metrics.__init__`), except where the label combinations are too many
-    to list (`strava_responses`, by status and endpoint): then a pre-seeded counter beside it
-    holds what alerts need (`strava_rate_limited`).
+    things get different counters, not a `kind` with its own results). Every series starts at
+    0 (`KNOWN`, with `component`, or `.labels(...)` in `Metrics.__init__`), except where the
+    label combinations are too many to list (`strava_responses`, by status and endpoint):
+    then a pre-seeded counter beside it holds what alerts need (`strava_rate_limited`).
   - Renaming or removing a metric breaks dashboards and alerts: do it only when it's worth
     it, list the old and new names in README's Metrics section ("Renamed in ..."), and fix
     `docs/prometheus/alerts.yml` and `grafana-dashboard.json` in the same change.

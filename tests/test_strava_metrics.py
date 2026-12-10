@@ -244,3 +244,22 @@ def test_recording_never_breaks_the_call(monkeypatch):
 
     broken = requests.Response()  # no request, no status
     strava_metrics.record_response(broken)
+
+
+def test_the_hooks_redis_gives_up_quickly(monkeypatch):
+    """Its own client, with timeouts: a hung Redis can't hold up the Strava call it counts.
+    And a Redis that isn't there at all costs the call nothing but the count."""
+    strava_metrics._redis.cache_clear()
+    try:
+        kwargs = strava_metrics._redis().connection_pool.connection_kwargs
+        assert kwargs["socket_timeout"] == strava_metrics.REDIS_TIMEOUT_S
+        assert kwargs["socket_connect_timeout"] == strava_metrics.REDIS_TIMEOUT_S
+    finally:
+        strava_metrics._redis.cache_clear()
+
+    import redis as redis_lib
+
+    nowhere = redis_lib.Redis(port=1, socket_timeout=0.5, socket_connect_timeout=0.5)
+    monkeypatch.setattr(strava_metrics, "_redis", lambda: nowhere)
+    with pytest.raises(exc.Fault, match="429"):  # Strava's answer, not Redis's error
+        _client(429, LIMITS).get_activity(1)

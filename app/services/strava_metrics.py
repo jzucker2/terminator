@@ -8,7 +8,8 @@ Strava ("sync", "rename", ...); anything else is "other".
 
 Both processes count into Redis (app/core/counters.py) and the API's /metrics reads them, so
 nothing here imports prometheus_client. The hook runs inside every Strava request: it never
-raises (a lost count is logged, never a failed call) and does one or two Redis writes.
+raises (a lost count is logged, never a failed call) and sends Redis its writes in one round
+trip, on a client of its own that gives up after REDIS_TIMEOUT_S.
 
 Strava answers with its rate limits and how much of them is used, for 15 minutes and the
 day, for all requests and for reads (X-RateLimit-Limit/-Usage, X-ReadRateLimit-Limit/-Usage:
@@ -33,11 +34,14 @@ from redis import Redis
 
 from app.core import counters
 from app.core import time as server_time
-from app.worker.queue import get_queue
+from app.core.config import get_settings
 
 log = structlog.get_logger(__name__)
 
 RATE_LIMIT_KEY = "strava:rate-limit"
+# How long the hook waits for Redis, at most, per write: it runs inside every Strava call
+# (renames and edits in the API too), which a hung Redis mustn't hold up.
+REDIS_TIMEOUT_S = 0.5
 # (header prefix, scope label): all requests, and reads only.
 _SCOPES = (("X-RateLimit", "all"), ("X-ReadRateLimit", "read"))
 WINDOWS = ("15m", "daily")
@@ -74,8 +78,15 @@ def endpoint(url: str) -> str:
     return path if path in counters.STRAVA_ENDPOINTS else "other"
 
 
+@functools.cache
 def _redis() -> Redis:
-    return get_queue().connection
+    """The hook's own Redis client (the queue's has no timeouts): a write that takes longer
+    than REDIS_TIMEOUT_S is given up, so the count is lost rather than the call held up."""
+    return Redis.from_url(
+        get_settings().redis_url,
+        socket_timeout=REDIS_TIMEOUT_S,
+        socket_connect_timeout=REDIS_TIMEOUT_S,
+    )
 
 
 def _numbers(response: requests.Response, header: str) -> list[int] | None:
@@ -106,23 +117,23 @@ def _limits(response: requests.Response, at: int) -> dict[str, str]:
 
 
 def record_response(response: requests.Response, *args: Any, **kwargs: Any) -> None:
-    """requests' response hook: count the response and keep Strava's rate-limit headers.
-    Never raises."""
+    """requests' response hook: count the response and keep Strava's rate-limit headers, in
+    one round trip to Redis (a pipeline). Never raises."""
     try:
-        redis = _redis()
         caller = _caller.get()
-        status = str(response.status_code)
+        pipe = _redis().pipeline(transaction=False)
         counters.add(
-            redis,
+            pipe,
             counters.STRAVA_RESPONSES,
-            status=status,
+            status=str(response.status_code),
             endpoint=endpoint(response.request.url or response.url),
             caller=caller,
         )
         if response.status_code == 429:
-            counters.add(redis, counters.STRAVA_RATE_LIMITED, caller=caller)
+            counters.add(pipe, counters.STRAVA_RATE_LIMITED, caller=caller)
         if fields := _limits(response, int(server_time.now().timestamp())):
-            redis.hset(RATE_LIMIT_KEY, mapping=fields)  # type: ignore[arg-type]
+            pipe.hset(RATE_LIMIT_KEY, mapping=fields)  # type: ignore[arg-type]
+        pipe.execute()
     except Exception as e:  # noqa: BLE001 (a metric must never fail the call it measures)
         log.warning("strava_metrics.record_failed", error=type(e).__name__)
 

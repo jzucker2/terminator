@@ -85,6 +85,7 @@ def test_an_old_releases_counter_isnt_served():
         ('followups{"kind":1,"result":"x"}', "1"),  # a label that isn't a string
         ('followups{"kind":"details","result":"fetched"}', "lots"),  # not a number
         ('followups{"kind":"details","result":"fetched"}', "-3"),  # counters never go down
+        ('strava_syncs{"component":"x","kind":"full","result":"done"}', "1"),  # no such process
     ],
 )
 def test_a_bad_field_is_skipped_and_counted_not_fatal(field, value):

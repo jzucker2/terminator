@@ -132,19 +132,13 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "/^version$/",
+          "fields": "",
           "values": false
         },
         "colorMode": "none",
         "graphMode": "none",
-        "textMode": "value"
-      },
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {}
-        }
-      ]
+        "textMode": "name"
+      }
     },
     {
       "type": "stat",

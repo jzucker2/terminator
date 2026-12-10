@@ -261,6 +261,8 @@ def _parse(field: str, value: bytes | str, by_name: dict[str, Counter]) -> Sampl
     ):
         raise ValueError("not name{json labels} with a whole number")
     component = labels.pop("component", WORKER)  # none: stored by 0.20.0, the worker
+    if component not in (API, WORKER):
+        raise ValueError(f"not a component: {component!r}")
     counter = by_name.get(name)
     if counter is None or set(labels) != set(counter.labels):
         return None

@@ -518,6 +518,8 @@ async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, sc
         "terminator_conditions_lookups_total" not in r.text
         and "terminator_details_paused" not in r.text
     )
+    # TerminatorRedisUnavailable fires on this one's absence (docs/prometheus/alerts.yml).
+    assert "terminator_counters_unreadable" not in r.text
     assert "terminator_details_trickle_per_night" in r.text  # from the database, still there
 
 
