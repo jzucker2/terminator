@@ -348,7 +348,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   in routes (move shared logic into `services/` first, as for API keys). Pages use `WebUser`
   (cookie login) and `render()`; every POST has `dependencies=[CSRFChecked]` and answers with
   a redirect carrying a `msg` code from `MESSAGES` (codes, never free text). HTMX fragment
-  requests (`_is_htmx`) get a `_partial.html` template. No inline scripts or styles: the CSP
+  requests (`_is_htmx`) get a `_partial.html` template. Link the docs site with
+  `docs_url("page", "anchor")` (a test checks the page and heading exist), never a fixed URL. No inline scripts or styles: the CSP
   forbids them, and htmx runs with `allowEval: false`. Only `safe_next` decides redirect
   targets from user input. Keep the GUI working without JavaScript where it's cheap.
 - **Icons**: sport types, gear kinds and the default name presets show an icon through the

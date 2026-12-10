@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -871,6 +872,49 @@ async def test_settings_links_the_api_docs_and_github(client):
     assert ">Source code<" not in r.text
     for path in ("/docs", "/redoc", "/api/v1/openapi.json"):
         assert (await client.get(path)).status_code == 200
+
+
+async def test_every_page_links_the_docs_site(client, monkeypatch):
+    docs = "https://jzucker2.github.io/terminator/"
+    assert f'href="{docs}"' in (await client.get("/login")).text  # logged out too
+    await signup(client)
+    r = await client.get("/settings")
+    assert r.text.count(f'href="{docs}"') == 2  # the footer, and About's "Documentation"
+    assert f'href="{docs}webhooks/#checking-the-signature"' in r.text
+    monkeypatch.setattr(get_settings(), "docs_url", "https://docs.example.com/fork")
+    r = await client.get("/settings")
+    assert 'href="https://docs.example.com/fork/webhooks/#checking-the-signature"' in r.text
+
+
+def _heading_anchors(markdown: str) -> set[str]:
+    """GitHub-style anchors for a page's headings, as the docs build makes them
+    (myst_heading_anchors): lower case, punctuation dropped, spaces as dashes."""
+    anchors = set()
+    for line in markdown.splitlines():
+        if match := re.match(r"#{1,4} (.+)", line):
+            text = re.sub(r"[^\w\- ]", "", match.group(1).strip().lower())
+            anchors.add(text.replace(" ", "-"))
+    return anchors
+
+
+def test_the_docs_pages_templates_link_to_exist():
+    """Every docs_url("page", "anchor") in a template names a page in docs/ and a heading on it,
+    so a renamed page or heading fails here rather than in someone's browser."""
+    root = Path(__file__).resolve().parent.parent
+    calls = []
+    for template in (root / "app" / "web" / "templates").rglob("*"):
+        if template.is_file():
+            calls += re.findall(
+                r"docs_url\(\s*'([^']*)'(?:\s*,\s*'([^']*)')?\s*\)", template.read_text()
+            )
+    assert ("webhooks", "checking-the-signature") in calls
+    for page, anchor in calls:
+        md = root / "docs" / f"{page}.md"
+        if not md.exists():
+            md = root / "docs" / page / "index.md"
+        assert md.exists(), page
+        if anchor:
+            assert anchor in _heading_anchors(md.read_text()), f"{page}#{anchor}"
 
 
 def test_stacked_bar_chart_segments():

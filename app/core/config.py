@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     # Where "Report a bug" in the GUI opens a new issue (a GitHub repository URL).
     repo_url: str = "https://github.com/jzucker2/terminator"
+    # The docs site the GUI links to (its footer, Settings), with pages at <url><page>/.
+    docs_url: str = "https://jzucker2.github.io/terminator/"
     # Set at image build time (see Dockerfile); shown on the GUI's settings page.
     build_sha: str | None = None
     build_date: str | None = None
