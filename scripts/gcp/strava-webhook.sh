@@ -123,9 +123,11 @@ else
   echo "== Subscribing the Strava app to $(shown "$WEBHOOK")"
   reply=$(strava_subscriptions POST "" "callback_url=$WEBHOOK" "verify_token=$token")
   if [[ $(status_of "$reply") != 2* ]]; then
-    # Strava's message, without the token (JSON may escape the slashes around it).
-    message=$(body_of "$reply" | tr -d '\n' | tr -d "\\\\" | cut -c1-300)
-    die "Strava refused the subscription (HTTP $(status_of "$reply")): ${message//"$token"/***}"
+    # Strava's message, without the token (JSON may escape the slashes around it), hidden
+    # before it's shortened: a cut inside the token would leave a part that doesn't match.
+    message=$(body_of "$reply" | tr -d '\n' | tr -d "\\\\")
+    message=${message//"$token"/***}
+    die "Strava refused the subscription (HTTP $(status_of "$reply")): ${message:0:300}"
   fi
   id=$(body_of "$reply" | tr -d ' \n' | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   [[ -n $id ]] || die "Strava didn't say the subscription's id"

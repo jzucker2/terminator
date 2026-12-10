@@ -516,6 +516,20 @@ def test_stravas_refusal_is_shown_without_the_token(cloud: Cloud) -> None:
     assert "/strava/webhook/***" in done.stderr
 
 
+def test_a_long_refusal_is_shortened_after_the_token_is_hidden(cloud: Cloud) -> None:
+    """Strava's message is cut to 300 characters: a cut inside the token must show none of it."""
+    set_up(cloud)
+    deploy(cloud)
+    token = cloud.secrets()["terminator-strava-webhook-verify-token"]
+    # The echoed address puts the token across the 300th character of the message.
+    for pad in range(180, 200):
+        url = "https://terminator.example.com/" + "a" * pad
+        done = webhook_on(cloud, "--public-url", url, check=False, FAKE_STRAVA_POST_CODE="400")
+        assert done.returncode != 0 and "HTTP 400" in done.stderr
+        shown = done.stdout + done.stderr
+        assert not any(token[i : i + 6] in shown for i in range(len(token) - 5)), pad
+
+
 def test_a_secret_that_cant_be_read_stops_the_webhook_script(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
