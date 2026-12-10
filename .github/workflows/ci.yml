@@ -44,6 +44,52 @@ jobs:
       # promtool, from Prometheus's image (Docker is on the runner): the rules must load.
       - run: make alerts-check
 
+  secrets:
+    name: Secrets (make secrets-check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every commit: a secret removed later is still in the history
+      # gitleaks, from its image (Docker is on the runner), with .gitleaks.toml and .gitleaksignore.
+      - run: make secrets-check
+
+  docs:
+    name: Docs (make docs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Strict: a broken link between pages, a missing anchor or a bad code block fails it.
+      # Built as a preview (a banner naming the branch), since it's also the download below.
+      - run: make docs
+        env:
+          DOCS_PREVIEW: ${{ github.head_ref || github.ref_name }}
+      # What the site would publish: no secrets (gitleaks, Docker).
+      - run: make docs-secrets-check
+      # A preview to read: the built site as a download on the run's summary page. Unzip it and
+      # serve the folder (python3 -m http.server -d <folder>), then open http://localhost:8000.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-preview
+          path: docs/_build/html
+          retention-days: 14
+
+  docs-links:
+    name: Docs links (make docs-linkcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Outside links (other sites); separate, so a site being down doesn't hide a docs error.
+      - run: make docs-linkcheck
+
   migrations:
     name: Migrations match models
     runs-on: ubuntu-latest

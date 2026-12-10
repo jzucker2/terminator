@@ -1,6 +1,6 @@
 # Deploying terminator on another machine
 
-This folder runs terminator from the published image, `ghcr.io/jzucker2/terminator`.
+These two files run terminator from the published image, `ghcr.io/jzucker2/terminator`.
 The server needs only Docker with the Compose plugin: no source checkout, no `uv`, no build.
 
 | File | What it is |
@@ -8,7 +8,7 @@ The server needs only Docker with the Compose plugin: no source checkout, no `uv
 | [`compose.yaml`](compose.yaml) | Postgres, Redis, a one-off migration, the API (with the web GUI) and the worker |
 | [`env.example`](env.example) | Settings for a server: copy it to `.env` and fill it in |
 
-The [`compose.yaml` at the repo root](../../compose.yaml) is for development: it builds the
+The [`compose.yaml` at the repo root](https://github.com/jzucker2/terminator/blob/master/compose.yaml) is for development: it builds the
 image from source and publishes the Postgres and Redis ports. This one does neither.
 
 ## 1. Set up
@@ -20,9 +20,9 @@ curl -fsSL -o .env https://raw.githubusercontent.com/jzucker2/terminator/master/
 chmod 600 .env
 ```
 
-(Or copy the two files over by hand. If the repository is private, `curl` can't fetch them
-and `docker` needs a login to pull: `docker login ghcr.io` with a GitHub token that has
-`read:packages`.)
+(Or copy the two files over by hand.) If the image on ghcr.io isn't public (its visibility is
+set on the package, apart from the repository's), `docker` needs a login to pull it:
+`docker login ghcr.io` with a GitHub token that has `read:packages`.
 
 Fill in `.env`:
 

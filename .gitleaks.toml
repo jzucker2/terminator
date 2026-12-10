@@ -1,0 +1,22 @@
+# Secret scanning (gitleaks): `make secrets-check` (the git history), `make
+# docs-secrets-check` (the built docs site), the pre-commit hook (staged changes), and CI.
+# gitleaks' own rules, plus the secrets this app makes.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "terminator-api-key"
+description = "A terminator API key (tk_<prefix>_<secret>, app/services/api_keys.py)"
+# The secret can end in "-", after which \b never matches, and RE2 has no lookahead: so match
+# the character after the key (or the end), and report only the key (group 1).
+regex = '''\b(tk_[0-9a-f]{12}_[A-Za-z0-9_-]{43})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = ["tk_"]
+
+[[rules]]
+id = "fernet-key"
+description = "A Fernet key (TOKEN_ENCRYPTION_KEY)"
+regex = '''(?i)token_encryption_key\s*[=:]\s*["']?([A-Za-z0-9_-]{43}=)'''
+secretGroup = 1
+keywords = ["token_encryption_key"]

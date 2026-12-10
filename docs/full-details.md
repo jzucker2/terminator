@@ -1,0 +1,110 @@
+# Full details
+
+Syncs page through Strava's activity *summaries*, which lack calories, temperature, perceived
+exertion and the description, and in `raw` the laps, splits, best efforts, segment efforts
+and photos. Those come only from an activity's full details: one Strava call per activity.
+Strava's read limit (about 100 every 15 minutes and 1,000 a day, shared by everyone using the
+app) is what shapes how they're fetched:
+
+- **New activities get them by themselves.** Each new activity that started within
+  `FOLLOWUP_MAX_AGE_DAYS` gets a details job (`fetch_details`, job id
+  `details-<activity id>`), so a full sync of years of activities doesn't spend thousands of
+  calls. One from a [Strava webhook event](strava-webhook.md) was
+  fetched in full already, so it gets none. [Outbound webhooks](webhooks.md)
+  wait for it, so they include calories and the description. A deactivated user's get none
+  (Strava's limits are shared), and backfills skip their activities.
+- **One at a time.** Details jobs run one at a time across all users (an RQ `RateLimit`).
+  When Strava's rate limit is used up, the job is retried after 15 minutes, 30 minutes and
+  1 hour, and for the next 15 minutes other details jobs fail without asking Strava (they're
+  retried the same way). Other failures (Strava down) are retried the same way too. An
+  activity Strava no longer has, one whose athlete was unlinked, or one whose athlete took
+  back the app's access on Strava (`revoked`: link Strava again) isn't a failure, so it isn't
+  retried. **Retry failed** in Admin › Jobs puts failed details jobs back spaced out like a
+  backfill's, not all at once (any it finds no start time for stay failed).
+- **On one activity:** the activity page's "Get full details from Strava" (or "Refresh
+  details") fetches them at once; if Strava's rate limit is used up it queues a details job
+  instead and says so, and the page says when one is queued. In the API,
+  `POST /activities/{id}/fetch-details` waits for them, and
+  `POST /activities/{id}/details-job` queues the job (`202`; poll `GET /jobs/{job_id}`,
+  whose result is `fetched`, `had_details`, `gone`, `inactive`, `not_linked` or `revoked`).
+  The job takes a start time like a backfill's (below), so asking for many one by one can't
+  use up Strava's limits either: it may be `scheduled`, and when every start time for the
+  next two days is taken the answer is `429`.
+- **The last N (a backfill):** Settings › Full details (10, 50 or 100; it says how many of
+  yours have none), or `POST /activities/details/backfill` `{"count": 100}`. Superusers:
+  Admin › Jobs › Get full details for everyone, or `POST /admin/details/backfill`, which
+  takes the newest activities without them whoever they belong to. Either queues one
+  `backfill_details` job (one per user, or one for everyone, at a time; asking again returns
+  it with `"already_queued": true`), which chooses the newest activities without full details,
+  or with outdated ones (below), **from what's stored, without calling Strava** (only those of
+  a linked athlete), passing over ones with a details job pending (however many an earlier backfill
+  still has scheduled), so asking again takes the next ones. At most 100 a run. An activity
+  Strava no longer has (deleted since it synced) is marked (`details_gone_at`, not in the
+  API) and never chosen again, so it can't keep spending Strava calls; fetching its details
+  on its page clears the mark.
+- **Every night, by themselves (off by default).** Admin › Full details overnight, or
+  `PATCH /admin/details-trickle` `{"per_night": 50}` (0 to 1,000; `0` is off). From 3am in
+  the server's `TIMEZONE`, the first worker maintenance run (every minute, busy or idle) queues
+  one `trickle_details` job, once a day however many workers there are (a key per date in
+  Redis). It's a backfill for everyone that takes users in turn: each user's newest activity
+  without full details, then each one's next, and so on, so one big account can't take the
+  night. It reads the setting when it runs, so turning it off stops one not started yet;
+  turned on after 3am, today's starts within a minute. Its jobs are spaced and capped like any
+  backfill's (below), so `STRAVA_DETAILS_PER_DAY` limits what a night can do, people's own
+  backfills included; what doesn't fit is left for the next night.
+- **Backfills are spaced out, and capped by the day.** Their details jobs (and the API's
+  `details-job`, and failed ones put back by **Retry failed**) get start times 20 seconds
+  apart (45 every 15 minutes), one after another across every backfill and user, so syncs
+  keep more than half of Strava's 15-minute allowance: 100 take about 35 minutes. At most
+  `STRAVA_DETAILS_PER_DAY` (default 300) start in a UTC day, the day Strava's daily limit
+  counts; once a day's are given out, the next start at midnight UTC. None is given more than
+  two days ahead: activities a backfill chose that get no start time are left for a later
+  run (its result counts them, `no_slot`). The jobs wait as `scheduled` until their time.
+  Full details for new activities and the button's own fetch don't wait for these or count
+  towards the day's.
+
+Once stored, full details stay: later syncs (summaries) never clear them, and
+`details_fetched_at` says when they were fetched.
+
+**Details versions.** `details_version` says which version of what we take from full details
+stored them (`DETAILS_VERSION` in `app/services/strava.py`, now 1). When a release starts
+taking more from them (a new column, say), it bumps that number, and every activity whose
+details are older counts as missing again: Settings' count includes them, the activity page
+says they'll be fetched again, and backfills and the nightly trickle fetch them like ones that
+never had any (newest first), at the same spaced, capped pace. Nothing is fetched just because
+of the upgrade: turn on the trickle, or run a backfill, to catch up. Details fetched before
+versions existed are version 1.
+
+**Known limits:**
+
+- **Retries aren't counted** in `STRAVA_DETAILS_PER_DAY`, only the start times given out. A
+  job that keeps failing for reasons other than Strava's rate limit (which pauses details
+  jobs instead) makes up to 4 calls: its try and 3 retries.
+- **A start time counts even if no call is made.** A backfill's job for an activity that got
+  its details another way meanwhile (the button, say) ends as `had_details` without asking
+  Strava, but its start time still counts towards the day.
+- **Settings' count includes activities already queued.** "N of yours have none yet" drops
+  only as their jobs run, not when a backfill is pressed.
+- **No worker, then a burst.** Jobs that fell due while no worker was running all run back to
+  back once one starts (see the failure modes table in
+  [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails)).
+- **Lost Redis data resets the day's count.** If Redis loses its data, the day's count starts
+  again from zero, so that day can go over the cap.
+- **A revoked athlete is chosen again.** An athlete who took back the app's access on Strava
+  stays linked here unless the [Strava webhook](strava-webhook.md)
+  tells us (it unlinks them). Until then, backfills keep choosing their activities. Each job
+  ends as `revoked` after one refused token refresh, but still takes a start time.
+- **A webhook can wait on a backfill.** If a backfill runs in the moment a sync stores a new
+  activity, it can book that activity's details for later. The activity's outbound webhooks
+  then wait for that time. This is rare.
+- **The oldest rows are left out.** Activities stored before `athlete_id` existed (it's
+  empty for them) are never chosen by backfills. The button still fetches their details.
+- **Account › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
+  details jobs.
+- **The overnight trickle shares the day's start times.** It counts towards
+  `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave
+  people's own backfills waiting for the next day; nothing is set aside for them.
+- **A night can come up short, never over.** Each trickle run claims its share of the night's
+  number before queueing and gives back what it didn't queue. If it can't give it back (the
+  worker killed partway, or Redis failing at that moment), the rest of that night's number
+  stays claimed and isn't queued; the next night starts afresh.

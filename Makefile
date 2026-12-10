@@ -64,6 +64,38 @@ alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tes
 	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
 		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
+GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
+# Colour off for gitleaks' git: colour codes in its diffs make it see no files and pass.
+GITLEAKS = docker run --rm -e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=color.ui \
+	-e GIT_CONFIG_VALUE_0=never -e GIT_CONFIG_KEY_1=color.diff -e GIT_CONFIG_VALUE_1=never \
+	-v "$(CURDIR):/repo:ro" -w /repo $(GITLEAKS_IMAGE)
+GITLEAKS_ARGS = --redact --no-banner --log-level warn --config .gitleaks.toml \
+	--gitleaks-ignore-path .gitleaksignore
+
+.PHONY: secrets-check
+secrets-check: ## Scan every commit for secrets with gitleaks (needs Docker; CI runs it)
+	$(GITLEAKS) git $(GITLEAKS_ARGS) /repo
+
+.PHONY: docs-secrets-check
+docs-secrets-check: ## Scan the built docs site for secrets before it's published (after make docs)
+	@test -d docs/_build/html || { echo "Run make docs first."; exit 1; }
+	$(GITLEAKS) dir $(GITLEAKS_ARGS) /repo/docs/_build/html
+
+DOCS_PORT ?= 8848
+
+.PHONY: docs
+docs: ## Build the docs site into docs/_build/html (strict: any warning fails it, as in CI)
+	rm -rf docs/_build/html
+	$(RUN) sphinx-build -b dirhtml -W --keep-going -q docs docs/_build/html
+
+.PHONY: docs-linkcheck
+docs-linkcheck: ## Check the docs site's links to other sites (needs the internet; CI runs it)
+	$(RUN) sphinx-build -b linkcheck -q docs docs/_build/linkcheck
+
+.PHONY: docs-serve
+docs-serve: docs ## Build the docs site and serve it at http://localhost:8848 (DOCS_PORT=...)
+	$(RUN) python -m http.server $(DOCS_PORT) --bind 127.0.0.1 --directory docs/_build/html
+
 ##@ Run (Docker)
 .PHONY: up
 up: .env ## Build and start db, redis, migrations, api and worker

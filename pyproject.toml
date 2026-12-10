@@ -1,8 +1,9 @@
 [project]
 name = "terminator"
-version = "0.21.0"
+version = "0.22.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
+license = "MIT"
 dependencies = [
     "alembic>=1.20.1",
     "cryptography>=51.0.1",
@@ -27,12 +28,15 @@ dependencies = [
 [dependency-groups]
 dev = [
     "fakeredis[lua]>=2.41.0",
+    "furo>=2025.12.19",
     "mypy>=2.4.1",
+    "myst-parser>=5.2.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.4",
     "ruff>=0.17.6",
+    "sphinx>=9.2.0",
     "testcontainers[postgres,redis]>=4.15.0",
 ]
 

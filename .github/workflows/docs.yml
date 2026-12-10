@@ -1,0 +1,106 @@
+name: Docs
+
+# Builds the docs site for a release and publishes it to GitHub Pages
+# (https://jzucker2.github.io/terminator/), so the site always describes the latest release.
+# release.yml starts it for each new release; run it by hand (Actions > Docs > Run workflow,
+# on master) to republish, optionally for another tag.
+#
+# It runs on master and checks out the tag, because the github-pages environment only takes
+# deployments from the default branch. Needs Settings > Pages > Source: "GitHub Actions".
+#
+# Given a branch as `preview`, it also builds that branch's docs into /preview/ (with a banner
+# saying they aren't released). Pages holds one site, so each publish replaces it whole: a
+# preview lasts until the next run without one (every release's, for instance).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.22.0); empty for the latest release"
+        required: false
+        default: ""
+      preview:
+        description: "Branch to publish unreleased at /preview/ (e.g. master); empty for none"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - id: tag
+        name: Pick the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -z "$TAG" ]]; then
+            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a release tag: '$TAG'"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "# Docs for $TAG" >> "$GITHUB_STEP_SUMMARY"
+      # No token left in .git/config: the builds run the checked-out code (the preview's
+      # branch included), and nothing after checkout needs it.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make docs
+      - name: Check the preview branch
+        if: inputs.preview != ''
+        env:
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          if [[ ! "$PREVIEW" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format --branch "$PREVIEW" >/dev/null; then
+            echo "::error::Not a branch name: '$PREVIEW'"
+            exit 1
+          fi
+          echo "Preview of \`$PREVIEW\` at /preview/" >> "$GITHUB_STEP_SUMMARY"
+      - if: inputs.preview != ''
+        uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ inputs.preview }}
+          path: preview-src
+          persist-credentials: false
+      - name: Build the preview into /preview/
+        if: inputs.preview != ''
+        env:
+          DOCS_PREVIEW: ${{ inputs.preview }}
+        run: |
+          cd preview-src
+          uv sync --locked
+          make docs
+          cp -R docs/_build/html ../docs/_build/html/preview
+      # Never publish a secret: scan what's about to go out, preview included (gitleaks, Docker).
+      - run: make docs-secrets-check
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/_build/html
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

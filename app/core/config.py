@@ -12,26 +12,39 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    # Only sets the log format. local: coloured, human-readable lines. production: one JSON
+    # object per line, for log collectors. test: for the test suite.
     environment: Literal["local", "test", "production"] = "local"
+    # The app's name, in the API docs' title and the web GUI.
     project_name: str = "terminator"
+    # Where the JSON API is mounted. Clients and the Strava callback URL rely on /api/v1.
     api_v1_prefix: str = "/api/v1"
+    # Log level for the API and the worker: DEBUG, INFO, WARNING or ERROR.
     log_level: str = "INFO"
+    # Browser origins allowed to call the API from another site (CORS); none by default.
     cors_origins: list[str] = []
     # IANA zone (e.g. America/New_York) for query datetimes given without an offset.
     # Storage and responses stay UTC.
     timezone: ZoneInfo = ZoneInfo("UTC")
 
     # Auth
+    # Signs login tokens and the GUI's cookies. Changing it logs everyone out.
     secret_key: SecretStr
+    # How login tokens are signed.
     jwt_algorithm: str = "HS256"
+    # How long an access token lasts. Keep it short in production.
     access_token_expire_minutes: int = 30
+    # How long a refresh token (and the web GUI's login) lasts.
     refresh_token_expire_days: int = 14
     # Fernet key used to encrypt third-party OAuth tokens at rest.
     token_encryption_key: SecretStr
 
     # Infrastructure
+    # Postgres, as a SQLAlchemy URL with the psycopg driver (the API and the worker share it).
     database_url: str = "postgresql+psycopg://app:app@db:5432/app"
+    # Redis, for the job queue, rate limits, claims and the counts behind /metrics.
     redis_url: str = "redis://redis:6379/0"
+    # The RQ queue that jobs go on and the worker takes them from.
     queue_name: str = "default"
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
     # Every listing of jobs scans all of them, and full details jobs add up to
@@ -42,17 +55,20 @@ class Settings(BaseSettings):
     # turn with status "rate_limited". Webhook events aren't limited.
     strava_sync_concurrency: int = Field(default=1, ge=1)
 
+    # Accounts
     # Who may create an account (GUI and POST /auth/register). open: anyone. invite: only
     # with a one-time code from a superuser (Admin page, or POST /admin/invites). closed:
     # no one; superusers or `python -m app.cli create-user` add accounts.
     signups: Literal["open", "invite", "closed"] = "open"
     # Failed logins allowed per email address, and per client IP, in each window, before
-    # logins are refused with 429 until the window ends. Sign-ups are limited per IP.
+    # logins are refused with 429 until the window ends.
     login_max_failures_per_email: int = Field(default=10, ge=1)
     login_max_failures_per_ip: int = Field(default=50, ge=1)
     login_window_s: int = Field(default=15 * 60, ge=1)
+    # Sign-ups allowed per client IP each hour, before they're refused with 429.
     signups_per_ip_per_hour: int = Field(default=20, ge=1)
 
+    # Web GUI
     # The web GUI at / (login, activities, totals, gear, account, settings). The JSON API
     # works either way. Its login cookie lasts refresh_token_expire_days.
     web_enabled: bool = True
@@ -66,25 +82,31 @@ class Settings(BaseSettings):
     build_sha: str | None = None
     build_date: str | None = None
 
+    # Metrics
     # Prometheus metrics at GET /metrics (API only; the worker and migrations never load
     # them). Scrapes need an API key with the metrics scope: `make api-key`.
     metrics_enabled: bool = True
 
     # Strava
+    # Your Strava API app's id and secret (https://www.strava.com/settings/api).
     strava_client_id: int
     strava_client_secret: SecretStr
+    # Where Strava sends the browser back after linking: this server's
+    # /api/v1/strava/callback. Its host must be the app's Authorization Callback Domain.
     strava_redirect_uri: str = "http://localhost:8847/api/v1/strava/callback"
+    # What linking asks Strava for. activity:write is asked for only when a user first edits.
     strava_scopes: list[Scope] = ["read", "activity:read_all"]
     # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
     strava_post_connect_redirect: str | None = None
 
-    # Follow-ups for new outdoor activities (app/worker/followups.py): weather and air quality
-    # at the start, for users who turn it on in Settings (their start locations go to these
-    # services). Each source stays off until it's set. Both cover the US only.
-    # Weather, from the National Weather Service (api.weather.gov): no key, but every request
-    # must name the app and a contact, e.g. "(terminator, you@example.com)".
+    # Follow-ups
+    # Weather at the start of new outdoor activities, from the National Weather Service
+    # (api.weather.gov), for users who turn it on in Settings (their start locations go there;
+    # US only). Off until set: there's no key, but every request must name the app and a
+    # contact, e.g. "(terminator, you@example.com)".
     nws_user_agent: str | None = None
-    # Air quality, from the EPA's AirNow (a free key from docs.airnowapi.org).
+    # Air quality at the start of new outdoor activities, from the EPA's AirNow, for users who
+    # turn it on in Settings (US only). Off until set: a free key from docs.airnowapi.org.
     airnow_api_key: SecretStr | None = None
 
     @field_validator("nws_user_agent", "airnow_api_key", mode="before")
@@ -106,8 +128,11 @@ class Settings(BaseSettings):
     # can't use one to reach the server's own network. Turn on only if every user is trusted.
     webhooks_allow_private: bool = False
 
-    # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
+    # Strava webhook
+    # Take Strava's push events (a webhook subscription). Off by default; polling via
+    # /strava/sync works without it.
     strava_webhook_enabled: bool = False
+    # A random string Strava echoes back when the subscription is created, to prove it's ours.
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None

@@ -27,7 +27,8 @@ async def create_webhook(
 ) -> WebhookCreated:
     """Add a webhook: each of your new activities that started within FOLLOWUP_MAX_AGE_DAYS is
     POSTed to `url`, with its weather and air quality. The response is the only time its
-    `secret` is shown; use it to check each request's `Terminator-Signature` (see the README).
+    `secret` is shown; use it to check each request's `Terminator-Signature` (see
+    https://jzucker2.github.io/terminator/webhooks/).
     400 if the URL isn't https (plain http only to a private address, where the server allows
     those), its host is on a private network, or you already have 10."""
     try:
