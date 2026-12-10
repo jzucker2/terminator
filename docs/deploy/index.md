@@ -73,6 +73,9 @@ a network you trust. The only feature that needs more is the Strava webhook (pus
 because Strava must reach the server from the internet. Without it, syncs run when you
 start them.
 
+To run it on Google Cloud's managed services instead (Cloud Run, Cloud SQL, Memorystore), see
+[Hosting on Google Cloud](google-cloud.md).
+
 For HTTPS, put a reverse proxy in front: [Running behind a reverse proxy](reverse-proxy.md)
 has tested setups for Caddy, nginx with certbot, and Nginx Proxy Manager, each a file to add
 beside `compose.yaml`. You can add one any time.

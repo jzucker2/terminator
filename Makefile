@@ -64,6 +64,12 @@ alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tes
 	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
 		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
+SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.12.0
+
+.PHONY: scripts-check
+scripts-check: ## Check the shell scripts (scripts/gcp, .githooks) with shellcheck (needs Docker)
+	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt $(SHELLCHECK_IMAGE) -x scripts/gcp/*.sh .githooks/*
+
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
 # Colour off for gitleaks' git: colour codes in its diffs make it see no files and pass.
 GITLEAKS = docker run --rm -e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=color.ui \

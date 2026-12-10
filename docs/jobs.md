@@ -146,6 +146,18 @@ code never runs against an old schema.
 | Redis updates, API and worker don't | Fine; the image is pinned to `redis:8-alpine`. |
 | Database changes | The `migrate` service runs before the API and worker start. |
 
+**On Google Cloud** ([Hosting on Google Cloud](deploy/google-cloud.md)), three rows differ:
+
+- **Worker updates during a sync**: Cloud Run asks the worker to stop, then stops it after
+  about 10 seconds rather than 60, so the batch in progress is more often cut short. The job is
+  found and retried like the row after it, and a full sync resumes.
+- **Redis**: Memorystore (Basic tier) saves a snapshot every hour, not every second. If it
+  fails or is moved (Google's maintenance), up to that hour of changes can be lost: jobs queued
+  meanwhile, claims, and scheduled details jobs. Activities already saved aren't affected; a
+  lost sync only needs the Sync button again, and a lost backfill another backfill.
+- **Database changes**: `deploy.sh` runs the migrations as a Cloud Run job, and deploys the new
+  version only once they succeed.
+
 **Jobs aren't lost.** They live in Redis, not in the API or worker containers, and an
 interrupted one is found within minutes and retried; a full sync picks up where it stopped.
 `tests/test_job_recovery.py` covers it with a real (fake-Redis) worker: a job abandoned

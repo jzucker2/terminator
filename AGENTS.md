@@ -22,6 +22,7 @@ Use the Makefile. Run `make help` for the full list.
 | Tests | `make test` (needs Docker: testcontainers starts Postgres) |
 | Lint + tests | `make check` |
 | Alert rules | `make alerts-check` (promtool via Docker; CI runs it too) |
+| Shell scripts | `make scripts-check` (shellcheck via Docker; CI runs it too) |
 | Docs site | `make docs` (strict build), `make docs-serve` (http://localhost:8848), `make docs-linkcheck` |
 | Secrets | `make secrets-check` (every commit), `make docs-secrets-check` (the built site); gitleaks via Docker, CI runs both |
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
@@ -107,6 +108,8 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         the ghcr.io image on a server (.env.example is the development one;
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
+docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
+scripts/gcp/            Its scripts: setup, deploy, superuser, settings, teardown (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample
@@ -372,6 +375,22 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   the guide. A change to how they work gets tested with the stack again, as they were: in a
   separate compose project with its own name, ports and volumes, a self-signed certificate in
   place of Let's Encrypt's.
+- **Google Cloud scripts** (`scripts/gcp/`, `docs/deploy/google-cloud.md`): bash 3.2 or later
+  (macOS's own: no `${x,,}`, no associative arrays, empty arrays as `${a[@]+"${a[@]}"}`),
+  clean under `make scripts-check`. Never put a secret on a command line (`ps` and gcloud's
+  logs see it): secrets go to `gcloud ... --data-file=-` on stdin, or in a request body to the
+  API (as `setup.sh` sets the database password). `setup.sh` stays safe to run again and never
+  makes new app secrets once they exist. They never change gcloud's configuration, and take the
+  project and region as arguments. Test changes in `tests/test_gcp_scripts.py`, against
+  `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
+  gcloud installed run `GCLOUD_HELP_CHECK=1 uv run pytest tests/test_gcp_scripts.py`, which
+  checks every command and flag against gcloud's own help. A new setting that's a secret goes
+  in `SECRET_SETTINGS` (`lib.sh`) and `setup.sh`; something new the app needs from its
+  platform (a header, a volume, a port) goes in `deploy.sh` and the guide. Cloud Run reads
+  secrets only when an instance starts: anything that changes a secret the app reads calls
+  `note_restart` first, and only a restart of both the API and the worker (or a deploy)
+  clears it (`restart_done`). `teardown.sh --keep-database` keeps what the data needs
+  (`DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`).
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through
