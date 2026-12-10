@@ -36,7 +36,7 @@ where their scope is accepted; they never stand in for a user's login. The only 
 make api-key email=me@example.com name=prometheus            # prints the key, once
 make api-key email=me@example.com name=prometheus days=365   # one that expires
 make api-keys                                                 # list (add all=1 for revoked)
-make revoke-api-key prefix=3f9a1c0b7e42                       # stop one
+make revoke-api-key prefix=<prefix>                           # stop one (the prefix from api-keys)
 ```
 
 Superusers can do the same over HTTP, with their login token:
@@ -79,7 +79,7 @@ shows in the list with `include_revoked=true`. Revoking it again is harmless; an
 `404`. `make api-keys` shows the same information, and
 `make revoke-api-key prefix=...` revokes by prefix.
 
-- A key looks like `tk_3f9a1c0b7e42_…`. The middle part is its prefix: it identifies the key in
+- A key looks like `tk_<prefix>_<secret>`. The middle part is its prefix: it identifies the key in
   listings and isn't secret. The whole key is shown only when it's created; the database keeps
   only its SHA-256 hash. If it's lost, revoke it and make a new one.
 - Send it as `Authorization: Bearer <key>`.

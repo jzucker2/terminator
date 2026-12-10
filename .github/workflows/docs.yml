@@ -50,6 +50,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make docs
+      # Never publish a secret: scan what's about to go out (gitleaks, Docker).
+      - run: make docs-secrets-check
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/_build/html

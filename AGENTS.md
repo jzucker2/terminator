@@ -23,6 +23,7 @@ Use the Makefile. Run `make help` for the full list.
 | Lint + tests | `make check` |
 | Alert rules | `make alerts-check` (promtool via Docker; CI runs it too) |
 | Docs site | `make docs` (strict build), `make docs-serve` (http://localhost:8848), `make docs-linkcheck` |
+| Secrets | `make secrets-check` (every commit), `make docs-secrets-check` (the built site); gitleaks via Docker, CI runs both |
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
@@ -45,6 +46,10 @@ GitHub's branch protection enforces it; locally, git hooks in `.githooks` refuse
 GitHub refuses. `make install` turns them on (`git config core.hooksPath .githooks`), and so
 does a Claude Code `SessionStart` hook (`.claude/hooks/protect-master.sh`). If one refuses,
 make a branch (`git switch -c <name>`) and commit there; don't skip the hooks.
+
+The pre-commit hook also scans staged changes for secrets (`.githooks/check-secrets`: gitleaks,
+or its Docker image; it warns and lets the commit through if it has neither). See "Sensitive
+information" below.
 
 Never use `pip`; add dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) so `uv.lock`
 updates.
@@ -400,6 +405,38 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `make bump part=patch|minor|major`, which also updates `pyproject.toml` and `uv.lock`.
   Merging a new `VERSION` to `master` publishes a release (`.github/workflows/release.yml`).
 
+## Sensitive information
+
+This repo may be public, and its docs site is (GitHub Pages sites are public). Treat everything
+committed, and everything the site shows, as published: git keeps a secret in the history even
+after a later commit removes it.
+
+- Never commit secrets or personal data: `.env` and other env files with real values, API keys
+  (`terminator-api-key`, `tk_...`), Strava tokens or client secrets, Fernet keys, passwords,
+  database dumps, real users' emails, names, activities or locations, or anything from a real
+  server's logs. Keep local-only files gitignored before they exist (as `.env`,
+  `terminator-api-key` and `.claude/settings.local.json` are).
+- Examples and samples are obviously fake: `example.com` addresses and hosts, documentation IPs
+  (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`) or private ones, placeholders like `<prefix>`,
+  `change-me`, and keys made up for the sample, never pasted from a real one. Tests use made-up
+  values too (`tests/conftest.py`).
+- No machine-specific paths (a home folder) or private hostnames in code, docs or comments.
+- The docs build reads nothing of this machine: `docs/_ext/terminator_docs.py` runs the
+  generator with fixed settings in an empty folder (`generator_env`), so a local `.env` or shell
+  can't reach the pages; `tests/test_docs.py` checks both. Generated pages show settings'
+  defaults from the code, never a running server's values; keep it so.
+- Secret scanning (gitleaks, `.gitleaks.toml`, which adds rules for this app's API keys and
+  Fernet keys): the pre-commit hook scans staged changes; CI scans every commit (`make
+  secrets-check`) and the built docs site (`make docs-secrets-check`), and the Pages workflow
+  scans the site again before publishing. When the app gets a new kind of secret, add a rule
+  for it to `.gitleaks.toml`, and check it catches a made-up one.
+- A finding that isn't a secret (a test key, a sample) goes in `.gitleaksignore` by fingerprint,
+  with a comment saying why, only after checking it. Never weaken the rules to get a commit
+  through.
+- If a real secret is committed or pushed: stop, tell the user, and rotate it (a new
+  `SECRET_KEY`, revoke the API key, a new Strava client secret); removing it from the history
+  comes after, and isn't enough on its own.
+
 ## Docs
 
 The site (https://jzucker2.github.io/terminator/) is built from `docs/` with Sphinx and MyST
@@ -422,6 +459,7 @@ pages, not the README.
   `docs/` that isn't a page (`[compose.yaml](compose.yaml)`) becomes a download on the site.
 - `make docs` builds strict (`-W`): a broken link between pages, a missing anchor or a bad
   code block fails it, and CI runs it. `make docs-linkcheck` checks outside links (CI too).
+  `make docs-secrets-check` scans the built site for secrets (CI, and before publishing).
 
 ## Tests
 

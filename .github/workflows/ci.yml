@@ -44,6 +44,16 @@ jobs:
       # promtool, from Prometheus's image (Docker is on the runner): the rules must load.
       - run: make alerts-check
 
+  secrets:
+    name: Secrets (make secrets-check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every commit: a secret removed later is still in the history
+      # gitleaks, from its image (Docker is on the runner), with .gitleaks.toml and .gitleaksignore.
+      - run: make secrets-check
+
   docs:
     name: Docs (make docs)
     runs-on: ubuntu-latest
@@ -55,6 +65,8 @@ jobs:
       - run: uv sync --locked
       # Strict: a broken link between pages, a missing anchor or a bad code block fails it.
       - run: make docs
+      # What the site would publish: no secrets (gitleaks, Docker).
+      - run: make docs-secrets-check
 
   docs-links:
     name: Docs links (make docs-linkcheck)

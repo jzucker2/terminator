@@ -1,0 +1,8 @@
+# Findings gitleaks reports that were checked and aren't secrets, by fingerprint
+# (commit:file:rule:line, from its report). Add one only after checking it, with why.
+
+# A made-up key prefix in a docs example (since replaced by <prefix>).
+dc42c0e85d0cedd620327714b8506b8a05b6e264:docs/admin.md:generic-api-key:39
+7f0d88ab1e3a84be96da24c7cb2c349d040e9174:README.md:generic-api-key:310
+# The test suite's own SECRET_KEY ("test-secret-key-..."), used only by tests.
+5e6699eaf82098942f7c107c6ab38220784e2ba1:tests/conftest.py:generic-api-key:16

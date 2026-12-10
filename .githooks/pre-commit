@@ -6,3 +6,9 @@ if [[ "$branch" == "master" || "$branch" == "main" ]]; then
   echo "pre-commit: refusing to commit on $branch. Create a branch (git switch -c <name>) and open a pull request." >&2
   exit 1
 fi
+
+# Refuse staged changes that look like a secret.
+hooks=$(dirname "$0")
+if [[ -x "$hooks/check-secrets" ]]; then
+  "$hooks/check-secrets"
+fi

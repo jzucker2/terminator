@@ -64,6 +64,20 @@ alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tes
 	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
 		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
+GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1
+GITLEAKS = docker run --rm -v "$(CURDIR):/repo:ro" -w /repo $(GITLEAKS_IMAGE)
+GITLEAKS_ARGS = --redact --no-banner --log-level warn --config .gitleaks.toml \
+	--gitleaks-ignore-path .gitleaksignore
+
+.PHONY: secrets-check
+secrets-check: ## Scan every commit for secrets with gitleaks (needs Docker; CI runs it)
+	$(GITLEAKS) git $(GITLEAKS_ARGS) /repo
+
+.PHONY: docs-secrets-check
+docs-secrets-check: ## Scan the built docs site for secrets before it's published (after make docs)
+	@test -d docs/_build/html || { echo "Run make docs first."; exit 1; }
+	$(GITLEAKS) dir $(GITLEAKS_ARGS) /repo/docs/_build/html
+
 DOCS_PORT ?= 8848
 
 .PHONY: docs

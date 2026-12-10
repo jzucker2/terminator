@@ -3,9 +3,7 @@ it (every setting with its description, job kind, route and metric), and links f
 to files in the repo point at files that exist. `make docs` checks the rest (links between
 pages, anchors), strictly."""
 
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -26,21 +24,50 @@ SAMPLE_SUFFIXES = ("_total", "_created", "_bucket", "_count", "_sum")
 REPO_LINK = re.compile(r"https://github\.com/jzucker2/terminator/(?:blob|tree)/master/([^)\s>#]+)")
 
 
+# Settings as this machine might have them: none of these may reach the docs.
+LOCAL = {
+    "SECRET_KEY": "local-secret-key-sentinel",
+    "STRAVA_CLIENT_SECRET": "local-strava-secret-sentinel",
+    "DATABASE_URL": "postgresql+psycopg://me:local-db-sentinel@db.internal/app",
+    "AIRNOW_API_KEY": "local-airnow-sentinel",
+    "NWS_USER_AGENT": "(terminator, local-contact-sentinel@example.com)",
+    "REPO_URL": "https://local-repo-sentinel.example.com",
+}
+
+
 @pytest.fixture(scope="module")
-def reference(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The generated pages, written as a docs build writes them (fixed settings, empty cwd)."""
+def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Everything the generator writes, as a docs build runs it, on a machine with LOCAL set."""
     out = tmp_path_factory.mktemp("docs")
-    env = {
-        k: v for k, v in os.environ.items() if k in terminator_docs._PASSED_ON
-    } | terminator_docs.SETTINGS
-    subprocess.run(  # noqa: S603
-        [sys.executable, str(DOCS / "_ext" / "generate.py"), str(out)],
-        cwd=out,
-        env=env,
-        check=True,
-        capture_output=True,
-    )
-    return out / "reference"
+    with pytest.MonkeyPatch.context() as mp:
+        for name, value in LOCAL.items():
+            mp.setenv(name, value)
+        terminator_docs.run_generator(out)
+    return out
+
+
+@pytest.fixture(scope="module")
+def reference(generated: Path) -> Path:
+    return generated / "reference"
+
+
+def test_the_generator_gets_none_of_this_machines_settings(monkeypatch: pytest.MonkeyPatch):
+    for name, value in LOCAL.items():
+        monkeypatch.setenv(name, value)
+    env = terminator_docs.generator_env()
+    assert not set(LOCAL.values()) & set(env.values())
+    assert set(env) <= set(terminator_docs._PASSED_ON) | set(terminator_docs.SETTINGS)
+
+
+def test_the_generated_docs_hold_nothing_of_this_machine(generated: Path):
+    """Not its settings (the generator runs with fixed ones), nor its paths."""
+    local = [*LOCAL.values(), str(ROOT), str(Path.home())]
+    files = [p for p in generated.rglob("*") if p.is_file()]
+    assert files
+    for path in files:
+        text = path.read_text()
+        found = [value for value in local if value in text]
+        assert not found, f"{path.name} holds {found}"
 
 
 def test_every_setting_has_a_description():

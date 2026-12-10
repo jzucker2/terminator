@@ -11,6 +11,7 @@ make migration m="add something"   # autogenerate a migration (stack must be up)
 make docs      # build this site, strictly (any warning fails), into docs/_build/html
 make docs-serve     # build it and serve it at http://localhost:8848 (DOCS_PORT=...)
 make docs-linkcheck # check the links to other sites
+make secrets-check  # scan every commit for secrets with gitleaks (Docker; CI runs it)
 ```
 
 See [AGENTS.md](https://github.com/jzucker2/terminator/blob/master/AGENTS.md) for layout and conventions.
@@ -39,7 +40,8 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
 
 - `.github/workflows/ci.yml`: `make lint`, `make test-cov`, `make alerts-check`, an `alembic
   check` that fails if models changed without a migration, `make docs` (the site builds with
-  no warnings: no broken links between pages) and `make docs-linkcheck` (links elsewhere).
+  no warnings: no broken links between pages) and `make docs-linkcheck` (links elsewhere), and gitleaks scans of every commit and of
+  the built site (`make secrets-check`, `make docs-secrets-check`).
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
   multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver). It also attaches a
   build provenance attestation, but only when the repo is public: GitHub doesn't offer them for

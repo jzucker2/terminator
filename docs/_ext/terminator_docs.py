@@ -27,16 +27,26 @@ SETTINGS = {
 _PASSED_ON = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT")
 
 
-def generate(app: Any, config: Any = None) -> None:
-    env = {k: v for k, v in os.environ.items() if k in _PASSED_ON} | SETTINGS
+def generator_env() -> dict[str, str]:
+    """The generator's whole environment: PATH and the like, and SETTINGS; nothing else."""
+    return {k: v for k, v in os.environ.items() if k in _PASSED_ON} | SETTINGS
+
+
+def run_generator(out: Path) -> None:
+    """Write the reference pages into `out`, from nothing of this machine's but the code: none
+    of its settings (environment or `.env`) can end up in the docs. tests/test_docs.py checks."""
     with tempfile.TemporaryDirectory() as cwd:
         subprocess.run(  # noqa: S603 (our own script, with this interpreter)
-            [sys.executable, str(DOCS / "_ext" / "generate.py"), str(DOCS)],
+            [sys.executable, str(DOCS / "_ext" / "generate.py"), str(out)],
             cwd=cwd,
-            env=env,
+            env=generator_env(),
             check=True,
             stdout=subprocess.DEVNULL,
         )
+
+
+def generate(app: Any, config: Any = None) -> None:
+    run_generator(DOCS)
 
 
 def setup(app: Any) -> dict[str, Any]:
