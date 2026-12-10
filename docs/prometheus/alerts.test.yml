@@ -272,6 +272,43 @@ tests:
         alertname: TerminatorSignupRateLimited
         exp_alerts: []
 
+  # The webhook refused requests (a wrong token): fires, until an hour has passed.
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/api/v1/strava/webhook/{token}",method="POST",status="404",job="terminator",instance="api:8847"}
+        values: 0 0 1 2 2x70
+      - series: http_requests_total{handler="/api/v1/strava/webhook/{token}",method="POST",status="200",job="terminator",instance="api:8847"}
+        values: 0 1 2 3x70
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TerminatorStravaWebhookRefused
+        exp_alerts:
+          - exp_labels:
+              component: api
+              severity: warning
+            exp_annotations:
+              summary: The Strava webhook refused requests
+              description: >-
+                Requests to the Strava webhook with a wrong token, or for another subscription. If
+                the token or subscription changed, subscribe again (see the Strava webhook page).
+      - eval_time: 70m
+        alertname: TerminatorStravaWebhookRefused
+        exp_alerts: []
+
+  # Only accepted events, and refusals elsewhere: quiet.
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/api/v1/strava/webhook/{token}",method="POST",status="200",job="terminator",instance="api:8847"}
+        values: 0 1 2 3x10
+      - series: http_requests_total{handler="/api/v1/strava/webhook/{token}",method="POST",status="404",job="terminator",instance="api:8847"}
+        values: 0x13
+      - series: http_requests_total{handler="/api/v1/activities/{activity_id}",method="GET",status="404",job="terminator",instance="api:8847"}
+        values: 0 5 10x10
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorStravaWebhookRefused
+        exp_alerts: []
+
   # A sync ran out of retries: fires, per kind.
   - interval: 1m
     input_series:

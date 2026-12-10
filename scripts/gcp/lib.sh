@@ -56,7 +56,7 @@ common_args() {
   # as a file instead). STRAVA_CLIENT_ID isn't secret, but there every job and service gets
   # it the same way.
   SECRET_SETTINGS=(SECRET_KEY TOKEN_ENCRYPTION_KEY STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET
-    DATABASE_URL REDIS_URL)
+    DATABASE_URL REDIS_URL STRAVA_WEBHOOK_VERIFY_TOKEN)
   REDIS_CA_SECRET="$NAME-redis-ca"
   REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
   # A secret that exists while the API and worker still run with an older version of one of
@@ -147,6 +147,101 @@ secrets_flag() {
 # The image, pulled through the Artifact Registry repository that mirrors ghcr.io.
 image() {
   echo "$REGION-docker.pkg.dev/$PROJECT/$REPO/jzucker2/terminator:$1"
+}
+
+# The address people use: PUBLIC_URL if given (--public-url), else Cloud Run's for the service,
+# https://<service>-<project number>.<region>.run.app.
+public_url() {
+  local number
+  if [[ -n ${PUBLIC_URL:-} ]]; then
+    [[ $PUBLIC_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
+      die "--public-url must be an https:// address, like https://terminator.example.com"
+    echo "${PUBLIC_URL%/}"
+  else
+    number=$(gq projects describe "$PROJECT" --format="value(projectNumber)") ||
+      die "couldn't read project $PROJECT's number (for the run.app address)"
+    [[ $number =~ ^[0-9]+$ ]] || die "unexpected project number for $PROJECT: $number"
+    echo "https://$SERVICE-$number.$REGION.run.app"
+  fi
+}
+
+# A secret's latest value (for the scripts' own use: never shown). It stops the script if the
+# secret can't be read or is empty: assign it on its own (`v=$(secret_value NAME)`), as a
+# failure inside another command's arguments wouldn't stop anything.
+secret_value() {
+  local value
+  value=$(gq secrets versions access latest --secret="$1") || die "couldn't read the secret $1"
+  [[ -n $value ]] || die "the secret $1 is empty"
+  printf '%s' "$value"
+}
+
+# The Strava webhook's token (STRAVA_WEBHOOK_VERIFY_TOKEN).
+webhook_token() {
+  secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"
+}
+
+# Percent-encodes $1 for a form field.
+urlencode() {
+  local s=$1 out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      [A-Za-z0-9._~-]) out+=$c ;;
+      *) out+=$(printf '%%%02X' "'$c") ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# Strava's push subscriptions API (one subscription per Strava app), with the app's client ID
+# and secret from Secret Manager in the request's form on stdin, never on a command line:
+# `strava_subscriptions METHOD [PATH] [FIELD=VALUE ...]` prints the answer's body, a newline
+# and its HTTP status. GET and DELETE send the form as the query, as Strava wants.
+STRAVA_SUBSCRIPTIONS="https://www.strava.com/api/v3/push_subscriptions"
+strava_subscriptions() {
+  local method=$1 path=${2:-} form field get=() client_id client_secret
+  shift $(($# < 2 ? $# : 2))
+  # `|| exit 1` (secret_value said why): this runs inside if-tests too, where set -e doesn't.
+  client_id=$(secret_value "$(secret_name STRAVA_CLIENT_ID)") || exit 1
+  client_secret=$(secret_value "$(secret_name STRAVA_CLIENT_SECRET)") || exit 1
+  form="client_id=$(urlencode "$client_id")&client_secret=$(urlencode "$client_secret")"
+  for field in "$@"; do
+    form+="&${field%%=*}=$(urlencode "${field#*=}")"
+  done
+  [[ $method == POST ]] || get=(-G)
+  printf '%s' "$form" |
+    curl -sS ${get[@]+"${get[@]}"} -X "$method" -w '\n%{http_code}' --data-binary @- \
+      "$STRAVA_SUBSCRIPTIONS$path"
+}
+
+# The Strava app's subscription, if it has one: "ID CALLBACK_URL" (nothing if none).
+strava_subscription() {
+  local reply code
+  reply=$(strava_subscriptions GET) || exit 1
+  code=${reply##*$'\n'}
+  [[ $code == 200 ]] || die "Strava didn't list the app's webhook subscriptions (HTTP $code)"
+  printf '%s\n' "${reply%$'\n'*}" | tr -d "\\\\" | tr '{' '\n' |
+    sed -n 's/.*"id": *\([0-9][0-9]*\).*"callback_url": *"\([^"]*\)".*/\1 \2/p' | sed -n 1p
+}
+
+# The webhook's address under the app's public address ($1), with its token ($2).
+webhook_url() {
+  echo "$1/api/v1/strava/webhook/$2"
+}
+
+# Whether a webhook address ($1) is this deployment's: it ends in its token ($2), whatever
+# the host.
+ours() {
+  [[ -n $2 && $1 == */strava/webhook/"$2" ]]
+}
+
+# A webhook address with its token hidden, to show. One without a token shows as it is.
+shown() {
+  if [[ $1 == */strava/webhook/* ]]; then
+    echo "${1%/strava/webhook/*}/strava/webhook/***"
+  else
+    echo "$1"
+  fi
 }
 
 # Reads a secret value from the terminal without echoing it, or from stdin when piped.

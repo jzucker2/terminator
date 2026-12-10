@@ -307,6 +307,13 @@ class Metrics:
             self.signups.labels(API, result)
         for by in ("self", "admin"):
             self.logouts_everywhere.labels(API, by)
+        # The Strava webhook's refusals too, so TerminatorStravaWebhookRefused sees the first.
+        settings = get_settings()
+        if settings.strava_webhook_enabled:
+            webhook = f"{settings.api_v1_prefix}/strava/webhook/{{token}}"
+            for method in ("GET", "POST"):
+                for status in ("403", "404"):
+                    self.requests.labels(method, webhook, status)
 
     def record(self) -> Callable[[instrumentator_metrics.Info], None]:
         """The instrumentator calls this once per finished request."""

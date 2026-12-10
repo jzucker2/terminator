@@ -300,6 +300,16 @@ def static_url(name: str) -> str:
     return f"/static/{name}?v={_fingerprint(path, mtime_ns)}"
 
 
+def docs_url(page: str = "", anchor: str = "") -> str:
+    """A page of the docs site (DOCS_URL), as its path under docs/ without `.md`
+    (`docs_url("webhooks", "checking-the-signature")`). tests/test_web.py checks that every
+    page and anchor templates name exists."""
+    url = get_settings().docs_url.rstrip("/") + "/"
+    if page:
+        url += page.strip("/") + "/"
+    return f"{url}#{anchor}" if anchor else url
+
+
 def _sport_icon(sport_type: str | None) -> Markup:
     """The icon for a sport type (generic if it has none), for templates."""
     return icons.icon_svg(static_url("icons.svg"), icons.sport_icon(sport_type))
@@ -318,6 +328,7 @@ def _preset_icon(name: str | None) -> Markup:
 
 templates.env.globals.update(
     static_url=static_url,
+    docs_url=docs_url,
     sport_icon=_sport_icon,
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,

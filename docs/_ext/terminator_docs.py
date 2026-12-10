@@ -21,6 +21,7 @@ SETTINGS = {
     "STRAVA_CLIENT_SECRET": "docs",
     # Document every route, whatever a server turns on.
     "STRAVA_WEBHOOK_ENABLED": "true",
+    "STRAVA_WEBHOOK_VERIFY_TOKEN": "docs-placeholder-token",
     "WEB_ENABLED": "true",
     "METRICS_ENABLED": "true",
 }

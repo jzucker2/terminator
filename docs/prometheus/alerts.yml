@@ -52,6 +52,22 @@ groups:
           summary: The sign-up rate limit was hit
           description: Many sign-ups from one address in a short time.
 
+      - alert: TerminatorStravaWebhookRefused
+        # 404: a wrong token in the address; 403: another subscription's event, or a failed
+        # subscription check. Strava itself gets these after the token or subscription id
+        # changed without subscribing again (then pushes stop); anyone else is guessing.
+        expr: >-
+          sum(increase(http_requests_total{job="terminator",
+          handler="/api/v1/strava/webhook/{token}", status=~"403|404"}[1h])) > 0
+        labels:
+          component: api
+          severity: warning
+        annotations:
+          summary: The Strava webhook refused requests
+          description: >-
+            Requests to the Strava webhook with a wrong token, or for another subscription. If
+            the token or subscription changed, subscribe again (see the Strava webhook page).
+
   # Background work: jobs, Strava syncs and events, follow-ups, full details and the trickle.
   - name: terminator-worker
     rules:

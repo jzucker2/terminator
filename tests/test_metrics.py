@@ -116,6 +116,16 @@ async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, s
     }
 
 
+async def test_strava_webhook_refusals_start_at_zero(metrics_app, mclient):
+    """So TerminatorStravaWebhookRefused (an increase) sees the very first one."""
+    webhook = "/api/v1/strava/webhook/{token}"
+    for method in ("GET", "POST"):
+        for status in ("403", "404"):
+            assert _requests(metrics_app, webhook, status, method) == 0
+    await mclient.post("/api/v1/strava/webhook/wrong-token-wrong-token", json={})
+    assert _requests(metrics_app, webhook, "404", "POST") == 1
+
+
 async def test_unknown_methods_share_one_label(metrics_app, mclient):
     await mclient.request("BREW", "/health/live")
     assert _requests(metrics_app, "/health/live", "405", method="other") == 1
@@ -158,6 +168,9 @@ async def test_handler_labels_are_always_templates(metrics_app, mclient):
         "/metrics/",
         "/health/live/",
         "/version/",
+        "/api/v1/strava/webhook/test-webhook-token-0123",  # the token is a secret
+        "/api/v1/strava/webhook/test-webhook-token-0123?hub.verify_token=x",
+        "/api/v1/strava/webhook/not-the-token-at-all",
     ]
     for path in paths:
         for method in ("GET", "POST", "DELETE", "BREW"):
@@ -171,6 +184,7 @@ async def test_handler_labels_are_always_templates(metrics_app, mclient):
     assert labels, "nothing was recorded"
     assert labels <= _known_handlers(metrics_app), labels - _known_handlers(metrics_app)
     assert not any(str(some_id) in label for label in labels)
+    assert not any("token-0123" in label or "not-the-token" in label for label in labels)
 
 
 async def test_metrics_not_in_openapi(mclient):

@@ -13,6 +13,11 @@ Everything else stays as the example has it, so fill in the Strava values afterw
 Standard library only (no settings are loaded), so it runs before any secret exists:
 
     docker run --rm ghcr.io/jzucker2/terminator:<version> python -m app.envgen
+
+`--secret NAME` prints only a fresh value for one of them, for a .env that already exists
+(a setting added since, or one to replace):
+
+    python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN
 """
 
 import argparse
@@ -99,7 +104,15 @@ def main(argv: list[str] | None = None) -> int:
         help="env example to start from (default: docs/deploy/env.example)",
     )
     parser.add_argument("--format", choices=("json", "env"), default="json")
+    parser.add_argument(
+        "--secret",
+        choices=sorted(SECRETS),
+        help="print only a fresh value for this setting, and nothing else",
+    )
     args = parser.parse_args(argv)
+    if args.secret:
+        print(SECRETS[args.secret]())
+        return 0
     try:
         text = args.source.read_text()
     except OSError as exc:

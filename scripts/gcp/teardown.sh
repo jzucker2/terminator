@@ -57,6 +57,29 @@ delete_secret() {
   fi
 }
 
+# The Strava app's subscription to this deployment's webhook (strava-webhook.sh): it would
+# point at nothing, and Strava allows the app only one. A failure here is only a warning.
+if exists secrets describe "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)" &&
+  exists secrets describe "$(secret_name STRAVA_CLIENT_ID)" &&
+  exists secrets describe "$(secret_name STRAVA_CLIENT_SECRET)"; then
+  unsubscribed=""
+  if token=$(webhook_token) && current=$(strava_subscription); then
+    if [[ -z $current ]] || ! ours "${current#* }" "$token"; then
+      unsubscribed=1
+    else
+      echo "== Unsubscribing the Strava app (${current%% *})"
+      if reply=$(strava_subscriptions DELETE "/${current%% *}") &&
+        [[ ${reply##*$'\n'} == 2* ]]; then
+        unsubscribed=1
+      fi
+    fi
+  fi
+  if [[ -z $unsubscribed ]]; then
+    echo "warning: couldn't check or remove the Strava app's webhook subscription; see" \
+      "https://jzucker2.github.io/terminator/strava-webhook/" >&2
+  fi
+fi
+
 delete_regional run worker-pools "$WORKER"
 delete_regional run services "$SERVICE"
 delete_regional run jobs "$MIGRATE_JOB"

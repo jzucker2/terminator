@@ -48,9 +48,12 @@ docker run --rm ghcr.io/jzucker2/terminator:<version> python -m app.envgen --for
 
 It prints the settings in `env.example` as JSON (or, with `--format env`, a filled-in copy
 of `env.example`).
-`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `POSTGRES_PASSWORD` are filled in, and the Strava
-values are left for you. From a checkout, `make env-json` does the same. Every run makes new
-secrets, so generate them once and keep the output safe, as you would `.env`.
+`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` and `STRAVA_WEBHOOK_VERIFY_TOKEN`
+are filled in, and the Strava values are left for you. From a checkout, `make env-json` does
+the same. Every run makes new secrets, so generate them once and keep the output safe, as you
+would `.env`. For one setting an existing `.env` lacks, `--secret NAME`
+prints just a fresh value for it:
+`python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`.
 
 ## 2. Start
 

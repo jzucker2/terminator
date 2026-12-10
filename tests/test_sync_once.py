@@ -16,7 +16,7 @@ from app.services import strava
 from app.worker import jobs
 from app.worker.queue import CLAIM_GRACE_S, enqueue, enqueue_once, get_queue
 from tests.fakes import FakeStrava, make_activity
-from tests.test_strava import _link, _register
+from tests.test_strava import WEBHOOK, _link, _register
 
 SYNC_URL = "/api/v1/strava/sync"
 
@@ -289,7 +289,7 @@ async def test_webhook_events_are_not_held_back(client, auth_headers, fake, asyn
         "event_time": 1700000000,
         "updates": {},
     }
-    r = await client.post("/api/v1/strava/webhook", json=event)
+    r = await client.post(WEBHOOK, json=event)
     assert r.status_code == 200
     statuses = sorted(_status(async_queue, job_id) for job_id in async_queue.get_job_ids())
     assert statuses == ["queued", "queued"]  # the first sync and the webhook event
@@ -322,6 +322,6 @@ async def test_syncs_and_webhook_events_are_queued_with_retries(
         "event_time": 1700000000,
         "updates": {},
     }
-    assert (await client.post("/api/v1/strava/webhook", json=event)).status_code == 200
+    assert (await client.post(WEBHOOK, json=event)).status_code == 200
     [event_job] = [j for j in async_queue.get_jobs() if j.func_name.endswith("handle_strava_event")]
     assert _has_retry(async_queue, event_job.id, jobs.WEBHOOK_RETRY)

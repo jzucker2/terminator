@@ -1,11 +1,15 @@
 """Strava push-subscription endpoints. Only mounted when STRAVA_WEBHOOK_ENABLED=true.
 
 Register the subscription once with `make strava-subscribe` (see docs/strava-webhook.md).
+Their address ends in STRAVA_WEBHOOK_VERIFY_TOKEN: Strava doesn't sign its events, so the
+address is what keeps anyone else from sending them (each costs a read from the app's Strava
+quota, shared by every user).
 """
 
+import hmac
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel
 
 from app.api.deps import QueueDep
@@ -24,7 +28,29 @@ class StravaEvent(BaseModel):
     updates: dict[str, Any] = {}
 
 
-router = APIRouter(prefix="/strava/webhook", tags=["strava-webhook"])
+def _token() -> str:
+    token = get_settings().strava_webhook_verify_token
+    return "" if token is None else token.get_secret_value()
+
+
+def _same(given: str, expected: str) -> bool:
+    return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
+
+
+async def check_token(
+    token: Annotated[str, Path(description="STRAVA_WEBHOOK_VERIFY_TOKEN")],
+) -> None:
+    """404 unless the address ends in STRAVA_WEBHOOK_VERIFY_TOKEN, so a wrong one looks like
+    no endpoint at all. A dependency, so it's checked before the request's body."""
+    if not _same(token, _token()):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+
+
+router = APIRouter(
+    prefix="/strava/webhook/{token}",
+    tags=["strava-webhook"],
+    dependencies=[Depends(check_token)],
+)
 
 
 @router.get("")
@@ -33,17 +59,16 @@ async def verify(
     challenge: Annotated[str, Query(alias="hub.challenge")],
     verify_token: Annotated[str, Query(alias="hub.verify_token")],
 ) -> dict[str, str]:
-    expected = get_settings().strava_webhook_verify_token
-    if mode != "subscribe" or expected is None or verify_token != expected.get_secret_value():
+    if mode != "subscribe" or not _same(verify_token, _token()):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Verification failed")
     return {"hub.challenge": challenge}
 
 
 @router.post("", status_code=status.HTTP_200_OK)
 async def receive(event: StravaEvent, queue: QueueDep) -> dict[str, bool]:
-    """Strava doesn't sign events, so the worker re-checks each one with the Strava API
-    before changing data. Setting STRAVA_WEBHOOK_SUBSCRIPTION_ID also drops events that
-    don't name our subscription."""
+    """Strava doesn't sign events: only one sent to the address with the right token is taken,
+    and the worker re-checks each with the Strava API before changing data. Setting
+    STRAVA_WEBHOOK_SUBSCRIPTION_ID also drops events that don't name our subscription."""
     expected = get_settings().strava_webhook_subscription_id
     if expected is not None and event.subscription_id != expected:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown subscription")

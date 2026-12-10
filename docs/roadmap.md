@@ -39,8 +39,11 @@ Bigger features, roughly in order:
   [Installing it as an app](web-gui.md#installing-it-as-an-app).
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
-- [ ] **Strava webhook in production**: it's built (see [Strava webhook](strava-webhook.md)) but needs a public HTTPS address,
-  so it waits on HTTPS for the deployment.
+- [x] **Strava webhook in production** (0.25.0): its address ends in a secret token, so only
+  Strava can send events (they aren't signed, and each costs a read from the shared Strava
+  quota), hidden in the app's logs; steps for the compose stack behind a reverse proxy, and
+  `scripts/gcp/strava-webhook.sh` for Google Cloud (subscribes, keeps an API instance
+  running, unsubscribes on teardown). See [Strava webhook](strava-webhook.md).
 - [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
   activities, details jobs queued and refused by backfills and the trickle, the trickle's
   start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
@@ -130,3 +133,18 @@ Bigger features, roughly in order:
   them), as are the service worker's scope, the manifest and the cookies' path. It would need
   a `ROOT_PATH` setting, every one of those built from it (`url_for`, or a prefix in
   templates and redirects), and tests that the GUI works under a prefix.
+- [ ] **A reference page for the commands**: `python -m app.cli`, `app.envgen` and
+  `app.strava_webhook_cli` are documented in pieces across several pages, mostly as `make`
+  targets that need a checkout. A generated Reference page (from each command's own argparse
+  parser, like the settings page; a test that every subcommand is on it) would list every
+  command and option, with how to run it on a server (`docker compose exec api python -m ...`)
+  and its `make` shortcut in development. Task pages keep their steps and link to it.
+- [ ] **Server commands in [Admin](admin.md)**: it shows only `make superuser`, `make api-key`
+  and the like, which need a checkout; add each one's `docker compose exec api python -m
+  app.cli ...` form for a server running the published image.
+- [ ] **`setup.sh` reads secrets strictly**: `secret_differs` (scripts/gcp/setup.sh) counts any
+  failure to read a secret as "different", so a passing error (a network blip) writes an
+  identical new version and restarts the API and worker for nothing. Like `restart_pending`,
+  only "not found" and a disabled or destroyed latest version should count, and anything else
+  stop with gcloud's message. Waits for a run against a real project, to see how gcloud words
+  those errors: a wrong guess would stop setup when it shouldn't.

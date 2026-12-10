@@ -12,7 +12,7 @@ from app.models import StravaActivity, StravaGear
 from app.models.strava import GearKind, gear_kind
 from app.services import strava
 from tests.fakes import FakeStrava, make_activity, make_gear
-from tests.test_strava import _event, _link, _register
+from tests.test_strava import WEBHOOK, _event, _link, _register
 
 GEAR = "/api/v1/gear"
 ACTIVITIES = "/api/v1/activities"
@@ -210,7 +210,7 @@ async def test_webhook_update_refreshes_its_gear(client, auth_headers, fake):
     fake.calls.clear()
     fake.detail_extra = {"gear_id": "g1"}
     fake.gear["g1"]["distance"] = 800000.0
-    r = await client.post("/api/v1/strava/webhook", json=_event(aspect_type="update", object_id=1))
+    r = await client.post(WEBHOOK, json=_event(aspect_type="update", object_id=1))
     assert r.status_code == 200
     assert _gear_calls(fake) == ["g1"]
     r = await client.get(f"{GEAR}/g1", headers=auth_headers)

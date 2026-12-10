@@ -109,7 +109,8 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
-scripts/gcp/            Its scripts: setup, deploy, superuser, settings, teardown (lib.sh shared)
+scripts/gcp/            Its scripts: setup, deploy, superuser, settings, strava-webhook,
+                        teardown (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample
@@ -347,7 +348,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   in routes (move shared logic into `services/` first, as for API keys). Pages use `WebUser`
   (cookie login) and `render()`; every POST has `dependencies=[CSRFChecked]` and answers with
   a redirect carrying a `msg` code from `MESSAGES` (codes, never free text). HTMX fragment
-  requests (`_is_htmx`) get a `_partial.html` template. No inline scripts or styles: the CSP
+  requests (`_is_htmx`) get a `_partial.html` template. Link the docs site with
+  `docs_url("page", "anchor")` (a test checks the page and heading exist), never a fixed URL. No inline scripts or styles: the CSP
   forbids them, and htmx runs with `allowEval: false`. Only `safe_next` decides redirect
   targets from user input. Keep the GUI working without JavaScript where it's cheap.
 - **Icons**: sport types, gear kinds and the default name presets show an icon through the
@@ -391,6 +393,12 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `note_restart` first, and only a restart of both the API and the worker (or a deploy)
   clears it (`restart_done`). `teardown.sh --keep-database` keeps what the data needs
   (`DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`).
+- **Strava webhook** (`api/routes/strava_webhook.py`): Strava doesn't sign events, so its
+  address ends in `STRAVA_WEBHOOK_VERIFY_TOKEN` (checked by the router's `check_token`
+  dependency, before the body, in constant time; anything else is a 404), and Settings refuses
+  a short or URL-unsafe token while the webhook is on. The token is a secret in a URL: never log
+  or print it. uvicorn's access log hides it (`HideWebhookToken`, `core/logging.py`), and the CLI
+  and `scripts/gcp/strava-webhook.sh` show addresses through `shown`.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through

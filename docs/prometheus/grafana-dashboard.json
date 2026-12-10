@@ -620,7 +620,7 @@
     {
       "type": "timeseries",
       "title": "Strava webhook events",
-      "description": "Strava's events by result, and new activities stored (syncs and events).",
+      "description": "Strava's events by result, requests to the webhook by status (403 and 404 are refused: a wrong token or another subscription), and new activities stored (syncs and events).",
       "id": 15,
       "datasource": {
         "type": "prometheus",
@@ -646,6 +646,15 @@
           "refId": "B",
           "expr": "sum(increase(terminator_activities_new_total{job=~\"$job\"}[$__rate_interval]))",
           "legendFormat": "new activities",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (status) (increase(http_requests_total{job=~\"$job\", handler=\"/api/v1/strava/webhook/{token}\"}[$__rate_interval]))",
+          "legendFormat": "requests {{status}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

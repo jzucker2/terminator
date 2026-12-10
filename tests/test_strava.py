@@ -9,6 +9,9 @@ from app.models import StravaAccount, StravaActivity
 from app.services import strava
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
 
+# The Strava webhook's address, with conftest's STRAVA_WEBHOOK_VERIFY_TOKEN.
+WEBHOOK = "/api/v1/strava/webhook/test-webhook-token-0123"
+
 
 @pytest.fixture
 def fake(monkeypatch) -> FakeStrava:
@@ -130,12 +133,16 @@ async def test_unlink(client, auth_headers, fake):
 
 async def test_webhook_verify_and_event(client, auth_headers, fake):
     r = await client.get(
-        "/api/v1/strava/webhook",
-        params={"hub.mode": "subscribe", "hub.challenge": "xyz", "hub.verify_token": "verify-me"},
+        WEBHOOK,
+        params={
+            "hub.mode": "subscribe",
+            "hub.challenge": "xyz",
+            "hub.verify_token": "test-webhook-token-0123",
+        },
     )
     assert r.json() == {"hub.challenge": "xyz"}
     r = await client.get(
-        "/api/v1/strava/webhook",
+        WEBHOOK,
         params={"hub.mode": "subscribe", "hub.challenge": "xyz", "hub.verify_token": "nope"},
     )
     assert r.status_code == 403
@@ -150,7 +157,7 @@ async def test_webhook_verify_and_event(client, auth_headers, fake):
         "subscription_id": 1,
         "event_time": 1700000000,
     }
-    r = await client.post("/api/v1/strava/webhook", json=event)
+    r = await client.post(WEBHOOK, json=event)
     assert r.status_code == 200
     with sync_session() as s:
         assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 555)).one().name == (
@@ -284,12 +291,12 @@ def _event(**overrides):
 
 async def test_webhook_delete_needs_strava_confirmation(client, auth_headers, fake):
     await _link(client, auth_headers, fake)
-    await client.post("/api/v1/strava/webhook", json=_event(object_id=1))
+    await client.post(WEBHOOK, json=_event(object_id=1))
     r = await client.get("/api/v1/strava/activities", headers=auth_headers)
     assert r.json()["total"] == 2  # forged: Strava still has activity 1
 
     fake.missing.add(1)
-    await client.post("/api/v1/strava/webhook", json=_event(object_id=1))
+    await client.post(WEBHOOK, json=_event(object_id=1))
     r = await client.get("/api/v1/strava/activities", headers=auth_headers)
     assert r.json()["total"] == 1
 
@@ -314,13 +321,13 @@ async def test_webhook_deauth_needs_strava_confirmation(client, auth_headers, fa
         object_id=ATHLETE_ID,
         updates={"authorized": "false"},
     )
-    await client.post("/api/v1/strava/webhook", json=deauth)
+    await client.post(WEBHOOK, json=deauth)
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 200  # forged: our token still works
 
     fake.revoked = True
     _expire_token()
-    await client.post("/api/v1/strava/webhook", json=deauth)
+    await client.post(WEBHOOK, json=deauth)
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 404
 
@@ -329,10 +336,34 @@ async def test_webhook_rejects_other_subscriptions(client, fake, monkeypatch):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "strava_webhook_subscription_id", 42)
-    r = await client.post("/api/v1/strava/webhook", json=_event(subscription_id=7))
+    r = await client.post(WEBHOOK, json=_event(subscription_id=7))
     assert r.status_code == 403
-    r = await client.post("/api/v1/strava/webhook", json=_event(subscription_id=42))
+    r = await client.post(WEBHOOK, json=_event(subscription_id=42))
     assert r.status_code == 200
+
+
+async def test_webhook_needs_the_token_in_its_address(client, auth_headers, fake):
+    """Strava doesn't sign events, so the token in the address is what keeps others from
+    sending them: anything else is a 404, checked before the body (and nothing is queued)."""
+    await _link(client, auth_headers, fake)
+    fake.calls.clear()
+    create = _event(aspect_type="create", object_id=555)
+    hub = {"hub.mode": "subscribe", "hub.challenge": "xyz"}
+    token = {"hub.verify_token": "test-webhook-token-0123"}
+    for path in (
+        "/api/v1/strava/webhook/wrong-token-wrong-token",
+        "/api/v1/strava/webhook/test-webhook-token-012",
+        "/api/v1/strava/webhook/test-webhook-token-01234",
+    ):
+        assert (await client.get(path, params=hub | token)).status_code == 404
+        assert (await client.post(path, json=create)).status_code == 404
+        assert (await client.post(path, json={"not": "an event"})).status_code == 404
+    for path in ("/api/v1/strava/webhook", "/api/v1/strava/webhook/"):
+        assert (await client.post(path, json=create)).status_code in (404, 405)
+    assert fake.calls == []
+    with sync_session() as s:
+        assert s.exec(select(StravaActivity).where(StravaActivity.strava_id == 555)).all() == []
+    assert (await client.post(WEBHOOK, json={"not": "an event"})).status_code == 422
 
 
 async def test_sync_stops_if_account_is_relinked_midway(client, auth_headers, fake):

@@ -15,6 +15,7 @@ from app.services import strava
 from app.worker import jobs
 from app.worker.queue import enqueue
 from tests.fakes import FakeStrava
+from tests.test_strava import WEBHOOK
 
 URL = "/api/v1/jobs"
 
@@ -161,7 +162,7 @@ async def test_webhook_jobs_are_system_jobs(client, auth_headers, queue, monkeyp
         "subscription_id": 1,
         "event_time": 1700000000,
     }
-    r = await client.post("/api/v1/strava/webhook", json=event)
+    r = await client.post(WEBHOOK, json=event)
     assert r.status_code == 200
     _make_superuser()
     body = (await client.get(URL, headers=auth_headers, params={"all_users": "true"})).json()

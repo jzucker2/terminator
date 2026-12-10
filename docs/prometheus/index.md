@@ -36,6 +36,7 @@ The rules come in three groups, one per `component`:
 | api | `TerminatorDown` | Prometheus can't scrape the API (down, or the API key was revoked or expired) |
 | api | `TerminatorServerErrors` | A steady stream of 5xx responses |
 | api | `TerminatorLoginRateLimited` / `TerminatorSignupRateLimited` | The login or sign-up rate limits were hit |
+| api | `TerminatorStravaWebhookRefused` | The Strava webhook refused requests: a wrong token or another subscription (Strava's, after a change without subscribing again, or someone guessing) |
 | worker | `TerminatorJobsFailing` | Jobs ran out of retries (Admin › Jobs can retry them) |
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |
 | worker | `TerminatorSyncsFailing` / `TerminatorStravaEventsFailing` | Syncs or Strava webhook events keep raising |

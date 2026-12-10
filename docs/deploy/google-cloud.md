@@ -29,7 +29,7 @@ Roughly, in `us-central1`, from Google's list prices at the time of writing (che
 | Cloud SQL, `db-g1-small` (the default), 10 GB of disk, backups | about $30 (`db-f1-micro`: about $12) |
 | Memorystore, Basic tier, 1 GB | about $36 |
 | Worker pool, 1 vCPU and 1 GiB, always on | about $28 (after Cloud Run's monthly free allowance) |
-| API service, sleeping when idle | a few dollars at most; more with `--min-instances 1` |
+| API service, sleeping when idle | a few dollars at most; more with one instance kept running (the [Strava webhook](#the-strava-webhook)) |
 | Secret Manager, Artifact Registry, logs | cents |
 
 So about $70–100 a month. Memorystore and the worker pool cost the same whether anyone uses
@@ -64,9 +64,9 @@ waiting for Cloud SQL and Memorystore):
   makes up. Daily backups at 03:00 UTC, kept for 7 days, and deletion protection.
 - Memorystore: `terminator-redis`, reachable only from the project's `default` network, with
   AUTH, TLS, and a snapshot every hour.
-- Secret Manager: `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` (made up), the Strava values, and
-  `DATABASE_URL` and `REDIS_URL` (with the passwords in them), plus Memorystore's CA
-  certificate.
+- Secret Manager: `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `STRAVA_WEBHOOK_VERIFY_TOKEN`
+  (made up), the Strava values, and `DATABASE_URL` and `REDIS_URL` (with the passwords in
+  them), plus Memorystore's CA certificate.
 - A service account, `terminator-run`, that the app runs as: it can read those secrets and
   connect to Cloud SQL, nothing else.
 - The Artifact Registry repository that pulls the image from ghcr.io.
@@ -83,7 +83,7 @@ the next `setup.sh` or `deploy.sh` makes it.
 ## 2. Deploy a release
 
 ```sh
-scripts/gcp/deploy.sh --project my-project --region us-central1 --version 0.24.0
+scripts/gcp/deploy.sh --project my-project --region us-central1 --version 0.25.0
 ```
 
 It runs the release's migrations (the job `terminator-migrate`), and only if they succeed
@@ -113,7 +113,8 @@ old version keeps running. Read the release notes before skipping several versio
 ## Settings
 
 `deploy.sh` sets the settings it's responsible for (`ENVIRONMENT`, `SECURE_COOKIES`,
-`FORWARDED_ALLOW_IPS`, `STRAVA_REDIRECT_URI`, and the secrets) and leaves the rest alone. Set
+`FORWARDED_ALLOW_IPS`, `STRAVA_REDIRECT_URI`, and the secrets) and leaves the rest alone, as
+`strava-webhook.sh` does the `STRAVA_WEBHOOK_` ones. Set
 others, on the API and the worker together, with `settings.sh` (the settings are in the
 [reference](../reference/settings.md)):
 
@@ -122,8 +123,8 @@ scripts/gcp/settings.sh --project my-project --region us-central1 SIGNUPS=closed
 scripts/gcp/settings.sh --project my-project --region us-central1 --remove LOG_LEVEL
 ```
 
-A setting that's a secret (`AIRNOW_API_KEY`, `STRAVA_WEBHOOK_VERIFY_TOKEN`) goes in Secret
-Manager instead, then on both:
+A setting that's a secret (such as `AIRNOW_API_KEY`) goes in Secret Manager instead, then on
+both:
 
 ```sh
 read -rs VALUE && printf '%s' "$VALUE" | gcloud secrets create terminator-airnow-api-key \
@@ -148,12 +149,59 @@ to it, and update Strava's callback domain:
 scripts/gcp/deploy.sh ... --public-url https://terminator.example.com
 ```
 
+With the Strava webhook on, run `strava-webhook.sh` with the same `--public-url` too: it moves
+the subscription to the new address.
+
 ## The Strava webhook
 
-Strava expects an answer to each push within 2 seconds, and the API sleeps when idle: waking
-it takes longer. If you use the [Strava webhook](../strava-webhook.md), keep one instance
-running (`deploy.sh ... --min-instances 1`, which costs more), and use the service's address
-for its callback.
+The [Strava webhook](../strava-webhook.md) has Strava push new, changed and deleted
+activities as they happen, instead of waiting for a sync. Turn it on, after a deploy:
+
+```sh
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1
+```
+
+It keeps one API instance running (Strava wants an answer within 2 seconds, faster than one
+starts, so this costs more: see [What it costs](#what-it-costs)), turns the webhook on in the
+API and worker, subscribes your Strava app to it, and sets `STRAVA_WEBHOOK_SUBSCRIPTION_ID` so
+events for anything else are refused. Later deploys keep all of that. Add `--public-url` if
+you deployed with one.
+
+The webhook's address ends in `STRAVA_WEBHOOK_VERIFY_TOKEN` (a secret `setup.sh` made), since
+Strava doesn't sign its events: only Strava has the address. The scripts never print it, and
+the app's own logs hide it, but Cloud Run's request logs show each request's full address:
+keep the project's logs to people you'd trust with it.
+
+Strava allows one subscription per app: if your Strava app already has one (another
+deployment's), the script stops and says so. To turn the webhook off again:
+
+```sh
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
+scripts/gcp/deploy.sh ... --min-instances 0    # to let the API sleep when idle again
+```
+
+To change the token (if it leaked), turn the webhook off first: the script knows the
+subscription is this deployment's by the token at the end of its address, so after a change it
+would take it for another's. Then store a new token and turn the webhook on again, which
+restarts the API and worker with it and subscribes the new address:
+
+```sh
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
+openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add \
+  terminator-strava-webhook-verify-token --project my-project --data-file=-
+scripts/gcp/strava-webhook.sh --project my-project --region us-central1
+```
+
+If you changed it without turning the webhook off first, the script stops at the old
+subscription. Make the old token the latest again (Secret Manager keeps every version;
+`gcloud secrets versions list terminator-strava-webhook-verify-token --project my-project`
+shows them), then go through the steps above:
+
+```sh
+gcloud secrets versions access <old version> --secret=terminator-strava-webhook-verify-token \
+  --project my-project | gcloud secrets versions add terminator-strava-webhook-verify-token \
+  --project my-project --data-file=-
+```
 
 ## Backups
 
@@ -193,7 +241,8 @@ the service's host as the target.
 scripts/gcp/teardown.sh --project my-project --region us-central1
 ```
 
-It asks you to type the project ID, then deletes everything the scripts made: including the
+It asks you to type the project ID, then unsubscribes your Strava app from the webhook (if
+`strava-webhook.sh` subscribed it) and deletes everything the scripts made: including the
 database and its automatic backups (export first, as above), unless you pass
 `--keep-database`, which keeps the Cloud SQL instance and the two secrets its data needs: its
 `DATABASE_URL`, and the `TOKEN_ENCRYPTION_KEY` its Strava tokens are encrypted with (`setup.sh`

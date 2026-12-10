@@ -3,13 +3,15 @@
 Installed as executables named gcloud and curl (see the test's `cloud` fixture). Each call is
 appended to $FAKE_LOG as JSON ({"tool", "argv", "stdin"}). `gcloud` keeps what exists, and
 secrets' values, in $FAKE_STATE, so a describe after a create finds it, as on Google Cloud.
-$FAKE_FAIL makes a gcloud call fail when its argv contains that text.
+$FAKE_FAIL makes a gcloud call fail when its argv contains that text. `curl` answers as the
+Cloud SQL Admin API does, or, for www.strava.com, as Strava's push subscriptions API.
 """
 
 import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs
 
 PROJECT_NUMBER = "123456789012"
 REDIS_HOST, REDIS_PORT = "10.20.30.40", "6378"
@@ -18,6 +20,8 @@ REDIS_CA = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----"
 ACCESS_TOKEN = "fake-access-token"
 # What the Cloud SQL Admin API answers a user insert or update with (pretty-printed, as it is).
 SQL_OPERATION = "fake-operation-0001"
+# The first subscription Strava makes (each later one gets the next number).
+STRAVA_SUBSCRIPTION_ID = 4321
 VERBS = {
     "describe", "create", "delete", "deploy", "execute", "enable", "update", "patch", "add",
     "access", "add-iam-policy-binding", "remove-iam-policy-binding", "get-auth-string",
@@ -103,12 +107,60 @@ def gcloud(argv: list[str]) -> int:
     return 0
 
 
+def strava(argv: list[str], form: str) -> tuple[str, object]:
+    """Strava's push subscriptions API: one subscription per app, kept in $FAKE_STATE.
+    $FAKE_STRAVA_CODE makes every call answer with that status, $FAKE_STRAVA_POST_CODE only
+    a subscribe."""
+    url = next(a for a in reversed(argv) if a.startswith("https://"))
+    method = option(argv, "-X") or ("GET" if "-G" in argv else "POST")
+    fields = {k: v[0] for k, v in parse_qs(form).items()}
+    if fields.get("client_secret") is None or fields.get("client_id") is None:
+        return "401", {"message": "Authorization Error"}
+    if code := os.environ.get("FAKE_STRAVA_CODE"):
+        return code, {"message": "(fake) refused"}
+    if method == "POST" and (code := os.environ.get("FAKE_STRAVA_POST_CODE")):
+        # Naming what it refused, as an API's error might: the address, token and all.
+        return code, {"message": "(fake) refused", "callback_url": fields.get("callback_url")}
+    state_file = Path(os.environ["FAKE_STATE"])
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    sub = state.get("strava subscription")
+    answer: tuple[str, object]
+    if method == "GET":
+        answer = "200", [sub] if sub else []
+    elif method == "POST":
+        if sub:
+            return "400", {"message": "Bad Request", "errors": [{"code": "already exists"}]}
+        sub = {"id": STRAVA_SUBSCRIPTION_ID + len(state.get("strava ids", [])),
+               "resource_state": 2, "application_id": 12345,
+               "callback_url": fields["callback_url"]}  # fmt: skip
+        state["strava subscription"] = sub
+        state["strava verify token"] = fields["verify_token"]  # not listed, as on Strava
+        state["strava ids"] = [*state.get("strava ids", []), sub["id"]]
+        answer = "201", {"id": sub["id"]}
+    elif method == "DELETE":
+        if not sub or not url.endswith(f"/{sub['id']}"):
+            return "404", {"message": "Resource Not Found"}
+        del state["strava subscription"]
+        answer = "204", ""
+    else:
+        return "405", {}
+    state_file.write_text(json.dumps(state))
+    return answer
+
+
 def curl(argv: list[str]) -> int:
     headers = ""
     for i, arg in enumerate(argv):
         if arg == "-H" and argv[i + 1].startswith("@"):
             headers = Path(argv[i + 1][1:]).read_text()
-    log("curl", argv, sys.stdin.read(), headers=headers)
+    stdin = sys.stdin.read()
+    log("curl", argv, stdin, headers=headers)
+    if any("strava.com" in a for a in argv):
+        code, answer = strava(argv, stdin)
+        # Strava answers compact JSON, with its slashes escaped as \/ (as Rails can).
+        print(json.dumps(answer, separators=(",", ":")).replace("/", "\\/") if answer else "")
+        print(code, end="")
+        return 0
     codes = os.environ.get("FAKE_CURL_CODES", "200").split(",")
     with open(os.environ["FAKE_LOG"]) as f:
         calls = sum(1 for line in f if '"tool": "curl"' in line)
