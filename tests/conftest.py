@@ -121,3 +121,11 @@ def clock(monkeypatch):
         monkeypatch.setattr(server_time, "now", lambda: when)
 
     return set_now
+
+
+@pytest.fixture
+def in_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count in Redis as the worker does (its entry point calls counters.set_component)."""
+    from app.core import counters
+
+    monkeypatch.setattr(counters, "_component", counters.WORKER)

@@ -140,9 +140,543 @@ tests:
     input_series:
       - series: up{job="terminator",instance="api:8847"}
         values: 1x10
-      - series: terminator_followups_total{component="worker",kind="details",result="fetched",job="terminator",instance="api:8847"}
+      - series: terminator_counters_unreadable{component="api",job="terminator",instance="api:8847"}
         values: 0x10
     alert_rule_test:
       - eval_time: 6m
         alertname: TerminatorRedisUnavailable
+        exp_alerts: []
+  # The API stopped answering scrapes: fires after 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: up{job="terminator",instance="api:8847"}
+        values: 1 0x10
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TerminatorDown
+        exp_alerts:
+          - exp_labels:
+              component: api
+              severity: critical
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: Prometheus can't scrape terminator's API
+              description: >-
+                The API is down, unreachable, or refusing the metrics API key
+                (expired or revoked).
+
+  # It answers: quiet.
+  - interval: 1m
+    input_series:
+      - series: up{job="terminator",instance="api:8847"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TerminatorDown
+        exp_alerts: []
+
+  # One 500 a second for 20 minutes: fires (after 10).
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/activities",method="GET",status="500",job="terminator",instance="api:8847"}
+        values: 0+60x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TerminatorServerErrors
+        exp_alerts:
+          - exp_labels:
+              component: api
+              severity: warning
+            exp_annotations:
+              summary: terminator is answering with server errors
+              description: >-
+                More than one 5xx response every 10 seconds, for 10 minutes. See
+                the API's logs.
+
+  # One a minute: quiet.
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/activities",method="GET",status="500",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TerminatorServerErrors
+        exp_alerts: []
+
+  # Another app's 5xx (same standard metric name, another scrape job): quiet.
+  - interval: 1m
+    input_series:
+      - series: http_requests_total{handler="/x",method="GET",status="500",job="other-app",instance="other:8000"}
+        values: 0+60x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TerminatorServerErrors
+        exp_alerts: []
+
+  # A login was refused by the rate limit: fires, per way in (via).
+  - interval: 1m
+    input_series:
+      - series: terminator_auth_logins_total{component="api",result="rate_limited",via="web",job="terminator",instance="api:8847"}
+        values: 0 0 1x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorLoginRateLimited
+        exp_alerts:
+          - exp_labels:
+              via: web
+              component: api
+              severity: info
+            exp_annotations:
+              summary: Login rate limit hit (web)
+              description: >-
+                Someone tried too many logins; a burst may be someone guessing
+                passwords.
+
+  # None refused: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_auth_logins_total{component="api",result="rate_limited",via="web",job="terminator",instance="api:8847"}
+        values: 0x6
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorLoginRateLimited
+        exp_alerts: []
+
+  # A sign-up was refused by the rate limit: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_auth_signups_total{component="api",result="rate_limited",job="terminator",instance="api:8847"}
+        values: 0 0 1x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorSignupRateLimited
+        exp_alerts:
+          - exp_labels:
+              result: rate_limited
+              component: api
+              severity: info
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: The sign-up rate limit was hit
+              description: Many sign-ups from one address in a short time.
+
+  # None refused: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_auth_signups_total{component="api",result="rate_limited",job="terminator",instance="api:8847"}
+        values: 0x6
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorSignupRateLimited
+        exp_alerts: []
+
+  # A sync ran out of retries: fires, per kind.
+  - interval: 1m
+    input_series:
+      - series: terminator_jobs{component="api",kind="strava_sync",source="strava",state="failed",job="terminator",instance="api:8847"}
+        values: 0 0 1x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorJobsFailing
+        exp_alerts:
+          - exp_labels:
+              kind: strava_sync
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: strava_sync jobs failed for good
+              description: >-
+                Jobs ran out of retries. Admin › Jobs shows them, and can retry
+                or clear them.
+
+  # Failed jobs cleared (fewer, not more): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_jobs{component="api",kind="strava_sync",source="strava",state="failed",job="terminator",instance="api:8847"}
+        values: 2 2 0x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorJobsFailing
+        exp_alerts: []
+
+  # Six syncs waiting for over 30 minutes: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting",job="terminator",instance="api:8847"}
+        values: 6x40
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: TerminatorSyncBacklog
+        exp_alerts:
+          - exp_labels:
+              kind: strava_sync
+              source: strava
+              state: waiting
+              component: worker
+              severity: warning
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: "6 Strava syncs waiting for 30 minutes"
+              description: >-
+                Syncs are queued faster than they run: is the worker up, or
+                Strava rate-limiting?
+
+  # Six waiting, but not for 30 minutes yet: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting",job="terminator",instance="api:8847"}
+        values: 0x10 6x30
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: TerminatorSyncBacklog
+        exp_alerts: []
+
+  # A sync raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_syncs_total{component="worker",kind="incremental",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorSyncsFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Strava syncs are failing
+              description: >-
+                More than 3 sync runs raised in an hour. They're retried, but
+                check the worker's logs (Strava down, rate limits, expired
+                grants).
+
+  # One error in the hour: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_syncs_total{component="worker",kind="incremental",result="error",job="terminator",instance="api:8847"}
+        values: 0 0 1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorSyncsFailing
+        exp_alerts: []
+
+  # Events raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_events_total{aspect="create",component="worker",object_type="activity",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorStravaEventsFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Strava webhook events are failing
+              description: >-
+                More than 3 Strava webhook events raised in an hour (they're
+                retried).
+
+  # Three errors in the hour: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_events_total{aspect="create",component="worker",object_type="activity",result="error",job="terminator",instance="api:8847"}
+        values: 0 1 2 3x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorStravaEventsFailing
+        exp_alerts: []
+
+  # Details jobs raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_details_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorDetailsFetchesFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Full details jobs are failing
+              description: >-
+                More than 5 runs raised in an hour (they're retried). Strava's
+                rate limits are counted apart (TerminatorStravaRateLimited); see
+                the worker's logs.
+
+  # Five errors in the hour: quiet (more than 5 fires).
+  - interval: 1m
+    input_series:
+      - series: terminator_details_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0 1 2 3 4 5x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorDetailsFetchesFailing
+        exp_alerts: []
+
+  # Air quality lookups raising every minute: fires, per kind.
+  - interval: 1m
+    input_series:
+      - series: terminator_conditions_lookups_total{component="worker",kind="air_quality",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorConditionsLookupsFailing
+        exp_alerts:
+          - exp_labels:
+              kind: air_quality
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: air_quality lookups are failing
+              description: >-
+                More than 5 runs raised in an hour (they're retried): is the
+                National Weather Service or AirNow down, or the AirNow key
+                wrong? See the worker's logs.
+
+  # Lookups finding nothing (not errors): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_conditions_lookups_total{component="worker",kind="air_quality",result="none",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorConditionsLookupsFailing
+        exp_alerts: []
+
+  # Deliveries raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhook_deliveries_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorWebhookDeliveriesFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Webhook deliveries are failing on terminator's side
+              description: >-
+                More than 5 delivery runs raised in an hour, not counting
+                receivers that answered with an error. See the worker's logs.
+
+  # Receivers failing them (their side, not ours): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhook_deliveries_total{component="worker",result="failed",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorWebhookDeliveriesFailing
+        exp_alerts: []
+
+  # Strava answered a sync with 429: fires, per caller.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_rate_limited_total{caller="sync",component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 1x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorStravaRateLimited
+        exp_alerts:
+          - exp_labels:
+              caller: sync
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Strava rate-limited terminator's calls (sync)
+              description: >-
+                A rate limit is used up until its window ends (15 minutes, or
+                midnight UTC); until then calls fail and are retried. Full
+                details jobs pause for 15 minutes. Often, and
+                STRAVA_DETAILS_PER_DAY or the trickle's number may be too high
+                for Strava's limits.
+
+  # The 429 was over 15 minutes ago: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_rate_limited_total{caller="sync",component="worker",job="terminator",instance="api:8847"}
+        values: 0 1x30
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TerminatorStravaRateLimited
+        exp_alerts: []
+
+  # 1850 of the day's 2000 used: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_rate_limit{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 2000x5
+      - series: terminator_strava_rate_limit_used{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 1850x5
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TerminatorStravaRateLimitNear
+        exp_alerts:
+          - exp_labels:
+              scope: all
+              window: daily
+              component: worker
+              severity: warning
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: "Strava's daily all rate limit is over 90% used"
+              description: >-
+                The next calls may be refused with 429 until the window ends (15
+                minutes, or midnight UTC). Daily: look for what's calling
+                (terminator_strava_responses_total by caller) before the limit
+                is reached.
+
+  # Half used: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_rate_limit{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 2000x5
+      - series: terminator_strava_rate_limit_used{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 1000x5
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TerminatorStravaRateLimitNear
+        exp_alerts: []
+
+  # A limit of 0 (Strava never sends one, but if it did): quiet, not divided to +Inf.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_rate_limit{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 0x5
+      - series: terminator_strava_rate_limit_used{component="api",scope="all",window="daily",job="terminator",instance="api:8847"}
+        values: 10x5
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TerminatorStravaRateLimitNear
+        exp_alerts: []
+
+  # Strava answering 502 every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_responses_total{caller="sync",component="worker",endpoint="/athlete/activities",status="502",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorStravaErrors
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Strava's API is answering with server errors
+              description: >-
+                More than 5 answers of 5xx in 30 minutes: Strava is probably
+                having trouble. Syncs and details jobs retry; nothing to do
+                unless it lasts.
+
+  # Two in half an hour: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_strava_responses_total{caller="sync",component="worker",endpoint="/athlete/activities",status="502",job="terminator",instance="api:8847"}
+        values: 0 1 2x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorStravaErrors
+        exp_alerts: []
+
+  # The trickle found no start times left: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_details_no_slot_total{by="trickle",component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 3x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorDetailsOutOfSlots
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: info
+            exp_annotations:
+              summary: Full details backfills ran out of start times
+              description: >-
+                STRAVA_DETAILS_PER_DAY is used up for the days ahead, so some
+                activities weren't queued. They'll be picked up later; raise the
+                limit only if Strava's allows it.
+
+  # Always found one: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_details_no_slot_total{by="trickle",component="worker",job="terminator",instance="api:8847"}
+        values: 0x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorDetailsOutOfSlots
+        exp_alerts: []
+
+  # A webhook was paused: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhooks{component="api",state="paused",job="terminator",instance="api:8847"}
+        values: 0 0 1x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorWebhookPaused
+        exp_alerts:
+          - exp_labels:
+              state: paused
+              component: worker
+              severity: info
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: A user's webhook was paused
+              description: >-
+                Its deliveries kept failing, so it was paused until its owner
+                resumes it.
+
+  # One was resumed (fewer paused): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhooks{component="api",state="paused",job="terminator",instance="api:8847"}
+        values: 1 1 0x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorWebhookPaused
+        exp_alerts: []
+
+  # A damaged field for over 5 minutes: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_counters_unreadable{component="api",job="terminator",instance="api:8847"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TerminatorCountersUnreadable
+        exp_alerts:
+          - exp_labels:
+              component: infra
+              severity: warning
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: "1 of terminator's counts in Redis can't be read"
+              description: >-
+                A field of the metrics:counters hash in Redis is damaged, so
+                it's skipped (every other count is still served). The API's logs
+                name it (counters.unreadable); remove it with: redis-cli HDEL
+                metrics:counters '<field>'.
+
+  # Removed within 5 minutes: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_counters_unreadable{component="api",job="terminator",instance="api:8847"}
+        values: 1x3 0x7
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TerminatorCountersUnreadable
         exp_alerts: []

@@ -384,7 +384,9 @@ async def test_auth_metrics(_migrated_db, queue):
     )
     assert 'terminator_auth_signups_total{component="api",result="success"} 1.0' in body
     assert 'terminator_users{component="api",state="active"} 2.0' in body  # a@ and the key's owner
-    assert 'terminator_users{component="api",state="superuser"} 1.0' in body
+    assert 'terminator_users{component="api",state="inactive"} 0.0' in body
+    assert 'terminator_superusers{component="api"} 1.0' in body
+    assert 'terminator_strava_accounts{component="api"} 0.0' in body
 
 
 # --- CLI and icons -----------------------------------------------------------------------------

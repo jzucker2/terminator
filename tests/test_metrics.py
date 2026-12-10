@@ -465,7 +465,9 @@ async def test_jobs_gauge_drops_kinds_that_went_away(
     )
 
 
-async def test_worker_counters_and_details_state_are_served(metrics_app, mclient, scrape_headers):
+async def test_worker_counters_and_details_state_are_served(
+    metrics_app, mclient, scrape_headers, in_worker
+):
     """What the worker counts in Redis, and where details jobs stand, at scrape time."""
     from app.core import counters
     from app.worker import followups
@@ -473,28 +475,26 @@ async def test_worker_counters_and_details_state_are_served(metrics_app, mclient
     redis = metrics_app.state.test_queue.connection
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     # Every known series from the start, at 0, so alerts work before anything happens.
-    assert (
-        'terminator_followups_total{component="worker",kind="details",result="rate_limited"} 0.0'
-        in body
-    )
+    assert 'terminator_details_fetches_total{component="worker",result="rate_limited"} 0.0' in body
     assert 'terminator_details_queued_total{by="trickle",component="worker"} 0.0' in body
     assert 'terminator_details_trickle_started_total{component="worker"} 0.0' in body
     assert 'terminator_details_paused{component="api"} 0.0' in body
     assert "terminator_details_slots_per_day " in body
     assert 'terminator_details_trickle_per_night{component="api"} 0.0' in body
-    assert 'terminator_activities{component="api",state="stored"} 0.0' in body
-    assert 'terminator_activities{component="api",state="missing_details"} 0.0' in body
+    assert 'terminator_activities{component="api"} 0.0' in body
+    assert 'terminator_activities_missing_details{component="api"} 0.0' in body
 
-    counters.add(redis, counters.FOLLOWUPS, 3, kind="weather", result="stored")
+    counters.add(redis, counters.CONDITIONS_LOOKUPS, 3, kind="weather", result="stored")
     followups.pause_details(redis)
     followups.reserve_slots(redis, 2)
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert (
-        'terminator_followups_total{component="worker",kind="weather",result="stored"} 3.0' in body
+        'terminator_conditions_lookups_total{component="worker",kind="weather",result="stored"} 3.0'
+        in body
     )
     assert 'terminator_details_paused{component="api"} 1.0' in body
     assert 'terminator_details_slots_used{component="api"} 2.0' in body
-    assert "# TYPE terminator_followups_total counter" in body
+    assert "# TYPE terminator_conditions_lookups_total counter" in body
 
 
 async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, scrape_headers):
@@ -503,7 +503,8 @@ async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, sc
     from app.worker.queue import get_queue
 
     assert (
-        "terminator_followups_total" in (await mclient.get("/metrics", headers=scrape_headers)).text
+        "terminator_conditions_lookups_total"
+        in (await mclient.get("/metrics", headers=scrape_headers)).text
     )
 
     class DownQueue:
@@ -513,7 +514,12 @@ async def test_worker_counters_go_missing_without_redis(metrics_app, mclient, sc
     metrics_app.dependency_overrides[get_queue] = DownQueue
     r = await mclient.get("/metrics", headers=scrape_headers)
     assert r.status_code == 200
-    assert "terminator_followups_total" not in r.text and "terminator_details_paused" not in r.text
+    assert (
+        "terminator_conditions_lookups_total" not in r.text
+        and "terminator_details_paused" not in r.text
+    )
+    # TerminatorRedisUnavailable fires on this one's absence (docs/prometheus/alerts.yml).
+    assert "terminator_counters_unreadable" not in r.text
     assert "terminator_details_trickle_per_night" in r.text  # from the database, still there
 
 
@@ -544,11 +550,13 @@ async def test_webhooks_gauge_counts_active_and_paused(metrics_app, mclient, scr
     assert 'terminator_webhooks{component="api",state="paused"} 1.0' in body
 
 
-async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient, scrape_headers):
+async def test_a_bad_counter_field_doesnt_break_the_scrape(
+    metrics_app, mclient, scrape_headers, in_worker
+):
     from app.core import counters
 
     redis = metrics_app.state.test_queue.connection
-    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
+    counters.add(redis, counters.CONDITIONS_LOOKUPS, kind="weather", result="stored")
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert 'terminator_counters_unreadable{component="api"} 0.0' in body
     redis.hset(counters.COUNTERS_KEY, "followups{garbage", "x")
@@ -556,6 +564,42 @@ async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient,
     assert r.status_code == 200
     assert 'terminator_counters_unreadable{component="api"} 1.0' in r.text
     assert (
-        'terminator_followups_total{component="worker",kind="weather",result="stored"} 1.0'
+        'terminator_conditions_lookups_total{component="worker",kind="weather",result="stored"} 1.0'
         in r.text
+    )
+
+
+async def test_metrics_serves_responses_rate_limits_and_429s(
+    metrics_app, mclient, scrape_headers, monkeypatch
+):
+    from app.core import counters
+    from app.services import strava_metrics
+    from app.services.strava_metrics import calls_strava_as
+    from tests.test_strava_metrics import LIMITS, _client
+
+    redis = metrics_app.state.test_queue.connection
+    monkeypatch.setattr(strava_metrics, "_redis", lambda: redis)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    # 429s start at 0 for every caller of each process; no rate limit until Strava answers.
+    for component, callers in counters.STRAVA_CALLERS.items():
+        for caller in callers:
+            series = f'{{caller="{caller}",component="{component}"}}'
+            assert f"terminator_strava_rate_limited_total{series} 0.0" in body
+    assert "terminator_strava_rate_limit{" not in body
+    assert "# TYPE terminator_strava_responses_total counter" in body
+
+    @calls_strava_as("rename")
+    def rename():
+        _client(200, LIMITS).get_athlete()
+
+    rename()
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert (
+        'terminator_strava_responses_total{caller="rename",component="api",endpoint="/athlete",'
+        'status="200"} 1.0' in body
+    )
+    assert 'terminator_strava_rate_limit{component="api",scope="all",window="15m"} 200.0' in body
+    assert (
+        'terminator_strava_rate_limit_used{component="api",scope="read",window="daily"} 300.0'
+        in body
     )

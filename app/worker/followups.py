@@ -91,24 +91,25 @@ def counter_redis() -> Redis:
 
 
 def _counted(kind: str, run: Callable[[], str]) -> str:
-    """Run a follow-up job's work and count its result (`counters.FOLLOWUPS`): what it
-    returns, or why it raised. Every run counts, retries included."""
+    """Run a follow-up job's work and count its result in the kind's counter
+    (`counters.FOLLOWUP_COUNTERS`): what it returns, or why it raised. Every run counts,
+    retries included."""
     redis: Redis = get_queue().connection
     try:
         result = run()
     except DetailsPausedError:
-        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="paused")
+        counters.add_followup(redis, kind, "paused")
         raise
     except strava.DetailsRateLimitedError:
-        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="rate_limited")
+        counters.add_followup(redis, kind, "rate_limited")
         raise
     except webhooks.DeliveryError:  # sent, and the receiver failed it
-        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="failed")
+        counters.add_followup(redis, kind, "failed")
         raise
     except Exception:
-        counters.add(redis, counters.FOLLOWUPS, kind=kind, result="error")
+        counters.add_followup(redis, kind, "error")
         raise
-    counters.add(redis, counters.FOLLOWUPS, kind=kind, result=result)
+    counters.add_followup(redis, kind, result)
     return result
 
 

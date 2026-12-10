@@ -721,6 +721,6 @@ async def test_deliveries_count_what_happened(client, receiver, queue):
     await client.post(f"{HOOKS}/{hook['id']}/test", headers=await _api_headers(client))
 
     def n(result: str) -> int:
-        return count(queue.connection, counters.FOLLOWUPS, kind="webhook", result=result)
+        return count(queue.connection, counters.WEBHOOK_DELIVERIES, result=result)
 
     assert (n("sent"), n("failed"), n("error")) == (1, 1, 0)

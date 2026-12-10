@@ -1,7 +1,8 @@
-# Prometheus alerts for terminator
+# Prometheus alerts and a Grafana dashboard for terminator
 
-[`alerts.yml`](alerts.yml) holds suggested alerting rules for terminator's `/metrics`. They're
-a starting point: keep the ones you want, and tune thresholds and severities to your server.
+[`alerts.yml`](alerts.yml) holds suggested alerting rules for terminator's `/metrics`, and
+[`grafana-dashboard.json`](grafana-dashboard.json) a dashboard for them. They're a starting
+point: keep the alerts you want, and tune thresholds and severities to your server.
 How to scrape terminator (the metrics API key, the scrape config) is in the main README's
 [Metrics](../../README.md#metrics) section, along with what every metric means.
 
@@ -38,13 +39,26 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorJobsFailing` | Jobs ran out of retries (Admin › Jobs can retry them) |
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |
 | worker | `TerminatorSyncsFailing` / `TerminatorStravaEventsFailing` | Syncs or Strava webhook events keep raising |
-| worker | `TerminatorFollowupsFailing` | Details, weather, air quality or webhook follow-ups keep failing |
-| worker | `TerminatorDetailsRateLimited` | Strava rate-limited full details jobs |
+| worker | `TerminatorDetailsFetchesFailing` | Full details jobs keep raising |
+| worker | `TerminatorConditionsLookupsFailing` | Weather or air quality lookups keep raising |
+| worker | `TerminatorWebhookDeliveriesFailing` | Webhook deliveries keep failing on terminator's side (not receivers' errors) |
+| worker | `TerminatorStravaRateLimited` | Strava answered 429 (one of its rate limits is used up), by caller |
+| worker | `TerminatorStravaRateLimitNear` | Over 90% of one of Strava's rate limits (15 minutes or daily) is used |
+| worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
 | worker | `TerminatorDetailsOutOfSlots` | Backfills or the trickle used up `STRAVA_DETAILS_PER_DAY` for the days ahead |
 | worker | `TerminatorTrickleNotStarting` | The nightly trickle has been on for over a day but hasn't started in it |
 | worker | `TerminatorWebhookPaused` | A user's webhook was paused after repeated failed deliveries |
 | infra | `TerminatorRedisUnavailable` | The API answers but can't read Redis, so jobs can't run |
-| infra | `TerminatorCountersUnreadable` | A field of the worker's counts in Redis is damaged and being skipped |
+| infra | `TerminatorCountersUnreadable` | A field of the counts in Redis is damaged and being skipped |
+
+The Strava alerts are in the worker group, where most calls to Strava are made, but count the
+API's calls too (`link`, `rename`, `edit`, ...: the `caller` label says which). Strava's rate
+limits are shared by every user of the server.
+
+Every alert has tests in [`alerts.test.yml`](alerts.test.yml) that make it fire and keep it
+quiet; `tests/test_prometheus_alerts.py` fails when one is missing. In 0.21.0
+`TerminatorDetailsRateLimited` became `TerminatorStravaRateLimited`, for any caller, and
+`TerminatorFollowupsFailing` one alert per kind of follow-up.
 
 `TerminatorCountersUnreadable` should never fire: only terminator writes the
 `metrics:counters` hash. If it does, the API's logs name the bad field
@@ -56,7 +70,7 @@ served meanwhile.
 
 terminator's own metrics are named `terminator_` plus what they're about, and carry a
 `component` label: `worker` for what jobs count (in Redis), `api` for what the API counts or
-reads at each scrape. Everything is served by the API's `/metrics`, so that label, not the
+reads at each scrape. Calls to Strava are counted by both, each with its own `component`. Everything is served by the API's `/metrics`, so that label, not the
 scrape target, says where a number came from: filter on it in Grafana
 (`{component="worker"}`). The HTTP metrics keep the instrumentator's standard names, and
 `process_*` and `python_*` prometheus_client's, without the label.
@@ -67,12 +81,29 @@ the exposition writes them). The full list is in the main README.
 | Kind | Example | Use it with |
 | --- | --- | --- |
 | Counter, counted by the API as things happen | `http_requests_total{handler="/api/v1/activities",method="GET",status="200"} 42`<br>`terminator_auth_logins_total{component="api",result="failure",via="web"} 3` | `rate()`, `increase()` |
-| Counter, counted by the worker in Redis, read at each scrape | `terminator_followups_total{component="worker",kind="details",result="fetched"} 120`<br>`terminator_strava_syncs_total{component="worker",kind="incremental",result="done"} 31` | `rate()`, `increase()` (a Redis loss is a reset, which both handle) |
+| Counter, counted by the worker in Redis, read at each scrape | `terminator_details_fetches_total{component="worker",result="fetched"} 120`<br>`terminator_strava_syncs_total{component="worker",kind="incremental",result="done"} 31` | `rate()`, `increase()` (a Redis loss is a reset, which both handle) |
+| Counter, counted in Redis by whichever process did it | `terminator_strava_responses_total{caller="sync",component="worker",endpoint="/athlete/activities",status="200"} 87`<br>`terminator_strava_responses_total{caller="rename",component="api",endpoint="/activities/{id}",status="200"} 2` | `rate()`, `increase()`; `sum by (component)` for each process |
 | Histogram | `http_request_duration_seconds_bucket{handler="/api/v1/activities",le="0.1",method="GET"} 40` | `histogram_quantile()` |
-| Gauge, counted from the database at each scrape | `terminator_users{component="api",state="active"} 4`<br>`terminator_activities{component="api",state="missing_details"} 950` | compare directly, `delta()` |
+| Gauge, counted from the database at each scrape | `terminator_users{component="api",state="active"} 4`<br>`terminator_activities_missing_details{component="api"} 950` | compare directly, `delta()` |
 | Gauge, read from Redis at each scrape | `terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting"} 0`<br>`terminator_details_paused{component="api"} 0`, `terminator_details_slots_used{component="api"} 120` | compare directly, or against its limit (`terminator_details_slots_per_day`) |
-| Info | `terminator_build_info{component="api",version="0.20.0"} 1` | joining the version onto other series |
+| Gauge, a limit and its use beside it | `terminator_strava_rate_limit{component="api",scope="read",window="daily"} 1000`<br>`terminator_strava_rate_limit_used{component="api",scope="read",window="daily"} 312` | divide: `..._used / terminator_strava_rate_limit` |
+| Info | `terminator_build_info{component="api",version="0.21.0"} 1` | joining the version onto other series |
 
 Every series of a counter or gauge is reported from the start, at 0, so an alert on
 `increase(...) > 0` works before the first event. Labels only ever come from small fixed sets
 (results, kinds, states), never ids or names.
+
+## The Grafana dashboard
+
+[`grafana-dashboard.json`](grafana-dashboard.json) has rows for an overview (up, version,
+users, activities), the API (requests by status, the slowest routes, logins and sign-ups),
+jobs (by state, failures, syncs, Strava webhook events, weather and air quality lookups,
+webhook deliveries), Strava's API (answers by status, caller and endpoint, rate limits used,
+429s), full details (today's quota, the nightly trickle, what was queued or refused, details
+jobs' results, pauses and activities still missing details), and webhooks and Redis.
+
+Import it in Grafana (Dashboards › New › Import, upload the file), then pick your Prometheus
+data source at the top. The `job` box is the scrape job's name (`terminator`, as in the main
+README's scrape config). Its uid is `terminator`, so importing a newer copy replaces it.
+`tests/test_prometheus_alerts.py` checks that every panel uses only metrics `/metrics` serves
+and that panels don't overlap.

@@ -27,6 +27,7 @@ from app.core.security import decrypt, encrypt
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, StravaGear, User
 from app.models.strava import gear_kind
+from app.services.strava_metrics import calls_strava_as, record_response
 
 log = structlog.get_logger(__name__)
 
@@ -52,6 +53,9 @@ def new_client(access_token: str | None = None) -> Client:
     # row lock, and store the rotated refresh token, so turn its auto-refresh off.
     client.protocol.client_id = None
     client.protocol.client_secret = None
+    # Count every response (status, endpoint, caller) and keep Strava's rate-limit headers,
+    # for /metrics (app/services/strava_metrics.py).
+    client.protocol.rsession.hooks["response"].append(record_response)
     return client
 
 
@@ -79,6 +83,7 @@ def can_write(account: StravaAccount) -> bool:
     return WRITE_SCOPE in (account.scope or "").split(",")
 
 
+@calls_strava_as("link")
 def exchange_code(code: str) -> tuple[dict[str, Any], SummaryAthlete]:
     """Swap an OAuth code for tokens. Returns (token info, athlete)."""
     settings = get_settings()
@@ -540,6 +545,7 @@ def is_full_sync(account: StravaAccount | None, full: bool) -> bool:
     return full or account is None or account.last_synced_at is None
 
 
+@calls_strava_as("sync")
 def sync_activities(
     session: Session, user_id: uuid.UUID, full: bool = False, on_new: OnNew | None = None
 ) -> dict[str, Any]:
@@ -647,6 +653,7 @@ def sync_activities(
     }
 
 
+@calls_strava_as("unlink")
 def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
     """Revoke our access at Strava, then forget the tokens. Synced activities are kept.
 
@@ -675,6 +682,7 @@ def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
 # anything.
 
 
+@calls_strava_as("event")
 def sync_one_activity(
     session: Session, athlete_id: int, activity_id: int, on_new: OnNew | None = None
 ) -> bool:
@@ -709,6 +717,7 @@ def sync_one_activity(
     return True
 
 
+@calls_strava_as("event")
 def delete_activity(session: Session, athlete_id: int, activity_id: int) -> bool:
     """Delete our copy only if it belongs to this athlete and Strava no longer has it."""
     row = session.exec(
@@ -730,6 +739,7 @@ def delete_activity(session: Session, athlete_id: int, activity_id: int) -> bool
     return False
 
 
+@calls_strava_as("event")
 def unlink_if_revoked(session: Session, athlete_id: int) -> bool:
     """Unlink only if Strava confirms the athlete really revoked our access."""
     account = get_account_by_athlete(session, athlete_id)
@@ -795,6 +805,7 @@ def rename_activity_now(
         rename_activity(session, user_id, strava_id, name, preset)
 
 
+@calls_strava_as("rename")
 def rename_activity(
     session: Session, user_id: uuid.UUID, strava_id: int, name: str, preset: bool = False
 ) -> None:
@@ -835,6 +846,7 @@ def edit_activity_now(user_id: uuid.UUID, strava_id: int, changes: ActivityChang
         edit_activity(session, user_id, strava_id, changes)
 
 
+@calls_strava_as("edit")
 def edit_activity(
     session: Session, user_id: uuid.UUID, strava_id: int, changes: ActivityChanges
 ) -> None:
@@ -880,6 +892,7 @@ def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> D
     return current
 
 
+@calls_strava_as("on_demand")
 def fetch_description_now(user_id: uuid.UUID, strava_id: int) -> str | None:
     """An activity's description from Strava (the summaries syncs store have none), for the
     edit form. Raises EditError like an edit would. Run it in a threadpool."""
@@ -890,6 +903,7 @@ def fetch_description_now(user_id: uuid.UUID, strava_id: int) -> str | None:
         return _fetch_detail(session, account, strava_id).description
 
 
+@calls_strava_as("on_demand")
 def fetch_details_now(user_id: uuid.UUID, strava_id: int) -> None:
     """Fetch an activity's full details from Strava and store them, filling what summaries
     lack (calories, the description). Needs no write permission. Raises EditError (the
@@ -914,6 +928,7 @@ class DetailsFailedError(Exception):
     """Strava couldn't be asked for an activity's details (down, or an unexpected error)."""
 
 
+@calls_strava_as("details")
 def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: bool) -> str:
     """Fetch one stored activity's full details from Strava and store them, for a details
     job. With `only_missing`, an activity that has them already (from the current

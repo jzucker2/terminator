@@ -49,7 +49,7 @@ from app.api.deps import QueueDep, SessionDep, require_api_key
 from app.core import counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
-from app.services import server_settings, webhooks
+from app.services import server_settings, strava_metrics, webhooks
 from app.services.activities import activity_counts
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
@@ -63,11 +63,12 @@ METRICS_PATH = "/metrics"
 # prometheus_client's process_* and python_* theirs, so ready-made dashboards work.
 NAMESPACE = "terminator"
 # Which process counted or measured each of terminator's own metrics, as their `component`
-# label: everything is served by the API's /metrics, so the scrape target can't tell. "worker":
-# the counters jobs keep in Redis (app/core/counters.py). "api": what the API counts as it
-# happens, and what it reads from the database or Redis at each scrape.
-API = "api"
-WORKER = "worker"
+# label: everything is served by the API's /metrics, so the scrape target can't tell. Counts
+# in Redis (app/core/counters.py) carry the process that made them ("worker" for jobs, "api"
+# for Strava calls the API makes). "api" too for what the API counts as it happens, and what
+# it reads from the database or Redis at each scrape.
+API = counters.API
+WORKER = counters.WORKER
 AUTH_VIAS = ("web", "api", "device", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
@@ -110,12 +111,13 @@ class RedisReading:
 
     counters: counters.Values
     details: followups.DetailsState
+    strava_limits: list[strava_metrics.RateLimit]
 
 
 class RedisCollector(Collector):
-    """Serves the last scrape's RedisReading: the worker's counters (app/core/counters.py)
-    and where full details jobs stand. Nothing at all when Redis couldn't be read, so
-    alerts on absent() notice, rather than counts that look current."""
+    """Serves the last scrape's RedisReading: the counters in Redis (app/core/counters.py),
+    where full details jobs stand, and Strava's rate limits. Nothing at all when Redis
+    couldn't be read, so alerts on absent() notice, rather than counts that look current."""
 
     def __init__(self) -> None:
         self.reading: RedisReading | None = None
@@ -131,11 +133,11 @@ class RedisCollector(Collector):
                 labels=("component", *counter.labels),
             )
             for values, value in counters.label_values(reading.counters.samples, counter):
-                family.add_metric([WORKER, *values], value)
+                family.add_metric(values, value)  # component (stored with the count) first
             yield family
         yield _api_gauge(
             f"{NAMESPACE}_counters_unreadable",
-            "Fields of the worker's counters in Redis (metrics:counters) that couldn't be read "
+            "Fields of the counters in Redis (metrics:counters) that couldn't be read "
             "at this scrape, so were skipped; should be 0 (see the logs: counters.unreadable)",
             reading.counters.unreadable,
         )
@@ -151,6 +153,23 @@ class RedisCollector(Collector):
             "terminator_details_slots_per_day",
             d.slots_today,
         )
+        limit = GaugeMetricFamily(
+            f"{NAMESPACE}_strava_rate_limit",
+            "Strava's rate limit, as of its last answer for that scope, by scope (all requests, "
+            "or reads) and window (15m, daily); absent until Strava has answered",
+            labels=["component", "scope", "window"],
+        )
+        used = GaugeMetricFamily(
+            f"{NAMESPACE}_strava_rate_limit_used",
+            "How much of terminator_strava_rate_limit is used, as of Strava's last answer for "
+            "that scope (0 once that window has reset: 15 minutes, or midnight UTC)",
+            labels=["component", "scope", "window"],
+        )
+        for r in reading.strava_limits:
+            limit.add_metric([API, r.scope, r.window], r.limit)
+            used.add_metric([API, r.scope, r.window], r.used)
+        yield limit
+        yield used
         yield _api_gauge(
             f"{NAMESPACE}_details_trickle_claimed",
             "How much of tonight's terminator_details_trickle_per_night the nightly trickle "
@@ -187,7 +206,7 @@ class Metrics:
         # Recorded through app.core.auth_events, which works with metrics on or off.
         self.logins = Counter(
             "auth_logins",
-            "Login attempts, by how (web, api, refresh) and outcome",
+            "Login attempts, by how (web, api, device, refresh) and outcome",
             ["component", "via", "result"],
             namespace=NAMESPACE,
             registry=self.registry,
@@ -206,10 +225,26 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Gauges with a `state` label only where the states don't overlap, so summing over
+        # it means something; a subset (superusers, activities missing details) is its own.
         self.users = Gauge(
             "users",
-            "Accounts by state (active, inactive, superuser, strava_linked), at scrape time",
+            "Accounts by state (active, inactive), at scrape time",
             ["component", "state"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.superusers = Gauge(
+            "superusers",
+            "Active accounts that are superusers, of terminator_users, at scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.strava_accounts = Gauge(
+            "strava_accounts",
+            "Linked Strava accounts, at scrape time",
+            ["component"],
             namespace=NAMESPACE,
             registry=self.registry,
         )
@@ -225,9 +260,17 @@ class Metrics:
         # exception to keeping scrapes cheap (agreed; see AGENTS.md's metrics rules).
         self.activities = Gauge(
             "activities",
-            "Stored Strava activities (stored), and how many still need full details "
-            "(missing_details: none yet, or from an older details version), at scrape time",
-            ["component", "state"],
+            "Stored Strava activities, at scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.activities_missing_details = Gauge(
+            "activities_missing_details",
+            "Stored Strava activities that backfills and the trickle would still fetch full "
+            "details for (none yet, or from an older details version), of "
+            "terminator_activities, at scrape time",
+            ["component"],
             namespace=NAMESPACE,
             registry=self.registry,
         )
@@ -289,7 +332,9 @@ class Metrics:
 
 
 def _read_redis(redis: Redis) -> RedisReading:
-    return RedisReading(counters.read(redis), followups.details_state(redis))
+    return RedisReading(
+        counters.read(redis), followups.details_state(redis), strava_metrics.rate_limits(redis)
+    )
 
 
 def metrics_router(metrics: Metrics) -> APIRouter:
@@ -299,10 +344,14 @@ def metrics_router(metrics: Metrics) -> APIRouter:
 
     @router.get(METRICS_PATH, include_in_schema=False, dependencies=[scraper])
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
-        for state, n in (await user_counts(session)).items():
-            metrics.users.labels(API, state).set(n)
-        for state, n in (await activity_counts(session)).items():
-            metrics.activities.labels(API, state).set(n)
+        users = await user_counts(session)
+        for state in ("active", "inactive"):
+            metrics.users.labels(API, state).set(users[state])
+        metrics.superusers.labels(API).set(users["superuser"])
+        metrics.strava_accounts.labels(API).set(users["strava_linked"])
+        activities = await activity_counts(session)
+        metrics.activities.labels(API).set(activities["stored"])
+        metrics.activities_missing_details.labels(API).set(activities["missing_details"])
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
