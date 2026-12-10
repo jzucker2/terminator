@@ -366,6 +366,14 @@ def test_deploy_leaves_the_apis_minimum_instances_alone_unless_given(cloud: Clou
     assert flag(service, "--min-instances") == "0"
 
 
+def test_deploy_stops_if_it_cant_read_the_project_number(cloud: Cloud) -> None:
+    """Rather than deploy with a run.app address missing it (STRAVA_REDIRECT_URI)."""
+    set_up(cloud)
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False, FAKE_FAIL="projects describe")
+    assert done.returncode != 0 and "couldn't read project my-proj's number" in done.stderr
+    assert not cloud.where("deploy")
+
+
 def test_deploy_wants_an_https_public_url(cloud: Cloud) -> None:
     set_up(cloud)
     for url in ["http://terminator.example.com", "terminator.example.com", "https://a b"]:

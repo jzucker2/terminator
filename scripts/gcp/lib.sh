@@ -152,12 +152,16 @@ image() {
 # The address people use: PUBLIC_URL if given (--public-url), else Cloud Run's for the service,
 # https://<service>-<project number>.<region>.run.app.
 public_url() {
+  local number
   if [[ -n ${PUBLIC_URL:-} ]]; then
     [[ $PUBLIC_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
       die "--public-url must be an https:// address, like https://terminator.example.com"
     echo "${PUBLIC_URL%/}"
   else
-    echo "https://$SERVICE-$(gq projects describe "$PROJECT" --format="value(projectNumber)").$REGION.run.app"
+    number=$(gq projects describe "$PROJECT" --format="value(projectNumber)") ||
+      die "couldn't read project $PROJECT's number (for the run.app address)"
+    [[ $number =~ ^[0-9]+$ ]] || die "unexpected project number for $PROJECT: $number"
+    echo "https://$SERVICE-$number.$REGION.run.app"
   fi
 }
 
