@@ -83,7 +83,16 @@ Delete the subscription when the tunnel goes, or Strava keeps sending to it.
 ## Upgrading from 0.24.0 or earlier
 
 Until 0.25.0 the address was `/api/v1/strava/webhook`, without the token, and anyone could send
-events to it. That address is gone: an existing subscription to it stops getting through. Delete
-it (`python -m app.strava_webhook_cli delete <id>`, the id from `list`), check the token is
-at least 16 letters, digits, `-` or `_` (or replace it with a fresh one, as above), and
-subscribe again. Until then, with the webhook on and a shorter token, the API won't start.
+events to it. That address is gone: an existing subscription to it stops getting through. With
+the webhook on, in this order:
+
+1. Before upgrading, check `STRAVA_WEBHOOK_VERIFY_TOKEN` in `.env` is at least 16 letters,
+   digits, `-` or `_`; if not (`change-me`, say), replace it with what
+   `docker compose run --rm --no-deps api python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`
+   prints. With a shorter one, 0.25.0's API won't start, and neither will the commands below.
+2. Upgrade, as [Deploying](deploy/index.md#5-upgrading) says (the new `TERMINATOR_VERSION`,
+   `docker compose pull`, `docker compose up -d`).
+3. Replace the subscription: `docker compose exec api python -m app.strava_webhook_cli list`
+   shows the old one's id; `delete <id>` it, then `subscribe` as above.
+4. Put the new id in `.env` as `STRAVA_WEBHOOK_SUBSCRIPTION_ID` (the old id there would refuse
+   the new subscription's events), and `docker compose up -d` again.

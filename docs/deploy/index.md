@@ -106,7 +106,8 @@ docker compose up -d
 ```
 
 `migrate` runs first and the API and worker start only once it succeeds. Read the release
-notes before skipping several versions.
+notes before skipping several versions. To 0.25.0 or later with the Strava webhook on, see
+[upgrading the webhook](../strava-webhook.md#upgrading-from-0240-or-earlier) first.
 
 ## 6. Backups
 
