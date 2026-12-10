@@ -4,6 +4,8 @@ Pages are Markdown (MyST). The reference pages under reference/ are written from
 before each build (_ext/generate.py) and aren't in git.
 """
 
+import html
+import os
 import sys
 from pathlib import Path
 
@@ -11,10 +13,25 @@ DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
 sys.path.insert(0, str(DOCS / "_ext"))  # terminator_docs
 
+SITE = "https://jzucker2.github.io/terminator/"
+
 project = "terminator"
+copyright = "2026 Jordan Zucker (MIT License)"
 release = version = (ROOT / "VERSION").read_text().strip()
 html_title = f"terminator {release}"
-html_baseurl = "https://jzucker2.github.io/terminator/"
+html_baseurl = SITE
+
+# A preview of unreleased docs (DOCS_PREVIEW=<branch>): CI's docs artifact, and /preview/ on
+# the site when the Docs workflow is given a branch. A banner says so, and links the release.
+PREVIEW = os.environ.get("DOCS_PREVIEW", "").strip()
+html_theme_options: dict[str, str] = {}
+if PREVIEW:
+    html_title = f"terminator preview ({PREVIEW})"
+    html_baseurl = f"{SITE}preview/"
+    html_theme_options["announcement"] = (
+        f"Preview of <code>{html.escape(PREVIEW)}</code>: not released yet. "
+        f'<a href="{SITE}">Docs for the latest release</a>'
+    )
 
 extensions = ["myst_parser", "terminator_docs"]
 source_suffix = {".md": "markdown"}

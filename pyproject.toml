@@ -3,6 +3,7 @@ name = "terminator"
 version = "0.22.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
+license = "MIT"
 dependencies = [
     "alembic>=1.20.1",
     "cryptography>=51.0.1",

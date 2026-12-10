@@ -64,9 +64,19 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       # Strict: a broken link between pages, a missing anchor or a bad code block fails it.
+      # Built as a preview (a banner naming the branch), since it's also the download below.
       - run: make docs
+        env:
+          DOCS_PREVIEW: ${{ github.head_ref || github.ref_name }}
       # What the site would publish: no secrets (gitleaks, Docker).
       - run: make docs-secrets-check
+      # A preview to read: the built site as a download on the run's summary page. Unzip it and
+      # serve the folder (python3 -m http.server -d <folder>), then open http://localhost:8000.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-preview
+          path: docs/_build/html
+          retention-days: 14
 
   docs-links:
     name: Docs links (make docs-linkcheck)

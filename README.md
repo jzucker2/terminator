@@ -57,3 +57,7 @@ make check          # lint + tests (tests need Docker for testcontainers)
 make alerts-check   # check docs/prometheus/alerts.yml and run its tests with promtool (Docker)
 make docs           # build the docs site (strict); make docs-serve to read it locally
 ```
+
+## License
+
+[MIT](LICENSE).

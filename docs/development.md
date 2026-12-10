@@ -53,6 +53,15 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   runs on `master` and checks out the tag, because the `github-pages` environment only takes
   deployments from the default branch. Turn Pages on once: Settings > Pages > Source:
   "GitHub Actions".
+- Docs previews, for unreleased changes:
+  - Every CI run uploads the built site, with a banner naming the branch, as `docs-preview`
+    on the run's summary page (kept 14 days). Unzip it, run
+    `python3 -m http.server -d <folder>` and open http://localhost:8000. Locally,
+    `DOCS_PREVIEW=<name> make docs` builds the same.
+  - To publish one: Actions > Docs > Run workflow (on `master`) with a branch in "preview".
+    The site keeps the latest release at its root and adds that branch's docs at
+    [/preview/](https://jzucker2.github.io/terminator/preview/). Pages holds one site, so the
+    next publish without a preview (every release's) removes it.
 - Dependabot keeps Actions, Python deps and the base image current.
 
 ## Versioning and releases

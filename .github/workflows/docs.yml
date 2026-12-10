@@ -7,12 +7,20 @@ name: Docs
 #
 # It runs on master and checks out the tag, because the github-pages environment only takes
 # deployments from the default branch. Needs Settings > Pages > Source: "GitHub Actions".
+#
+# Given a branch as `preview`, it also builds that branch's docs into /preview/ (with a banner
+# saying they aren't released). Pages holds one site, so each publish replaces it whole: a
+# preview lasts until the next run without one (every release's, for instance).
 
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag to publish (e.g. v0.22.0); empty for the latest release"
+        required: false
+        default: ""
+      preview:
+        description: "Branch to publish unreleased at /preview/ (e.g. master); empty for none"
         required: false
         default: ""
 
@@ -50,7 +58,31 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make docs
-      # Never publish a secret: scan what's about to go out (gitleaks, Docker).
+      - name: Check the preview branch
+        if: inputs.preview != ''
+        env:
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          if [[ ! "$PREVIEW" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format --branch "$PREVIEW" >/dev/null; then
+            echo "::error::Not a branch name: '$PREVIEW'"
+            exit 1
+          fi
+          echo "Preview of \`$PREVIEW\` at /preview/" >> "$GITHUB_STEP_SUMMARY"
+      - if: inputs.preview != ''
+        uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ inputs.preview }}
+          path: preview-src
+      - name: Build the preview into /preview/
+        if: inputs.preview != ''
+        env:
+          DOCS_PREVIEW: ${{ inputs.preview }}
+        run: |
+          cd preview-src
+          uv sync --locked
+          make docs
+          cp -R docs/_build/html ../docs/_build/html/preview
+      # Never publish a secret: scan what's about to go out, preview included (gitleaks, Docker).
       - run: make docs-secrets-check
       - uses: actions/upload-pages-artifact@v5
         with:

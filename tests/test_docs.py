@@ -138,3 +138,17 @@ def test_links_to_repo_files_point_at_files_that_exist():
     for page in _pages():
         for path in REPO_LINK.findall(page.read_text()):
             assert (ROOT / path.rstrip("/")).exists(), f"{page.name} links to missing {path}"
+
+
+def test_a_preview_build_says_so_and_escapes_the_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+
+    monkeypatch.setenv("DOCS_PREVIEW", "x<script>")
+    conf = runpy.run_path(str(ROOT / "docs" / "conf.py"))
+    banner = conf["html_theme_options"]["announcement"]
+    assert "x&lt;script&gt;" in banner and "<script>" not in banner
+    assert conf["html_baseurl"].endswith("/preview/")
+
+    monkeypatch.delenv("DOCS_PREVIEW")
+    released = runpy.run_path(str(ROOT / "docs" / "conf.py"))
+    assert "announcement" not in released["html_theme_options"]

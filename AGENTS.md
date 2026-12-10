@@ -463,6 +463,9 @@ pages, not the README.
 - `make docs` builds strict (`-W`): a broken link between pages, a missing anchor or a bad
   code block fails it, and CI runs it. `make docs-linkcheck` checks outside links (CI too).
   `make docs-secrets-check` scans the built site for secrets (CI, and before publishing).
+- Previews of unreleased docs: `DOCS_PREVIEW=<branch> make docs` adds a banner (`docs/conf.py`).
+  CI uploads one for every run (`docs-preview`), and the Docs workflow's `preview` input
+  publishes a branch at `/preview/` beside the release (docs/development.md).
 
 ## Tests
 
