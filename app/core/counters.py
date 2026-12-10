@@ -1,10 +1,14 @@
-"""Counters the worker (and anything else without /metrics) adds to, kept in Redis.
+"""Counters kept in Redis, which the worker (and the API, for what both do) adds to.
 
 The worker never loads prometheus_client (see app/core/metrics.py), so what happens in jobs
 is counted here instead: one Redis hash, a field per counter and labels, added to with
 HINCRBY. The API's /metrics reads them all at each scrape and serves them as Prometheus
 counters (`read`). If Redis loses them, they start again from 0, which Prometheus treats as
-a counter reset (rate() and increase() handle it).
+a counter reset (rate() and increase() handle it). Work that both processes do (calling
+Strava) counts here from the API too, so the two add up in one place.
+
+Each count carries the `component` label of the process that made it: "worker" once the
+worker's entry point calls `set_component("worker")`, "api" otherwise.
 
 Labels must come from a small fixed set (results, kinds), never ids, names or error text:
 every distinct set is a time series kept forever. List a counter's expected labels in
@@ -26,13 +30,24 @@ from redis.exceptions import RedisError
 log = structlog.get_logger(__name__)
 
 COUNTERS_KEY = "metrics:counters"
+API = "api"
+WORKER = "worker"
+# Which process this is (see the module docstring). Counts stored by 0.20.0 have no
+# component: only the worker wrote them, so they're read as "worker".
+_component = API
+
+
+def set_component(component: str) -> None:
+    """Mark this process (the worker's entry point calls it with "worker")."""
+    global _component
+    _component = component
 
 
 @dataclass(frozen=True)
 class Counter:
     name: str  # Prometheus adds _total
     help: str
-    labels: tuple[str, ...]
+    labels: tuple[str, ...]  # besides `component`, which every count has
 
 
 FOLLOWUPS = Counter(
@@ -70,6 +85,18 @@ STRAVA_EVENTS = Counter(
 ACTIVITIES_NEW = Counter(
     "activities_new", "New activities stored, from syncs and Strava webhook events", ()
 )
+STRAVA_RESPONSES = Counter(
+    "strava_responses",
+    "Responses from Strava's API, by status code, endpoint (ids replaced by {id}) and what "
+    "made the call (caller)",
+    ("status", "endpoint", "caller"),
+)
+STRAVA_RATE_LIMITED = Counter(
+    "strava_rate_limited",
+    "Strava answers of 429 (a rate limit used up), by what made the call; also in "
+    "strava_responses_total, but here every caller starts at 0 for alerts",
+    ("caller",),
+)
 
 COUNTERS = (
     FOLLOWUPS,
@@ -79,6 +106,23 @@ COUNTERS = (
     STRAVA_SYNCS,
     STRAVA_EVENTS,
     ACTIVITIES_NEW,
+    STRAVA_RESPONSES,
+    STRAVA_RATE_LIMITED,
+)
+# What calls Strava (the `caller` label), by the process that does it; anything else is
+# "other". Set with strava.calls_strava_as.
+STRAVA_CALLERS = {
+    API: ("link", "unlink", "rename", "edit", "on_demand", "other"),
+    WORKER: ("sync", "event", "details", "other"),
+}
+# Strava's endpoints we call (the `endpoint` label); any other path is "other".
+STRAVA_ENDPOINTS = (
+    "/athlete",
+    "/athlete/activities",
+    "/activities/{id}",
+    "/gear/{id}",
+    "/oauth/token",
+    "/oauth/deauthorize",
 )
 # A Strava webhook event's object types and aspects; anything else is counted as "other".
 EVENT_OBJECTS = ("activity", "athlete")
@@ -101,25 +145,44 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
     "air_quality": ("stored", "none", "skipped", "error"),
     "webhook": ("sent", "failed", "gone", "inactive", "off", "paused", "error"),
 }
+
+
+def _worker(label_sets: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [{"component": WORKER, **labels} for labels in label_sets]
+
+
+# Every series reported at 0 before it's counted, so alerts on increase() work from the start:
+# full label sets, `component` included. strava_responses_total is the exception: its status,
+# endpoint and caller combinations appear as they happen (alert on strava_rate_limited_total).
 KNOWN: dict[str, list[dict[str, str]]] = {
-    FOLLOWUPS.name: [
-        {"kind": k, "result": r} for k, results in FOLLOWUP_RESULTS.items() for r in results
+    FOLLOWUPS.name: _worker(
+        [{"kind": k, "result": r} for k, results in FOLLOWUP_RESULTS.items() for r in results]
+    ),
+    DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
+    DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
+    TRICKLE_STARTED.name: _worker([{}]),
+    STRAVA_SYNCS.name: _worker(
+        [
+            {"kind": k, "result": r}
+            for k in ("full", "incremental")
+            for r in ("done", "aborted", "error")
+        ]
+    ),
+    STRAVA_EVENTS.name: _worker(
+        [
+            {"object_type": o, "aspect": a, "result": r}
+            for o, aspects in (("activity", EVENT_ASPECTS), ("athlete", ("update",)))
+            for a in aspects
+            for r in ("handled", "error")
+        ]
+    ),
+    ACTIVITIES_NEW.name: _worker([{}]),
+    STRAVA_RESPONSES.name: [],
+    STRAVA_RATE_LIMITED.name: [
+        {"component": component, "caller": caller}
+        for component, callers in STRAVA_CALLERS.items()
+        for caller in callers
     ],
-    DETAILS_QUEUED.name: [{"by": "backfill"}, {"by": "trickle"}],
-    DETAILS_NO_SLOT.name: [{"by": "backfill"}, {"by": "trickle"}],
-    TRICKLE_STARTED.name: [{}],
-    STRAVA_SYNCS.name: [
-        {"kind": k, "result": r}
-        for k in ("full", "incremental")
-        for r in ("done", "aborted", "error")
-    ],
-    STRAVA_EVENTS.name: [
-        {"object_type": o, "aspect": a, "result": r}
-        for o, aspects in (("activity", EVENT_ASPECTS), ("athlete", ("update",)))
-        for a in aspects
-        for r in ("handled", "error")
-    ],
-    ACTIVITIES_NEW.name: [{}],
 }
 
 
@@ -134,7 +197,7 @@ def add(redis: Redis, counter: Counter, n: int = 1, **labels: str) -> None:
     if set(labels) != set(counter.labels):
         raise ValueError(f"{counter.name} takes labels {counter.labels}, not {sorted(labels)}")
     try:
-        redis.hincrby(COUNTERS_KEY, _field(counter, labels), n)
+        redis.hincrby(COUNTERS_KEY, _field(counter, {"component": _component, **labels}), n)
     except RedisError as e:
         log.warning("counters.add_failed", counter=counter.name, error=type(e).__name__)
 
@@ -142,7 +205,8 @@ def add(redis: Redis, counter: Counter, n: int = 1, **labels: str) -> None:
 @dataclass(frozen=True)
 class Sample:
     counter: Counter
-    labels: dict[str, str]
+    component: str
+    labels: dict[str, str]  # the counter's own, without component
     value: int
 
 
@@ -167,10 +231,11 @@ def _parse(field: str, value: bytes | str, by_name: dict[str, Counter]) -> Sampl
         or total < 0
     ):
         raise ValueError("not name{json labels} with a whole number")
+    component = labels.pop("component", WORKER)  # none: stored by 0.20.0, the worker
     counter = by_name.get(name)
     if counter is None or set(labels) != set(counter.labels):
         return None
-    return Sample(counter, labels, total)
+    return Sample(counter, component, labels, total)
 
 
 def read(redis: Redis) -> Values:
@@ -183,7 +248,8 @@ def read(redis: Redis) -> Values:
     }
     for raw, n in redis.hgetall(COUNTERS_KEY).items():
         found[raw.decode(errors="replace") if isinstance(raw, bytes) else raw] = n
-    samples, unreadable = [], 0
+    samples: dict[tuple[str, str, tuple[tuple[str, str], ...]], Sample] = {}
+    unreadable = 0
     for field, value in found.items():
         try:
             sample = _parse(field, value, by_name)
@@ -192,14 +258,24 @@ def read(redis: Redis) -> Values:
             log.warning("counters.unreadable", key=COUNTERS_KEY, field=field[:200])
             continue
         if sample is not None:
-            samples.append(sample)
-    return Values(samples, unreadable)
+            # A 0.20.0 field (no component) and today's for the same series add up.
+            key = (sample.counter.name, sample.component, tuple(sorted(sample.labels.items())))
+            if key in samples:
+                sample = Sample(
+                    sample.counter,
+                    sample.component,
+                    sample.labels,
+                    samples[key].value + sample.value,
+                )
+            samples[key] = sample
+    return Values(list(samples.values()), unreadable)
 
 
 def label_values(samples: Iterable[Sample], counter: Counter) -> list[tuple[list[str], int]]:
-    """A counter's samples as label values in its label order, for prometheus_client."""
+    """A counter's samples as label values (component first, then its own in order), for
+    prometheus_client."""
     return [
-        ([s.labels.get(k, "") for k in counter.labels], s.value)
+        ([s.component, *(s.labels.get(k, "") for k in counter.labels)], s.value)
         for s in samples
         if s.counter is counter
     ]

@@ -725,8 +725,8 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
 recommends, so typing `terminator_` in Grafana or Prometheus finds them all. Each has a
 `component` label saying which process counted or measured it: `worker` for the counts jobs
 keep in Redis, `api` for everything the API counts itself or reads from the database or Redis
-at each scrape. (Everything is served by the API's `/metrics`, so the scrape target alone
-can't tell.) The HTTP metrics keep the standard names of
+at each scrape. Counts of calls to Strava come from both, each with the process that made the
+call. (Everything is served by the API's `/metrics`, so the scrape target alone can't tell.) The HTTP metrics keep the standard names of
 [prometheus-fastapi-instrumentator](https://github.com/trallnag/prometheus-fastapi-instrumentator),
 and `process_*` and `python_*` prometheus_client's, so ready-made dashboards for those work.
 
@@ -778,6 +778,25 @@ all of them gained the `component` label.
     skipped, so every other count is still served, and logged as `counters.unreadable` with
     its name. Remove it with `redis-cli HDEL metrics:counters '<field>'` (in the Redis
     container: `docker compose exec redis redis-cli ...`).
+- **Calls to Strava**, from the API and the worker alike (a response hook on every Strava
+  client, `app/services/strava_metrics.py`), counted in Redis and served at each scrape:
+  - `terminator_strava_responses_total{status, endpoint, caller}`: every answer from Strava's
+    API. `status` is the code (`200`, `404`, `429`, `500`, ...); `endpoint` the path with ids
+    replaced (`/athlete/activities`, `/activities/{id}`, `/gear/{id}`, `/oauth/token`, ...;
+    anything else is `other`); `caller` what made the call: in the worker `sync`, `event`
+    (a Strava webhook event) or `details`, in the API `link`, `unlink`, `rename`, `edit` or
+    `on_demand` (full details fetched while you wait), and `other` for anything else (such as a
+    token refresh on its own). Series appear as calls happen, not at 0.
+  - `terminator_strava_rate_limited_total{caller}`: Strava's 429 answers (a rate limit used
+    up), also in the counter above, but reported at 0 from the start for every caller of each
+    process, for alerts.
+  - `terminator_strava_rate_limit{scope, window}` and `terminator_strava_rate_limit_used{scope,
+    window}`: Strava's rate limits and how much of them is used, from the headers of its last
+    answer (`X-RateLimit-*` is `scope="all"`, `X-ReadRateLimit-*` `scope="read"`; `window`
+    `15m` or `daily`). Usage reads as 0 once its window has reset (Strava's 15 minutes start
+    on the quarter hour, its days at midnight UTC). Shared by every user. Absent until Strava
+    has answered once (kept in Redis, so a restart keeps them). Divide them in PromQL:
+    `terminator_strava_rate_limit_used / terminator_strava_rate_limit > 0.9`.
 - **Where full details stand**, read at each scrape: `terminator_details_paused` (1 while details jobs
   wait out a Strava rate limit), `terminator_details_slots_used` of `terminator_details_slots_per_day` (start times
   given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `terminator_details_trickle_claimed` of
@@ -800,16 +819,19 @@ all of them gained the `component` label.
   settings or in the env examples.
 
 Some alerts these make easy (ready-made rules for all of them, and more, are in
-[docs/prometheus](docs/prometheus/README.md), as a file Prometheus can load):
+[docs/prometheus](docs/prometheus/README.md), as a file Prometheus can load, along with a
+Grafana dashboard):
 
 ```promql
-# Strava rate-limited details jobs
-increase(terminator_followups_total{kind="details", result="rate_limited"}[1h]) > 0
+# Strava answered 429 (a rate limit is used up), by what made the call
+sum by (caller) (increase(terminator_strava_rate_limited_total[15m])) > 0
+# Over 90% of one of Strava's rate limits used, before it refuses anything
+terminator_strava_rate_limit_used / terminator_strava_rate_limit > 0.9
 # Follow-ups failing (retried, but something's wrong)
 sum by (kind) (increase(terminator_followups_total{result=~"error|failed"}[1h])) > 5
 # Backfills and the trickle running out of the day's start times
 increase(terminator_details_no_slot_total[1d]) > 0
-# The worker's counts in Redis were damaged (a field is being skipped)
+# The counts in Redis were damaged (a field is being skipped)
 terminator_counters_unreadable > 0
 # Syncs failing
 increase(terminator_strava_syncs_total{result="error"}[1h]) > 3
@@ -1386,38 +1408,20 @@ Bigger features, roughly in order:
   start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
   webhooks, and activities stored and still missing full details, served by `/metrics`. See
   [Metrics](#metrics).
-- [ ] **Tidy up the metrics, alerts and dashboards.** The names were made consistent in
-  0.20.0 (`terminator_` plus the subject, and a `component` label); what's left:
-  - **Units in names** where they apply (none of today's measure time or size, but new ones
-    will), and a look at whether any name still reads badly before more depend on them.
-  - **More distinct metrics**: split ones that mix different things under one name (say,
-    webhook deliveries out of `terminator_followups_total`, or the `terminator_details_*`
-    gauges into fewer), and check every alert in
-    [docs/prometheus/alerts.yml](docs/prometheus/alerts.yml) still says what it means and
-    has sensible thresholds and severities.
-  - **Dashboards**: a Grafana dashboard (JSON in `docs/prometheus/`, or provisioned) for
-    the API (requests, latency, errors), jobs and follow-ups, Strava syncs and full details
-    (quota used, trickle progress, activities still missing details), and users; plus
-    `promtool test rules` tests (`docs/prometheus/alerts.test.yml`) for every alert, not
-    just the ones that join series.
-- [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
-  429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
-  `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
-  the requests session `new_client` gives stravalib catches them all. Most calls run in the
-  worker, which has no `/metrics` and never loads prometheus_client, so both processes add to
-  counters in Redis (`app/core/counters.py`, as the worker's other counts do) and the API's
-  `/metrics` reads them at scrape time. Strava's calls to our webhook are already counted by the HTTP metrics, by route
-  and status.
-  - **Strava rate limiting as its own event**: today a 429 from Strava is only logged
-    (`strava.gear_fetch_failed error=RateLimitExceeded`, after which a sync stops asking), and
-    a rename or edit that hits it answers `429` with `edit_rate_limited`. The HTTP metrics
-    count that response, but not that Strava caused it. With the counter above it's
-    `terminator_strava_responses_total{status="429"}`, by caller, so you can alert on
-    `increase(...{status="429"}[15m]) > 0`.
-  - **How close we are to the limit**: the same hook records Strava's `X-RateLimit-Limit` and
-    `X-RateLimit-Usage` headers (15-minute and daily, both for all requests and for reads) as
-    gauges, e.g. `terminator_strava_rate_limit_usage{window="15m"}` beside
-    `terminator_strava_rate_limit{window="15m"}`, so an alert can fire before the limit is hit.
+- [x] **Strava response metrics** (0.21.0): every answer from Strava counted by status,
+  endpoint and caller, from the API and the worker (`terminator_strava_responses_total`), 429s
+  on their own (`terminator_strava_rate_limited_total`), and Strava's rate-limit headers as
+  gauges (`terminator_strava_rate_limit`, `terminator_strava_rate_limit_used`), with alerts on
+  both. See [Metrics](#metrics).
+- [x] **Tidy up the metrics, alerts and dashboards** (0.21.0): a Grafana dashboard
+  ([docs/prometheus/grafana-dashboard.json](docs/prometheus/grafana-dashboard.json)), and
+  `promtool test rules` tests that fire, and keep quiet, every alert. Alerts reviewed:
+  `TerminatorDetailsRateLimited` became `TerminatorStravaRateLimited` (any caller), and two
+  Strava alerts were added. No metric was renamed: none measures a time or size (so no unit
+  belongs in a name), webhook deliveries stay a `kind` of `terminator_followups_total` (they
+  run as follow-ups, so their results sum with the others; filter with
+  `kind="webhook"`), and the `terminator_details_*` gauges stay apart, each a number used
+  beside its own limit, as Prometheus recommends over one gauge mixing both.
 - [x] **Interrupted jobs** (0.16.0): syncs and webhook events retry, the worker notices a
   dead job within minutes, full syncs resume, and the worker gets 60 seconds to stop (see
   [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)).

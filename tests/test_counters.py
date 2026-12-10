@@ -7,12 +7,16 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from app.core import counters
 
 
-def count(redis, counter: counters.Counter, **labels: str) -> int:
-    """A counter's current value for these labels (0 if never counted)."""
-    for s in counters.read(redis).samples:
-        if s.counter is counter and s.labels == labels:
-            return s.value
-    return 0
+def count(redis, counter: counters.Counter, component: str | None = None, **labels: str) -> int:
+    """A counter's current value for these labels (0 if never counted), summed over the
+    components that counted it unless one is given."""
+    return sum(
+        s.value
+        for s in counters.read(redis).samples
+        if s.counter is counter
+        and s.labels == labels
+        and (component is None or s.component == component)
+    )
 
 
 def test_counts_add_up_by_labels():
@@ -30,7 +34,10 @@ def test_counts_add_up_by_labels():
 
 def test_known_labels_are_read_as_zero_before_anything_happens():
     samples = counters.read(fakeredis.FakeRedis()).samples
-    seen = {(s.counter.name, tuple(sorted(s.labels.items()))) for s in samples}
+    seen = {
+        (s.counter.name, tuple(sorted({"component": s.component, **s.labels}.items())))
+        for s in samples
+    }
     for name, label_sets in counters.KNOWN.items():
         for labels in label_sets:
             assert (name, tuple(sorted(labels.items()))) in seen
@@ -42,7 +49,8 @@ def test_known_labels_match_each_counters_labels():
     by_name = {c.name: c for c in counters.COUNTERS}
     for name, label_sets in counters.KNOWN.items():
         for labels in label_sets:
-            assert set(labels) == set(by_name[name].labels), name
+            assert set(labels) == {"component", *by_name[name].labels}, name
+            assert labels["component"] in (counters.API, counters.WORKER), name
 
 
 def test_labels_must_be_the_counters_own():
@@ -86,3 +94,27 @@ def test_a_bad_field_is_skipped_and_counted_not_fatal(field, value):
     values = counters.read(redis)
     assert values.unreadable == 1
     assert count(redis, counters.TRICKLE_STARTED) == 1  # the rest are still read
+
+
+def test_counts_from_0_20_0_read_as_the_workers_and_add_up(in_worker):
+    """0.20.0 stored fields without a component (only the worker counted then)."""
+    redis = fakeredis.FakeRedis()
+    redis.hset(counters.COUNTERS_KEY, 'followups{"kind":"weather","result":"stored"}', 4)
+    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
+    labels = {"kind": "weather", "result": "stored"}
+    assert count(redis, counters.FOLLOWUPS, component="worker", **labels) == 5
+    samples = [
+        s
+        for s in counters.read(redis).samples
+        if s.counter is counters.FOLLOWUPS and s.labels == labels
+    ]
+    assert len(samples) == 1
+
+
+def test_each_count_carries_its_process(monkeypatch):
+    redis = fakeredis.FakeRedis()
+    counters.add(redis, counters.STRAVA_RATE_LIMITED, caller="other")
+    monkeypatch.setattr(counters, "_component", counters.WORKER)
+    counters.add(redis, counters.STRAVA_RATE_LIMITED, 2, caller="other")
+    assert count(redis, counters.STRAVA_RATE_LIMITED, component="api", caller="other") == 1
+    assert count(redis, counters.STRAVA_RATE_LIMITED, component="worker", caller="other") == 2

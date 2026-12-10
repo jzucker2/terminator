@@ -49,7 +49,7 @@ from app.api.deps import QueueDep, SessionDep, require_api_key
 from app.core import counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
-from app.services import server_settings, webhooks
+from app.services import server_settings, strava_metrics, webhooks
 from app.services.activities import activity_counts
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
@@ -63,11 +63,12 @@ METRICS_PATH = "/metrics"
 # prometheus_client's process_* and python_* theirs, so ready-made dashboards work.
 NAMESPACE = "terminator"
 # Which process counted or measured each of terminator's own metrics, as their `component`
-# label: everything is served by the API's /metrics, so the scrape target can't tell. "worker":
-# the counters jobs keep in Redis (app/core/counters.py). "api": what the API counts as it
-# happens, and what it reads from the database or Redis at each scrape.
-API = "api"
-WORKER = "worker"
+# label: everything is served by the API's /metrics, so the scrape target can't tell. Counts
+# in Redis (app/core/counters.py) carry the process that made them ("worker" for jobs, "api"
+# for Strava calls the API makes). "api" too for what the API counts as it happens, and what
+# it reads from the database or Redis at each scrape.
+API = counters.API
+WORKER = counters.WORKER
 AUTH_VIAS = ("web", "api", "device", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
@@ -110,6 +111,7 @@ class RedisReading:
 
     counters: counters.Values
     details: followups.DetailsState
+    strava_limits: list[strava_metrics.RateLimit]
 
 
 class RedisCollector(Collector):
@@ -131,7 +133,7 @@ class RedisCollector(Collector):
                 labels=("component", *counter.labels),
             )
             for values, value in counters.label_values(reading.counters.samples, counter):
-                family.add_metric([WORKER, *values], value)
+                family.add_metric(values, value)  # component (stored with the count) first
             yield family
         yield _api_gauge(
             f"{NAMESPACE}_counters_unreadable",
@@ -151,6 +153,23 @@ class RedisCollector(Collector):
             "terminator_details_slots_per_day",
             d.slots_today,
         )
+        limit = GaugeMetricFamily(
+            f"{NAMESPACE}_strava_rate_limit",
+            "Strava's rate limit, as of its last answer, by scope (all requests, or reads) and "
+            "window (15m, daily); absent until Strava has answered",
+            labels=["component", "scope", "window"],
+        )
+        used = GaugeMetricFamily(
+            f"{NAMESPACE}_strava_rate_limit_used",
+            "How much of terminator_strava_rate_limit is used, as of Strava's last answer (0 "
+            "once that window has reset: 15 minutes, or midnight UTC)",
+            labels=["component", "scope", "window"],
+        )
+        for r in reading.strava_limits:
+            limit.add_metric([API, r.scope, r.window], r.limit)
+            used.add_metric([API, r.scope, r.window], r.used)
+        yield limit
+        yield used
         yield _api_gauge(
             f"{NAMESPACE}_details_trickle_claimed",
             "How much of tonight's terminator_details_trickle_per_night the nightly trickle "
@@ -289,7 +308,9 @@ class Metrics:
 
 
 def _read_redis(redis: Redis) -> RedisReading:
-    return RedisReading(counters.read(redis), followups.details_state(redis))
+    return RedisReading(
+        counters.read(redis), followups.details_state(redis), strava_metrics.rate_limits(redis)
+    )
 
 
 def metrics_router(metrics: Metrics) -> APIRouter:

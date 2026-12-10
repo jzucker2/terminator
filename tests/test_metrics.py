@@ -465,7 +465,9 @@ async def test_jobs_gauge_drops_kinds_that_went_away(
     )
 
 
-async def test_worker_counters_and_details_state_are_served(metrics_app, mclient, scrape_headers):
+async def test_worker_counters_and_details_state_are_served(
+    metrics_app, mclient, scrape_headers, in_worker
+):
     """What the worker counts in Redis, and where details jobs stand, at scrape time."""
     from app.core import counters
     from app.worker import followups
@@ -544,7 +546,9 @@ async def test_webhooks_gauge_counts_active_and_paused(metrics_app, mclient, scr
     assert 'terminator_webhooks{component="api",state="paused"} 1.0' in body
 
 
-async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient, scrape_headers):
+async def test_a_bad_counter_field_doesnt_break_the_scrape(
+    metrics_app, mclient, scrape_headers, in_worker
+):
     from app.core import counters
 
     redis = metrics_app.state.test_queue.connection
@@ -558,4 +562,40 @@ async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient,
     assert (
         'terminator_followups_total{component="worker",kind="weather",result="stored"} 1.0'
         in r.text
+    )
+
+
+async def test_metrics_serves_responses_rate_limits_and_429s(
+    metrics_app, mclient, scrape_headers, monkeypatch
+):
+    from app.core import counters
+    from app.services import strava_metrics
+    from app.services.strava_metrics import calls_strava_as
+    from tests.test_strava_metrics import LIMITS, _client
+
+    redis = metrics_app.state.test_queue.connection
+    monkeypatch.setattr(strava_metrics, "_redis", lambda: redis)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    # 429s start at 0 for every caller of each process; no rate limit until Strava answers.
+    for component, callers in counters.STRAVA_CALLERS.items():
+        for caller in callers:
+            series = f'{{caller="{caller}",component="{component}"}}'
+            assert f"terminator_strava_rate_limited_total{series} 0.0" in body
+    assert "terminator_strava_rate_limit{" not in body
+    assert "# TYPE terminator_strava_responses_total counter" in body
+
+    @calls_strava_as("rename")
+    def rename():
+        _client(200, LIMITS).get_athlete()
+
+    rename()
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert (
+        'terminator_strava_responses_total{caller="rename",component="api",endpoint="/athlete",'
+        'status="200"} 1.0' in body
+    )
+    assert 'terminator_strava_rate_limit{component="api",scope="all",window="15m"} 200.0' in body
+    assert (
+        'terminator_strava_rate_limit_used{component="api",scope="read",window="daily"} 300.0'
+        in body
     )
