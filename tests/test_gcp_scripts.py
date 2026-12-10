@@ -14,6 +14,8 @@ import re
 import shutil
 import subprocess
 import sys
+import termios
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -476,6 +478,40 @@ def test_another_deployments_subscription_is_left_alone(cloud: Cloud) -> None:
     assert json.loads(cloud.state.read_text())["strava subscription"] == other
 
 
+def subscribed(cloud: Cloud, callback_url: str) -> dict[str, object]:
+    """The Strava app with a subscription already, made elsewhere."""
+    state = json.loads(cloud.state.read_text())
+    state["strava subscription"] = sub = {"id": 99, "callback_url": callback_url}
+    cloud.state.write_text(json.dumps(state))
+    return sub
+
+
+def test_the_subscription_from_before_the_token_is_replaced(cloud: Cloud) -> None:
+    # 0.24.0's address for this deployment had no token: an upgrade replaces it.
+    set_up(cloud)
+    deploy(cloud)
+    subscribed(cloud, f"{RUN_APP}/api/v1/strava/webhook")
+    done = webhook_on(cloud)
+    assert f"(99: {RUN_APP}/api/v1/strava/webhook)" in done.stdout
+    (_, (delete, _), (post, form)) = strava_calls(cloud)
+    assert (delete, post) == ("DELETE", "POST")
+    token = cloud.secrets()["terminator-strava-webhook-verify-token"]
+    assert form["callback_url"] == f"{RUN_APP}/api/v1/strava/webhook/{token}"
+
+    subscribed(cloud, f"{RUN_APP}/api/v1/strava/webhook")
+    webhook_on(cloud, "--off")
+    assert "strava subscription" not in json.loads(cloud.state.read_text())
+
+
+def test_an_address_without_a_token_is_shown_as_it_is(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    subscribed(cloud, "https://other.example.com/api/v1/strava/webhook")
+    done = webhook_on(cloud, check=False)
+    assert done.returncode != 0
+    assert "(99, for https://other.example.com/api/v1/strava/webhook)" in done.stderr
+
+
 def test_the_webhook_goes_off_again(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -670,10 +706,15 @@ def test_a_secret_typed_at_a_terminal_keeps_its_spaces() -> None:
         [BASH, "-c", script], stdin=its_end, stdout=its_end, stderr=its_end,
         start_new_session=True,
     )  # fmt: skip
-    os.close(its_end)
     seen = b""
     while b"Secret:" not in seen:
         seen += os.read(terminal, 1024)
+    # bash prints the prompt a moment before it turns echo off: type once it has.
+    deadline = time.monotonic() + 10
+    while termios.tcgetattr(its_end)[3] & termios.ECHO:
+        assert time.monotonic() < deadline, "echo never went off"
+        time.sleep(0.01)
+    os.close(its_end)
     os.write(terminal, b"  two  words  \n")
     while True:
         try:

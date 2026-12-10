@@ -75,7 +75,7 @@ unsubscribe() {
 }
 
 if [[ -n $OFF ]]; then
-  if [[ -n $current ]] && ours "$current_url" "$token"; then
+  if [[ -n $current ]] && ours "$current_url" "$token" "$url"; then
     unsubscribe
   elif [[ -n $current ]]; then
     echo "The Strava app's subscription ($current_id) is another deployment's; left alone."
@@ -92,7 +92,7 @@ EOF
   exit 0
 fi
 
-if [[ -n $current ]] && ! ours "$current_url" "$token"; then
+if [[ -n $current ]] && ! ours "$current_url" "$token" "$url"; then
   die "the Strava app already has a webhook subscription ($current_id, for $(shown "$current_url")),
 and Strava allows one. Remove it where it was made (python -m app.strava_webhook_cli delete
 $current_id, or that deployment's strava-webhook.sh --off), then run this again."
@@ -114,7 +114,7 @@ update_both --update-env-vars=STRAVA_WEBHOOK_ENABLED=true
 SERVICE_ONLY=()
 
 if [[ -n $current && $current_url != "$WEBHOOK" ]]; then
-  unsubscribe  # ours, for another address (--public-url changed)
+  unsubscribe  # ours, for another address (--public-url changed, or 0.24.0's)
 fi
 if [[ -n $current ]]; then
   echo "== The Strava app is already subscribed ($current_id: $(shown "$WEBHOOK"))"
