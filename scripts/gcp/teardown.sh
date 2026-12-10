@@ -7,7 +7,8 @@
 #
 # It asks you to type the project ID first (or takes it as --confirm PROJECT, without a
 # terminal). Export the database before, if you want to keep it
-# (the guide says how), or pass --keep-database to leave Cloud SQL and its secret.
+# (the guide says how), or pass --keep-database to leave Cloud SQL and the secrets its data
+# needs (DATABASE_URL, and TOKEN_ENCRYPTION_KEY, without which its Strava tokens are unreadable).
 # Guide: https://jzucker2.github.io/terminator/deploy/google-cloud/
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -66,7 +67,10 @@ if [[ -z $KEEP_DATABASE ]] && exists sql instances describe "$SQL"; then
   g sql instances delete "$SQL" --quiet
 fi
 for setting in "${SECRET_SETTINGS[@]}"; do
-  if [[ -n $KEEP_DATABASE && $setting == DATABASE_URL ]]; then
+  # A kept database needs its address, and the key its Strava tokens are encrypted with:
+  # setup.sh would make a new one, and every stored token would be unreadable.
+  if [[ -n $KEEP_DATABASE ]] &&
+    [[ $setting == DATABASE_URL || $setting == TOKEN_ENCRYPTION_KEY ]]; then
     continue
   fi
   delete_secret "$(secret_name "$setting")"

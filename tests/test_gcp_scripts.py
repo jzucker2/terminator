@@ -9,6 +9,7 @@ GCLOUD_HELP_CHECK=1 (and gcloud installed), it also checks every flag against gc
 
 import json
 import os
+import pty
 import re
 import shutil
 import subprocess
@@ -168,6 +169,49 @@ def test_an_existing_database_user_gets_its_password_set(cloud: Cloud) -> None:
     post, put = cloud.calls("curl")
     assert "POST" in post["argv"] and "PUT" in put["argv"]
     assert put["argv"][-1].endswith("/users?name=terminator")
+    (wait,) = cloud.where("sql", "operations", "wait")
+    assert fake_gcloud.SQL_OPERATION in wait["argv"]
+
+
+def test_the_database_password_is_stored_only_once_cloud_sql_has_set_it(cloud: Cloud) -> None:
+    set_up(cloud)
+    calls = cloud.calls()
+
+    def at(*words: str) -> int:
+        return next(i for i, c in enumerate(calls) if all(w in c["argv"] for w in words))
+
+    waited, checked = at("operations", "wait"), at("operations", "describe")
+    assert waited < checked < at("create", "terminator-database-url")
+
+
+@pytest.mark.parametrize(
+    "fails", [{"FAKE_FAIL": "operations wait"}, {"FAKE_SQL_OP_ERROR": "INTERNAL_ERROR"}]
+)
+def test_setup_stops_if_cloud_sql_cant_set_the_password(
+    cloud: Cloud, fails: dict[str, str]
+) -> None:
+    done = cloud.run(
+        "setup.sh", "--strava-client-id", "1", stdin="s\n", check=False, **fails
+    )  # fmt: skip
+    assert done.returncode != 0 and "Cloud SQL" in done.stderr
+    assert "terminator-database-url" not in cloud.secrets()
+
+
+def test_changed_secrets_restart_the_api_and_worker(cloud: Cloud) -> None:
+    set_up(cloud)
+    assert not cloud.where("update")  # nothing deployed yet: nothing to restart
+    deploy(cloud)
+    cloud.run("setup.sh")
+    assert not cloud.where("update")  # Redis as it was: no restart
+    cloud.run("setup.sh", FAKE_REDIS_AUTH="a-new-auth-string")
+    assert "a-new-auth-string" in cloud.secrets()["terminator-redis-url"]
+    service, worker = cloud.where("update")
+    assert service["argv"][2:6] == ["run", "services", "update", "terminator"]
+    assert worker["argv"][2:6] == ["run", "worker-pools", "update", "terminator-worker"]
+    assert flag(service, "--revision-suffix") == flag(worker, "--revision-suffix")
+    assert flag(service, "--revision-suffix").startswith("secrets-")
+    cloud.run("setup.sh", "--replace-strava-secret", stdin="a-new-strava-secret\n")
+    assert len(cloud.where("update")) == 2  # a new Strava secret too
 
 
 def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:
@@ -292,13 +336,44 @@ def test_teardown_deletes_everything_once_confirmed(cloud: Cloud) -> None:
     assert "--no-deletion-protection" in patch["argv"] and "delete" in delete["argv"]
 
 
-def test_teardown_can_keep_the_database(cloud: Cloud) -> None:
+def test_teardown_can_keep_the_database_and_the_secrets_its_data_needs(cloud: Cloud) -> None:
     set_up(cloud)
+    kept = ["terminator-database-url", "terminator-token-encryption-key"]
+    before = {name: cloud.secrets()[name] for name in kept}
     cloud.run("teardown.sh", "--keep-database", "--confirm", "my-proj")
     left = json.loads(cloud.state.read_text())
     assert set(left) == {
-        "sql instances/terminator-db", "sql databases/terminator", "secrets/terminator-database-url"
+        "sql instances/terminator-db", "sql databases/terminator", *(f"secrets/{n}" for n in kept)
     }  # fmt: skip
+    # Set up again: the kept database still opens, and its Strava tokens still decrypt.
+    set_up(cloud)
+    assert {name: cloud.secrets()[name] for name in kept} == before
+
+
+def test_a_secret_typed_at_a_terminal_keeps_its_spaces() -> None:
+    script = f'. "{SCRIPTS}/lib.sh"; v=$(read_secret Secret); printf "[%s]" "$v"'
+    terminal, its_end = pty.openpty()
+    bash = subprocess.Popen(  # noqa: S603 (our own script)
+        [BASH, "-c", script], stdin=its_end, stdout=its_end, stderr=its_end,
+        start_new_session=True,
+    )  # fmt: skip
+    os.close(its_end)
+    seen = b""
+    while b"Secret:" not in seen:
+        seen += os.read(terminal, 1024)
+    os.write(terminal, b"  two  words  \n")
+    while True:
+        try:
+            chunk = os.read(terminal, 1024)
+        except OSError:  # the terminal closes when bash exits
+            break
+        if not chunk:
+            break
+        seen += chunk
+    os.close(terminal)
+    assert bash.wait(timeout=10) == 0
+    assert b"[  two  words  ]" in seen
+    assert b"two" not in seen.split(b"Secret:")[1].split(b"[")[0]  # not echoed as it's typed
 
 
 def test_every_script_has_help_and_wants_a_project(cloud: Cloud) -> None:

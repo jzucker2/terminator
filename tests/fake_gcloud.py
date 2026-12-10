@@ -16,10 +16,12 @@ REDIS_HOST, REDIS_PORT = "10.20.30.40", "6378"
 REDIS_AUTH = "fake-redis-auth-string"
 REDIS_CA = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----"
 ACCESS_TOKEN = "fake-access-token"
+# What the Cloud SQL Admin API answers a user insert or update with (pretty-printed, as it is).
+SQL_OPERATION = "fake-operation-0001"
 VERBS = {
     "describe", "create", "delete", "deploy", "execute", "enable", "update", "patch", "add",
     "access", "add-iam-policy-binding", "remove-iam-policy-binding", "get-auth-string",
-    "print-access-token",
+    "print-access-token", "wait",
 }  # fmt: skip
 
 
@@ -65,7 +67,11 @@ def gcloud(argv: list[str]) -> int:
     if verb == "print-access-token":
         print(ACCESS_TOKEN)
     elif verb == "get-auth-string":
-        print(REDIS_AUTH)
+        print(os.environ.get("FAKE_REDIS_AUTH", REDIS_AUTH))
+    elif group == "sql operations":
+        if verb == "describe":  # value(error.errors[0].code): empty when it succeeded
+            print(os.environ.get("FAKE_SQL_OP_ERROR", ""))
+        return 0
     elif verb == "describe" and group == "projects":
         print(PROJECT_NUMBER)
     elif verb == "describe":
@@ -104,7 +110,15 @@ def curl(argv: list[str]) -> int:
     codes = os.environ.get("FAKE_CURL_CODES", "200").split(",")
     with open(os.environ["FAKE_LOG"]) as f:
         calls = sum(1 for line in f if '"tool": "curl"' in line)
-    print(codes[min(calls, len(codes)) - 1], end="")
+    code = codes[min(calls, len(codes)) - 1]
+    body = {"kind": "sql#operation", "name": SQL_OPERATION, "status": "PENDING"}
+    if "-o" in argv:  # the body goes elsewhere (-o /dev/null): just the status
+        pass
+    elif code.startswith("2"):  # -w '\n%{http_code}': the body, a newline, the status
+        print(json.dumps(body, indent=2))
+    else:
+        print(json.dumps({"error": {"code": int(code)}}))
+    print(code, end="")
     return 0
 
 

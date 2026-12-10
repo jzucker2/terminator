@@ -72,7 +72,10 @@ waiting for Cloud SQL and Memorystore):
 
 Running it again is safe: it skips what exists, and never makes new secrets (a new
 `TOKEN_ENCRYPTION_KEY` would make the stored Strava tokens unreadable). To change the Strava
-secret later: `setup.sh ... --replace-strava-secret`.
+secret later: `setup.sh ... --replace-strava-secret`. It also picks up a changed Memorystore
+(a new address, AUTH string or certificate). Cloud Run reads secrets only when an instance
+starts, so when a secret changes and the app is already deployed, `setup.sh` restarts the API and
+the worker on a new revision.
 
 ## 2. Deploy a release
 
@@ -189,7 +192,10 @@ scripts/gcp/teardown.sh --project my-project --region us-central1
 
 It asks you to type the project ID, then deletes everything the scripts made: including the
 database and its automatic backups (export first, as above), unless you pass
-`--keep-database`. It leaves the project and its enabled APIs.
+`--keep-database`, which keeps the Cloud SQL instance and the two secrets its data needs: its
+`DATABASE_URL`, and the `TOKEN_ENCRYPTION_KEY` its Strava tokens are encrypted with (`setup.sh`
+reuses both when you set it up again; with a new key, every user would have to link Strava
+again). It leaves the project and its enabled APIs.
 
 ## How it differs from the compose stack
 

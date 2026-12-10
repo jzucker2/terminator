@@ -113,7 +113,7 @@ image() {
 read_secret() {
   local prompt=$1 value
   if [[ -t 0 ]]; then
-    read -rsp "$prompt: " value
+    IFS= read -rsp "$prompt: " value
     echo >&2
   else
     IFS= read -r value || true

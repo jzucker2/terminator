@@ -77,32 +77,40 @@ CONNECTION=$(gq sql instances describe "$SQL" --format="value(connectionName)")
 
 # The database user's password goes to the Cloud SQL API in a request body on stdin:
 # `gcloud sql users create --password` would put it on the command line (and in gcloud's logs).
+# The API answers with an operation, which it waits for: only a password that's really set
+# gets stored in DATABASE_URL (after which this never runs again).
 sql_user_password() {
-  local password=$1 token url code
+  local password=$1 token url method reply code operation failed
   token=$(gq auth print-access-token)
   url="https://sqladmin.googleapis.com/v1/projects/$PROJECT/instances/$SQL/users"
   for method in POST PUT; do
     [[ $method == PUT ]] && url+="?name=$DB_USER"
-    code=$(printf '{"name": "%s", "password": "%s"}' "$DB_USER" "$password" |
-      curl -sS -o /dev/null -w '%{http_code}' -X "$method" --data-binary @- \
+    reply=$(printf '{"name": "%s", "password": "%s"}' "$DB_USER" "$password" |
+      curl -sS -w '\n%{http_code}' -X "$method" --data-binary @- \
         -H @<(printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$token") "$url")
-    [[ $code == 2* ]] && return 0
+    code=${reply##*$'\n'}
+    if [[ $code == 2* ]]; then
+      operation=$(printf '%s\n' "${reply%$'\n'*}" |
+        sed -n 's/^.*"name": *"\([^"]*\)".*$/\1/p' | sed -n 1p)
+      [[ -n $operation ]] || die "Cloud SQL didn't say how setting the user went ($method)"
+      g sql operations wait "$operation" --timeout=600 >/dev/null ||
+        die "Cloud SQL didn't finish setting the user's password"
+      failed=$(gq sql operations describe "$operation" --format="value(error.errors[0].code)")
+      [[ -z $failed ]] || die "Cloud SQL couldn't set the user's password ($failed)"
+      return 0
+    fi
     [[ $method == POST && $code == 409 ]] || die "Cloud SQL refused the user ($method: HTTP $code)"
   done
 }
 
-# Stores stdin in a secret, as a new version only if it differs from the latest (each enabled
-# version is billed).
-put_secret_if_changed() {
-  local name=$1 value current
-  value=$(cat)
-  current=$(gq secrets versions access latest --secret="$name" 2>/dev/null || true)
-  if [[ $value != "$current" ]]; then
-    printf '%s' "$value" | put_secret "$name"
-  fi
+# Whether a secret's latest version isn't VALUE (or it has none): `secret_differs NAME VALUE`.
+secret_differs() {
+  [[ $2 != "$(gq secrets versions access latest --secret="$1" 2>/dev/null || true)" ]]
 }
 
 echo "== Secrets"
+# Set when a secret the running app reads gets a new version (it's restarted at the end).
+SECRETS_CHANGED=""
 # Made here once, never again.
 if ! exists secrets describe "$(secret_name DATABASE_URL)"; then
   echo "+ (a new database password, for user $DB_USER)" >&2
@@ -125,13 +133,17 @@ if [[ -n $STRAVA_CLIENT_ID ]] || ! exists secrets describe "$(secret_name STRAVA
     read -rp "Strava client ID (https://www.strava.com/settings/api): " STRAVA_CLIENT_ID
   fi
   [[ $STRAVA_CLIENT_ID =~ ^[0-9]+$ ]] || die "the Strava client ID is a number"
-  printf '%s' "$STRAVA_CLIENT_ID" | put_secret_if_changed "$(secret_name STRAVA_CLIENT_ID)"
+  if secret_differs "$(secret_name STRAVA_CLIENT_ID)" "$STRAVA_CLIENT_ID"; then
+    printf '%s' "$STRAVA_CLIENT_ID" | put_secret "$(secret_name STRAVA_CLIENT_ID)"
+    SECRETS_CHANGED=1
+  fi
 fi
 if [[ -n $REPLACE_STRAVA ]] || ! exists secrets describe "$(secret_name STRAVA_CLIENT_SECRET)"; then
   strava_secret=$(read_secret "Strava client secret (https://www.strava.com/settings/api)")
   [[ -n $strava_secret ]] || die "no Strava client secret given"
   printf '%s' "$strava_secret" | put_secret "$(secret_name STRAVA_CLIENT_SECRET)"
   unset strava_secret
+  SECRETS_CHANGED=1
 fi
 
 echo "== Memorystore: $REDIS (Redis 7.2, AUTH and TLS; takes several minutes the first time)"
@@ -142,19 +154,26 @@ if ! exists redis instances describe "$REDIS" --region="$REGION"; then
     --persistence-mode=rdb --rdb-snapshot-period=1h
 fi
 # These follow the instance (its address, password and CA can change), so they're refreshed
-# on every run, as a new secret version only when they differ.
+# on every run, as a new secret version only when they differ (each version is billed).
 redis_host=$(gq redis instances describe "$REDIS" --region="$REGION" --format="value(host)")
 redis_port=$(gq redis instances describe "$REDIS" --region="$REGION" --format="value(port)")
 redis_auth=$(gq redis instances get-auth-string "$REDIS" --region="$REGION" --format="value(authString)")
 [[ $redis_auth =~ ^[A-Za-z0-9-]+$ ]] || die "unexpected characters in Memorystore's AUTH string"
 # Memorystore's CA is the instance's own, so it pins the server by itself; the app connects to
 # an IP address, so the host name check is off (ssl_check_hostname=false).
-printf 'rediss://:%s@%s:%s/0?ssl_ca_certs=%s&ssl_cert_reqs=required&ssl_check_hostname=false' \
-  "$redis_auth" "$redis_host" "$redis_port" "$REDIS_CA_PATH" |
-  put_secret_if_changed "$(secret_name REDIS_URL)"
+redis_url=$(printf 'rediss://:%s@%s:%s/0?ssl_ca_certs=%s&ssl_cert_reqs=required&ssl_check_hostname=false' \
+  "$redis_auth" "$redis_host" "$redis_port" "$REDIS_CA_PATH")
 unset redis_auth
-gq redis instances describe "$REDIS" --region="$REGION" --format="value(serverCaCerts[0].cert)" |
-  put_secret_if_changed "$REDIS_CA_SECRET"
+redis_ca=$(gq redis instances describe "$REDIS" --region="$REGION" --format="value(serverCaCerts[0].cert)")
+if secret_differs "$(secret_name REDIS_URL)" "$redis_url"; then
+  printf '%s' "$redis_url" | put_secret "$(secret_name REDIS_URL)"
+  SECRETS_CHANGED=1
+fi
+unset redis_url
+if secret_differs "$REDIS_CA_SECRET" "$redis_ca"; then
+  printf '%s' "$redis_ca" | put_secret "$REDIS_CA_SECRET"
+  SECRETS_CHANGED=1
+fi
 
 # Grants are tied to the service account as it was when granted: after it's recreated (a
 # teardown with --keep-database, say), the secrets kept need granting again.
@@ -165,6 +184,21 @@ for setting in "${SECRET_SETTINGS[@]}"; do
 done
 g secrets add-iam-policy-binding "$REDIS_CA_SECRET" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
+
+# Cloud Run reads secrets when an instance starts, so running ones (the worker always runs)
+# keep a secret's old value (a new Strava secret, Redis address, password or CA) until
+# they're replaced: a new revision does that, if the app is deployed already.
+if [[ -n $SECRETS_CHANGED ]]; then
+  suffix="secrets-$(date -u +%Y%m%d-%H%M%S)"
+  if exists run services describe "$SERVICE" --region="$REGION"; then
+    echo "== Restarting $SERVICE with the new secrets"
+    g run services update "$SERVICE" --region="$REGION" --revision-suffix="$suffix"
+  fi
+  if exists run worker-pools describe "$WORKER" --region="$REGION"; then
+    echo "== Restarting $WORKER with the new secrets"
+    g run worker-pools update "$WORKER" --region="$REGION" --revision-suffix="$suffix"
+  fi
+fi
 
 cat <<EOF
 
