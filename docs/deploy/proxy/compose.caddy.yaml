@@ -1,0 +1,42 @@
+# Caddy in front of terminator: HTTPS with certificates it gets and renews by itself.
+# Goes beside the stack's compose.yaml, with the Caddyfile; turn it on in .env:
+#
+#   COMPOSE_FILE=compose.yaml:compose.caddy.yaml
+#
+# then `docker compose up -d`. Needs Docker Compose 2.24 or later (for !reset).
+# Guide: https://jzucker2.github.io/terminator/deploy/reverse-proxy/
+
+services:
+  api:
+    ports: !reset [] # only the proxy reaches the API now
+    networks: [default, proxy]
+    environment:
+      # Trust X-Forwarded-For and X-Forwarded-Proto only from the proxy's network (below).
+      FORWARDED_ALLOW_IPS: 10.247.47.0/24
+      # Browsers send the login cookie only over HTTPS.
+      SECURE_COOKIES: "true"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates: keep them, or Let's Encrypt limits new ones
+      - caddy_config:/config
+    networks: [proxy]
+
+networks:
+  # Just the proxy and the API. Change the subnet (here and above) if it clashes with one of
+  # yours.
+  proxy:
+    ipam:
+      config:
+        - subnet: 10.247.47.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:

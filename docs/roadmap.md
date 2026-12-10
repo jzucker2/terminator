@@ -137,13 +137,13 @@ Bigger features, roughly in order:
   - **The docs**: costs at small scale, backups (Cloud SQL's, or `pg_dump` to a bucket),
     upgrades, and setting `STRAVA_REDIRECT_URI` and the Strava webhook URL to the public
     address.
-- [ ] **Running behind a reverse proxy, properly documented.** The deploy guide has a short
-  Caddy example; give it its own section, with working configs for **Caddy** (automatic
-  HTTPS), **nginx** (with certbot) and **Nginx Proxy Manager** (its GUI, for people who'd
-  rather not write config), each covering: HTTPS, forwarding `X-Forwarded-For` and
-  `X-Forwarded-Proto` (and setting `FORWARDED_ALLOW_IPS` to the proxy's address so the app
-  trusts them), `SECURE_COOKIES=true`, request size and timeouts, keeping `/metrics` private,
-  and the compose changes for running the proxy beside the stack (a shared network, the app's
-  port no longer published). Check whether the app needs anything for it (a root path setting
-  for serving under a sub-path such as `/terminator/`, say), and test each config once for
-  real before documenting it.
+- [x] **Running behind a reverse proxy, properly documented** (0.23.0): [its own
+  page](deploy/reverse-proxy.md), with a compose file each for Caddy, nginx with certbot, and
+  Nginx Proxy Manager (HTTPS, forwarded headers trusted from the proxy's network only,
+  `SECURE_COOKIES`, a 1 MB request limit, `/metrics` kept private, the API's port no longer
+  published), each tested with the stack. The app needed nothing for it.
+- [ ] **Serving under a sub-path** (`example.com/terminator/` rather than a hostname of its
+  own). Today every link, redirect and form in the GUI is an absolute path (about 230 of
+  them), as are the service worker's scope, the manifest and the cookies' path. It would need
+  a `ROOT_PATH` setting, every one of those built from it (`url_for`, or a prefix in
+  templates and redirects), and tests that the GUI works under a prefix.

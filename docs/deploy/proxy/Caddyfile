@@ -1,0 +1,26 @@
+# terminator behind Caddy. Guide: https://jzucker2.github.io/terminator/deploy/reverse-proxy/
+#
+# Replace terminator.example.com with your domain. Its DNS must point at this server, and
+# ports 80 and 443 must be open to the internet, for Caddy to get the certificate.
+
+# {
+# 	email you@example.com # optional: Let's Encrypt writes here about your certificates
+# }
+
+terminator.example.com {
+	# /metrics needs an API key anyway; keep it off the internet too. Prometheus on this
+	# machine scrapes http://api:8847/metrics over the proxy network instead. To let a
+	# Prometheus elsewhere in, add `not remote_ip <its address>` inside the braces.
+	@metrics {
+		path /metrics /metrics/*
+	}
+	respond @metrics 404
+
+	# Nothing the app accepts comes close; this turns away anything huge early.
+	request_body {
+		max_size 1MB
+	}
+
+	# Sets X-Forwarded-For and X-Forwarded-Proto and passes the Host on, by default.
+	reverse_proxy api:8847
+}

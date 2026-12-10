@@ -1,0 +1,28 @@
+# terminator behind Nginx Proxy Manager (https://nginxproxymanager.com), which you already run
+# (or start) separately and set up in its web GUI. This puts the API on a Docker network
+# shared with Nginx Proxy Manager, as `terminator`, and stops publishing its port.
+# Goes beside the stack's compose.yaml; turn it on in .env:
+#
+#   COMPOSE_FILE=compose.yaml:compose.npm.yaml
+#
+# Create the network once, and connect Nginx Proxy Manager to it (the guide has the commands),
+# then `docker compose up -d`. Needs Docker Compose 2.24 or later (for !reset).
+# Guide: https://jzucker2.github.io/terminator/deploy/reverse-proxy/
+
+services:
+  api:
+    ports: !reset [] # only the proxy reaches the API now
+    networks:
+      default:
+      proxy:
+        aliases: [terminator]
+    environment:
+      # Trust X-Forwarded-For and X-Forwarded-Proto only from the shared network: its subnet,
+      # as created (`docker network inspect proxy`).
+      FORWARDED_ALLOW_IPS: 10.247.47.0/24
+      # Browsers send the login cookie only over HTTPS.
+      SECURE_COOKIES: "true"
+
+networks:
+  proxy:
+    external: true

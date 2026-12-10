@@ -1,6 +1,6 @@
 [project]
 name = "terminator"
-version = "0.22.1"
+version = "0.23.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 license = "MIT"

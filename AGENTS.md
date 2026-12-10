@@ -105,7 +105,8 @@ docs/_ext/              Sphinx extension; generate.py writes docs/reference/ (AP
                         metrics, jobs, code) from the code at build time. Never edit those.
 docs/deploy/            The deploy guide (index.md), compose.yaml + env.example for running
                         the ghcr.io image on a server (.env.example is the development one;
-                        keep both in step with Settings)
+                        keep both in step with Settings); reverse-proxy.md and proxy/: a
+                        compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample
@@ -363,6 +364,14 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   when an example misses a setting, names one that doesn't exist, or shows a default that
   isn't the real one; a setting operators shouldn't change goes in its `INTERNAL` set, and
   one an example leaves out on purpose in `NOT_IN`, each with the reason.
+- **Reverse proxies** (`docs/deploy/proxy/`, `docs/deploy/reverse-proxy.md`): the three setups
+  do the same things (HTTPS, `FORWARDED_ALLOW_IPS` set to exactly the proxy network's subnet,
+  `SECURE_COOKIES=true`, the API's port unpublished, `/metrics` blocked, 1 MB requests);
+  change them together, and `tests/test_reverse_proxy.py` with them. Anything new the app
+  needs from a proxy (a header, a long request, a path to keep private) goes in all three and
+  the guide. A change to how they work gets tested with the stack again, as they were: in a
+  separate compose project with its own name, ports and volumes, a self-signed certificate in
+  place of Let's Encrypt's.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
 - **Time**: store and return aware UTC datetimes. Datetimes from query params go through

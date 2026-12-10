@@ -62,8 +62,9 @@ services:
   api:
     <<: *terminator
     ports:
-      # Behind a reverse proxy on the same machine (recommended, for HTTPS), publish to
-      # localhost only: "127.0.0.1:8847:8847".
+      # Behind a reverse proxy (recommended, for HTTPS), the proxy's compose file stops
+      # publishing it; for a proxy installed on the server, API_PORT=127.0.0.1:8847.
+      # https://jzucker2.github.io/terminator/deploy/reverse-proxy/
       - "${API_PORT:-8847}:8847"
     depends_on:
       migrate:
