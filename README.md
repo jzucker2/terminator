@@ -793,6 +793,11 @@ all of them gained the `component` label.
 - Without Redis, the scrape still succeeds, without `terminator_jobs` and everything read from Redis
   above (alert on `absent(terminator_followups_total)`).
 - `terminator_build_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
+- prometheus_client also writes a `*_created` series beside each counter the API keeps (such
+  as `terminator_auth_logins_created`): when that series began, as a Unix timestamp. Nothing
+  here uses them. To leave them out, set `PROMETHEUS_DISABLE_CREATED_SERIES=true` in the API
+  container's environment. prometheus_client reads it, so it isn't one of terminator's
+  settings or in the env examples.
 
 Some alerts these make easy (ready-made rules for all of them, and more, are in
 [docs/prometheus](docs/prometheus/README.md), as a file Prometheus can load):
