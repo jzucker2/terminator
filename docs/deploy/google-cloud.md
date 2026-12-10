@@ -75,7 +75,8 @@ Running it again is safe: it skips what exists, and never makes new secrets (a n
 secret later: `setup.sh ... --replace-strava-secret`. It also picks up a changed Memorystore
 (a new address, AUTH string or certificate). Cloud Run reads secrets only when an instance
 starts, so when a secret changes and the app is already deployed, `setup.sh` restarts the API and
-the worker on a new revision.
+the worker on a new revision (made by setting `SECRETS_UPDATED_AT`, which the app ignores,
+to when it happened).
 
 ## 2. Deploy a release
 
@@ -195,7 +196,8 @@ database and its automatic backups (export first, as above), unless you pass
 `--keep-database`, which keeps the Cloud SQL instance and the two secrets its data needs: its
 `DATABASE_URL`, and the `TOKEN_ENCRYPTION_KEY` its Strava tokens are encrypted with (`setup.sh`
 reuses both when you set it up again; with a new key, every user would have to link Strava
-again). It leaves the project and its enabled APIs.
+again). It leaves the project and its enabled APIs, and secrets you added yourself (such as
+`terminator-airnow-api-key`, above): delete those with `gcloud secrets delete`.
 
 ## How it differs from the compose stack
 

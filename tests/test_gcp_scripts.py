@@ -208,8 +208,11 @@ def test_changed_secrets_restart_the_api_and_worker(cloud: Cloud) -> None:
     service, worker = cloud.where("update")
     assert service["argv"][2:6] == ["run", "services", "update", "terminator"]
     assert worker["argv"][2:6] == ["run", "worker-pools", "update", "terminator-worker"]
-    assert flag(service, "--revision-suffix") == flag(worker, "--revision-suffix")
-    assert flag(service, "--revision-suffix").startswith("secrets-")
+    # A setting the app ignores makes the new revision; a --revision-suffix would stay in the
+    # template, and the next deploy would try to make a revision of the same name.
+    assert flag(service, "--update-env-vars").startswith("SECRETS_UPDATED_AT=")
+    assert flag(service, "--update-env-vars") == flag(worker, "--update-env-vars")
+    assert not [a for a in service["argv"] + worker["argv"] if "--revision-suffix" in a]
     cloud.run("setup.sh", "--replace-strava-secret", stdin="a-new-strava-secret\n")
     assert len(cloud.where("update")) == 2  # a new Strava secret too
 
@@ -321,8 +324,10 @@ def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud
         assert flag(c, "--remove-env-vars") == "LOG_LEVEL"
     assert service["argv"][2:5] == ["run", "services", "update"]
     assert worker["argv"][2:5] == ["run", "worker-pools", "update"]
-    for owned in ["SECURE_COOKIES=false", "DATABASE_URL=x"]:
-        assert cloud.run("settings.sh", owned, check=False).returncode != 0
+    owned = ["SECURE_COOKIES", "SECRETS_UPDATED_AT", "SECRET_KEY", "DATABASE_URL", "REDIS_URL"]
+    for key in owned:  # the first and last of each list too
+        assert cloud.run("settings.sh", f"{key}=x", check=False).returncode != 0, key
+        assert cloud.run("settings.sh", "--remove", key, check=False).returncode != 0, key
 
 
 def test_teardown_deletes_everything_once_confirmed(cloud: Cloud) -> None:

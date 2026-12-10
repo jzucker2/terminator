@@ -187,16 +187,18 @@ g secrets add-iam-policy-binding "$REDIS_CA_SECRET" --member="serviceAccount:$SA
 
 # Cloud Run reads secrets when an instance starts, so running ones (the worker always runs)
 # keep a secret's old value (a new Strava secret, Redis address, password or CA) until
-# they're replaced: a new revision does that, if the app is deployed already.
+# they're replaced, if the app is deployed already. A new revision does that; changing a
+# setting the app ignores makes one (not --revision-suffix, which would stay in the template
+# and make the next deploy reuse the revision's name).
 if [[ -n $SECRETS_CHANGED ]]; then
-  suffix="secrets-$(date -u +%Y%m%d-%H%M%S)"
+  restart="--update-env-vars=SECRETS_UPDATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if exists run services describe "$SERVICE" --region="$REGION"; then
     echo "== Restarting $SERVICE with the new secrets"
-    g run services update "$SERVICE" --region="$REGION" --revision-suffix="$suffix"
+    g run services update "$SERVICE" --region="$REGION" "$restart"
   fi
   if exists run worker-pools describe "$WORKER" --region="$REGION"; then
     echo "== Restarting $WORKER with the new secrets"
-    g run worker-pools update "$WORKER" --region="$REGION" --revision-suffix="$suffix"
+    g run worker-pools update "$WORKER" --region="$REGION" "$restart"
   fi
 fi
 
