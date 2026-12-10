@@ -4,7 +4,7 @@
   "tags": [
     "terminator"
   ],
-  "description": "terminator's API, jobs, Strava calls and full details. See docs/prometheus/README.md.",
+  "description": "terminator's API, jobs, Strava calls and full details. See docs/prometheus/index.md.",
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,

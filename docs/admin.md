@@ -1,0 +1,92 @@
+# Superusers and API keys
+
+## Superusers
+
+A superuser is an ordinary user with the `is_superuser` flag set. It allows:
+
+- `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs such as
+  Strava webhook events. Everyone else gets `403` for `all_users=true`.
+- Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
+- The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites, and
+  background jobs (see [Jobs](jobs.md)).
+
+Superusers have no other extra access.
+
+Granting it has no API or page, on purpose: only someone who can run commands on the server can grant
+it. With the stack up:
+
+```bash
+make superuser email=me@example.com            # grant
+make superuser email=me@example.com remove=1   # take it away
+```
+
+- The email must belong to an existing user; register first. It's case-insensitive.
+- Inactive users can't be made superusers, but the flag can be removed from them.
+- It takes effect on the next request; no new token is needed, because the flag is read from the
+  database each time.
+- To see who has it: `make psql`, then `SELECT email FROM users WHERE is_superuser;`.
+
+## API keys
+
+API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only
+where their scope is accepted; they never stand in for a user's login. The only scope today is
+`metrics` (scrape `GET /metrics`), and only a superuser can own a key with it.
+
+```bash
+make api-key email=me@example.com name=prometheus            # prints the key, once
+make api-key email=me@example.com name=prometheus days=365   # one that expires
+make api-keys                                                 # list (add all=1 for revoked)
+make revoke-api-key prefix=3f9a1c0b7e42                       # stop one
+```
+
+Superusers can do the same over HTTP, with their login token:
+
+```bash
+TOKEN=$(make -s token email=me@example.com)   # a superuser's login token
+
+# Create: the response is the only time the key is shown. It's owned by you.
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "prometheus", "scopes": ["metrics"], "expires_in_days": 365}' \
+  localhost:8847/api/v1/api-keys
+
+# List every user's keys, newest first (add ?include_revoked=true for revoked ones)
+curl -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys
+
+# Only keys whose name contains "prom", in any case
+curl -H "Authorization: Bearer $TOKEN" "localhost:8847/api/v1/api-keys?name=prom"
+
+# Revoke one, by the id from the list
+curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys/<id>
+```
+
+The list never includes the key or its hash. Each entry has:
+
+| Field | What it is |
+| --- | --- |
+| `id` | The key's id; revoke with `DELETE /api-keys/{id}` |
+| `name` | Its label, e.g. `"prometheus"` |
+| `prefix` | The visible middle part of the key (`tk_<prefix>_…`), to tell keys apart |
+| `scopes` | e.g. `["metrics"]` |
+| `user_id` | The owner |
+| `owner_email` | The owner's email |
+| `created_at` | When it was created |
+| `last_used_at` | Last successful use (updated at most once a minute); `null` if never used |
+| `expires_at` | When it stops working; `null` if it never expires |
+| `revoked_at` | When it was revoked; `null` if it wasn't |
+
+Revoking takes effect on the key's next request. The key stays in the database, so it still
+shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
+`404`. `make api-keys` shows the same information, and
+`make revoke-api-key prefix=...` revokes by prefix.
+
+- A key looks like `tk_3f9a1c0b7e42_…`. The middle part is its prefix: it identifies the key in
+  listings and isn't secret. The whole key is shown only when it's created; the database keeps
+  only its SHA-256 hash. If it's lost, revoke it and make a new one.
+- Send it as `Authorization: Bearer <key>`.
+- A key stops working when it's revoked, when it expires, or when its owner is deactivated,
+  deleted, or (for `metrics`) is no longer a superuser.
+- `last_used_at` is updated at most once a minute, so frequent scrapes don't write to the
+  database on every request.
+- Web and mobile apps shouldn't use API keys: anything shipped inside a browser page or an app
+  can be extracted from it. They log in as the user (access token plus refresh token, see
+  [Access tokens](api.md#access-tokens)).

@@ -1,8 +1,9 @@
-# Suggested Prometheus alerting rules for terminator. See README.md next to this file.
+# Suggested Prometheus alerting rules for terminator. See index.md next to this file
+# (https://jzucker2.github.io/terminator/prometheus/).
 #
 # Load it from prometheus.yml (rule_files: [/etc/prometheus/terminator-alerts.yml]) and check
 # it with `promtool check rules alerts.yml`. `job="terminator"` matches the scrape config in
-# the main README; change it if yours differs. Thresholds suit a small server: tune them.
+# docs/metrics.md; change it if yours differs. Thresholds suit a small server: tune them.
 #
 # Grouped by what needs looking at: the api, the worker, or the infra under them. Each alert
 # has a matching `component` label (api, worker, infra) to route on in Alertmanager.

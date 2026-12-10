@@ -12,26 +12,39 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    # Only sets the log format. local: coloured, human-readable lines. production: one JSON
+    # object per line, for log collectors. test: for the test suite.
     environment: Literal["local", "test", "production"] = "local"
+    # The app's name, in the API docs' title and the web GUI.
     project_name: str = "terminator"
+    # Where the JSON API is mounted. Clients and the Strava callback URL rely on /api/v1.
     api_v1_prefix: str = "/api/v1"
+    # Log level for the API and the worker: DEBUG, INFO, WARNING or ERROR.
     log_level: str = "INFO"
+    # Browser origins allowed to call the API from another site (CORS); none by default.
     cors_origins: list[str] = []
     # IANA zone (e.g. America/New_York) for query datetimes given without an offset.
     # Storage and responses stay UTC.
     timezone: ZoneInfo = ZoneInfo("UTC")
 
     # Auth
+    # Signs login tokens and the GUI's cookies. Changing it logs everyone out.
     secret_key: SecretStr
+    # How login tokens are signed.
     jwt_algorithm: str = "HS256"
+    # How long an access token lasts. Keep it short in production.
     access_token_expire_minutes: int = 30
+    # How long a refresh token (and the web GUI's login) lasts.
     refresh_token_expire_days: int = 14
     # Fernet key used to encrypt third-party OAuth tokens at rest.
     token_encryption_key: SecretStr
 
     # Infrastructure
+    # Postgres, as a SQLAlchemy URL with the psycopg driver (the API and the worker share it).
     database_url: str = "postgresql+psycopg://app:app@db:5432/app"
+    # Redis, for the job queue, rate limits, claims and the counts behind /metrics.
     redis_url: str = "redis://redis:6379/0"
+    # The RQ queue that jobs go on and the worker takes them from.
     queue_name: str = "default"
     # How long RQ keeps finished jobs (RQ's default is 500 s). GET /jobs only sees retained jobs.
     # Every listing of jobs scans all of them, and full details jobs add up to
@@ -71,9 +84,13 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
 
     # Strava
+    # Your Strava API app's id and secret (https://www.strava.com/settings/api).
     strava_client_id: int
     strava_client_secret: SecretStr
+    # Where Strava sends the browser back after linking: this server's
+    # /api/v1/strava/callback. Its host must be the app's Authorization Callback Domain.
     strava_redirect_uri: str = "http://localhost:8847/api/v1/strava/callback"
+    # What linking asks Strava for. activity:write is asked for only when a user first edits.
     strava_scopes: list[Scope] = ["read", "activity:read_all"]
     # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
     strava_post_connect_redirect: str | None = None
@@ -108,6 +125,7 @@ class Settings(BaseSettings):
 
     # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
     strava_webhook_enabled: bool = False
+    # A random string Strava echoes back when the subscription is created, to prove it's ours.
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None

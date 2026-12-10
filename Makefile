@@ -64,6 +64,21 @@ alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tes
 	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
 		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
+DOCS_PORT ?= 8848
+
+.PHONY: docs
+docs: ## Build the docs site into docs/_build/html (strict: any warning fails it, as in CI)
+	rm -rf docs/_build/html
+	$(RUN) sphinx-build -b dirhtml -W --keep-going -q docs docs/_build/html
+
+.PHONY: docs-linkcheck
+docs-linkcheck: ## Check the docs site's links to other sites (needs the internet; CI runs it)
+	$(RUN) sphinx-build -b linkcheck -q docs docs/_build/linkcheck
+
+.PHONY: docs-serve
+docs-serve: docs ## Build the docs site and serve it at http://localhost:8848 (DOCS_PORT=...)
+	$(RUN) python -m http.server $(DOCS_PORT) --bind 127.0.0.1 --directory docs/_build/html
+
 ##@ Run (Docker)
 .PHONY: up
 up: .env ## Build and start db, redis, migrations, api and worker

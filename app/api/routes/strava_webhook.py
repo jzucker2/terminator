@@ -1,6 +1,6 @@
 """Strava push-subscription endpoints. Only mounted when STRAVA_WEBHOOK_ENABLED=true.
 
-Register the subscription once with `make strava-subscribe` (see README).
+Register the subscription once with `make strava-subscribe` (see docs/strava-webhook.md).
 """
 
 from typing import Annotated, Any, Literal

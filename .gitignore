@@ -21,3 +21,7 @@ settings.json
 
 # Written by .github/scripts/prepare-release.sh
 release-notes.md
+# Docs site: the build, and the pages and files written from the code at build time.
+docs/_build/
+docs/reference/
+docs/_extra/

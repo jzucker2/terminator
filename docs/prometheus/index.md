@@ -3,8 +3,8 @@
 [`alerts.yml`](alerts.yml) holds suggested alerting rules for terminator's `/metrics`, and
 [`grafana-dashboard.json`](grafana-dashboard.json) a dashboard for them. They're a starting
 point: keep the alerts you want, and tune thresholds and severities to your server.
-How to scrape terminator (the metrics API key, the scrape config) is in the main README's
-[Metrics](../../README.md#metrics) section, along with what every metric means.
+How to scrape terminator (the metrics API key, the scrape config) is in
+[Metrics](../metrics.md), along with what every metric means.
 
 ## Using them
 
@@ -76,7 +76,7 @@ scrape target, says where a number came from: filter on it in Grafana
 `process_*` and `python_*` prometheus_client's, without the label.
 
 A sample, one or two of each kind, as `/metrics` shows them (labels in alphabetical order, as
-the exposition writes them). The full list is in the main README.
+the exposition writes them). The full list is in the [metrics reference](../reference/metrics.md).
 
 | Kind | Example | Use it with |
 | --- | --- | --- |
@@ -103,7 +103,8 @@ webhook deliveries), Strava's API (answers by status, caller and endpoint, rate 
 jobs' results, pauses and activities still missing details), and webhooks and Redis.
 
 Import it in Grafana (Dashboards › New › Import, upload the file), then pick your Prometheus
-data source at the top. The `job` box is the scrape job's name (`terminator`, as in the main
-README's scrape config). Its uid is `terminator`, so importing a newer copy replaces it.
+data source at the top. The `job` box is the scrape job's name (`terminator`, as in the
+scrape config in [Metrics](../metrics.md)). Its uid is `terminator`, so importing a newer copy
+replaces it.
 `tests/test_prometheus_alerts.py` checks that every panel uses only metrics `/metrics` serves
 and that panels don't overlap.

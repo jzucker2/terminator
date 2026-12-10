@@ -44,6 +44,30 @@ jobs:
       # promtool, from Prometheus's image (Docker is on the runner): the rules must load.
       - run: make alerts-check
 
+  docs:
+    name: Docs (make docs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Strict: a broken link between pages, a missing anchor or a bad code block fails it.
+      - run: make docs
+
+  docs-links:
+    name: Docs links (make docs-linkcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Outside links (other sites); separate, so a site being down doesn't hide a docs error.
+      - run: make docs-linkcheck
+
   migrations:
     name: Migrations match models
     runs-on: ubuntu-latest

@@ -1,0 +1,84 @@
+# Web GUI
+
+The API container also serves a web GUI at `/` (turn it off with `WEB_ENABLED=false`; the API
+works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-ups](accounts.md#accounts-and-sign-ups)).
+
+| Page | What's there |
+| --- | --- |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
+| Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: new activities get them by themselves, older ones from "Get full details from Strava" or a backfill in Settings), route shape, a link to Strava, Rename and Edit |
+| Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars. Or split by name preset (each preset its colour, in your presets' order, with its icon; only activities renamed with a preset or named like one count), or pick one preset |
+| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
+| Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
+| Account | Link or unlink Strava, start a sync (incremental or full) and watch it run, recent jobs |
+| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality and webhooks switches, and full details overnight |
+| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here |
+
+How it works:
+
+- Pages are rendered on the server (Jinja2) and use [htmx](https://htmx.org) (vendored in
+  `app/web/static`, no CDN) to update filters, pages and job status in place. Charts and route
+  shapes are SVG drawn on the server: no chart library, no map tiles from other sites.
+- Login is a cookie (`terminator_session`, httpOnly, SameSite=Lax, lasting
+  `REFRESH_TOKEN_EXPIRE_DAYS`). HTTPS is optional: once you serve the GUI over HTTPS, set
+  `SECURE_COOKIES=true` so browsers never send the cookie over plain http. Every form carries a CSRF token. Pages send a strict Content-Security-Policy.
+- **Renaming** an activity (the Rename button opens a dialog) changes it on Strava and here by
+  default, and adds `Updated by terminator v<version>` to the end of its Strava description
+  (replacing an earlier such line). Or pick "Only here": Strava keeps its name and syncs never
+  undo it (it's stored as `local_name`, which the API returns too). Renaming on Strava needs
+  the `activity:write` permission, which isn't asked for when linking: "Allow editing
+  activities" on the Account page asks Strava for it. That re-link only catches up with an
+  incremental sync, not a full backfill.
+  The API does the same: `POST /api/v1/activities/{id}/rename` with
+  `{"name": "...", "strava": true}` (`false` for here only), and
+  `GET /api/v1/strava/connect?write=true` for the permission.
+- **Editing** an activity (the Edit button on its page) changes its sport type, gear,
+  description, and commute and trainer flags on Strava, then stores what Strava returns. Only
+  what you changed is sent, and the description gets the same `Updated by terminator` line as a
+  rename. It needs the same `activity:write` permission; if Strava refuses, nothing changes here.
+  The API: `PATCH /api/v1/activities/{id}` with any of `sport_type`, `gear_id`, `description`,
+  `commute` and `trainer`.
+  **Removing gear is off by default**, so no edit takes an activity's shoes or bike off by
+  accident: turn on "Allow removing gear from activities" under Settings › Strava edits (only in
+  the GUI, never the API). Then the edit dialog offers "Remove gear", and the API takes
+  `"remove_gear": true` (403 while it's off). `gear_id: null` is always refused.
+- **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
+  edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
+  Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.
+  The API: `GET /api/v1/users/me/name-presets`, `PUT .../name-presets/{sport_type}` with
+  `{"names": [...]}`, `DELETE .../name-presets/{sport_type}`, and `DELETE .../name-presets` to
+  go back to the defaults. Settings uses the same code (`services/presets.py`).
+  Renaming with a preset also **links** the activity to it (`preset_name`, tagged "Preset"), so
+  it's known to be that workout, not just named like it; a custom name drops the link, and
+  syncs never change it. In the API, rename with `"preset": true` (422 if the name isn't one
+  of your presets).
+- **Generic names**: Strava names new activities "<time of day> <sport>", such as "Morning
+  Run" or "Lunch Activity". Activities still named like that are tagged "Not renamed", and the
+  Activities page's Name filter (or `generic_name=true` on the API) finds them;
+  `generic_name=false` finds the renamed ones. A local rename counts as renamed. The sport
+  labels are Strava's English ones (`GENERIC_SPORTS` in `app/models/strava.py`); a name with
+  one not listed there counts as renamed.
+- Linking Strava from the GUI goes through the same `/api/v1/strava/callback`, which then sends
+  the browser back to Account with a message (instead of answering with JSON).
+- The commit and build date on the settings page come from the image: CI and `make up` pass
+  them as build args (`BUILD_SHA`, `BUILD_DATE`). Elsewhere they show "unknown".
+
+## Installing it as an app
+
+The GUI is a progressive web app: add it to your home screen (iOS: Share › Add to Home Screen
+in Safari; Android: Chrome's "Install app" or "Add to Home screen") and it opens full screen,
+with its own icon. Browsers allow that, and the service worker, only over HTTPS or on
+`localhost`.
+
+- **Icons** (`app/web/static`): `favicon.svg` is the source; `apple-touch-icon.png` (180, iOS),
+  `icon-192.png` and `icon-512.png` are it full-bleed, and `icon-maskable-512.png` (Android,
+  which crops icons to its own shape) has the face at 80% so no crop cuts into it.
+  `manifest.webmanifest` lists them.
+- **Service worker** (`/sw.js`, from `app/web/templates/sw.js`): served from `/` so it controls
+  every page. It never stores pages (they hold your data and a CSRF token): pages always come
+  from the network, and when that fails it shows `/offline`, a page without anyone's data.
+  The scripts, styles, icon and manifest pages use have content-hashed addresses (`static_url`), so it
+  caches them by full URL. The script lists those addresses, so it changes whenever one of
+  the files does: the browser then installs the new worker, which takes over at once
+  (`skipWaiting`, `clients.claim`) and deletes the old cache. Bump `REVISION` in it when
+  its caching changes in a way that needs a fresh cache.

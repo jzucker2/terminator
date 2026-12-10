@@ -1,0 +1,270 @@
+# Using the API
+
+```bash
+API=http://localhost:8847/api/v1
+
+# Register and log in (OAuth2 password flow; username is the email)
+curl -X POST $API/auth/register -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"a-long-password"}'
+TOKEN=$(curl -s -X POST $API/auth/login -d 'username=me@example.com&password=a-long-password' | jq -r .access_token)
+# Locally, `TOKEN=$(make token)` does the same without a password (see "Access tokens" below).
+
+# Link Strava: open the returned URL in a browser and approve.
+curl -H "Authorization: Bearer $TOKEN" $API/strava/connect
+# Strava redirects to /strava/callback, which stores the tokens and queues a full sync.
+
+# Read what's been synced (local database only; never calls Strava)
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=20"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?sport_type=Run&after=2026-01-01&before=2026-02-01"
+curl -H "Authorization: Bearer $TOKEN" $API/activities/<activity_id>         # one, with raw payload
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?after=2026-01-01"  # how many, per sport
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?sport_type=Ride&sport_type=VirtualRide&commute=true"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/totals?period=week&sport_type=Run&after=2026-01-01"
+curl -H "Authorization: Bearer $TOKEN" "$API/gear?kind=shoe"                 # shoes, with usage
+curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?gear_id=g28416614" # runs in one pair
+
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
+curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
+curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" # job counts + recent
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
+| `GET /users/me` | Current user |
+| `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
+| `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
+| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
+| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
+| `GET /activities/count` | How many synced activities match the filters, total and per sport type |
+| `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
+| `POST /activities/conditions/lookup-missing` | Queue weather and air quality lookups for your recent activities that lack them, without calling Strava (see [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)); one per user at a time |
+| `GET /activities/{id}` | One synced activity, including Strava's full payload (`raw`) |
+| `POST /activities/{id}/fetch-details` | Fetch its full details from Strava and store them: `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the description, laps, splits, best efforts and more, none of which syncs (summaries) have. Sets `details_fetched_at`; syncs keep it all afterwards |
+| `POST /activities/{id}/details-job` | The same as a background job: returns at once (`202`, poll `GET /jobs/{job_id}`), and waits its turn, within `STRAVA_DETAILS_PER_DAY` and Strava's rate limit (`429` when nothing is free for two days; see [Full details](full-details.md)) |
+| `POST /activities/details/backfill` `{"count": 100}` | Full details for your newest `count` (1 to 100) activities without them, as spaced-out jobs (see [Full details](full-details.md)); one per user at a time |
+| `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
+| `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
+| `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
+| `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts; `DELETE` clears them |
+| `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
+| `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
+| `GET /jobs/{id}` | Status of your job |
+| `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
+| `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
+| `POST /admin/details/backfill` `{"count": 100}` | Superusers: full details for the newest `count` activities without them, whoever they belong to |
+| `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](full-details.md)) |
+| `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
+| `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
+| `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
+| `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only) |
+
+## Access tokens
+
+Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30). After that every call
+returns `401 {"detail":"Could not validate credentials"}`. You can get a new one three ways:
+
+- **`make token`** (local; stack must be up) prints a fresh token without a password. With a
+  single user it needs no arguments:
+
+  ```bash
+  TOKEN=$(make token)
+  TOKEN=$(make token email=me@example.com)              # when there are several users
+  TOKEN=$(make token email=me@example.com minutes=600)  # custom lifetime
+  ```
+
+  It signs the token with `SECRET_KEY` inside the api container, so it only works for someone
+  who can already run commands there.
+- **Log in again** with `POST /auth/login`, as above.
+- **Refresh**: `POST /auth/refresh` with `{"refresh_token": "..."}` from the login response
+  returns a new pair. Refresh tokens last 14 days.
+
+For local development, set a longer lifetime in `.env`, e.g. `ACCESS_TOKEN_EXPIRE_MINUTES=1440`
+(a day), then `make up`. Keep it short in production: a leaked access token works until it
+expires.
+
+## Syncing
+
+`POST /strava/sync` queues a job that copies your activities from Strava into Postgres. Writes
+are upserts keyed on Strava's id, so syncing the same activity twice just updates it.
+
+- **Incremental (default):** fetches activities that started up to **7 days before the last
+  completed sync**, not only those after it. The overlap picks up activities uploaded late
+  (e.g. a watch that synced days after the workout) and edits to recent ones (a new name, a
+  changed sport type or gear). Edits to anything older than that window aren't seen; run a
+  full sync, or turn on the webhook, to catch them.
+- **Full (`full=true`):** fetches every activity again, newest first. Linking Strava always
+  runs one. Until a sync has completed, every sync is a full one, so a backfill that failed
+  partway is finished by the next run instead of leaving a gap.
+- **Full syncs resume.** A full sync saves its place after each batch (the oldest activity
+  it has stored so far, in `strava_accounts.backfill_before`). If it's interrupted (the
+  worker restarts, Strava fails) and runs again within a day, by its retry or the next sync,
+  it carries on from there instead of paging through years of activities again. A place older
+  than that (`RESUME_WITHIN`) is dropped and the full sync starts over, so a `full=true` asked
+  for later really re-reads everything. Once it completes, the
+  place is cleared, and the next incremental sync starts from when that full sync *began*, so
+  activities uploaded meanwhile aren't missed. Relinking to a different athlete clears it.
+
+The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also fetches gear
+(see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](jobs.md)).
+
+## Reading activities
+
+`/activities` only returns what's already in Postgres. It never calls Strava, so it's
+fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
+the webhook) and read again once the job finishes.
+
+`GET /activities`, `/activities/count` and `/activities/totals` take the same filters,
+combined with AND:
+
+| Filter | Example | Matches |
+| --- | --- | --- |
+| `sport_type` | `sport_type=Run&sport_type=TrailRun` | Any of the listed types (exact, case-sensitive Strava names; `unknown` matches activities with no sport type) |
+| `gear_id` | `gear_id=g28416614&gear_id=none` | Any of the listed Strava gear ids (`none` matches activities with no gear) |
+| `after` | `after=2026-01-01` | Started at or after this time |
+| `before` | `before=2026-02-01` | Started before this time |
+| `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
+| `preset` | `preset=Leg Day` | Renamed with that name preset, or named like it (case and spacing don't count); repeat for several |
+| `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
+
+- `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
+  the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
+- A flag filter skips activities where Strava didn't report that flag at all.
+- The count response looks like `{"count": 412, "by_sport_type": {"Run": 300, "Ride": 112}}`,
+  largest first. Activities with no sport type are counted under `unknown`. The sport type
+  names in it are the values `sport_type` accepts.
+- Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
+  `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
+- The list leaves out `raw`; `GET /activities/{id}` includes it.
+
+## Totals
+
+`GET /activities/totals` adds up matching activities per period, for charts and training logs:
+
+```js
+{"period": "month", "timezone": "America/Los_Angeles", "by_sport": false, "by_preset": false,
+ "buckets": [{"start": "2026-01-01", "sport_type": null, "preset": null, "count": 30, "distance_m": 307012.4,
+              "moving_time_s": 101520, "elapsed_time_s": 108300, "total_elevation_gain_m": 1820.0}],
+ "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...}}
+```
+
+- `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
+  each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
+  started in there.
+- `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
+- `by_preset=true` gives one bucket per period and name preset, in `preset`, spelled as in your
+  presets and in their order within a period. An activity counts as a preset when it was
+  renamed with one (`preset_name`), or else when its name is one, ignoring case and spacing (so
+  activities named on Strava count too); the workout rotation uses the same rule. Activities
+  that aren't a preset are left out, totals included. Not with `by_sport` (422).
+- Buckets are oldest first. Periods with no activities are left out, so fill gaps with zeros
+  when charting.
+- It takes the same filters as `/activities`. Activities with no start time are left out, since
+  they can't be placed in a period (`/activities/count` still includes them).
+- Missing values count as zero in the sums; units are metres and seconds.
+
+## Workout rotation
+
+For workouts you cycle through, such as "Back & Bis" and "Planks & Abs" one day, then
+"Chest & Tris" and "Leg Day" the next. The workouts are your name presets: on the Rotation
+page each preset gets a day (or none), or with the API:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $API/rotation/rules \
+  -d '{"days": [["Back & Bis", "Planks & Abs"], ["Chest & Tris", "Leg Day"]], "show_on_home": true}'
+curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and tomorrow
+```
+
+- What's next follows what you did, not the calendar. An activity counts as the workout it's
+  linked to by renaming it with that preset. One without a link (renamed before links existed,
+  or on Strava) counts when its name (a local rename if it has one) matches, ignoring case and
+  spacing. So `PUT` accepts only your presets (of any sport type) and workouts already in the
+  rotation, which stay if you remove the preset later. The day after the last one you did is
+  next, so a missed day shifts the rotation instead of skipping workouts. With nothing done in
+  the last 60 days, it starts again from the first day.
+- Activities that count as no workout are listed under "Also"; those still named generically
+  ("Morning Activity") get a rename link, to pick the preset.
+- A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
+  its workouts as `done` and `remaining`; until you start one, `today` is the next day and
+  `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,
+  today becomes that day and tomorrow follows it.
+- Two to 7 days, at most 10 workouts a day, and each workout in only one day.
+  `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
+  rotation. Dates are in `TIMEZONE`, as for weekly totals.
+
+## Gear
+
+Each activity carries Strava's `gear_id`: `g…` for shoes, `b…` for bikes, `null` for none.
+The sync job fetches each item's details from Strava into `strava_gear`: every bike and pair
+of shoes on your Strava profile, used on a synced activity or not. `GET /gear` reads them
+from there:
+
+```json
+[{"strava_id": "g28416614", "kind": "shoe", "name": "Altra Escalante 3 White Green 2nd",
+  "brand_name": "Altra", "model_name": "Escalante 3", "description": null, "primary": false,
+  "retired": null, "distance_m": 719053.0, "fetched_at": "2026-12-07T18:02:11Z",
+  "deleted_in_strava": false, "is_active": null, "is_running": null, "local_default": false,
+  "activity_count": 96, "activity_distance_m": 702113.4,
+  "first_used_at": "2025-03-02T14:10:00Z", "last_used_at": "2026-12-05T15:31:00Z",
+  "default": false, "active": true, "running": true}]
+```
+
+- `distance_m` is Strava's own total for the gear. It includes distance added by hand in
+  Strava, so it can differ from `activity_distance_m`, the sum of your synced activities
+  that use the gear. The `activity_*` and `*_used_at` fields are computed from your activities.
+- The list is most recently used first; gear never used on a synced activity comes last.
+  `kind` filters it to `shoe`, `bike` or `other`; `active`, `running` and `default` (true or
+  false) filter on the fields below.
+- Filter activities, counts and totals by gear with `gear_id` (see the filter table above).
+- `deleted_in_strava` is `true` when Strava last said the gear doesn't exist (you deleted it
+  there). It stays listed, with whatever details were fetched before (`null` if none), because
+  activities still reference it.
+- `retired` is Strava's flag when its gear JSON has one (its API docs don't list it, so it may
+  stay `null`).
+
+**Your own fields.** These live here only, set in the GUI or with the API, and syncs never
+change them:
+
+| Field | Meaning | Effective value |
+| --- | --- | --- |
+| `is_active` | `false` for gear you no longer use | `active`: `is_active` if set, otherwise active unless Strava says `retired` |
+| `is_running` | gear for runs | `running`: `is_running` if set, otherwise true for shoes |
+| `local_default` | your default of its kind, here only | `default`: the local default if one of that kind is set, otherwise Strava's `primary` |
+
+- `PATCH /gear/{gear_id}` sets them (`null` resets `is_active` or `is_running` to the
+  effective value's rule); `PATCH /gear` with `{"gear_ids": [...], "is_active": false}`
+  changes several at once, such as a pile of old shoes.
+- **Local default**: Strava's API can't change your default gear on Strava, so
+  `local_default: true` sets one for this app only, replacing any other local default of the
+  same kind; Strava's `primary` stays as it is. `GET /gear/default` returns the default bike
+  and shoes (`{"bike": {...}, "shoe": {...}}`, `null` for none).
+- The GUI's activity edit dialog lists only active gear (plus the activity's current gear),
+  defaults first, and running gear first for runs.
+
+**When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
+them. So after each sync, the job fetches any gear an activity was written for since that
+gear was last fetched, plus gear your activities reference that hasn't been fetched yet. An
+incremental sync rewrites the last 7 days of activities (see [Syncing](#syncing)), so it
+refreshes the gear you've used lately; a webhook update refreshes that activity's gear; a full
+sync (`POST /strava/sync?full=true`) rewrites every activity, so it refreshes all gear.
+Every sync also reads your Strava profile (one request), which lists all your gear briefly: it
+updates each item's name, Strava default, distance and `retired`, and fetches any gear not
+stored yet in full. `fetched_at` says when each item was last fetched in full.
+
+Gear fetches never fail a sync. If a fetch fails, the error is logged and the gear keeps its
+old details, and since it's still behind its activities, the next sync tries again. A webhook
+update fetches only its own activity's gear, and leaves other retries to syncs. Gear Strava
+no longer has is marked `deleted_in_strava` and not asked for again until one of its
+activities changes. If Strava says the app's rate limit is reached, or rejects the token, the
+sync stops fetching gear (the rest would fail too) and leaves it for the next sync. Fetching
+gear needs no extra Strava permission beyond what linking asks for.
+
+## Timezone
+
+Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
+times without an offset are read in that zone, with daylight saving applied, so
+`after=2026-01-01` means midnight there. A name that doesn't exist stops the app at startup.
+Storage and responses stay in UTC. Each activity also carries Strava's own `start_date_local`
+and `timezone`.

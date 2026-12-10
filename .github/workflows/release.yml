@@ -2,13 +2,14 @@ name: Release
 
 # When VERSION changes on master, tag v<VERSION> and publish a GitHub release whose notes
 # summarize the commits since the last release, followed by GitHub's generated PR list.
-# Then start the Docker workflow for the tag (pushes made with GITHUB_TOKEN don't trigger
-# other workflows; a workflow_dispatch does).
+# Then start the Docker workflow for the tag, and the Docs workflow to publish its docs site
+# (pushes made with GITHUB_TOKEN don't trigger other workflows; a workflow_dispatch does).
 #
 # To release: `make bump part=patch|minor|major`, commit, merge to master.
 #
 # Running this by hand (Actions > Release > Run workflow) on master repairs the current
-# version: it creates the release if it's missing, and always rebuilds its Docker image.
+# version: it creates the release if it's missing, and always rebuilds its Docker image and
+# republishes its docs.
 # A push whose version is already released does nothing.
 
 on:
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the tag and release
-      actions: write # start the Docker workflow
+      actions: write # start the Docker and Docs workflows
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,6 +73,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.prep.outputs.tag }}
         run: gh workflow run docker.yml --ref "$TAG"
+
+      # Docs deploy from master (the github-pages environment's rule), building the tag.
+      - name: Publish the docs for the tag
+        if: steps.existing.outputs.release != 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: gh workflow run docs.yml --ref master -f tag="$TAG"
 
       - name: Job summary
         if: steps.existing.outputs.release != 'true' || github.event_name == 'workflow_dispatch'

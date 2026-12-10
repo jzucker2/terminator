@@ -4,7 +4,8 @@
 #   # copy this file here as compose.yaml, and env.example as .env; fill in .env
 #   docker compose up -d
 #
-# See README.md next to this file for the details (HTTPS, Strava app, upgrades, backups).
+# The deploy guide has the details (HTTPS, Strava app, upgrades, backups):
+# https://jzucker2.github.io/terminator/deploy/
 
 name: terminator
 
@@ -73,7 +74,8 @@ services:
     command: ["python", "-m", "app.worker"]
     # On SIGTERM (an update, `docker compose down`) RQ lets the running job finish; Docker
     # waits this long before SIGKILL (10 s by default). Short jobs finish; a long sync that
-    # doesn't is retried, and resumes where it stopped (README "How jobs run").
+    # doesn't is retried, and resumes where it stopped (see "How jobs run" in
+    # https://jzucker2.github.io/terminator/jobs/).
     stop_grace_period: 60s
     healthcheck:
       disable: true

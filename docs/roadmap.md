@@ -1,0 +1,148 @@
+# To do
+
+Bigger features, roughly in order:
+
+- [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
+  and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
+  `/totals` combine sources.
+- [x] **Totals split by sport** (0.10.0): with all sports shown, the Totals page stacks each bar by
+  sport, with a legend and the same numbers as a table.
+- [x] **Activity list columns** (0.10.0): pick which columns the activity lists show, and their
+  order ("Columns" on the Activities page, or `activity_columns` in
+  `PATCH /users/me/preferences`), starting from date, sport, distance, time, pace and elevation.
+- [ ] **Activity breakdowns**: laps, splits (per km and per mile) and best efforts, from an
+  activity's full details. They're stored in `raw` today ("Get full details from Strava") but
+  not shown or queryable. Likely tables of their own (`strava_activity_laps`,
+  `strava_activity_splits`, `strava_activity_best_efforts`), keyed to the activity and
+  replaced whole whenever full details are stored, filled from `raw` in the migration; then
+  tables on the activity page, and best efforts across activities (fastest 5k this year).
+  Segment efforts could follow the same way.
+- [x] **Local gear fields** (0.11.0): `is_active`, `is_running` and a local default on
+  `strava_gear`, set in the GUI (one at a time or several at once) or with `PATCH /gear`;
+  filters on the Gear page and `GET /gear`; `GET /gear/default`; the edit dialog lists only
+  active gear, defaults first; every bike and pair of shoes from the athlete profile, and
+  Strava's `retired` flag if it sends one. The Gear page's columns are customizable too.
+- [x] **Icons by type** (0.13.0): our own line icons (`app/web/static/icons.svg`) beside each
+  activity's sport type and each gear's kind, in the activity lists, the activity page, the
+  home page's sport cards, the Totals legend, the rotation cards and the Gear pages. Sport
+  types without their own icon get a generic one. The default name presets have icons too
+  (beside activities renamed with one or named like one, in the rename dialog and the
+  rotation); presets you add don't.
+- [x] **Totals by preset** (0.14.0): the Totals page and `GET /activities/totals` split by name
+  preset as well as by sport, and a `preset` filter on the activity endpoints. See
+  [Totals](api.md#totals). Activities that aren't a preset are left out of preset totals.
+- [ ] **Push notifications**: send them (APNs) to the devices above, for example when a sync
+  finishes or a new activity arrives.
+- [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and
+  a service worker that shows an offline page and caches scripts and styles. See
+  [Installing it as an app](web-gui.md#installing-it-as-an-app).
+- [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
+  the same events as the phone app's. iOS allows it only for an app added to the home screen.
+- [ ] **Strava webhook in production**: it's built (see below) but needs a public HTTPS address,
+  so it waits on HTTPS for the deployment.
+- [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
+  activities, details jobs queued and refused by backfills and the trickle, the trickle's
+  start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
+  webhooks, and activities stored and still missing full details, served by `/metrics`. See
+  [Metrics](metrics.md).
+- [x] **Strava response metrics** (0.21.0): every answer from Strava counted by status,
+  endpoint and caller, from the API and the worker (`terminator_strava_responses_total`), 429s
+  on their own (`terminator_strava_rate_limited_total`), and Strava's rate-limit headers as
+  gauges (`terminator_strava_rate_limit`, `terminator_strava_rate_limit_used`), with alerts on
+  both. See [Metrics](metrics.md).
+- [x] **Tidy up the metrics, alerts and dashboards** (0.21.0): a Grafana dashboard
+  ([docs/prometheus/grafana-dashboard.json](prometheus/grafana-dashboard.json)),
+  `promtool test rules` tests that fire, and keep quiet, every alert, and more distinct
+  metrics: `terminator_followups_total` split by what each follow-up does, and gauges whose
+  states overlapped (superusers among active users, activities missing details among stored
+  ones) split so every `state` label sums to something meaningful (see "Renamed in 0.21.0" in
+  [Metrics](metrics.md)). Alerts reviewed: `TerminatorDetailsRateLimited` became
+  `TerminatorStravaRateLimited` (any caller), `TerminatorFollowupsFailing` one alert per
+  follow-up (webhook deliveries alert only on our own errors, not receivers'), and two Strava
+  alerts were added. No metric measures a time or size, so none needed a unit; the details
+  gauges stay a number beside its own limit (`terminator_details_slots_used` and
+  `terminator_details_slots_per_day`), as Prometheus recommends.
+- [x] **Interrupted jobs** (0.16.0): syncs and webhook events retry, the worker notices a
+  dead job within minutes, full syncs resume, and the worker gets 60 seconds to stop (see
+  [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails)).
+- [x] **Look up missing weather and air quality, without Strava** (0.16.0): see
+  [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality). Still open: AirNow's
+  daily historical endpoint could reach past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026
+  change; check with a real key), which would need its own age limit.
+- [x] **Job queue overhaul** (0.16.0): stayed on RQ with a layer of our own (see
+  [Why RQ](jobs.md#why-rq)): the Admin › Jobs page, retrying failed jobs through the one-per-user
+  claims, a stuck-jobs check, the `terminator_jobs` metric and failure-mode tests. Still open:
+  re-fetching one activity's gear as a job of its own (its details have one since 0.18.0),
+  and testing a real Redis restart.
+- [x] **Outbound webhooks for new activities** (0.17.0): see
+  [Outbound webhooks](webhooks.md).
+- [x] **Full details as jobs, for new activities and as a backfill** (0.18.0): see
+  [Full details](full-details.md). The plan it followed:
+  Syncs store Strava's
+  summaries; full details (calories, temperature, perceived exertion, the description, laps,
+  splits, best efforts) come only from "Get full details from Strava" (one call, inline in the
+  request) and from Strava webhook events. Strava's read limit (about 1,000 a day, shared by
+  every user) is what shapes this:
+  1. **A details job** per activity (`enqueue_unless_active`, id `details-<activity id>`):
+     one at a time across all users (a `RateLimit`), retried after 15 minutes when Strava
+     rate-limits it, and the existing button and `POST /activities/{id}/fetch-details` able
+     to queue it rather than wait.
+  2. **A follow-up for new activities**: each new one gets a details job from
+     `followups.new_activities`, skipped when a Strava webhook event already fetched them.
+     Outbound webhook deliveries wait for it too (`after=`), so they include calories and the
+     description.
+  3. **A backfill of the last N**: "Get full details for the last N activities" (say 10 or
+     100) in Settings and the API, and for everyone on Admin › Jobs, choosing activities
+     without `details_fetched_at` from what's stored (no Strava calls to choose), then one
+     details job each. Capped per run, so one press can't use up the day's quota.
+- [x] **An automatic full details trickle** (0.19.0): Admin › Full details overnight, see
+  [Full details](full-details.md). Still open: reading what's really left of Strava's quota
+  (`X-ReadRateLimit-Usage`) rather than trusting our own count, and keeping some of each day's
+  start times for people's own backfills.
+- [x] **Details versions** (0.19.0): `details_version` and `DETAILS_VERSION`, so a release that
+  takes more from full details gets them fetched again by backfills and the trickle, see
+  [Full details](full-details.md).
+- [x] **A docs site, on GitHub Pages** (0.22.0): this site, built with
+  [Sphinx](https://www.sphinx-doc.org) and [MyST](https://myst-parser.readthedocs.io) Markdown
+  (Furo theme), and published for each release (see
+  [Development and releases](development.md#ci--images)). Chosen over MkDocs with Material, the
+  other Python option, because MkDocs 1.x is no longer maintained, MkDocs 2.0 drops plugins,
+  and Material is in maintenance mode; and over Docusaurus, to keep one Python toolchain. The
+  reference pages (API from the OpenAPI schema, settings from the comments in `Settings`,
+  metrics, job kinds, limits and messages, and the code from its docstrings) are written from
+  the code at each build, so they can't drift, and CI fails on a broken link. Versioned docs
+  (one site per release) could follow if older releases need them.
+- [ ] **Hosting on Google Cloud, with a guide and deploy scripts.** Today's guide
+  ([the deploy guide](deploy/index.md)) runs the compose stack on one machine. Work out and
+  document the GCP options, then pick one to support end to end:
+  - **A Compute Engine VM running the compose stack** (closest to today: Postgres and Redis in
+    containers, persistent disk, the same `.env`). Cheapest to start, nothing to change in the
+    app.
+  - **Managed services**: the API on Cloud Run, Postgres on Cloud SQL, Redis on Memorystore,
+    secrets in Secret Manager. The worker doesn't fit Cloud Run's request model (it runs
+    continuously, holds a scheduler and runs maintenance every minute): it needs a small VM,
+    GKE, or Cloud Run with always-on CPU and one instance. Migrations would run as a Cloud
+    Run job before each deploy instead of at startup.
+  - **App changes it may need**: connecting to Cloud SQL (the Cloud SQL connector, or a unix
+    socket in `DATABASE_URL`); Redis with TLS and AUTH for Memorystore; reading secrets from
+    Secret Manager or env vars it fills in; logs as JSON that Cloud Logging reads with the
+    right severity (structlog already writes JSON); health checks for the load balancer;
+    `FORWARDED_ALLOW_IPS` for Google's load balancer; and checking nothing assumes one
+    long-lived API process (the API keeps nothing per process now, but confirm).
+  - **Helper scripts** (say `scripts/gcp/`, or `make gcp-*` targets): create the project's
+    resources (`gcloud`, or Terraform/OpenTofu if it grows), push the image to Artifact
+    Registry (or use ghcr.io's), deploy a release, run migrations, create the first superuser,
+    and tear it all down. They take names and regions as arguments and never hold secrets.
+  - **The docs**: costs at small scale, backups (Cloud SQL's, or `pg_dump` to a bucket),
+    upgrades, and setting `STRAVA_REDIRECT_URI` and the Strava webhook URL to the public
+    address.
+- [ ] **Running behind a reverse proxy, properly documented.** The deploy guide has a short
+  Caddy example; give it its own section, with working configs for **Caddy** (automatic
+  HTTPS), **nginx** (with certbot) and **Nginx Proxy Manager** (its GUI, for people who'd
+  rather not write config), each covering: HTTPS, forwarding `X-Forwarded-For` and
+  `X-Forwarded-Proto` (and setting `FORWARDED_ALLOW_IPS` to the proxy's address so the app
+  trusts them), `SECURE_COOKIES=true`, request size and timeouts, keeping `/metrics` private,
+  and the compose changes for running the proxy beside the stack (a shared network, the app's
+  port no longer published). Check whether the app needs anything for it (a root path setting
+  for serving under a sub-path such as `/terminator/`, say), and test each config once for
+  real before documenting it.
