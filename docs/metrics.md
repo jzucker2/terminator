@@ -57,7 +57,9 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   bounded. Requests that match no route share `handler="none"`, and methods other than the
   standard ones share `method="other"`. A trailing-slash redirect (`/x/` answered with `307`
   to `/x`) is labelled with the template it redirects to. `status` is the exact code (`200`, `401`). Scrapes of
-  `/metrics` itself aren't counted.
+  `/metrics` itself aren't counted. With the [Strava webhook](strava-webhook.md) on, its
+  refusals (`handler="/api/v1/strava/webhook/{token}"`, `GET` and `POST`, `403` and `404`)
+  start at 0, so an alert on them sees the first.
 - `terminator_jobs{source, kind, state}`: background jobs across all users, counted in Redis at each
   scrape. `state` is `waiting` (queued, rate limited or scheduled for a retry), `running`,
   `failed` (kept for a year, so it only grows until retried or cleared) or `finished` (kept for

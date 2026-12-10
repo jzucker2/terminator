@@ -116,6 +116,16 @@ async def test_metrics_endpoint_counts_by_route_template(metrics_app, mclient, s
     }
 
 
+async def test_strava_webhook_refusals_start_at_zero(metrics_app, mclient):
+    """So TerminatorStravaWebhookRefused (an increase) sees the very first one."""
+    webhook = "/api/v1/strava/webhook/{token}"
+    for method in ("GET", "POST"):
+        for status in ("403", "404"):
+            assert _requests(metrics_app, webhook, status, method) == 0
+    await mclient.post("/api/v1/strava/webhook/wrong-token-wrong-token", json={})
+    assert _requests(metrics_app, webhook, "404", "POST") == 1
+
+
 async def test_unknown_methods_share_one_label(metrics_app, mclient):
     await mclient.request("BREW", "/health/live")
     assert _requests(metrics_app, "/health/live", "405", method="other") == 1
