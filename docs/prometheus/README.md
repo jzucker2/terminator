@@ -41,7 +41,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorFollowupsFailing` | Details, weather, air quality or webhook follow-ups keep failing |
 | worker | `TerminatorDetailsRateLimited` | Strava rate-limited full details jobs |
 | worker | `TerminatorDetailsOutOfSlots` | Backfills or the trickle used up `STRAVA_DETAILS_PER_DAY` for the days ahead |
-| worker | `TerminatorTrickleNotStarting` | The nightly trickle is on but hasn't started in over a day |
+| worker | `TerminatorTrickleNotStarting` | The nightly trickle has been on for over a day but hasn't started in it |
 | worker | `TerminatorWebhookPaused` | A user's webhook was paused after repeated failed deliveries |
 | infra | `TerminatorRedisUnavailable` | The API answers but can't read Redis, so jobs can't run |
 | infra | `TerminatorCountersUnreadable` | A field of the worker's counts in Redis is damaged and being skipped |

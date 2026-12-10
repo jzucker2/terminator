@@ -28,6 +28,10 @@ PROMQL_WORDS = {
     "avg",
     "count",
     "histogram_quantile",
+    "min_over_time",
+    "max_over_time",
+    "avg_over_time",
+    "time",
 }
 # Series Prometheus makes itself, not served by /metrics.
 PROMETHEUS_SERIES = {"up"}
@@ -45,7 +49,8 @@ def _metric_names(expr: str) -> set[str]:
     """The metric names an expression uses: words outside {label matchers}, [ranges] and
     grouping clauses (`by (kind)`) that aren't PromQL's own, and aren't numbers."""
     grouping = r"\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)"
-    bare = re.sub(rf"\{{[^}}]*\}}|\[[^\]]*\]|\"[^\"]*\"|{grouping}", " ", expr)
+    durations = r"\boffset\s+\d+[smhdwy]\b"  # offset 26h
+    bare = re.sub(rf"\{{[^}}]*\}}|\[[^\]]*\]|\"[^\"]*\"|{grouping}|{durations}", " ", expr)
     words = set(re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", bare))
     return words - PROMQL_WORDS
 

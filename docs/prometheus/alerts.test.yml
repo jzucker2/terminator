@@ -52,6 +52,30 @@ tests:
         alertname: TerminatorTrickleNotStarting
         exp_alerts: []
 
+  # Turned on a few hours ago (off before): quiet, it hasn't had a night yet.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: 0x24 100x6
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
+  # Just deployed (no history at all), with the trickle on: quiet until a day has passed.
+  - interval: 1h
+    input_series:
+      - series: terminator_details_trickle_per_night{component="api",job="terminator",instance="api:8847"}
+        values: _x24 100x6
+      - series: terminator_details_trickle_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: _x24 0x6
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorTrickleNotStarting
+        exp_alerts: []
+
   # The API answers but nothing read from Redis is there: fires after 5 minutes.
   - interval: 1m
     input_series:

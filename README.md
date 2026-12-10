@@ -815,8 +815,9 @@ terminator_counters_unreadable > 0
 increase(terminator_strava_syncs_total{result="error"}[1h]) > 3
 # A webhook got paused
 delta(terminator_webhooks{state="paused"}[1h]) > 0
-# The trickle is on but didn't start in the last day and a bit
-terminator_details_trickle_per_night > 0
+# The trickle has been on all day but didn't start in the last day and a bit
+min_over_time(terminator_details_trickle_per_night[26h]) > 0
+  and on() terminator_details_trickle_per_night offset 26h > 0
   and on() increase(terminator_details_trickle_started_total[26h]) == 0
 ```
 
