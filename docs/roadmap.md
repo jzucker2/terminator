@@ -118,8 +118,8 @@ Bigger features, roughly in order:
   settings, tear down) for managed services: the API on Cloud Run, the worker on a Cloud Run
   worker pool, migrations as a Cloud Run job, Cloud SQL, Memorystore with AUTH and TLS, Secret
   Manager, the image through Artifact Registry. The only app change: JSON logs carry a
-  `severity` for Cloud Logging. The VM option is described there, without scripts (the
-  compose stack and a reverse proxy cover it). Not yet run against a real project.
+  `severity` for Cloud Logging. A VM needs no scripts of its own: the compose stack and a
+  reverse proxy cover it, as on any server. Not yet run against a real project.
 - [x] **Running behind a reverse proxy, properly documented** (0.23.0): [its own
   page](deploy/reverse-proxy.md), with a compose file each for Caddy, nginx with certbot, and
   Nginx Proxy Manager (HTTPS, forwarded headers trusted from the proxy's network only,

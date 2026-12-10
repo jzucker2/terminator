@@ -69,20 +69,27 @@ secret_name() {
   echo "$NAME-$(echo "$1" | tr '[:upper:]_' '[:lower:]-')"
 }
 
+# gcloud's stdin is /dev/null, except for a secret given with --data-file=-: a secret waiting
+# on stdin (one piped to the script, or to put_secret) goes only where it's meant to.
+
 # Runs gcloud for this project, showing the command first.
 g() {
   echo "+ gcloud $*" >&2
-  gcloud --project "$PROJECT" "$@"
+  if [[ " $* " == *" --data-file=- "* ]]; then
+    gcloud --project "$PROJECT" "$@"
+  else
+    gcloud --project "$PROJECT" "$@" </dev/null
+  fi
 }
 
 # gcloud for reading (not shown, output kept).
 gq() {
-  gcloud --project "$PROJECT" --quiet "$@"
+  gcloud --project "$PROJECT" --quiet "$@" </dev/null
 }
 
 # Whether a describe succeeds: `exists sql instances describe NAME`.
 exists() {
-  gcloud --project "$PROJECT" --quiet "$@" --format="value(name)" >/dev/null 2>&1
+  gcloud --project "$PROJECT" --quiet "$@" --format="value(name)" </dev/null >/dev/null 2>&1
 }
 
 # Stores stdin as the latest version of a secret, creating it if needed, and lets the
@@ -113,7 +120,7 @@ note_restart() {
 restart_pending() {
   local out
   out=$(gcloud --project "$PROJECT" --quiet secrets describe "$RESTART_MARKER" \
-    --format="value(name)" 2>&1) && return 0
+    --format="value(name)" </dev/null 2>&1) && return 0
   [[ $out == *NOT_FOUND* || $out == *"not found"* ]] && return 1
   die "couldn't check for $RESTART_MARKER: $out"
 }

@@ -157,6 +157,23 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
     assert "--remote-docker-repo=https://ghcr.io" in repo["argv"]
 
 
+def test_gcloud_cant_swallow_a_secret_waiting_on_stdin(cloud: Cloud) -> None:
+    cloud.run(
+        "setup.sh", "--strava-client-id", "12345", stdin=STRAVA_SECRET + "\n",
+        FAKE_GCLOUD_READS_STDIN="1",
+    )  # fmt: skip
+    secrets = cloud.secrets()
+    assert secrets["terminator-strava-client-secret"] == STRAVA_SECRET
+    assert all(secrets.values()), [name for name, value in secrets.items() if not value]
+    deploy(cloud)
+    cloud.run(
+        "superuser.sh", "--email", "admin@example.com", stdin=PASSWORD + "\n",
+        FAKE_GCLOUD_READS_STDIN="1",
+    )  # fmt: skip
+    (stored,) = cloud.where("create", "terminator-new-user-password")
+    assert stored["stdin"] == PASSWORD
+
+
 def test_running_setup_again_makes_no_new_secrets(cloud: Cloud) -> None:
     set_up(cloud)
     before = cloud.secrets()

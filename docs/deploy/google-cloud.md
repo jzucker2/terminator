@@ -15,7 +15,8 @@ each release, and tear it down again:
 
 It costs more than one server running the compose stack ([Deploying](index.md), with HTTPS
 from [a reverse proxy](reverse-proxy.md)), which is the cheaper way if you'd rather look after
-a machine yourself. Here Google runs the database, Redis, backups and upgrades of the
+a machine yourself; on Google Cloud, that server is a Compute Engine VM with Docker, set up as
+those pages say (these scripts aren't for it). Here Google runs the database, Redis, backups and upgrades of the
 machines.
 
 ## What it costs

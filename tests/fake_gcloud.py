@@ -41,6 +41,8 @@ def option(argv: list[str], name: str) -> str | None:
 
 def gcloud(argv: list[str]) -> int:
     stdin = sys.stdin.read() if "--data-file=-" in argv else None
+    if stdin is None and os.environ.get("FAKE_GCLOUD_READS_STDIN"):
+        sys.stdin.read()  # as a gcloud that read its stdin would: whatever waits there is gone
     log("gcloud", argv, stdin)
     if (fail := os.environ.get("FAKE_FAIL")) and fail in " ".join(argv):
         print(f"ERROR: (fake) {fail} failed", file=sys.stderr)
