@@ -27,7 +27,7 @@ SETTINGS = {
 _PASSED_ON = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT")
 
 
-def generate(app: Any) -> None:
+def generate(app: Any, config: Any = None) -> None:
     env = {k: v for k, v in os.environ.items() if k in _PASSED_ON} | SETTINGS
     with tempfile.TemporaryDirectory() as cwd:
         subprocess.run(  # noqa: S603 (our own script, with this interpreter)
@@ -40,5 +40,7 @@ def generate(app: Any) -> None:
 
 
 def setup(app: Any) -> dict[str, Any]:
-    app.connect("builder-inited", generate)
+    # As soon as the config is read, before Sphinx checks html_extra_path (priority 800),
+    # which needs _extra/ to exist: in a fresh checkout it doesn't until this runs.
+    app.connect("config-inited", generate, priority=100)
     return {"version": "1", "parallel_read_safe": True, "parallel_write_safe": True}
