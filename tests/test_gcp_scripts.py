@@ -387,6 +387,22 @@ def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud
         assert cloud.run("settings.sh", "--remove", key, check=False).returncode != 0, key
 
 
+def test_failures_meant_to_be_ignored_are_on_every_bash(cloud: Cloud) -> None:
+    """`g ... || true` (g runs gcloud inside an if) carries on, in the bash these tests run,
+    /bin/bash 3.2 on macOS: an unbinding that fails doesn't stop the teardown, and a
+    temporary secret that can't be deleted doesn't fail superuser.sh's exit trap."""
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run(
+        "superuser.sh", "--email", "a@example.com", stdin=PASSWORD + "\n",
+        FAKE_FAIL="secrets delete terminator-new-user-password",
+    )  # fmt: skip
+    assert done.returncode == 0
+    cloud.run("teardown.sh", "--confirm", "my-proj", FAKE_FAIL="remove-iam-policy-binding")
+    assert cloud.where("iam", "service-accounts", "delete")
+    assert "iam service-accounts/terminator-run" not in json.loads(cloud.state.read_text())
+
+
 def test_teardown_deletes_everything_once_confirmed(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
