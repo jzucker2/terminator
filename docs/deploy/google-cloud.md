@@ -110,21 +110,6 @@ as the job ends. Then log in, and invite others from the Admin page.
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
 old version keeps running. Read the release notes before skipping several versions.
 
-From 0.24.0 to 0.25.0 or later, run `setup.sh` again first, from the newer checkout: 0.25.0
-added a secret (the Strava webhook's token), and `deploy.sh` stops until it exists.
-
-If you had turned the [webhook](#the-strava-webhook) on by hand, `setup.sh` keeps the
-`terminator-strava-webhook-verify-token` secret you made. It must be at least 16 letters,
-digits, `-` or `_`, or 0.25.0 won't start; replace a shorter one before deploying:
-
-```sh
-openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add \
-  terminator-strava-webhook-verify-token --project my-project --data-file=-
-```
-
-After the deploy, run `strava-webhook.sh`: it replaces the old subscription, since 0.25.0's
-address carries the token.
-
 ## Settings
 
 `deploy.sh` sets the settings it's responsible for (`ENVIRONMENT`, `SECURE_COOKIES`,
@@ -170,8 +155,7 @@ the subscription to the new address.
 ## The Strava webhook
 
 The [Strava webhook](../strava-webhook.md) has Strava push new, changed and deleted
-activities as they happen, instead of waiting for a sync. Turn it on, after a deploy of 0.25.0
-or later:
+activities as they happen, instead of waiting for a sync. Turn it on, after a deploy:
 
 ```sh
 scripts/gcp/strava-webhook.sh --project my-project --region us-central1

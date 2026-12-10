@@ -14,7 +14,7 @@ import argparse
 import re
 from urllib.parse import urlsplit
 
-from stravalib import Client
+from stravalib import Client, exc
 
 from app.core.config import WEBHOOK_TOKEN, Settings, get_settings
 
@@ -63,12 +63,16 @@ def main() -> None:
             print(s.id, shown(str(s.callback_url)))
     elif args.cmd == "subscribe":
         url, token = callback_url(settings, args.address)
-        s = client.create_subscription(
-            callback_url=url,
-            verify_token=token,
-            client_id=client_id,
-            client_secret=secret,
-        )
+        try:
+            s = client.create_subscription(
+                callback_url=url,
+                verify_token=token,
+                client_id=client_id,
+                client_secret=secret,
+            )
+        except exc.Fault as e:  # Strava's answer can quote the address, token and all
+            refused = str(e).replace(token, "***")
+            raise SystemExit(f"Strava refused the subscription: {refused}") from None
         print("created subscription", s.id, "for", shown(url))
     elif args.cmd == "delete":
         client.delete_subscription(

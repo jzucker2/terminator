@@ -51,7 +51,7 @@ of `env.example`).
 `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` and `STRAVA_WEBHOOK_VERIFY_TOKEN`
 are filled in, and the Strava values are left for you. From a checkout, `make env-json` does
 the same. Every run makes new secrets, so generate them once and keep the output safe, as you
-would `.env`. For one setting an existing `.env` lacks (after an upgrade, say), `--secret NAME`
+would `.env`. For one setting an existing `.env` lacks, `--secret NAME`
 prints just a fresh value for it:
 `python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`.
 
@@ -106,8 +106,7 @@ docker compose up -d
 ```
 
 `migrate` runs first and the API and worker start only once it succeeds. Read the release
-notes before skipping several versions. To 0.25.0 or later with the Strava webhook on, see
-[upgrading the webhook](../strava-webhook.md#upgrading-from-0240-or-earlier) first.
+notes before skipping several versions.
 
 ## 6. Backups
 

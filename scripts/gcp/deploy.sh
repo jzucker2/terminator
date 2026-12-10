@@ -53,7 +53,7 @@ CONNECTION=$(gq sql instances describe "$SQL" --format="value(connectionName)") 
   die "no Cloud SQL instance $SQL: run setup.sh first"
 for setting in "${SECRET_SETTINGS[@]}"; do
   exists secrets describe "$(secret_name "$setting")" ||
-    die "no secret $(secret_name "$setting"): run setup.sh (again, after an upgrade) first"
+    die "no secret $(secret_name "$setting"): run setup.sh first"
 done
 exists secrets describe "$REDIS_CA_SECRET" || die "no secret $REDIS_CA_SECRET: run setup.sh first"
 NEW_SERVICE=""

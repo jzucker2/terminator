@@ -346,7 +346,7 @@ def test_deploy_wants_a_release_number(cloud: Cloud, version: str) -> None:
 
 
 def test_deploy_wants_every_secret_setup_makes(cloud: Cloud) -> None:
-    """A deployment set up before 0.25.0 lacks the webhook's token: setup.sh again adds it."""
+    """deploy.sh stops while a secret is missing; setup.sh makes it."""
     set_up(cloud)
     state = json.loads(cloud.state.read_text())
     del state["secrets/terminator-strava-webhook-verify-token"]
@@ -486,23 +486,6 @@ def subscribed(cloud: Cloud, callback_url: str) -> dict[str, object]:
     return sub
 
 
-def test_the_subscription_from_before_the_token_is_replaced(cloud: Cloud) -> None:
-    # 0.24.0's address for this deployment had no token: an upgrade replaces it.
-    set_up(cloud)
-    deploy(cloud)
-    subscribed(cloud, f"{RUN_APP}/api/v1/strava/webhook")
-    done = webhook_on(cloud)
-    assert f"(99: {RUN_APP}/api/v1/strava/webhook)" in done.stdout
-    (_, (delete, _), (post, form)) = strava_calls(cloud)
-    assert (delete, post) == ("DELETE", "POST")
-    token = cloud.secrets()["terminator-strava-webhook-verify-token"]
-    assert form["callback_url"] == f"{RUN_APP}/api/v1/strava/webhook/{token}"
-
-    subscribed(cloud, f"{RUN_APP}/api/v1/strava/webhook")
-    webhook_on(cloud, "--off")
-    assert "strava subscription" not in json.loads(cloud.state.read_text())
-
-
 def test_an_address_without_a_token_is_shown_as_it_is(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -526,11 +509,10 @@ def test_the_webhook_goes_off_again(cloud: Cloud) -> None:
     assert "strava subscription" not in json.loads(cloud.state.read_text())
 
 
-def test_the_webhook_needs_a_release_that_has_its_token(cloud: Cloud) -> None:
+def test_the_webhook_needs_the_service_deployed(cloud: Cloud) -> None:
     set_up(cloud)
-    cloud.run("deploy.sh", "--version", "0.24.0")
     done = webhook_on(cloud, check=False)
-    assert done.returncode != 0 and "0.25.0 or later" in done.stderr
+    assert done.returncode != 0 and "run deploy.sh first" in done.stderr
     assert [m for m, _ in strava_calls(cloud)] == ["GET"] and not cloud.where("update")
 
 

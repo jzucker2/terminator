@@ -18,6 +18,9 @@ updated activities with the athlete's token, and only deletes an activity or unl
 athlete after the Strava API confirms it. Setting `STRAVA_WEBHOOK_SUBSCRIPTION_ID` also refuses
 events for any other subscription.
 
+This is the only setup supported, from 0.25.0 on. There's no migration from an earlier
+version's webhook: set it up as below.
+
 `STRAVA_WEBHOOK_VERIFY_TOKEN` must be at least 16 letters, digits, `-` or `_` while the webhook
 is on (the app won't start otherwise). A new `.env` from `make env` or `app.envgen` has one
 already. For a `.env` that exists, print a fresh one and paste it in:
@@ -79,20 +82,3 @@ for the HTTPS address: set the two settings in `.env` (`make webhook-token` prin
 `make up`, then
 `make strava-subscribe url=https://<the tunnel's host>` (and `make strava-subscriptions` to list).
 Delete the subscription when the tunnel goes, or Strava keeps sending to it.
-
-## Upgrading from 0.24.0 or earlier
-
-Until 0.25.0 the address was `/api/v1/strava/webhook`, without the token, and anyone could send
-events to it. That address is gone: an existing subscription to it stops getting through. With
-the webhook on, in this order:
-
-1. Before upgrading, check `STRAVA_WEBHOOK_VERIFY_TOKEN` in `.env` is at least 16 letters,
-   digits, `-` or `_`; if not (`change-me`, say), replace it with what `openssl rand -hex 16`
-   prints (the 0.24.0 image's `app.envgen` has no `--secret`). With a shorter one, 0.25.0's API
-   won't start, and neither will the commands below.
-2. Upgrade, as [Deploying](deploy/index.md#5-upgrading) says (the new `TERMINATOR_VERSION`,
-   `docker compose pull`, `docker compose up -d`).
-3. Replace the subscription: `docker compose exec api python -m app.strava_webhook_cli list`
-   shows the old one's id; `delete <id>` it, then `subscribe` as above.
-4. Put the new id in `.env` as `STRAVA_WEBHOOK_SUBSCRIPTION_ID` (the old id there would refuse
-   the new subscription's events), and `docker compose up -d` again.

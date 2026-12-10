@@ -230,11 +230,9 @@ webhook_url() {
 }
 
 # Whether a webhook address ($1) is this deployment's: it ends in its token ($2), whatever
-# the host, or, given its public address ($3), it's the one 0.24.0 and earlier subscribed
-# (no token), which an upgrade replaces.
+# the host.
 ours() {
-  [[ -n $2 && $1 == */strava/webhook/"$2" ]] ||
-    [[ -n ${3:-} && $1 == "$3/api/v1/strava/webhook" ]]
+  [[ -n $2 && $1 == */strava/webhook/"$2" ]]
 }
 
 # A webhook address with its token hidden, to show. One without a token shows as it is.

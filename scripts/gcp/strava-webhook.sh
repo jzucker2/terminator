@@ -8,7 +8,7 @@
 #   scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
 #
 # The webhook's address ends in a secret token (setup.sh made it), so only Strava can send it
-# events; nothing this prints shows it. Safe to run again. Needs release 0.25.0 or later.
+# events; nothing this prints shows it. Safe to run again.
 # Guide: https://jzucker2.github.io/terminator/deploy/google-cloud/
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
 done
 command -v curl >/dev/null || die "curl is needed"
 exists secrets describe "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)" ||
-  die "no webhook token yet: run setup.sh again (0.25.0 added it), then deploy.sh"
+  die "no webhook token yet: run setup.sh, then deploy.sh"
 
 # Strava's answers to a subscription request: the body, a newline, the HTTP status.
 status_of() { echo "${1##*$'\n'}"; }
@@ -75,7 +75,7 @@ unsubscribe() {
 }
 
 if [[ -n $OFF ]]; then
-  if [[ -n $current ]] && ours "$current_url" "$token" "$url"; then
+  if [[ -n $current ]] && ours "$current_url" "$token"; then
     unsubscribe
   elif [[ -n $current ]]; then
     echo "The Strava app's subscription ($current_id) is another deployment's; left alone."
@@ -92,20 +92,14 @@ EOF
   exit 0
 fi
 
-if [[ -n $current ]] && ! ours "$current_url" "$token" "$url"; then
+if [[ -n $current ]] && ! ours "$current_url" "$token"; then
   die "the Strava app already has a webhook subscription ($current_id, for $(shown "$current_url")),
 and Strava allows one. Remove it where it was made (python -m app.strava_webhook_cli delete
 $current_id, or that deployment's strava-webhook.sh --off), then run this again."
 fi
 
-image=$(gq run services describe "$SERVICE" --region="$REGION" \
-  --format="value(spec.template.spec.containers[0].image)") ||
+exists run services describe "$SERVICE" --region="$REGION" ||
   die "no Cloud Run service $SERVICE: run deploy.sh first"
-version=${image##*:}
-IFS=. read -r major minor _ <<<"$version"
-if ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || ((major == 0 && minor < 25)); then
-  die "$SERVICE runs $version: the webhook needs 0.25.0 or later (deploy.sh --version ...)"
-fi
 
 # On before subscribing: Strava checks the address while it subscribes.
 echo "== Turning the webhook on in $SERVICE and $WORKER (one API instance kept running)"
@@ -114,7 +108,7 @@ update_both --update-env-vars=STRAVA_WEBHOOK_ENABLED=true
 SERVICE_ONLY=()
 
 if [[ -n $current && $current_url != "$WEBHOOK" ]]; then
-  unsubscribe  # ours, for another address (--public-url changed, or 0.24.0's)
+  unsubscribe  # ours, for another address (--public-url changed)
 fi
 if [[ -n $current ]]; then
   echo "== The Strava app is already subscribed ($current_id: $(shown "$WEBHOOK"))"

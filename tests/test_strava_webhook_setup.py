@@ -2,10 +2,13 @@
 
 import logging
 import logging.config
+import sys
+from types import SimpleNamespace
 
 import pytest
 import structlog
 from pydantic import SecretStr, ValidationError
+from stravalib import exc
 from uvicorn.config import LOGGING_CONFIG
 
 from app import strava_webhook_cli as cli
@@ -63,6 +66,38 @@ def test_subscribe_refuses_a_missing_or_weak_token(token: str | None) -> None:
     off = settings(strava_webhook_enabled=False, strava_webhook_verify_token=token)
     with pytest.raises(SystemExit, match="STRAVA_WEBHOOK_VERIFY_TOKEN"):
         cli.callback_url(off, "https://example.com")
+
+
+class FakeClient:
+    """stravalib's Client for subscribing: answers, or refuses quoting the address."""
+
+    def __init__(self, refuse: bool) -> None:
+        self.refuse = refuse
+
+    def create_subscription(self, callback_url: str, **_: object) -> object:
+        if self.refuse:
+            raise exc.Fault(
+                f"Bad Request: [{{'field': 'callback url', 'value': '{callback_url}'}}]"
+            )
+        return SimpleNamespace(id=4321)
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+def test_subscribe_never_prints_the_token(
+    refuse: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "Client", lambda: FakeClient(refuse))
+    monkeypatch.setattr(sys, "argv", ["strava_webhook_cli", "subscribe", "https://example.com"])
+    if refuse:
+        with pytest.raises(SystemExit) as raised:
+            cli.main()
+        said = str(raised.value.code)
+        assert said.startswith("Strava refused the subscription: Bad Request")
+    else:
+        cli.main()
+        said = capsys.readouterr().out
+        assert "created subscription 4321" in said
+    assert "/api/v1/strava/webhook/***" in said and TOKEN not in said
 
 
 def test_a_short_token_never_mangles_other_log_lines(monkeypatch: pytest.MonkeyPatch) -> None:
