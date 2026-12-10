@@ -70,3 +70,25 @@ def test_command_reads_the_deploy_example(tmp_path):
     values = json.loads(run.stdout)
     assert values["SIGNUPS"] == "invite" and values["SECRET_KEY"]
     assert envgen.main(["--from", str(tmp_path / "nope")]) == 1
+
+
+def test_secret_prints_one_fresh_value():
+    def run(name: str) -> str:
+        done = subprocess.run(  # noqa: S603 (our own module)
+            [sys.executable, "-m", "app.envgen", "--secret", name],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        return done.stdout
+
+    token = run("STRAVA_WEBHOOK_VERIFY_TOKEN")
+    assert token.endswith("\n") and len(token.splitlines()) == 1
+    assert len(token.strip()) == 32 and token.strip() != run("STRAVA_WEBHOOK_VERIFY_TOKEN").strip()
+    from app.core.config import WEBHOOK_TOKEN
+
+    assert WEBHOOK_TOKEN.fullmatch(token.strip())  # what Settings wants of it
+    Fernet(run("TOKEN_ENCRYPTION_KEY").strip().encode())
+    refused = subprocess.run(
+        [sys.executable, "-m", "app.envgen", "--secret", "STRAVA_CLIENT_SECRET"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert refused.returncode != 0 and not refused.stdout

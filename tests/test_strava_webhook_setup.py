@@ -81,8 +81,21 @@ def test_access_logs_hide_the_token(capsys: pytest.CaptureFixture[str]) -> None:
         "1.1",
         200,
     )
+    # Strava's subscription check: the token in the path and in the query.
+    access.info(
+        '%s - "%s %s HTTP/%s" %d',
+        "192.0.2.1:1234",
+        "GET",
+        f"/api/v1/strava/webhook/{TOKEN}?hub.verify_token={TOKEN}&hub.challenge=abc&hub.mode=subscribe",
+        "1.1",
+        200,
+    )
+    # A request elsewhere that happens to hold it.
+    access.info('%s - "%s %s HTTP/%s" %d', "192.0.2.1:1234", "GET", f"/x?t={TOKEN}", "1.1", 404)
     access.info('%s - "%s %s HTTP/%s" %d', "192.0.2.1:1234", "GET", "/health", "1.1", 200)
     text = capsys.readouterr().out
     assert TOKEN not in text
-    assert "/api/v1/strava/webhook/***?x=1" in text
+    assert '"POST /api/v1/strava/webhook/*** HTTP/1.1" 200' in text
+    assert '"GET /api/v1/strava/webhook/*** HTTP/1.1" 200' in text
+    assert '"GET /x?t=*** HTTP/1.1" 404' in text
     assert '"GET /health HTTP/1.1" 200' in text

@@ -19,10 +19,19 @@ athlete after the Strava API confirms it. Setting `STRAVA_WEBHOOK_SUBSCRIPTION_I
 events for any other subscription.
 
 `STRAVA_WEBHOOK_VERIFY_TOKEN` must be at least 16 letters, digits, `-` or `_` while the webhook
-is on (the app won't start otherwise). `make env` and `app.envgen` make one;
-`openssl rand -hex 16` does too. Treat it as a secret:
+is on (the app won't start otherwise). A new `.env` from `make env` or `app.envgen` has one
+already. For a `.env` that exists, print a fresh one and paste it in:
 
-- The subscribe command and the app's own logs hide it (`/strava/webhook/***`).
+```sh
+docker compose run --rm --no-deps api python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN
+make webhook-token    # in development
+```
+
+The first works on a server whether the API is running or not (it reads no settings).
+`openssl rand -hex 16` makes one too. Treat it as a secret:
+
+- The subscribe command and the app's own logs hide it: everything after `/strava/webhook/`,
+  including the query of Strava's subscription check, which carries it too.
 - A reverse proxy's access logs show it: nginx's and Nginx Proxy Manager's log every request's
   address (Caddy's setup here keeps no access log), as do Cloud Run's request logs. Keep those
   logs to people you'd trust with the token.
@@ -33,8 +42,11 @@ is on (the app won't start otherwise). `make env` and `app.envgen` make one;
 With the stack from [Deploying](deploy/index.md) behind a [reverse proxy](deploy/reverse-proxy.md)
 that gives it HTTPS:
 
-1. In `.env`: `STRAVA_WEBHOOK_ENABLED=true`, and `STRAVA_WEBHOOK_VERIFY_TOKEN` set (see
-   above). Then `docker compose up -d`.
+1. In `.env`: `STRAVA_WEBHOOK_ENABLED=true`, and `STRAVA_WEBHOOK_VERIFY_TOKEN` set: if it's
+   missing or `change-me`, paste in what
+   `docker compose run --rm --no-deps api python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`
+   prints.
+   Then `docker compose up -d`.
 2. Subscribe your Strava app, with the app's public address (Strava checks the webhook answers
    while it subscribes):
 
@@ -57,7 +69,8 @@ address.
 ## In development
 
 The same as on a server, with a tunnel (such as `cloudflared tunnel --url http://localhost:8847`)
-for the HTTPS address: set the two settings in `.env`, `make up`, then
+for the HTTPS address: set the two settings in `.env` (`make webhook-token` prints a token),
+`make up`, then
 `make strava-subscribe url=https://<the tunnel's host>` (and `make strava-subscriptions` to list).
 Delete the subscription when the tunnel goes, or Strava keeps sending to it.
 
@@ -66,4 +79,5 @@ Delete the subscription when the tunnel goes, or Strava keeps sending to it.
 Until 0.25.0 the address was `/api/v1/strava/webhook`, without the token, and anyone could send
 events to it. That address is gone: an existing subscription to it stops getting through. Delete
 it (`python -m app.strava_webhook_cli delete <id>`, the id from `list`), check the token is
-at least 16 letters, digits, `-` or `_`, and subscribe again as above.
+at least 16 letters, digits, `-` or `_` (or replace it with a fresh one, as above), and
+subscribe again. Until then, with the webhook on and a shorter token, the API won't start.

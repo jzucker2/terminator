@@ -133,3 +133,12 @@ Bigger features, roughly in order:
   them), as are the service worker's scope, the manifest and the cookies' path. It would need
   a `ROOT_PATH` setting, every one of those built from it (`url_for`, or a prefix in
   templates and redirects), and tests that the GUI works under a prefix.
+- [ ] **A reference page for the commands**: `python -m app.cli`, `app.envgen` and
+  `app.strava_webhook_cli` are documented in pieces across several pages, mostly as `make`
+  targets that need a checkout. A generated Reference page (from each command's own argparse
+  parser, like the settings page; a test that every subcommand is on it) would list every
+  command and option, with how to run it on a server (`docker compose exec api python -m ...`)
+  and its `make` shortcut in development. Task pages keep their steps and link to it.
+- [ ] **Server commands in [Admin](admin.md)**: it shows only `make superuser`, `make api-key`
+  and the like, which need a checkout; add each one's `docker compose exec api python -m
+  app.cli ...` form for a server running the published image.

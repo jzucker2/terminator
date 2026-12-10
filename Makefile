@@ -30,6 +30,10 @@ env: .env ## Create .env from .env.example with generated secrets
 env-json: ## Print a server's settings as JSON with fresh secrets (from=FILE, format=env)
 	@$(RUN) python -m app.envgen --format $(or $(format),json) $(if $(from),--from $(from))
 
+.PHONY: webhook-token
+webhook-token: ## Print a fresh STRAVA_WEBHOOK_VERIFY_TOKEN (for a .env that already exists)
+	@$(RUN) python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN
+
 ##@ Quality
 .PHONY: lint
 lint: ## Ruff lint + format check + mypy
