@@ -520,3 +520,17 @@ async def test_webhooks_gauge_counts_active_and_paused(metrics_app, mclient, scr
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert 'webhooks{state="active"} 2.0' in body
     assert 'webhooks{state="paused"} 1.0' in body
+
+
+async def test_a_bad_counter_field_doesnt_break_the_scrape(metrics_app, mclient, scrape_headers):
+    from app.core import counters
+
+    redis = metrics_app.state.test_queue.connection
+    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert "counters_unreadable 0.0" in body
+    redis.hset(counters.COUNTERS_KEY, "followups{garbage", "x")
+    r = await mclient.get("/metrics", headers=scrape_headers)
+    assert r.status_code == 200
+    assert "counters_unreadable 1.0" in r.text
+    assert 'followups_total{kind="weather",result="stored"} 1.0' in r.text

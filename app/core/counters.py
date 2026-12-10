@@ -11,6 +11,8 @@ every distinct set is a time series kept forever. List a counter's expected labe
 `KNOWN`, so it's reported at 0 before anything happens and alerts work from the start.
 
 Counting must never break the work it counts: `add` logs and carries on if Redis fails.
+Nor may a bad field break /metrics: `read` skips one it can't parse (logged, and counted in
+the counters_unreadable gauge); remove it with `HDEL metrics:counters <field>`.
 """
 
 import json
@@ -144,23 +146,54 @@ class Sample:
     value: int
 
 
-def read(redis: Redis) -> list[Sample]:
-    """Every counter's current values, with the KNOWN labels at 0 if never counted. Raises
-    RedisError if Redis can't be read."""
+@dataclass(frozen=True)
+class Values:
+    samples: list[Sample]
+    # Fields of the hash that couldn't be read (not `name{json labels}` with a whole-number
+    # value): skipped, logged, and reported as the counters_unreadable gauge.
+    unreadable: int
+
+
+def _parse(field: str, value: bytes | str, by_name: dict[str, Counter]) -> Sample | None:
+    """One field of the hash as a Sample, or None for an old release's counter (one that's
+    gone, or whose labels changed). Raises ValueError if it's malformed."""
+    name, brace, rest = field.partition("{")
+    labels = json.loads(brace + rest)  # JSONDecodeError is a ValueError
+    total = int(value)
+    if (
+        not brace
+        or not isinstance(labels, dict)
+        or not all(isinstance(v, str) for v in labels.values())
+        or total < 0
+    ):
+        raise ValueError("not name{json labels} with a whole number")
+    counter = by_name.get(name)
+    if counter is None or set(labels) != set(counter.labels):
+        return None
+    return Sample(counter, labels, total)
+
+
+def read(redis: Redis) -> Values:
+    """Every counter's current values, with the KNOWN labels at 0 if never counted. A field
+    that can't be read is skipped, so one bad field can't take every count off /metrics; it's
+    logged and counted in `unreadable`. Raises RedisError if Redis can't be read."""
     by_name = {c.name: c for c in COUNTERS}
-    values: dict[str, int] = {
-        _field(by_name[name], labels): 0 for name, sets in KNOWN.items() for labels in sets
+    found: dict[str, bytes | str] = {
+        _field(by_name[name], labels): "0" for name, sets in KNOWN.items() for labels in sets
     }
     for raw, n in redis.hgetall(COUNTERS_KEY).items():
-        values[raw.decode() if isinstance(raw, bytes) else raw] = int(n)
-    samples = []
-    for key, total in values.items():
-        name, _, rest = key.partition("{")
-        counter = by_name.get(name)
-        if counter is None:  # an old release's counter: not served
+        found[raw.decode(errors="replace") if isinstance(raw, bytes) else raw] = n
+    samples, unreadable = [], 0
+    for field, value in found.items():
+        try:
+            sample = _parse(field, value, by_name)
+        except ValueError:
+            unreadable += 1
+            log.warning("counters.unreadable", key=COUNTERS_KEY, field=field[:200])
             continue
-        samples.append(Sample(counter, json.loads("{" + rest), total))
-    return samples
+        if sample is not None:
+            samples.append(sample)
+    return Values(samples, unreadable)
 
 
 def label_values(samples: Iterable[Sample], counter: Counter) -> list[tuple[list[str], int]]:

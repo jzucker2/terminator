@@ -91,7 +91,7 @@ def handler_label(info: instrumentator_metrics.Info) -> str:
 class RedisReading:
     """What a scrape read from Redis about the worker's side."""
 
-    counters: list[counters.Sample]
+    counters: counters.Values
     details: followups.DetailsState
 
 
@@ -109,9 +109,15 @@ class RedisCollector(Collector):
             return
         for counter in counters.COUNTERS:
             family = CounterMetricFamily(counter.name, counter.help, labels=counter.labels)
-            for values, value in counters.label_values(reading.counters, counter):
+            for values, value in counters.label_values(reading.counters.samples, counter):
                 family.add_metric(values, value)
             yield family
+        yield GaugeMetricFamily(
+            "counters_unreadable",
+            "Fields of the worker's counters in Redis (metrics:counters) that couldn't be read "
+            "at this scrape, so were skipped; should be 0 (see the logs: counters.unreadable)",
+            value=reading.counters.unreadable,
+        )
         d = reading.details
         yield GaugeMetricFamily(
             "details_paused",

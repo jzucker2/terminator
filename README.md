@@ -757,6 +757,12 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
     (`activity` `create`/`update`/`delete`, `athlete` `update`; anything else is `other`),
     `result` `handled` or `error`.
   - `activities_new_total`: new activities stored, from syncs and Strava webhook events.
+  - `counters_unreadable`: fields of the Redis hash holding these counts (`metrics:counters`)
+    that couldn't be read at this scrape. It should always be 0. Only this app writes there, so
+    anything else means the hash was damaged (edited by hand, or a bug): the bad field is
+    skipped, so every other count is still served, and logged as `counters.unreadable` with
+    its name. Remove it with `redis-cli HDEL metrics:counters '<field>'` (in the Redis
+    container: `docker compose exec redis redis-cli ...`).
 - **Where full details stand**, read at each scrape: `details_paused` (1 while details jobs
   wait out a Strava rate limit), `details_slots_today` of `details_slots_per_day` (start times
   given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `details_trickle_claimed` of
@@ -773,7 +779,8 @@ separate key per Prometheus server, so each can be revoked on its own (`make api
   above (alert on `absent(followups_total)`).
 - `app_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
 
-Some alerts these make easy:
+Some alerts these make easy (ready-made rules for all of them, and more, are in
+[docs/prometheus](docs/prometheus/README.md), as a file Prometheus can load):
 
 ```promql
 # Strava rate-limited details jobs
@@ -782,6 +789,8 @@ increase(followups_total{kind="details", result="rate_limited"}[1h]) > 0
 sum by (kind) (increase(followups_total{result=~"error|failed"}[1h])) > 5
 # Backfills and the trickle running out of the day's start times
 increase(details_no_slot_total[1d]) > 0
+# The worker's counts in Redis were damaged (a field is being skipped)
+counters_unreadable > 0
 # Syncs failing
 increase(strava_syncs_total{result="error"}[1h]) > 3
 # A webhook got paused
@@ -1352,6 +1361,22 @@ Bigger features, roughly in order:
   start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
   webhooks, and activities stored and still missing full details, served by `/metrics`. See
   [Metrics](#metrics).
+- [ ] **Tidy up the metrics, alerts and dashboards.** Metrics grew feature by feature;
+  give them a consistent shape before more depend on them:
+  - **Better names**: a common prefix (`terminator_`), units in names where they apply, and
+    one naming pattern across the API's and the worker's metrics (today `jobs`, `users` and
+    `followups_total` sit beside `details_*` and `strava_*`). Renaming breaks existing
+    dashboards and alerts, so do it once, in one release, with the old names listed in the
+    release notes.
+  - **More distinct metrics**: split ones that mix different things under one name (say,
+    webhook deliveries out of `followups_total`, or `details_*` gauges into one
+    `details{state}`), and check every alert in
+    [docs/prometheus/alerts.yml](docs/prometheus/alerts.yml) still says what it means and
+    has sensible thresholds and severities.
+  - **Dashboards**: a Grafana dashboard (JSON in `docs/prometheus/`, or provisioned) for
+    the API (requests, latency, errors), jobs and follow-ups, Strava syncs and full details
+    (quota used, trickle progress, activities still missing details), and users; plus
+    `promtool test rules` unit tests for the alerts.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
   429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
   `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
