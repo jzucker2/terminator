@@ -55,17 +55,20 @@ class Settings(BaseSettings):
     # turn with status "rate_limited". Webhook events aren't limited.
     strava_sync_concurrency: int = Field(default=1, ge=1)
 
+    # Accounts
     # Who may create an account (GUI and POST /auth/register). open: anyone. invite: only
     # with a one-time code from a superuser (Admin page, or POST /admin/invites). closed:
     # no one; superusers or `python -m app.cli create-user` add accounts.
     signups: Literal["open", "invite", "closed"] = "open"
     # Failed logins allowed per email address, and per client IP, in each window, before
-    # logins are refused with 429 until the window ends. Sign-ups are limited per IP.
+    # logins are refused with 429 until the window ends.
     login_max_failures_per_email: int = Field(default=10, ge=1)
     login_max_failures_per_ip: int = Field(default=50, ge=1)
     login_window_s: int = Field(default=15 * 60, ge=1)
+    # Sign-ups allowed per client IP each hour, before they're refused with 429.
     signups_per_ip_per_hour: int = Field(default=20, ge=1)
 
+    # Web GUI
     # The web GUI at / (login, activities, totals, gear, account, settings). The JSON API
     # works either way. Its login cookie lasts refresh_token_expire_days.
     web_enabled: bool = True
@@ -79,6 +82,7 @@ class Settings(BaseSettings):
     build_sha: str | None = None
     build_date: str | None = None
 
+    # Metrics
     # Prometheus metrics at GET /metrics (API only; the worker and migrations never load
     # them). Scrapes need an API key with the metrics scope: `make api-key`.
     metrics_enabled: bool = True
@@ -95,13 +99,14 @@ class Settings(BaseSettings):
     # Where to send the browser after the OAuth callback. If unset, the callback returns JSON.
     strava_post_connect_redirect: str | None = None
 
-    # Follow-ups for new outdoor activities (app/worker/followups.py): weather and air quality
-    # at the start, for users who turn it on in Settings (their start locations go to these
-    # services). Each source stays off until it's set. Both cover the US only.
-    # Weather, from the National Weather Service (api.weather.gov): no key, but every request
-    # must name the app and a contact, e.g. "(terminator, you@example.com)".
+    # Follow-ups
+    # Weather at the start of new outdoor activities, from the National Weather Service
+    # (api.weather.gov), for users who turn it on in Settings (their start locations go there;
+    # US only). Off until set: there's no key, but every request must name the app and a
+    # contact, e.g. "(terminator, you@example.com)".
     nws_user_agent: str | None = None
-    # Air quality, from the EPA's AirNow (a free key from docs.airnowapi.org).
+    # Air quality at the start of new outdoor activities, from the EPA's AirNow, for users who
+    # turn it on in Settings (US only). Off until set: a free key from docs.airnowapi.org.
     airnow_api_key: SecretStr | None = None
 
     @field_validator("nws_user_agent", "airnow_api_key", mode="before")
@@ -123,7 +128,9 @@ class Settings(BaseSettings):
     # can't use one to reach the server's own network. Turn on only if every user is trusted.
     webhooks_allow_private: bool = False
 
-    # Strava webhook (push subscription). Off by default; polling via /strava/sync works without it.
+    # Strava webhook
+    # Take Strava's push events (a webhook subscription). Off by default; polling via
+    # /strava/sync works without it.
     strava_webhook_enabled: bool = False
     # A random string Strava echoes back when the subscription is created, to prove it's ours.
     strava_webhook_verify_token: SecretStr | None = None

@@ -16,6 +16,7 @@ import inspect
 import json
 import pkgutil
 import re
+import shutil
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -384,8 +385,12 @@ def code_page() -> str:
 
 
 def write(out: Path) -> list[Path]:
-    reference = out / "reference"
-    reference.mkdir(parents=True, exist_ok=True)
+    reference, extra = out / "reference", out / "_extra"
+    # Both hold only what this writes (and are gitignored): start them empty, so a page it no
+    # longer writes can't linger and fail the strict build as a page in no toctree.
+    for folder in (reference, extra):
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
     schema = openapi()
     pages = {
         "api.md": api_page(schema),
@@ -399,8 +404,6 @@ def write(out: Path) -> list[Path]:
         path = reference / name
         path.write_text(text)
         written.append(path)
-    extra = out / "_extra"
-    extra.mkdir(exist_ok=True)
     (extra / "openapi.json").write_text(json.dumps(schema, indent=2) + "\n")
     return written
 
