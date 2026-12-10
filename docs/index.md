@@ -29,6 +29,7 @@ quick-start
 web-gui
 deploy/index
 deploy/reverse-proxy
+deploy/google-cloud
 ```
 
 ```{toctree}

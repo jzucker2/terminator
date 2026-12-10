@@ -1,0 +1,209 @@
+# Hosting on Google Cloud
+
+This runs terminator on Google Cloud's managed services, with scripts that set it up, deploy
+each release, and tear it down again:
+
+| Part | On Google Cloud |
+| --- | --- |
+| API and web GUI | a [Cloud Run](https://cloud.google.com/run) service, with HTTPS on its own `run.app` address |
+| Worker | a Cloud Run worker pool: one instance, always running |
+| Migrations | a Cloud Run job, run by each deploy before the new version starts |
+| Postgres | [Cloud SQL](https://cloud.google.com/sql) for PostgreSQL 17, backed up daily |
+| Redis | [Memorystore](https://cloud.google.com/memorystore) for Redis, with a password (AUTH) and TLS, saved hourly |
+| Settings that are secrets | [Secret Manager](https://cloud.google.com/secret-manager) |
+| The image | pulled from `ghcr.io/jzucker2/terminator` through an Artifact Registry repository |
+
+It costs more than one server running the compose stack ([Deploying](index.md), with HTTPS
+from [a reverse proxy](reverse-proxy.md)), which is the cheaper way if you'd rather look after
+a machine yourself. Here Google runs the database, Redis, backups and upgrades of the
+machines.
+
+## What it costs
+
+Roughly, in `us-central1`, from Google's list prices at the time of writing (check the
+[pricing calculator](https://cloud.google.com/products/calculator) for your region):
+
+| Part | Each month |
+| --- | --- |
+| Cloud SQL, `db-g1-small` (the default), 10 GB of disk, backups | about $30 (`db-f1-micro`: about $12) |
+| Memorystore, Basic tier, 1 GB | about $36 |
+| Worker pool, 1 vCPU and 1 GiB, always on | about $28 (after Cloud Run's monthly free allowance) |
+| API service, sleeping when idle | a few dollars at most; more with `--min-instances 1` |
+| Secret Manager, Artifact Registry, logs | cents |
+
+So about $70–100 a month. Memorystore and the worker pool cost the same whether anyone uses
+the site or not.
+
+## What you need
+
+- A Google Cloud project with billing turned on, and the
+  [gcloud CLI](https://cloud.google.com/sdk/docs/install), logged in (`gcloud auth login`)
+  as someone who can create resources in it (Owner or Editor).
+- `bash`, `curl` and `openssl` (macOS and Linux have them), and a checkout of this repository
+  for `scripts/gcp/`.
+- A Strava app's client ID and secret ([Strava's API settings](https://www.strava.com/settings/api)).
+- A region with Cloud Run, Cloud SQL and Memorystore, such as `us-central1`. Keep to one
+  region: the scripts put everything in it.
+
+Every script takes `--project` and `--region`, and `--name` (default `terminator`), the prefix
+of everything it creates, so two copies can share a project. Each prints the gcloud commands
+it runs, and `--help` lists its options. They never change gcloud's own configuration, and
+never put a secret on a command line, where `ps` and gcloud's logs would see it.
+
+## 1. Set up, once
+
+```sh
+scripts/gcp/setup.sh --project my-project --region us-central1
+```
+
+It asks for the Strava app's client ID and secret, then creates (about 15 minutes, most of it
+waiting for Cloud SQL and Memorystore):
+
+- Cloud SQL: an instance (`terminator-db`), its database, and a user whose password it
+  makes up. Daily backups at 03:00 UTC, kept for 7 days, and deletion protection.
+- Memorystore: `terminator-redis`, reachable only from the project's `default` network, with
+  AUTH, TLS, and a snapshot every hour.
+- Secret Manager: `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` (made up), the Strava values, and
+  `DATABASE_URL` and `REDIS_URL` (with the passwords in them), plus Memorystore's CA
+  certificate.
+- A service account, `terminator-run`, that the app runs as: it can read those secrets and
+  connect to Cloud SQL, nothing else.
+- The Artifact Registry repository that pulls the image from ghcr.io.
+
+Running it again is safe: it skips what exists, and never makes new secrets (a new
+`TOKEN_ENCRYPTION_KEY` would make the stored Strava tokens unreadable). To change the Strava
+secret later: `setup.sh ... --replace-strava-secret`.
+
+## 2. Deploy a release
+
+```sh
+scripts/gcp/deploy.sh --project my-project --region us-central1 --version 0.24.0
+```
+
+It runs the release's migrations (the job `terminator-migrate`), and only if they succeed
+deploys the API (the service `terminator`) and the worker (the worker pool
+`terminator-worker`). At the end it prints the address, such as
+`https://terminator-123456789012.us-central1.run.app`.
+
+The first time, in [Strava's API settings](https://www.strava.com/settings/api), set
+"Authorization Callback Domain" to that address's host (without `https://`). Sign-ups start
+as invite-only, since the address is public from the start.
+
+## 3. Your account
+
+```sh
+scripts/gcp/superuser.sh --project my-project --region us-central1 --email you@example.com
+```
+
+It asks for a password, and creates your account as a superuser in a one-off job
+(`terminator-admin`). The password reaches the job through a temporary secret, deleted as soon
+as the job ends. Then log in, and invite others from the Admin page.
+
+## Upgrading
+
+Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
+old version keeps running. Read the release notes before skipping several versions.
+
+## Settings
+
+`deploy.sh` sets the settings it's responsible for (`ENVIRONMENT`, `SECURE_COOKIES`,
+`FORWARDED_ALLOW_IPS`, `STRAVA_REDIRECT_URI`, and the secrets) and leaves the rest alone. Set
+others, on the API and the worker together, with `settings.sh` (the settings are in the
+[reference](../reference/settings.md)):
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 SIGNUPS=closed LOG_LEVEL=debug
+scripts/gcp/settings.sh --project my-project --region us-central1 --remove LOG_LEVEL
+```
+
+A setting that's a secret (`AIRNOW_API_KEY`, `STRAVA_WEBHOOK_VERIFY_TOKEN`) goes in Secret
+Manager instead, then on both:
+
+```sh
+read -rs VALUE && printf '%s' "$VALUE" | gcloud secrets create terminator-airnow-api-key \
+  --project my-project --data-file=- && unset VALUE
+gcloud secrets add-iam-policy-binding terminator-airnow-api-key --project my-project \
+  --member=serviceAccount:terminator-run@my-project.iam.gserviceaccount.com \
+  --role=roles/secretmanager.secretAccessor
+for kind in "services update terminator" "worker-pools update terminator-worker"; do
+  gcloud run $kind --project my-project --region us-central1 \
+    --update-secrets=AIRNOW_API_KEY=terminator-airnow-api-key:latest
+done
+```
+
+## A domain of your own
+
+To use `terminator.example.com` instead of the `run.app` address, point it at the service
+(Cloud Run's [domain mappings](https://cloud.google.com/run/docs/mapping-custom-domains), or a
+load balancer, which costs more), then deploy with the new address, so Strava sends people back
+to it, and update Strava's callback domain:
+
+```sh
+scripts/gcp/deploy.sh ... --public-url https://terminator.example.com
+```
+
+## The Strava webhook
+
+Strava expects an answer to each push within 2 seconds, and the API sleeps when idle: waking
+it takes longer. If you use the [Strava webhook](../strava-webhook.md), keep one instance
+running (`deploy.sh ... --min-instances 1`, which costs more), and use the service's address
+for its callback.
+
+## Backups
+
+Cloud SQL backs up the database every day and keeps 7 backups. To take one now, or restore:
+
+```sh
+gcloud sql backups create --instance=terminator-db --project my-project
+gcloud sql backups list --instance=terminator-db --project my-project
+gcloud sql backups restore <backup id> --restore-instance=terminator-db --project my-project
+```
+
+They go when the instance does. For a copy that outlives it, export to a Cloud Storage bucket
+(`gcloud sql export sql terminator-db gs://<bucket>/terminator.sql.gz --database=terminator`;
+the instance's service account needs write access to the bucket). Redis holds only jobs: see
+[how jobs run on Google Cloud](../jobs.md#how-jobs-run-and-what-happens-when-something-fails).
+
+## Logs and metrics
+
+The app's logs are JSON with a `severity`, so Cloud Logging shows warnings and errors as such:
+the service's are in the Cloud Run console, or
+`gcloud run services logs read terminator --project my-project --region us-central1`; the
+worker pool's and jobs' are in the console too.
+
+Check once, after the first deploy, that the API sees your address rather than Cloud Run's:
+open the site, then find the app's own line for that request in the service's logs
+(`INFO:     <address>:0 - "GET / HTTP/1.1" 303`). Your address there is right; one starting
+`169.254.` means the login rate limits would count everyone together: please
+[open an issue](https://github.com/jzucker2/terminator/issues).
+
+`/metrics` is on the public address, and needs an API key with the metrics scope (create one
+under Settings). In the scrape config from [Metrics](../metrics.md), use `scheme: https` and
+the service's host as the target.
+
+## Tearing it down
+
+```sh
+scripts/gcp/teardown.sh --project my-project --region us-central1
+```
+
+It asks you to type the project ID, then deletes everything the scripts made: including the
+database and its automatic backups (export first, as above), unless you pass
+`--keep-database`. It leaves the project and its enabled APIs.
+
+## How it differs from the compose stack
+
+- The app is the same image, with no changes for Google Cloud. Postgres is reached through
+  the Cloud SQL connector's socket (`DATABASE_URL` with `?host=/cloudsql/...`): the instance
+  allows no networks, so only the connector gets in, with the service account's permission.
+  Redis is reached over the project's network, with TLS (`rediss://`, Memorystore's CA).
+- Migrations run as a job before each deploy, not as a service at startup.
+- The API can run several instances (it keeps nothing per process); the worker is one.
+- Shutdowns are quicker and Redis saves less often: see
+  [how jobs run on Google Cloud](../jobs.md#how-jobs-run-and-what-happens-when-something-fails).
+
+The scripts are tested against a stand-in for gcloud (`tests/test_gcp_scripts.py`), and every
+command and flag in them is checked against gcloud's own help; the app's connections (a
+Postgres socket, Redis with TLS and a password) were tested with containers. They haven't yet
+been run against a real Google Cloud project: if a step fails for you, please
+[open an issue](https://github.com/jzucker2/terminator/issues) with its output.

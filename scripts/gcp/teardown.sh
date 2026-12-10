@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Deletes everything setup.sh and deploy.sh made: the Cloud Run service, worker pool and jobs,
+# Memorystore, Cloud SQL (with its automatic backups), the secrets, the Artifact Registry
+# repository and the service account. It leaves the project and its enabled APIs.
+#
+#   scripts/gcp/teardown.sh --project my-project --region us-central1
+#
+# It asks you to type the project ID first (or takes it as --confirm PROJECT, without a
+# terminal). Export the database before, if you want to keep it
+# (the guide says how), or pass --keep-database to leave Cloud SQL and its secret.
+# Guide: https://jzucker2.github.io/terminator/deploy/google-cloud/
+
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/gcp/lib.sh
+. "$here/lib.sh"
+
+usage() {
+  cat <<EOF
+Usage: $0 --project PROJECT --region REGION [--name NAME] [--keep-database] [--confirm PROJECT]
+EOF
+}
+
+KEEP_DATABASE=""
+answer=""
+common_args "$@"
+set -- ${ARGS[@]+"${ARGS[@]}"}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-database) KEEP_DATABASE=1; shift ;;
+    --confirm) answer=${2:?}; shift 2 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+done
+
+echo "This deletes terminator ($NAME) from project $PROJECT, region $REGION."
+if [[ -z $KEEP_DATABASE ]]; then
+  echo "That includes the database and its backups: every account and activity."
+fi
+if [[ -z $answer ]]; then
+  [[ -t 0 ]] || die "run it in a terminal, or pass --confirm $PROJECT"
+  read -rp "Type the project ID to go ahead: " answer
+fi
+[[ $answer == "$PROJECT" ]] || die "not confirmed; nothing deleted"
+
+# Deletes a regional Cloud Run or Memorystore resource, if it's there:
+# `delete_regional run services NAME`.
+delete_regional() {
+  local group=$1 kind=$2 name=$3
+  if exists "$group" "$kind" describe "$name" --region="$REGION"; then
+    g "$group" "$kind" delete "$name" --region="$REGION" --quiet
+  fi
+}
+delete_secret() {
+  if exists secrets describe "$1"; then
+    g secrets delete "$1" --quiet
+  fi
+}
+
+delete_regional run worker-pools "$WORKER"
+delete_regional run services "$SERVICE"
+delete_regional run jobs "$MIGRATE_JOB"
+delete_regional run jobs "$ADMIN_JOB"
+delete_regional redis instances "$REDIS"
+if [[ -z $KEEP_DATABASE ]] && exists sql instances describe "$SQL"; then
+  g sql instances patch "$SQL" --no-deletion-protection --quiet
+  g sql instances delete "$SQL" --quiet
+fi
+for setting in "${SECRET_SETTINGS[@]}"; do
+  if [[ -n $KEEP_DATABASE && $setting == DATABASE_URL ]]; then
+    continue
+  fi
+  delete_secret "$(secret_name "$setting")"
+done
+delete_secret "$REDIS_CA_SECRET"
+delete_secret "$NAME-new-user-password"
+if exists artifacts repositories describe "$REPO" --location="$REGION"; then
+  g artifacts repositories delete "$REPO" --location="$REGION" --quiet
+fi
+if exists iam service-accounts describe "$SA"; then
+  g projects remove-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+    --role=roles/cloudsql.client --condition=None --quiet >/dev/null || true
+  g iam service-accounts delete "$SA" --quiet
+fi
+echo "Done."

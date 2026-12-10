@@ -1,0 +1,357 @@
+"""The Google Cloud scripts (scripts/gcp/, docs/deploy/google-cloud.md), against fake gcloud
+and curl (tests/fake_gcloud.py): nothing reaches Google Cloud.
+
+They check what can't be tried without a real project: that no secret is ever on a command
+line, that re-running setup never makes new app secrets, the order deploy runs things in, and
+that the temporary password secret is gone even when its job fails. Run with
+GCLOUD_HELP_CHECK=1 (and gcloud installed), it also checks every flag against gcloud's help.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.fernet import Fernet
+
+from tests import fake_gcloud
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts" / "gcp"
+# macOS's own bash is 3.2, the oldest the scripts promise to work with; use it where it is.
+BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
+BASE = ["--project", "my-proj", "--region", "us-central1"]
+STRAVA_SECRET = "made-up-strava-secret-0123456789abcdef"
+PASSWORD = "made-up-pass-word-42"
+
+Call = dict[str, Any]
+
+
+class Cloud:
+    """Runs a script against the fakes; keeps what it did."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.log = tmp / "log.jsonl"
+        self.state = tmp / "state.json"
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        for tool in ["gcloud", "curl"]:
+            exe = bin_dir / tool
+            exe.write_text(
+                f"#!{sys.executable}\n"
+                f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+                "from tests.fake_gcloud import curl, gcloud\n"
+                f"sys.exit({'gcloud' if tool == 'gcloud' else 'curl'}(sys.argv[1:]))\n"
+            )
+            exe.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_LOG": str(self.log),
+            "FAKE_STATE": str(self.state),
+        }
+
+    def run(
+        self, script: str, *args: str, stdin: str = "", check: bool = True, **env: str
+    ) -> subprocess.CompletedProcess[str]:
+        self.log.write_text("")
+        done = subprocess.run(  # noqa: S603 (our own scripts)
+            [BASH, str(SCRIPTS / script), *BASE, *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env={**self.env, **env},
+            check=False,
+        )
+        if check:
+            assert done.returncode == 0, done.stderr
+        return done
+
+    def calls(self, tool: str = "gcloud") -> list[Call]:
+        lines = self.log.read_text().splitlines()
+        return [c for c in map(json.loads, lines) if c["tool"] == tool]
+
+    def where(self, *words: str) -> list[Call]:
+        return [c for c in self.calls() if all(w in c["argv"] for w in words)]
+
+    def secrets(self) -> dict[str, str]:
+        state: dict[str, str] = json.loads(self.state.read_text())
+        return {k.split("/", 1)[1]: v for k, v in state.items() if k.startswith("secrets/")}
+
+
+@pytest.fixture
+def cloud(tmp_path: Path) -> Cloud:
+    return Cloud(tmp_path)
+
+
+def flag(call: Call, name: str) -> str:
+    for arg in call["argv"]:
+        if arg.startswith(name + "="):
+            return str(arg.split("=", 1)[1])
+    raise AssertionError(f"{name} not in {call['argv']}")
+
+
+def set_up(cloud: Cloud) -> None:
+    cloud.run("setup.sh", "--strava-client-id", "12345", stdin=STRAVA_SECRET + "\n")
+
+
+def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud) -> None:
+    set_up(cloud)
+    secrets = cloud.secrets()
+    assert set(secrets) == {
+        "terminator-secret-key", "terminator-token-encryption-key",
+        "terminator-strava-client-id", "terminator-strava-client-secret",
+        "terminator-database-url", "terminator-redis-url", "terminator-redis-ca",
+    }  # fmt: skip
+    Fernet(secrets["terminator-token-encryption-key"].encode())  # a valid key
+    assert len(secrets["terminator-secret-key"]) >= 60
+    assert secrets["terminator-strava-client-id"] == "12345"
+    assert secrets["terminator-strava-client-secret"] == STRAVA_SECRET
+    url = secrets["terminator-database-url"]
+    match = re.fullmatch(
+        r"postgresql\+psycopg://terminator:([0-9a-f]{48})@/terminator"
+        r"\?host=/cloudsql/my-proj:us-central1:terminator-db",
+        url,
+    )
+    assert match, url
+    db_password = match.group(1)
+    assert secrets["terminator-redis-url"] == (
+        f"rediss://:{fake_gcloud.REDIS_AUTH}@{fake_gcloud.REDIS_HOST}:{fake_gcloud.REDIS_PORT}/0"
+        "?ssl_ca_certs=/secrets/redis-ca/ca.pem&ssl_cert_reqs=required&ssl_check_hostname=false"
+    )
+    assert secrets["terminator-redis-ca"] == fake_gcloud.REDIS_CA
+
+    # The database password went to Cloud SQL's API in the body, the token in a header file.
+    (user,) = cloud.calls("curl")
+    assert json.loads(user["stdin"]) == {"name": "terminator", "password": db_password}
+    assert f"Bearer {fake_gcloud.ACCESS_TOKEN}" in user["headers"]
+
+    # No secret on any command line.
+    argvs = " ".join(" ".join(c["argv"]) for c in cloud.calls() + cloud.calls("curl"))
+    for name, value in secrets.items():
+        if name != "terminator-strava-client-id":
+            assert value not in argvs, name
+    assert db_password not in argvs and fake_gcloud.ACCESS_TOKEN not in argvs
+
+    # Every secret is readable by the service account, and the instances are as intended.
+    granted = {c["argv"][4] for c in cloud.where("secrets", "add-iam-policy-binding")}
+    assert granted == set(secrets)
+    (sql,) = cloud.where("sql", "instances", "create")
+    for f in ["--database-version=POSTGRES_17", "--edition=ENTERPRISE", "--deletion-protection"]:
+        assert f in sql["argv"]
+    (redis,) = cloud.where("redis", "instances", "create")
+    for f in ["--enable-auth", "--transit-encryption-mode=server-authentication",
+              "--persistence-mode=rdb"]:  # fmt: skip
+        assert f in redis["argv"]
+    (repo,) = cloud.where("artifacts", "repositories", "create")
+    assert "--remote-docker-repo=https://ghcr.io" in repo["argv"]
+
+
+def test_running_setup_again_makes_no_new_secrets(cloud: Cloud) -> None:
+    set_up(cloud)
+    before = cloud.secrets()
+    cloud.run("setup.sh")  # no Strava values this time: it doesn't ask again
+    assert cloud.secrets() == before
+    assert not [c for c in cloud.calls() if "create" in c["argv"] or "add" in c["argv"]]
+    assert cloud.calls("curl") == []  # the database password stays as it was
+
+
+def test_an_existing_database_user_gets_its_password_set(cloud: Cloud) -> None:
+    cloud.run("setup.sh", "--strava-client-id", "1", stdin="s\n", FAKE_CURL_CODES="409,200")
+    post, put = cloud.calls("curl")
+    assert "POST" in post["argv"] and "PUT" in put["argv"]
+    assert put["argv"][-1].endswith("/users?name=terminator")
+
+
+def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:
+    done = cloud.run("setup.sh", "--strava-client-id", "1", stdin="", check=False)
+    assert done.returncode != 0 and "no Strava client secret" in done.stderr
+
+
+def deploy(cloud: Cloud, *args: str) -> list[Call]:
+    cloud.run("deploy.sh", "--version", "0.24.0", *args)
+    return cloud.calls()
+
+
+def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> None:
+    set_up(cloud)
+    calls = deploy(cloud)
+    ran = [c for c in calls if "deploy" in c["argv"] or "execute" in c["argv"]]
+    steps = [" ".join(c["argv"][2:5]) for c in ran]
+    assert steps == [
+        "run jobs deploy",
+        "run jobs execute",
+        "run deploy terminator",
+        "run worker-pools deploy",
+    ]
+    image = "us-central1-docker.pkg.dev/my-proj/terminator-ghcr/jzucker2/terminator:0.24.0"
+    job, execute, service, worker = ran
+    assert "--wait" in execute["argv"]
+    for c in [job, service, worker]:
+        assert flag(c, "--image") == image
+        assert flag(c, "--set-cloudsql-instances") == "my-proj:us-central1:terminator-db"
+        assert flag(c, "--service-account") == "terminator-run@my-proj.iam.gserviceaccount.com"
+    secrets = flag(service, "--update-secrets")
+    for setting in ["SECRET_KEY", "TOKEN_ENCRYPTION_KEY", "STRAVA_CLIENT_ID", "DATABASE_URL",
+                    "REDIS_URL"]:  # fmt: skip
+        assert f"{setting}=terminator-{setting.lower().replace('_', '-')}:latest" in secrets
+    assert "/secrets/redis-ca/ca.pem=terminator-redis-ca:latest" in secrets
+    env = flag(service, "--update-env-vars")
+    url = "https://terminator-123456789012.us-central1.run.app"
+    assert f"STRAVA_REDIRECT_URI={url}/api/v1/strava/callback" in env
+    assert "SIGNUPS=invite" in env  # the first deploy
+    assert "FORWARDED_ALLOW_IPS=169.254.0.0/16" in env and "SECURE_COOKIES=true" in env
+    # Settings you add yourself survive: the service and worker get updates, not replacements.
+    assert not [a for a in service["argv"] + worker["argv"] if a.startswith("--set-env-vars")]
+    assert flag(worker, "--args") == "-m,app.worker" and flag(worker, "--instances") == "1"
+    assert flag(job, "--command") == "alembic" and flag(job, "--args") == "upgrade,head"
+    assert "--vpc-egress=private-ranges-only" in service["argv"] + worker["argv"]
+
+
+def test_later_deploys_leave_signups_alone_and_take_a_custom_domain(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    calls = deploy(cloud, "--public-url", "https://terminator.example.com/")
+    (service,) = [c for c in calls if c["argv"][2:4] == ["run", "deploy"]]
+    env = flag(service, "--update-env-vars")
+    assert "SIGNUPS" not in env
+    assert "STRAVA_REDIRECT_URI=https://terminator.example.com/api/v1/strava/callback" in env
+
+
+def test_deploy_stops_if_migrations_fail(cloud: Cloud) -> None:
+    set_up(cloud)
+    done = cloud.run("deploy.sh", "--version", "0.24.0", check=False, FAKE_FAIL="jobs execute")
+    assert done.returncode != 0
+    assert not cloud.where("run", "deploy", "terminator")
+
+
+@pytest.mark.parametrize("version", ["latest", "v0.24.0", "0.24"])
+def test_deploy_wants_a_release_number(cloud: Cloud, version: str) -> None:
+    assert cloud.run("deploy.sh", "--version", version, check=False).returncode != 0
+
+
+def test_superuser_passes_the_password_only_through_a_temporary_secret(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.run("superuser.sh", "--email", "admin@example.com", stdin=PASSWORD + "\n")
+    (created,) = cloud.where("secrets", "create", "terminator-new-user-password")
+    assert created["stdin"] == PASSWORD
+    (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
+    assert "NEW_USER_PASSWORD=terminator-new-user-password:latest" in flag(job, "--set-secrets")
+    assert flag(job, "--args").endswith(",admin@example.com")
+    argvs = " ".join(" ".join(c["argv"]) for c in cloud.calls())
+    assert PASSWORD not in argvs
+    assert "terminator-new-user-password" not in cloud.secrets()  # deleted again
+
+
+def test_the_temporary_secret_goes_even_when_the_job_fails(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run(
+        "superuser.sh", "--email", "a@example.com", stdin=PASSWORD + "\n", check=False,
+        FAKE_FAIL="jobs execute",
+    )  # fmt: skip
+    assert done.returncode != 0
+    assert "terminator-new-user-password" not in cloud.secrets()
+
+
+def test_superuser_refuses_a_short_password(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("superuser.sh", "--email", "a@example.com", stdin="short\n", check=False)
+    assert done.returncode != 0 and not cloud.where("secrets", "create")
+
+
+def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud) -> None:
+    cloud.run("settings.sh", "SIGNUPS=closed", "NWS_USER_AGENT=a, b", "--remove", "LOG_LEVEL")
+    service, worker = cloud.calls()
+    for c in [service, worker]:
+        assert flag(c, "--update-env-vars") == "^|^SIGNUPS=closed|NWS_USER_AGENT=a, b"
+        assert flag(c, "--remove-env-vars") == "LOG_LEVEL"
+    assert service["argv"][2:5] == ["run", "services", "update"]
+    assert worker["argv"][2:5] == ["run", "worker-pools", "update"]
+    for owned in ["SECURE_COOKIES=false", "DATABASE_URL=x"]:
+        assert cloud.run("settings.sh", owned, check=False).returncode != 0
+
+
+def test_teardown_deletes_everything_once_confirmed(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    refused = cloud.run("teardown.sh", check=False)  # no terminal, no --confirm
+    assert refused.returncode != 0 and not cloud.where("delete")
+    cloud.run("teardown.sh", "--confirm", "my-proj")
+    assert json.loads(cloud.state.read_text()) == {}
+    patch, delete = cloud.where("sql", "instances")[-2:]
+    assert "--no-deletion-protection" in patch["argv"] and "delete" in delete["argv"]
+
+
+def test_teardown_can_keep_the_database(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.run("teardown.sh", "--keep-database", "--confirm", "my-proj")
+    left = json.loads(cloud.state.read_text())
+    assert set(left) == {
+        "sql instances/terminator-db", "sql databases/terminator", "secrets/terminator-database-url"
+    }  # fmt: skip
+
+
+def test_every_script_has_help_and_wants_a_project(cloud: Cloud) -> None:
+    for script in ["setup.sh", "deploy.sh", "superuser.sh", "settings.sh", "teardown.sh"]:
+        helped = subprocess.run(  # noqa: S603 (our own scripts)
+            [BASH, str(SCRIPTS / script), "--help"], capture_output=True, text=True,
+            env=cloud.env, check=False,
+        )  # fmt: skip
+        assert helped.returncode == 0 and "Usage:" in helped.stdout, script
+        bare = subprocess.run(  # noqa: S603 (our own scripts)
+            [BASH, str(SCRIPTS / script), "--region", "x"], capture_output=True, text=True,
+            env=cloud.env, check=False,
+        )  # fmt: skip
+        assert bare.returncode != 0 and "--project is required" in bare.stderr, script
+
+
+GLOBAL = {"--project", "--quiet", "--format", "--help"}
+
+
+@pytest.mark.skipif(
+    not os.environ.get("GCLOUD_HELP_CHECK") or shutil.which("gcloud") is None,
+    reason="set GCLOUD_HELP_CHECK=1, with gcloud installed",
+)
+def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
+    """Each command the scripts run, checked against the installed gcloud's own help (offline)."""
+    used: dict[tuple[str, ...], set[str]] = {}
+
+    def collect(run: Callable[[], object]) -> None:
+        run()
+        for c in cloud.calls():
+            words = [a for a in c["argv"] if not a.startswith("-") and a != "my-proj"]
+            verb = next(i for i, w in enumerate(words) if w in fake_gcloud.VERBS)
+            path = tuple(words[: verb + 1])
+            flags = {a.split("=", 1)[0] for a in c["argv"] if a.startswith("--")} - GLOBAL
+            used.setdefault(path, set()).update(flags)
+
+    collect(lambda: set_up(cloud))
+    collect(lambda: deploy(cloud))
+    collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
+    collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
+    collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))
+    real = {k: v for k, v in os.environ.items() if k not in {"FAKE_LOG", "FAKE_STATE"}}
+    missing = []
+    for path, flags in sorted(used.items()):
+        help_text = subprocess.run(  # noqa: S603 (gcloud's own help, offline)
+            ["gcloud", *path, "--help"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            env=real,
+            check=True,
+        ).stdout
+        for f in flags:
+            negated = f.startswith("--no-") and f"--[no-]{f[5:]}" in help_text
+            if f not in help_text and f"--[no-]{f[2:]}" not in help_text and not negated:
+                missing.append(f"gcloud {' '.join(path)} {f}")
+    assert not missing

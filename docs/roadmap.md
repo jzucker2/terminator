@@ -113,30 +113,13 @@ Bigger features, roughly in order:
   metrics, job kinds, limits and messages, and the code from its docstrings) are written from
   the code at each build, so they can't drift, and CI fails on a broken link. Versioned docs
   (one site per release) could follow if older releases need them.
-- [ ] **Hosting on Google Cloud, with a guide and deploy scripts.** Today's guide
-  ([the deploy guide](deploy/index.md)) runs the compose stack on one machine. Work out and
-  document the GCP options, then pick one to support end to end:
-  - **A Compute Engine VM running the compose stack** (closest to today: Postgres and Redis in
-    containers, persistent disk, the same `.env`). Cheapest to start, nothing to change in the
-    app.
-  - **Managed services**: the API on Cloud Run, Postgres on Cloud SQL, Redis on Memorystore,
-    secrets in Secret Manager. The worker doesn't fit Cloud Run's request model (it runs
-    continuously, holds a scheduler and runs maintenance every minute): it needs a small VM,
-    GKE, or Cloud Run with always-on CPU and one instance. Migrations would run as a Cloud
-    Run job before each deploy instead of at startup.
-  - **App changes it may need**: connecting to Cloud SQL (the Cloud SQL connector, or a unix
-    socket in `DATABASE_URL`); Redis with TLS and AUTH for Memorystore; reading secrets from
-    Secret Manager or env vars it fills in; logs as JSON that Cloud Logging reads with the
-    right severity (structlog already writes JSON); health checks for the load balancer;
-    `FORWARDED_ALLOW_IPS` for Google's load balancer; and checking nothing assumes one
-    long-lived API process (the API keeps nothing per process now, but confirm).
-  - **Helper scripts** (say `scripts/gcp/`, or `make gcp-*` targets): create the project's
-    resources (`gcloud`, or Terraform/OpenTofu if it grows), push the image to Artifact
-    Registry (or use ghcr.io's), deploy a release, run migrations, create the first superuser,
-    and tear it all down. They take names and regions as arguments and never hold secrets.
-  - **The docs**: costs at small scale, backups (Cloud SQL's, or `pg_dump` to a bucket),
-    upgrades, and setting `STRAVA_REDIRECT_URI` and the Strava webhook URL to the public
-    address.
+- [x] **Hosting on Google Cloud, with a guide and deploy scripts** (0.24.0):
+  [the guide](deploy/google-cloud.md) and `scripts/gcp/` (set up, deploy, first superuser,
+  settings, tear down) for managed services: the API on Cloud Run, the worker on a Cloud Run
+  worker pool, migrations as a Cloud Run job, Cloud SQL, Memorystore with AUTH and TLS, Secret
+  Manager, the image through Artifact Registry. The only app change: JSON logs carry a
+  `severity` for Cloud Logging. The VM option is described there, without scripts (the
+  compose stack and a reverse proxy cover it). Not yet run against a real project.
 - [x] **Running behind a reverse proxy, properly documented** (0.23.0): [its own
   page](deploy/reverse-proxy.md), with a compose file each for Caddy, nginx with certbot, and
   Nginx Proxy Manager (HTTPS, forwarded headers trusted from the proxy's network only,

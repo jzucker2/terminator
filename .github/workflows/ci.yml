@@ -44,6 +44,14 @@ jobs:
       # promtool, from Prometheus's image (Docker is on the runner): the rules must load.
       - run: make alerts-check
 
+  scripts:
+    name: Shell scripts (make scripts-check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # shellcheck, from its image: the Google Cloud scripts and the git hooks.
+      - run: make scripts-check
+
   secrets:
     name: Secrets (make secrets-check)
     runs-on: ubuntu-latest
