@@ -1,0 +1,88 @@
+"""The Strava webhook's token: the setting's rule, the CLI that subscribes, and the logs."""
+
+import logging
+import logging.config
+
+import pytest
+import structlog
+from pydantic import ValidationError
+from uvicorn.config import LOGGING_CONFIG
+
+from app import strava_webhook_cli as cli
+from app.core import logging as app_logging
+from app.core.config import Settings, get_settings
+
+TOKEN = "test-webhook-token-0123"
+
+
+def settings(**values: object) -> Settings:
+    """Settings from conftest's environment, with `values` over it."""
+    return Settings.model_validate(values)
+
+
+@pytest.mark.parametrize("token", [None, "", "   ", "short-token", "has a space in it!", "a/b" * 8])
+def test_the_webhook_needs_a_token_fit_for_its_address(token: str | None) -> None:
+    with pytest.raises(ValidationError, match="STRAVA_WEBHOOK_VERIFY_TOKEN"):
+        settings(strava_webhook_enabled=True, strava_webhook_verify_token=token)
+
+
+def test_a_token_is_checked_only_while_the_webhook_is_on() -> None:
+    off = {"strava_webhook_enabled": False}  # conftest's environment turns it on
+    assert settings(**off, strava_webhook_verify_token="short").strava_webhook_enabled is False
+    assert settings(**off, strava_webhook_verify_token="").strava_webhook_verify_token is None
+    on = settings(strava_webhook_enabled=True, strava_webhook_verify_token=TOKEN)
+    assert on.strava_webhook_verify_token is not None
+
+
+@pytest.mark.parametrize(
+    "address", ["https://example.com", "https://example.com/", "https://example.com:8443"]
+)
+def test_subscribe_adds_the_webhooks_path_to_the_address(address: str) -> None:
+    url, token = cli.callback_url(get_settings(), address)
+    assert url == f"{address.rstrip('/')}/api/v1/strava/webhook/{TOKEN}"
+    assert token == TOKEN
+    assert cli.shown(url) == f"{address.rstrip('/')}/api/v1/strava/webhook/***"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://example.com",
+        "example.com",
+        "https://example.com/api/v1/strava/webhook",
+        "https://example.com/?x=1",
+    ],
+)
+def test_subscribe_refuses_anything_but_the_apps_https_address(address: str) -> None:
+    with pytest.raises(SystemExit):
+        cli.callback_url(get_settings(), address)
+
+
+@pytest.fixture
+def reset_structlog():  # type: ignore[no-untyped-def]
+    yield
+    structlog.reset_defaults()
+
+
+@pytest.mark.usefixtures("reset_structlog")
+def test_access_logs_hide_the_token(capsys: pytest.CaptureFixture[str]) -> None:
+    """uvicorn sets up its loggers before the app configures logging, as `fastapi run` does."""
+    logging.config.dictConfig(LOGGING_CONFIG)
+    app_logging.configure_logging()
+    app_logging.configure_logging()  # twice adds no second filter
+    access = logging.getLogger("uvicorn.access")
+    assert sum(isinstance(f, app_logging.HideWebhookToken) for f in access.filters) == 1
+    # uvicorn's own handler writes these to stdout (its logger doesn't propagate).
+    access.info(
+        '%s - "%s %s HTTP/%s" %d',
+        "192.0.2.1:1234",
+        "POST",
+        f"/api/v1/strava/webhook/{TOKEN}?x=1",
+        "1.1",
+        200,
+    )
+    access.info('%s - "%s %s HTTP/%s" %d', "192.0.2.1:1234", "GET", "/health", "1.1", 200)
+    text = capsys.readouterr().out
+    assert TOKEN not in text
+    assert "/api/v1/strava/webhook/***?x=1" in text
+    assert '"GET /health HTTP/1.1" 200' in text

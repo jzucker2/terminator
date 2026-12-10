@@ -125,6 +125,10 @@ if ! exists secrets describe "$(secret_name TOKEN_ENCRYPTION_KEY)"; then
   # A Fernet key: 32 random bytes, URL-safe base64.
   openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | put_secret "$(secret_name TOKEN_ENCRYPTION_KEY)"
 fi
+if ! exists secrets describe "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"; then
+  # The Strava webhook's token (strava-webhook.sh turns it on): the last part of its address.
+  openssl rand -hex 16 | tr -d '\n' | put_secret "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"
+fi
 if [[ -n $STRAVA_CLIENT_ID ]] || ! exists secrets describe "$(secret_name STRAVA_CLIENT_ID)"; then
   if [[ -z $STRAVA_CLIENT_ID ]]; then
     [[ -t 0 ]] || die "--strava-client-id is needed (stdin isn't a terminal to ask on)"
@@ -209,5 +213,5 @@ cat <<EOF
 Done. Next, deploy a release (it creates the Cloud Run service, worker pool and migration job):
 
   scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME \\
-    --version <a release, e.g. 0.24.0>
+    --version <a release, e.g. 0.25.0>
 EOF

@@ -24,6 +24,7 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 SET=()
 REMOVE=()
 OWNED=" ENVIRONMENT SECURE_COOKIES FORWARDED_ALLOW_IPS STRAVA_REDIRECT_URI SECRETS_UPDATED_AT "
+OWNED+="STRAVA_WEBHOOK_ENABLED STRAVA_WEBHOOK_SUBSCRIPTION_ID "
 OWNED+="${SECRET_SETTINGS[*]} "
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -34,7 +35,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ ${#SET[@]} -gt 0 || ${#REMOVE[@]} -gt 0 ]] || die "nothing to change (see --help)"
 for item in ${SET[@]+"${SET[@]}"} ${REMOVE[@]+"${REMOVE[@]}"}; do
-  [[ $OWNED != *" ${item%%=*} "* ]] || die "${item%%=*} is set by deploy.sh or setup.sh"
+  [[ $OWNED != *" ${item%%=*} "* ]] || die "${item%%=*} is set by deploy.sh, setup.sh or strava-webhook.sh"
 done
 
 flags=()

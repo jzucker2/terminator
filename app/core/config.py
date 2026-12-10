@@ -1,10 +1,14 @@
+import re
 from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from stravalib.protocol import Scope
+
+# What STRAVA_WEBHOOK_VERIFY_TOKEN may be: it's a part of a URL path.
+WEBHOOK_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,}")
 
 
 class Settings(BaseSettings):
@@ -132,10 +136,28 @@ class Settings(BaseSettings):
     # Take Strava's push events (a webhook subscription). Off by default; polling via
     # /strava/sync works without it.
     strava_webhook_enabled: bool = False
-    # A random string Strava echoes back when the subscription is created, to prove it's ours.
+    # A random string, needed when the webhook is on: the last part of its address (so only
+    # Strava, which has the address, can send events), and what Strava echoes back when the
+    # subscription is created. At least 16 letters, digits, - or _.
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None
+
+    @field_validator("strava_webhook_verify_token", mode="before")
+    @classmethod
+    def _blank_token_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def _webhook_needs_token(self) -> "Settings":
+        if self.strava_webhook_enabled:
+            token = self.strava_webhook_verify_token
+            if token is None or not WEBHOOK_TOKEN.fullmatch(token.get_secret_value()):
+                raise ValueError(
+                    "STRAVA_WEBHOOK_ENABLED needs STRAVA_WEBHOOK_VERIFY_TOKEN: at least 16 "
+                    "letters, digits, - or _ (e.g. `openssl rand -hex 16`)"
+                )
+        return self
 
 
 @lru_cache

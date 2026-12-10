@@ -111,8 +111,10 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
         "terminator-secret-key", "terminator-token-encryption-key",
         "terminator-strava-client-id", "terminator-strava-client-secret",
         "terminator-database-url", "terminator-redis-url", "terminator-redis-ca",
+        "terminator-strava-webhook-verify-token",
         MARKER,  # nothing to restart yet: the first deploy clears it
     }  # fmt: skip
+    assert re.fullmatch(r"[0-9a-f]{32}", secrets["terminator-strava-webhook-verify-token"])
     Fernet(secrets["terminator-token-encryption-key"].encode())  # a valid key
     assert len(secrets["terminator-secret-key"]) >= 60
     assert secrets["terminator-strava-client-id"] == "12345"
@@ -280,7 +282,7 @@ def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:
 
 
 def deploy(cloud: Cloud, *args: str) -> list[Call]:
-    cloud.run("deploy.sh", "--version", "0.24.0", *args)
+    cloud.run("deploy.sh", "--version", "0.25.0", *args)
     return cloud.calls()
 
 
@@ -295,7 +297,7 @@ def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> Non
         "run deploy terminator",
         "run worker-pools deploy",
     ]
-    image = "us-central1-docker.pkg.dev/my-proj/terminator-ghcr/jzucker2/terminator:0.24.0"
+    image = "us-central1-docker.pkg.dev/my-proj/terminator-ghcr/jzucker2/terminator:0.25.0"
     job, execute, service, worker = ran
     assert "--wait" in execute["argv"]
     for c in [job, service, worker]:
@@ -341,6 +343,182 @@ def test_deploy_wants_a_release_number(cloud: Cloud, version: str) -> None:
     assert cloud.run("deploy.sh", "--version", version, check=False).returncode != 0
 
 
+def test_deploy_wants_every_secret_setup_makes(cloud: Cloud) -> None:
+    """A deployment set up before 0.25.0 lacks the webhook's token: setup.sh again adds it."""
+    set_up(cloud)
+    state = json.loads(cloud.state.read_text())
+    del state["secrets/terminator-strava-webhook-verify-token"]
+    cloud.state.write_text(json.dumps(state))
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
+    assert done.returncode != 0 and "run setup.sh" in done.stderr
+    assert not cloud.where("deploy")
+    set_up(cloud)
+    deploy(cloud)
+
+
+def test_deploy_leaves_the_apis_minimum_instances_alone_unless_given(cloud: Cloud) -> None:
+    set_up(cloud)
+    (service,) = [c for c in deploy(cloud) if c["argv"][2:4] == ["run", "deploy"]]
+    assert not [a for a in service["argv"] if a.startswith("--min-instances")]
+    (service,) = [
+        c for c in deploy(cloud, "--min-instances", "0") if c["argv"][2:4] == ["run", "deploy"]
+    ]
+    assert flag(service, "--min-instances") == "0"
+
+
+def test_deploy_wants_an_https_public_url(cloud: Cloud) -> None:
+    set_up(cloud)
+    for url in ["http://terminator.example.com", "terminator.example.com", "https://a b"]:
+        done = cloud.run("deploy.sh", "--version", "0.25.0", "--public-url", url, check=False)
+        assert done.returncode != 0 and "--public-url" in done.stderr, url
+
+
+RUN_APP = "https://terminator-123456789012.us-central1.run.app"
+
+
+def webhook_on(cloud: Cloud, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return cloud.run("strava-webhook.sh", *args, **env)
+
+
+def strava_calls(cloud: Cloud) -> list[tuple[str, dict[str, str]]]:
+    """(method, form) of each call to Strava."""
+    from urllib.parse import parse_qs
+
+    calls = []
+    for c in cloud.calls("curl"):
+        if any("strava.com" in a for a in c["argv"]):
+            method = c["argv"][c["argv"].index("-X") + 1]
+            calls.append((method, {k: v[0] for k, v in parse_qs(c["stdin"]).items()}))
+    return calls
+
+
+def test_the_webhook_goes_on_and_its_token_stays_secret(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    token = cloud.secrets()["terminator-strava-webhook-verify-token"]
+    done = webhook_on(cloud)
+
+    # Strava got the address with the token, and the app's own credentials, all on stdin.
+    (listed, (method, form)) = strava_calls(cloud)
+    assert listed[0] == "GET" and method == "POST"
+    assert form == {
+        "client_id": "12345",
+        "client_secret": STRAVA_SECRET,
+        "callback_url": f"{RUN_APP}/api/v1/strava/webhook/{token}",
+        "verify_token": token,
+    }
+    for c in cloud.calls() + cloud.calls("curl"):
+        assert token not in " ".join(c["argv"]) and STRAVA_SECRET not in " ".join(c["argv"])
+    assert token not in done.stdout + done.stderr
+    assert "/strava/webhook/***" in done.stdout
+
+    # On (and one API instance running) before subscribing, as Strava checks the address then;
+    # then the subscription's id, so events for others are refused.
+    order = [c for c in cloud.calls() if "update" in c["argv"]]
+    post = next(i for i, c in enumerate(cloud.calls("curl")) if "-G" not in c["argv"])
+    service, worker, service_id, worker_id = order
+    assert flag(service, "--update-env-vars") == "STRAVA_WEBHOOK_ENABLED=true"
+    assert flag(service, "--min-instances") == "1"
+    assert "worker-pools" in worker["argv"] and flag(worker, "--update-env-vars") == (
+        "STRAVA_WEBHOOK_ENABLED=true"
+    )
+    assert not [a for a in worker["argv"] if a.startswith("--min-instances") or not a]
+    expected = f"STRAVA_WEBHOOK_SUBSCRIPTION_ID={fake_gcloud.STRAVA_SUBSCRIPTION_ID}"
+    assert flag(service_id, "--update-env-vars") == flag(worker_id, "--update-env-vars") == expected
+    log = [json.loads(line) for line in cloud.log.read_text().splitlines()]
+    assert log.index(service) < next(  # the service was on before Strava was asked
+        i for i, c in enumerate(log) if c["tool"] == "curl" and "-G" not in c["argv"]
+    )
+    assert post == 1
+
+    # Again: nothing new at Strava, the same id.
+    webhook_on(cloud)
+    assert [m for m, _ in strava_calls(cloud)] == ["GET"]
+    assert flag(cloud.where("update")[-1], "--update-env-vars") == expected
+
+
+def test_a_new_address_moves_the_subscription(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    webhook_on(cloud)
+    webhook_on(cloud, "--public-url", "https://terminator.example.com/")
+    (_, (delete, _), (post, form)) = strava_calls(cloud)
+    assert (delete, post) == ("DELETE", "POST")
+    assert form["callback_url"].startswith("https://terminator.example.com/api/v1/strava/webhook/")
+    moved = fake_gcloud.STRAVA_SUBSCRIPTION_ID + 1
+    assert flag(cloud.where("update")[-1], "--update-env-vars").endswith(f"={moved}")
+
+
+def test_another_deployments_subscription_is_left_alone(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    state = json.loads(cloud.state.read_text())
+    other = {
+        "id": 99,
+        "callback_url": "https://other.example.com/api/v1/strava/webhook/other0123456789",
+    }
+    state["strava subscription"] = other
+    cloud.state.write_text(json.dumps(state))
+    done = webhook_on(cloud, check=False)
+    assert done.returncode != 0 and "already has a webhook subscription (99" in done.stderr
+    assert "other0123456789" not in done.stderr
+    assert [m for m, _ in strava_calls(cloud)] == ["GET"] and not cloud.where("update")
+    done = webhook_on(cloud, "--off")
+    assert "left alone" in done.stdout
+    assert json.loads(cloud.state.read_text())["strava subscription"] == other
+
+
+def test_the_webhook_goes_off_again(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    webhook_on(cloud)
+    webhook_on(cloud, "--off")
+    assert [m for m, _ in strava_calls(cloud)] == ["GET", "DELETE"]
+    service, worker = cloud.where("update")
+    for c in (service, worker):
+        assert flag(c, "--remove-env-vars") == (
+            "STRAVA_WEBHOOK_ENABLED,STRAVA_WEBHOOK_SUBSCRIPTION_ID"
+        )
+    assert "strava subscription" not in json.loads(cloud.state.read_text())
+
+
+def test_the_webhook_needs_a_release_that_has_its_token(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.run("deploy.sh", "--version", "0.24.0")
+    done = webhook_on(cloud, check=False)
+    assert done.returncode != 0 and "0.25.0 or later" in done.stderr
+    assert [m for m, _ in strava_calls(cloud)] == ["GET"] and not cloud.where("update")
+
+
+def test_the_webhook_stops_if_strava_refuses(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = webhook_on(cloud, check=False, FAKE_STRAVA_CODE="500")
+    assert done.returncode != 0 and "HTTP 500" in done.stderr
+    assert not cloud.where("update")
+
+
+def test_teardown_unsubscribes_the_strava_app(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    webhook_on(cloud)
+    cloud.run("teardown.sh", "--confirm", "my-proj")
+    assert [m for m, _ in strava_calls(cloud)] == ["GET", "DELETE"]
+    left = json.loads(cloud.state.read_text())
+    assert not [
+        k for k in left if k.startswith(("secrets/", "run ", "sql ", "strava subscription"))
+    ]
+
+
+def test_teardown_goes_on_if_strava_cant_be_reached(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    webhook_on(cloud)
+    done = cloud.run("teardown.sh", "--confirm", "my-proj", FAKE_STRAVA_CODE="503")
+    assert "warning: couldn't check or remove" in done.stderr
+    assert not [k for k in json.loads(cloud.state.read_text()) if k.startswith("secrets/")]
+
+
 def test_superuser_passes_the_password_only_through_a_temporary_secret(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -381,7 +559,9 @@ def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud
         assert flag(c, "--remove-env-vars") == "LOG_LEVEL"
     assert service["argv"][2:5] == ["run", "services", "update"]
     assert worker["argv"][2:5] == ["run", "worker-pools", "update"]
-    owned = ["SECURE_COOKIES", "SECRETS_UPDATED_AT", "SECRET_KEY", "DATABASE_URL", "REDIS_URL"]
+    owned = ["ENVIRONMENT", "SECRETS_UPDATED_AT", "STRAVA_WEBHOOK_ENABLED",
+             "STRAVA_WEBHOOK_SUBSCRIPTION_ID", "SECRET_KEY", "REDIS_URL",
+             "STRAVA_WEBHOOK_VERIFY_TOKEN"]  # fmt: skip
     for key in owned:  # the first and last of each list too
         assert cloud.run("settings.sh", f"{key}=x", check=False).returncode != 0, key
         assert cloud.run("settings.sh", "--remove", key, check=False).returncode != 0, key
@@ -455,7 +635,7 @@ def test_a_secret_typed_at_a_terminal_keeps_its_spaces() -> None:
 
 
 def test_every_script_has_help_and_wants_a_project(cloud: Cloud) -> None:
-    for script in ["setup.sh", "deploy.sh", "superuser.sh", "settings.sh", "teardown.sh"]:
+    for script in sorted(p.name for p in SCRIPTS.glob("*.sh") if p.name != "lib.sh"):
         helped = subprocess.run(  # noqa: S603 (our own scripts)
             [BASH, str(SCRIPTS / script), "--help"], capture_output=True, text=True,
             env=cloud.env, check=False,
@@ -492,6 +672,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: deploy(cloud))
     collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
+    collect(lambda: cloud.run("strava-webhook.sh"))
+    collect(lambda: cloud.run("strava-webhook.sh", "--off"))
     collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))
     real = {k: v for k, v in os.environ.items() if k not in {"FAKE_LOG", "FAKE_STATE"}}
     missing = []

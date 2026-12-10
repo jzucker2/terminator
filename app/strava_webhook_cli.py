@@ -1,26 +1,51 @@
 """Manage the Strava push subscription (one per Strava app).
 
     python -m app.strava_webhook_cli list
-    python -m app.strava_webhook_cli subscribe https://your-host/api/v1/strava/webhook
+    python -m app.strava_webhook_cli subscribe https://your-host
     python -m app.strava_webhook_cli delete <subscription_id>
 
-The API must be running with STRAVA_WEBHOOK_ENABLED=true and reachable at the
-callback URL, because Strava verifies it during `subscribe`.
+`subscribe` takes the app's public address and subscribes Strava to its webhook,
+<address>/api/v1/strava/webhook/<STRAVA_WEBHOOK_VERIFY_TOKEN>. The API must be running with
+STRAVA_WEBHOOK_ENABLED=true and reachable there, because Strava checks it while subscribing.
+Nothing printed shows the token.
 """
 
 import argparse
+import re
+from urllib.parse import urlsplit
 
 from stravalib import Client
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+
+
+def callback_url(settings: Settings, address: str) -> tuple[str, str]:
+    """The webhook's address under the app's public `address` (https://host[/path]), and the
+    token in it."""
+    if settings.strava_webhook_verify_token is None:
+        raise SystemExit("Set STRAVA_WEBHOOK_VERIFY_TOKEN first")
+    parts = urlsplit(address)
+    if parts.scheme != "https" or not parts.netloc or parts.query or parts.fragment:
+        raise SystemExit(
+            f"Expected the app's https:// address, like https://example.com: {address}"
+        )
+    if "/strava/webhook" in parts.path:
+        raise SystemExit("Give the app's address only: the webhook's path is added to it")
+    token = settings.strava_webhook_verify_token.get_secret_value()
+    return f"{address.rstrip('/')}{settings.api_v1_prefix}/strava/webhook/{token}", token
+
+
+def shown(url: str) -> str:
+    """`url` with a webhook token hidden."""
+    return re.sub(r"(/strava/webhook/)[^/?]+", r"\1***", url)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     p_sub = sub.add_parser("subscribe")
-    p_sub.add_argument("callback_url")
+    p_sub.add_argument("address", help="the app's public https:// address")
     p_del = sub.add_parser("delete")
     p_del.add_argument("subscription_id", type=int)
     args = parser.parse_args()
@@ -31,17 +56,16 @@ def main() -> None:
     secret = settings.strava_client_secret.get_secret_value()
     if args.cmd == "list":
         for s in client.list_subscriptions(client_id=client_id, client_secret=secret):
-            print(s.id, s.callback_url)
+            print(s.id, shown(str(s.callback_url)))
     elif args.cmd == "subscribe":
-        if settings.strava_webhook_verify_token is None:
-            raise SystemExit("Set STRAVA_WEBHOOK_VERIFY_TOKEN first")
+        url, token = callback_url(settings, args.address)
         s = client.create_subscription(
-            callback_url=args.callback_url,
-            verify_token=settings.strava_webhook_verify_token.get_secret_value(),
+            callback_url=url,
+            verify_token=token,
             client_id=client_id,
             client_secret=secret,
         )
-        print("created subscription", s.id)
+        print("created subscription", s.id, "for", shown(url))
     elif args.cmd == "delete":
         client.delete_subscription(
             subscription_id=args.subscription_id, client_id=client_id, client_secret=secret

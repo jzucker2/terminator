@@ -18,7 +18,7 @@ os.environ.update(
     STRAVA_CLIENT_ID="12345",
     STRAVA_CLIENT_SECRET="test-client-secret",
     STRAVA_WEBHOOK_ENABLED="true",
-    STRAVA_WEBHOOK_VERIFY_TOKEN="verify-me",
+    STRAVA_WEBHOOK_VERIFY_TOKEN="test-webhook-token-0123",
     REDIS_URL="redis://unused:6379/0",
 )
 

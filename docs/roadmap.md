@@ -39,8 +39,11 @@ Bigger features, roughly in order:
   [Installing it as an app](web-gui.md#installing-it-as-an-app).
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
-- [ ] **Strava webhook in production**: it's built (see [Strava webhook](strava-webhook.md)) but needs a public HTTPS address,
-  so it waits on HTTPS for the deployment.
+- [x] **Strava webhook in production** (0.25.0): its address ends in a secret token, so only
+  Strava can send events (they aren't signed, and each costs a read from the shared Strava
+  quota), hidden in the app's logs; steps for the compose stack behind a reverse proxy, and
+  `scripts/gcp/strava-webhook.sh` for Google Cloud (subscribes, keeps an API instance
+  running, unsubscribes on teardown). See [Strava webhook](strava-webhook.md).
 - [x] **Worker metrics** (0.20.0): follow-up results, syncs, Strava webhook events, new
   activities, details jobs queued and refused by backfills and the trickle, the trickle's
   start, where details jobs stand (paused, the day's start times, tonight's trickle), paused
