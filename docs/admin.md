@@ -13,24 +13,56 @@ A superuser is an ordinary user with the `is_superuser` flag set. It allows:
 Superusers have no other extra access.
 
 Granting it has no API or page, on purpose: only someone who can run commands on the server can grant
-it. With the stack up:
+it. On a server running the published image, from the folder with `compose.yaml`:
+
+```bash
+docker compose exec api python -m app.cli superuser me@example.com            # grant
+docker compose exec api python -m app.cli superuser me@example.com --remove   # take it away
+```
+
+In development, with the stack up:
 
 ```bash
 make superuser email=me@example.com            # grant
 make superuser email=me@example.com remove=1   # take it away
 ```
 
+To make a new account that's a superuser from the start (the first one, when sign-ups are
+closed), `create-user` asks for its password:
+
+```bash
+docker compose exec api python -m app.cli create-user me@example.com --superuser
+make create-user email=me@example.com superuser=1   # in development
+```
+
+On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
+([Hosting on Google Cloud](deploy/google-cloud.md)). Every command and option is in
+[Commands](reference/commands.md).
+
 - The email must belong to an existing user; register first. It's case-insensitive.
 - Inactive users can't be made superusers, but the flag can be removed from them.
 - It takes effect on the next request; no new token is needed, because the flag is read from the
   database each time.
-- To see who has it: `make psql`, then `SELECT email FROM users WHERE is_superuser;`.
+- To see who has it: `make psql` (on a server: `docker compose exec db psql -U app app`), then
+  `SELECT email FROM users WHERE is_superuser;`.
 
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only
 where their scope is accepted; they never stand in for a user's login. The only scope today is
 `metrics` (scrape `GET /metrics`), and only a superuser can own a key with it.
+
+On a server running the published image, from the folder with `compose.yaml` (`-T` lets
+`KEY=$(...)` capture the key):
+
+```bash
+docker compose exec -T api python -m app.cli api-key me@example.com --name prometheus   # prints the key, once
+docker compose exec -T api python -m app.cli api-key me@example.com --name prometheus --days 365
+docker compose exec api python -m app.cli api-keys                  # list (add --all for revoked)
+docker compose exec api python -m app.cli revoke-api-key <prefix>   # stop one (the prefix from api-keys)
+```
+
+In development, with the stack up:
 
 ```bash
 make api-key email=me@example.com name=prometheus            # prints the key, once
@@ -39,24 +71,27 @@ make api-keys                                                 # list (add all=1 
 make revoke-api-key prefix=<prefix>                           # stop one (the prefix from api-keys)
 ```
 
-Superusers can do the same over HTTP, with their login token:
+Superusers can also make and revoke keys in the GUI (Settings), or over HTTP with their login
+token:
 
 ```bash
-TOKEN=$(make -s token email=me@example.com)   # a superuser's login token
+# a superuser's login token (in development: TOKEN=$(make -s token email=me@example.com))
+TOKEN=$(docker compose exec -T api python -m app.cli token me@example.com)
+BASE=https://terminator.example.com   # the app's address (in development: localhost:8847)
 
 # Create: the response is the only time the key is shown. It's owned by you.
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"name": "prometheus", "scopes": ["metrics"], "expires_in_days": 365}' \
-  localhost:8847/api/v1/api-keys
+  $BASE/api/v1/api-keys
 
 # List every user's keys, newest first (add ?include_revoked=true for revoked ones)
-curl -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys
+curl -H "Authorization: Bearer $TOKEN" $BASE/api/v1/api-keys
 
 # Only keys whose name contains "prom", in any case
-curl -H "Authorization: Bearer $TOKEN" "localhost:8847/api/v1/api-keys?name=prom"
+curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/api-keys?name=prom"
 
 # Revoke one, by the id from the list
-curl -X DELETE -H "Authorization: Bearer $TOKEN" localhost:8847/api/v1/api-keys/<id>
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $BASE/api/v1/api-keys/<id>
 ```
 
 The list never includes the key or its hash. Each entry has:
@@ -76,8 +111,8 @@ The list never includes the key or its hash. Each entry has:
 
 Revoking takes effect on the key's next request. The key stays in the database, so it still
 shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
-`404`. `make api-keys` shows the same information, and
-`make revoke-api-key prefix=...` revokes by prefix.
+`404`. The `api-keys` command shows the same information, and `revoke-api-key` revokes by
+prefix.
 
 - A key looks like `tk_<prefix>_<secret>`. The middle part is its prefix: it identifies the key in
   listings and isn't secret. The whole key is shown only when it's created; the database keeps

@@ -44,15 +44,24 @@ def shown(url: str) -> str:
     return re.sub(r"(/strava/webhook/)[^/?]+", r"\1***", url)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+def parser() -> argparse.ArgumentParser:
+    """The command line (the docs' Commands page is written from it)."""
+    parser = argparse.ArgumentParser(
+        prog="python -m app.strava_webhook_cli", description=(__doc__ or "").splitlines()[0]
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list")
-    p_sub = sub.add_parser("subscribe")
+    sub.add_parser("list", help="List the Strava app's subscription (its address hidden)")
+    p_sub = sub.add_parser(
+        "subscribe", help="Subscribe the Strava app to the webhook and print the id"
+    )
     p_sub.add_argument("address", help="the app's public https:// address")
-    p_del = sub.add_parser("delete")
-    p_del.add_argument("subscription_id", type=int)
-    args = parser.parse_args()
+    p_del = sub.add_parser("delete", help="Delete a subscription")
+    p_del.add_argument("subscription_id", type=int, help="its id, from list")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parser().parse_args(argv)
 
     settings = get_settings()
     client = Client()

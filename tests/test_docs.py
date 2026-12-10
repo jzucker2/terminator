@@ -109,6 +109,49 @@ def test_the_api_page_lists_every_route(reference: Path):
         assert f"`{path}`" in page, path
 
 
+def test_the_commands_page_lists_every_subcommand_and_option(reference: Path):
+    page = (reference / "commands.md").read_text()
+    for module, _about, server in generate.COMMANDS:
+        assert f"## {module}\n" in page and server in page, module
+        parser = generate._parser(module)
+        for name, _help, sub in generate._subcommands(parser) or [("", "", parser)]:
+            if name:
+                assert f"### {name}\n" in page, (module, name)
+            for action in sub._actions:
+                for option in action.option_strings:
+                    if option not in ("-h", "--help"):
+                        assert f"`{option}" in page, (module, name, option)
+                if not action.option_strings and action.dest != "cmd":
+                    assert f"`{action.dest}`" in page, (module, name, action.dest)
+
+
+def test_the_commands_page_lists_every_make_target_that_runs_one(reference: Path):
+    page = (reference / "commands.md").read_text()
+    modules = "|".join(re.escape(m) for m, _, _ in generate.COMMANDS)
+    target = None
+    found = set()
+    for line in (ROOT / "Makefile").read_text().splitlines():
+        if match := re.match(r"^([\w.-]+):.*##", line):
+            target = match[1]
+        elif not line.startswith("\t"):
+            target = None
+        elif target and re.search(rf"python -m ({modules})\b", line):
+            found.add(target)
+    assert {"token", "superuser", "webhook-token", "strava-subscribe"} <= found
+    for name in found:
+        assert f"`make {name}" in page, name
+    assert "`make env`" in page  # runs app.envgen through its prerequisite, .env
+
+
+def test_every_command_line_is_on_the_commands_page():
+    listed = {module for module, _, _ in generate.COMMANDS}
+    for path in (ROOT / "app").rglob("*.py"):
+        text = path.read_text()
+        if '__name__ == "__main__"' in text and "def parser(" in text:
+            module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+            assert module in listed, f"{module}: add it to generate.COMMANDS"
+
+
 async def test_the_metrics_page_lists_every_metric_served(
     reference: Path,
     metrics_app,

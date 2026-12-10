@@ -92,7 +92,8 @@ def render(text: str, values: dict[str, str], fmt: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str] | None = None) -> int:
+def parser() -> argparse.ArgumentParser:
+    """The command line (the docs' Commands page is written from it)."""
     parser = argparse.ArgumentParser(
         prog="python -m app.envgen", description=__doc__.split("\n\n")[0] if __doc__ else None
     )
@@ -103,13 +104,22 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_SOURCE,
         help="env example to start from (default: docs/deploy/env.example)",
     )
-    parser.add_argument("--format", choices=("json", "env"), default="json")
+    parser.add_argument(
+        "--format",
+        choices=("json", "env"),
+        default="json",
+        help="json: the settings as a JSON object (default); env: a .env file, comments and all",
+    )
     parser.add_argument(
         "--secret",
         choices=sorted(SECRETS),
         help="print only a fresh value for this setting, and nothing else",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     if args.secret:
         print(SECRETS[args.secret]())
         return 0

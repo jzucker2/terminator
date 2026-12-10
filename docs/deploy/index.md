@@ -53,7 +53,8 @@ are filled in, and the Strava values are left for you. From a checkout, `make en
 the same. Every run makes new secrets, so generate them once and keep the output safe, as you
 would `.env`. For one setting an existing `.env` lacks, `--secret NAME`
 prints just a fresh value for it:
-`python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`.
+`python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN` (all its options:
+[Commands](../reference/commands.md#appenvgen)).
 
 ## 2. Start
 
@@ -93,8 +94,9 @@ docker compose exec api python -m app.cli create-user you@example.com --superuse
 
 `env.example` sets `SIGNUPS=invite`: other people sign up with a one-time code from the Admin
 page in the GUI. Use `open` to let anyone who can reach the site sign up, or `closed` to add
-every account with `create-user`. The other admin commands work the same way:
-`python -m app.cli --help`. Superusers manage API keys (for Prometheus) under Settings, and
+every account with `create-user`. The other admin commands work the same way: see
+[Commands](../reference/commands.md) for each, and [Superusers and API keys](../admin.md).
+Superusers manage API keys (for Prometheus) under Settings, and
 accounts and invites under Admin.
 
 ## 5. Upgrading

@@ -66,8 +66,9 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30). After that every call
 returns `401 {"detail":"Could not validate credentials"}`. You can get a new one three ways:
 
-- **`make token`** (local; stack must be up) prints a fresh token without a password. With a
-  single user it needs no arguments:
+- **`make token`** (local; stack must be up) prints a fresh token without a password (on a
+  server: `docker compose exec -T api python -m app.cli token`, see
+  [Commands](reference/commands.md#token)). With a single user it needs no arguments:
 
   ```bash
   TOKEN=$(make token)

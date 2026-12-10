@@ -66,7 +66,8 @@ that gives it HTTPS:
 3. Put the id it prints in `.env` as `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, and
    `docker compose up -d` again.
 
-`python -m app.strava_webhook_cli list` shows the subscription, and `delete <id>` removes it.
+`python -m app.strava_webhook_cli list` shows the subscription, and `delete <id>` removes it
+(see [Commands](reference/commands.md#appstrava_webhook_cli)).
 Strava allows one subscription per Strava app: delete an old one before subscribing another
 address.
 

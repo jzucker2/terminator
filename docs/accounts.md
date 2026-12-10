@@ -18,7 +18,8 @@ can deactivate or reactivate one, or end all of its logins. A deactivated user c
 their current logins stop working at once; their data is kept. The API is the same:
 `GET /admin/users`, `PATCH /admin/users/{id}` with `{"is_active": false}`,
 `POST /admin/users/{id}/logout-all`, and `GET`/`POST`/`DELETE /admin/invites`. Superuser rights
-still come only from the server (`make superuser`), never from the page or the API.
+still come only from the server ([`superuser`](reference/commands.md#superuser)), never from the
+page or the API.
 
 **Log out everywhere.** Settings › Logins ends every login you have: other browsers, API
 access and refresh tokens, and this browser. `POST /auth/logout-all` does the same from the API.
