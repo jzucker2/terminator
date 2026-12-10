@@ -40,6 +40,8 @@ exclude_patterns = ["_build", "_ext", "_extra"]
 myst_heading_anchors = 4
 
 html_theme = "furo"
+# The web GUI's robot, on a page with a blue eye: _static/favicon.svg.
+html_favicon = "_static/favicon.svg"
 html_extra_path = ["_extra"]  # openapi.json, written by _ext/generate.py
 
 # `make docs-linkcheck`: links to this repo's files are checked by a test instead (they may
