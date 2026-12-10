@@ -179,13 +179,16 @@ def test_odd_or_missing_headers_keep_nothing(redis):
     assert not redis.exists(strava_metrics.RATE_LIMIT_KEY)
 
 
-def _at(redis, when: datetime) -> None:
-    strava_metrics.record_response(_response(200, "https://www.strava.com/api/v3/athlete", LIMITS))
-    redis.hset(strava_metrics.RATE_LIMIT_KEY, "at", str(int(when.timestamp())))
+def _answer_at(when: datetime, headers: dict[str, str]) -> None:
+    """Strava answering with these headers at `when`."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(strava_metrics.server_time, "now", lambda: when)
+        url = "https://www.strava.com/api/v3/athlete"
+        strava_metrics.record_response(_response(200, url, headers))
 
 
 def test_usage_from_an_earlier_window_reads_as_zero(redis):
-    _at(redis, datetime(2026, 12, 9, 10, 29, 59, tzinfo=UTC))
+    _answer_at(datetime(2026, 12, 9, 10, 29, 59, tzinfo=UTC), LIMITS)
     used = {
         (r.scope, r.window): r.used
         for r in rate_limits(redis, datetime(2026, 12, 9, 10, 29, 59, tzinfo=UTC))
@@ -207,6 +210,29 @@ def test_usage_from_an_earlier_window_reads_as_zero(redis):
     # A new UTC day: both have.
     tomorrow = rate_limits(redis, datetime(2026, 12, 10, 0, 0, tzinfo=UTC))
     assert {r.used for r in tomorrow} == {0}
+
+
+def test_a_scope_strava_didnt_answer_for_keeps_its_own_time(redis):
+    """An answer with only some headers moves on only the scopes it has: the others' usage,
+    from an earlier window, still reads as reset (not as current)."""
+    _answer_at(datetime(2026, 12, 9, 10, 29, tzinfo=UTC), LIMITS)
+    only_all = {k: v for k, v in LIMITS.items() if not k.startswith("X-ReadRateLimit")}
+    _answer_at(datetime(2026, 12, 9, 10, 31, tzinfo=UTC), only_all)
+    # A limit without its usage (or the reverse) isn't an answer for that scope either.
+    _answer_at(
+        datetime(2026, 12, 9, 10, 32, tzinfo=UTC),
+        {"X-ReadRateLimit-Limit": "100,1000"},
+    )
+    now = {
+        (r.scope, r.window): r.used
+        for r in rate_limits(redis, datetime(2026, 12, 9, 10, 33, tzinfo=UTC))
+    }
+    assert now == {
+        ("all", "15m"): 31,  # answered at 10:31, this window
+        ("all", "daily"): 412,
+        ("read", "15m"): 0,  # last answered at 10:29, the window before
+        ("read", "daily"): 300,
+    }
 
 
 def test_recording_never_breaks_the_call(monkeypatch):

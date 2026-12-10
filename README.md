@@ -805,7 +805,7 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     process, for alerts.
   - `terminator_strava_rate_limit{scope, window}` and `terminator_strava_rate_limit_used{scope,
     window}`: Strava's rate limits and how much of them is used, from the headers of its last
-    answer (`X-RateLimit-*` is `scope="all"`, `X-ReadRateLimit-*` `scope="read"`; `window`
+    answer that had them (each scope on its own) (`X-RateLimit-*` is `scope="all"`, `X-ReadRateLimit-*` `scope="read"`; `window`
     `15m` or `daily`). Usage reads as 0 once its window has reset (Strava's 15 minutes start
     on the quarter hour, its days at midnight UTC). Shared by every user. Absent until Strava
     has answered once (kept in Redis, so a restart keeps them). Divide them in PromQL:
