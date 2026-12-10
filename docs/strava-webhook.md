@@ -87,9 +87,9 @@ events to it. That address is gone: an existing subscription to it stops getting
 the webhook on, in this order:
 
 1. Before upgrading, check `STRAVA_WEBHOOK_VERIFY_TOKEN` in `.env` is at least 16 letters,
-   digits, `-` or `_`; if not (`change-me`, say), replace it with what
-   `docker compose run --rm --no-deps api python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN`
-   prints. With a shorter one, 0.25.0's API won't start, and neither will the commands below.
+   digits, `-` or `_`; if not (`change-me`, say), replace it with what `openssl rand -hex 16`
+   prints (the 0.24.0 image's `app.envgen` has no `--secret`). With a shorter one, 0.25.0's API
+   won't start, and neither will the commands below.
 2. Upgrade, as [Deploying](deploy/index.md#5-upgrading) says (the new `TERMINATOR_VERSION`,
    `docker compose pull`, `docker compose up -d`).
 3. Replace the subscription: `docker compose exec api python -m app.strava_webhook_cli list`
