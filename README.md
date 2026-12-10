@@ -735,6 +735,14 @@ and `process_*` and `python_*` prometheus_client's, so ready-made dashboards for
 `auth_signups_total` and `auth_logouts_everywhere_total` gained the `terminator_` prefix;
 all of them gained the `component` label.
 
+**Renamed in 0.21.0**: `terminator_followups_total{kind, result}` is split into
+`terminator_details_fetches_total{result}`, `terminator_conditions_lookups_total{kind, result}`
+(weather and air quality) and `terminator_webhook_deliveries_total{result}`, so each has one
+set of results. Gauges keep a `state` label only where the states don't overlap:
+`terminator_users{state="superuser"}` is now `terminator_superusers`, `state="strava_linked"`
+`terminator_strava_accounts`, and `terminator_activities{state}` is
+`terminator_activities` (stored) and `terminator_activities_missing_details`.
+
 - `http_requests_total{method, handler, status}` and
   `http_request_duration_seconds{method, handler}`: `handler` is the route template, such as
   `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
@@ -754,13 +762,18 @@ all of them gained the `component` label.
   and served here at each scrape. They're counters, so use `rate()` or `increase()`; if Redis
   loses them they start again from 0, which Prometheus treats as a reset. Every known series
   is reported from the start, at 0.
-  - `terminator_followups_total{kind, result}`: each run of a follow-up job, retries included. `kind` is
-    `details`, `weather`, `air_quality` or `webhook`. `result` is what happened: for details
-    `fetched`, `had_details`, `gone` (Strava no longer has it), `inactive`, `not_linked`,
-    `revoked`, `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused`
-    (waited out such a pause) or `error`; for weather and air quality `stored`, `none`
-    (nothing found) or `skipped`; for webhooks `sent`, `failed` (the receiver failed it),
-    `gone`, `inactive`, `off` or `paused`. `error` is anything else that raised.
+  - Follow-up jobs, each run counted, retries included. `error` is anything that raised
+    that isn't listed.
+    - `terminator_details_fetches_total{result}`: full details jobs. `fetched`,
+      `had_details`, `gone` (Strava no longer has it), `inactive`, `not_linked`, `revoked`,
+      `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused` (waited
+      out such a pause) or `error`.
+    - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`) and air
+      quality (`kind="air_quality"`) lookups. `stored`, `none` (nothing found), `skipped` or
+      `error`.
+    - `terminator_webhook_deliveries_total{result}`: users' outbound webhook deliveries.
+      `sent`, `failed` (the receiver answered with an error), `gone`, `inactive`, `off`,
+      `paused` or `error`.
   - `terminator_details_queued_total{by}` and `terminator_details_no_slot_total{by}`: full details jobs queued by
     backfills (`by="backfill"`) and the nightly trickle (`by="trickle"`), and activities they
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.
@@ -803,14 +816,15 @@ all of them gained the `component` label.
   `terminator_details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
-- `terminator_activities{state}`: stored Strava activities (`stored`), and how many backfills and the
-  trickle would still fetch full details for (`missing_details`: none yet, or from an older
-  details version), counted at each scrape. Watch `missing_details` fall as a backfill or the
+- `terminator_activities` (stored Strava activities) and `terminator_activities_missing_details`
+  (how many of them backfills and the trickle would still fetch full details for: none yet,
+  or from an older details version), counted at each scrape. Watch the second fall as a backfill or the
   trickle catches up. Both count across `strava_activities`, so a scrape takes longer as it
   grows; at tens of thousands of activities it's milliseconds, but scrape no more often than
   you need (every 30 to 60 seconds is plenty).
 - Without Redis, the scrape still succeeds, without `terminator_jobs` and everything read from Redis
-  above (alert on `absent(terminator_followups_total)`).
+  above (alert on `absent(terminator_counters_unreadable)`, which is there whenever Redis
+  could be read).
 - `terminator_build_info{version}`, and the standard `process_*` (Linux only) and `python_*` metrics.
 - prometheus_client also writes a `*_created` series beside each counter the API keeps (such
   as `terminator_auth_logins_created`): when that series began, as a Unix timestamp. Nothing
@@ -827,8 +841,8 @@ Grafana dashboard):
 sum by (caller) (increase(terminator_strava_rate_limited_total[15m])) > 0
 # Over 90% of one of Strava's rate limits used, before it refuses anything
 terminator_strava_rate_limit_used / terminator_strava_rate_limit > 0.9
-# Follow-ups failing (retried, but something's wrong)
-sum by (kind) (increase(terminator_followups_total{result=~"error|failed"}[1h])) > 5
+# Weather or air quality lookups failing (retried, but something's wrong)
+sum by (kind) (increase(terminator_conditions_lookups_total{result="error"}[1h])) > 5
 # Backfills and the trickle running out of the day's start times
 increase(terminator_details_no_slot_total[1d]) > 0
 # The counts in Redis were damaged (a field is being skipped)
@@ -1324,8 +1338,9 @@ together: set `FORWARDED_ALLOW_IPS` to the proxy's address (uvicorn then trusts 
 
 **Metrics.** With metrics on, `/metrics` also has `terminator_auth_logins_total{via,result}` (`via`: web,
 api, device, refresh; `result`: success, failure, inactive, rate_limited), `terminator_auth_signups_total{result}`,
-`terminator_auth_logouts_everywhere_total{by}`, and a `terminator_users{state}` gauge (active, inactive, superuser,
-strava_linked) counted at each scrape. There's no count of active sessions: logins aren't
+`terminator_auth_logouts_everywhere_total{by}`, and gauges counted at each scrape:
+`terminator_users{state}` (active, inactive), `terminator_superusers` and
+`terminator_strava_accounts` (linked). There's no count of active sessions: logins aren't
 stored, so there's nothing to count.
 
 Logins and sign-ups refused by the limits above count as `result="rate_limited"`, so they're
@@ -1414,14 +1429,17 @@ Bigger features, roughly in order:
   gauges (`terminator_strava_rate_limit`, `terminator_strava_rate_limit_used`), with alerts on
   both. See [Metrics](#metrics).
 - [x] **Tidy up the metrics, alerts and dashboards** (0.21.0): a Grafana dashboard
-  ([docs/prometheus/grafana-dashboard.json](docs/prometheus/grafana-dashboard.json)), and
-  `promtool test rules` tests that fire, and keep quiet, every alert. Alerts reviewed:
-  `TerminatorDetailsRateLimited` became `TerminatorStravaRateLimited` (any caller), and two
-  Strava alerts were added. No metric was renamed: none measures a time or size (so no unit
-  belongs in a name), webhook deliveries stay a `kind` of `terminator_followups_total` (they
-  run as follow-ups, so their results sum with the others; filter with
-  `kind="webhook"`), and the `terminator_details_*` gauges stay apart, each a number used
-  beside its own limit, as Prometheus recommends over one gauge mixing both.
+  ([docs/prometheus/grafana-dashboard.json](docs/prometheus/grafana-dashboard.json)),
+  `promtool test rules` tests that fire, and keep quiet, every alert, and more distinct
+  metrics: `terminator_followups_total` split by what each follow-up does, and gauges whose
+  states overlapped (superusers among active users, activities missing details among stored
+  ones) split so every `state` label sums to something meaningful (see "Renamed in 0.21.0" in
+  [Metrics](#metrics)). Alerts reviewed: `TerminatorDetailsRateLimited` became
+  `TerminatorStravaRateLimited` (any caller), `TerminatorFollowupsFailing` one alert per
+  follow-up (webhook deliveries alert only on our own errors, not receivers'), and two Strava
+  alerts were added. No metric measures a time or size, so none needed a unit; the details
+  gauges stay a number beside its own limit (`terminator_details_slots_used` and
+  `terminator_details_slots_per_day`), as Prometheus recommends.
 - [x] **Interrupted jobs** (0.16.0): syncs and webhook events retry, the worker notices a
   dead job within minutes, full syncs resume, and the worker gets 60 seconds to stop (see
   [How jobs run](#how-jobs-run-and-what-happens-when-something-fails)).

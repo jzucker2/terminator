@@ -39,7 +39,9 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorJobsFailing` | Jobs ran out of retries (Admin › Jobs can retry them) |
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |
 | worker | `TerminatorSyncsFailing` / `TerminatorStravaEventsFailing` | Syncs or Strava webhook events keep raising |
-| worker | `TerminatorFollowupsFailing` | Details, weather, air quality or webhook follow-ups keep failing |
+| worker | `TerminatorDetailsFetchesFailing` | Full details jobs keep raising |
+| worker | `TerminatorConditionsLookupsFailing` | Weather or air quality lookups keep raising |
+| worker | `TerminatorWebhookDeliveriesFailing` | Webhook deliveries keep failing on terminator's side (not receivers' errors) |
 | worker | `TerminatorStravaRateLimited` | Strava answered 429 (one of its rate limits is used up), by caller |
 | worker | `TerminatorStravaRateLimitNear` | Over 90% of one of Strava's rate limits (15 minutes or daily) is used |
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
@@ -55,8 +57,8 @@ limits are shared by every user of the server.
 
 Every alert has tests in [`alerts.test.yml`](alerts.test.yml) that make it fire and keep it
 quiet; `tests/test_prometheus_alerts.py` fails when one is missing. In 0.21.0
-`TerminatorDetailsRateLimited` became `TerminatorStravaRateLimited`, for any caller (update
-Alertmanager routes that name it).
+`TerminatorDetailsRateLimited` became `TerminatorStravaRateLimited`, for any caller, and
+`TerminatorFollowupsFailing` one alert per kind of follow-up.
 
 `TerminatorCountersUnreadable` should never fire: only terminator writes the
 `metrics:counters` hash. If it does, the API's logs name the bad field
@@ -79,13 +81,13 @@ the exposition writes them). The full list is in the main README.
 | Kind | Example | Use it with |
 | --- | --- | --- |
 | Counter, counted by the API as things happen | `http_requests_total{handler="/api/v1/activities",method="GET",status="200"} 42`<br>`terminator_auth_logins_total{component="api",result="failure",via="web"} 3` | `rate()`, `increase()` |
-| Counter, counted by the worker in Redis, read at each scrape | `terminator_followups_total{component="worker",kind="details",result="fetched"} 120`<br>`terminator_strava_syncs_total{component="worker",kind="incremental",result="done"} 31` | `rate()`, `increase()` (a Redis loss is a reset, which both handle) |
+| Counter, counted by the worker in Redis, read at each scrape | `terminator_details_fetches_total{component="worker",result="fetched"} 120`<br>`terminator_strava_syncs_total{component="worker",kind="incremental",result="done"} 31` | `rate()`, `increase()` (a Redis loss is a reset, which both handle) |
 | Counter, counted in Redis by whichever process did it | `terminator_strava_responses_total{caller="sync",component="worker",endpoint="/athlete/activities",status="200"} 87`<br>`terminator_strava_responses_total{caller="rename",component="api",endpoint="/activities/{id}",status="200"} 2` | `rate()`, `increase()`; `sum by (component)` for each process |
 | Histogram | `http_request_duration_seconds_bucket{handler="/api/v1/activities",le="0.1",method="GET"} 40` | `histogram_quantile()` |
-| Gauge, counted from the database at each scrape | `terminator_users{component="api",state="active"} 4`<br>`terminator_activities{component="api",state="missing_details"} 950` | compare directly, `delta()` |
+| Gauge, counted from the database at each scrape | `terminator_users{component="api",state="active"} 4`<br>`terminator_activities_missing_details{component="api"} 950` | compare directly, `delta()` |
 | Gauge, read from Redis at each scrape | `terminator_jobs{component="api",kind="strava_sync",source="strava",state="waiting"} 0`<br>`terminator_details_paused{component="api"} 0`, `terminator_details_slots_used{component="api"} 120` | compare directly, or against its limit (`terminator_details_slots_per_day`) |
 | Gauge, a limit and its use beside it | `terminator_strava_rate_limit{component="api",scope="read",window="daily"} 1000`<br>`terminator_strava_rate_limit_used{component="api",scope="read",window="daily"} 312` | divide: `..._used / terminator_strava_rate_limit` |
-| Info | `terminator_build_info{component="api",version="0.20.0"} 1` | joining the version onto other series |
+| Info | `terminator_build_info{component="api",version="0.21.0"} 1` | joining the version onto other series |
 
 Every series of a counter or gauge is reported from the start, at 0, so an alert on
 `increase(...) > 0` works before the first event. Labels only ever come from small fixed sets

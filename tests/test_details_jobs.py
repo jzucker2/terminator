@@ -560,7 +560,7 @@ async def test_details_jobs_count_what_happened(linked, fake, queue):
     from tests.test_counters import count
 
     redis = queue.connection
-    before = count(redis, counters.FOLLOWUPS, kind="details", result="fetched")
+    before = count(redis, counters.DETAILS_FETCHES, result="fetched")
     old = _activity(10).id
     followups.fetch_details(str(old))
     followups.fetch_details(str(old))
@@ -583,7 +583,7 @@ async def test_details_jobs_count_what_happened(linked, fake, queue):
         followups.fetch_details(str(_activity(13).id))
 
     def n(result: str) -> int:
-        return count(redis, counters.FOLLOWUPS, kind="details", result=result)
+        return count(redis, counters.DETAILS_FETCHES, result=result)
 
     assert n("fetched") == before + 1
     assert (n("had_details"), n("rate_limited"), n("paused"), n("error")) == (1, 1, 1, 1)

@@ -50,11 +50,24 @@ class Counter:
     labels: tuple[str, ...]  # besides `component`, which every count has
 
 
-FOLLOWUPS = Counter(
-    "followups",
-    "Follow-up job runs (full details, weather, air quality, webhook deliveries) by kind and "
-    "result; retries count again",
+# Follow-up jobs, one counter per thing they do (each with its own results). Every run
+# counts, retries included.
+DETAILS_FETCHES = Counter(
+    "details_fetches",
+    "Full details job runs, by result; retries count again",
+    ("result",),
+)
+CONDITIONS_LOOKUPS = Counter(
+    "conditions_lookups",
+    "Weather and air quality lookup job runs, by kind (weather, air_quality) and result; "
+    "retries count again",
     ("kind", "result"),
+)
+WEBHOOK_DELIVERIES = Counter(
+    "webhook_deliveries",
+    "Users' outbound webhook delivery job runs, by result (failed: the receiver answered "
+    "with an error); retries count again",
+    ("result",),
 )
 DETAILS_QUEUED = Counter(
     "details_queued",
@@ -99,7 +112,9 @@ STRAVA_RATE_LIMITED = Counter(
 )
 
 COUNTERS = (
-    FOLLOWUPS,
+    DETAILS_FETCHES,
+    CONDITIONS_LOOKUPS,
+    WEBHOOK_DELIVERIES,
     DETAILS_QUEUED,
     DETAILS_NO_SLOT,
     TRICKLE_STARTED,
@@ -145,6 +160,13 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
     "air_quality": ("stored", "none", "skipped", "error"),
     "webhook": ("sent", "failed", "gone", "inactive", "off", "paused", "error"),
 }
+# Each follow-up kind's counter, and its labels besides `result`.
+FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
+    "details": (DETAILS_FETCHES, {}),
+    "weather": (CONDITIONS_LOOKUPS, {"kind": "weather"}),
+    "air_quality": (CONDITIONS_LOOKUPS, {"kind": "air_quality"}),
+    "webhook": (WEBHOOK_DELIVERIES, {}),
+}
 
 
 def _worker(label_sets: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -155,9 +177,16 @@ def _worker(label_sets: list[dict[str, str]]) -> list[dict[str, str]]:
 # full label sets, `component` included. strava_responses_total is the exception: its status,
 # endpoint and caller combinations appear as they happen (alert on strava_rate_limited_total).
 KNOWN: dict[str, list[dict[str, str]]] = {
-    FOLLOWUPS.name: _worker(
-        [{"kind": k, "result": r} for k, results in FOLLOWUP_RESULTS.items() for r in results]
-    ),
+    counter.name: _worker(
+        [
+            {**labels, "result": r}
+            for kind, (c, labels) in FOLLOWUP_COUNTERS.items()
+            if c is counter
+            for r in FOLLOWUP_RESULTS[kind]
+        ]
+    )
+    for counter in (DETAILS_FETCHES, CONDITIONS_LOOKUPS, WEBHOOK_DELIVERIES)
+} | {
     DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     TRICKLE_STARTED.name: _worker([{}]),
@@ -279,3 +308,9 @@ def label_values(samples: Iterable[Sample], counter: Counter) -> list[tuple[list
         for s in samples
         if s.counter is counter
     ]
+
+
+def add_followup(redis: Redis, kind: str, result: str) -> None:
+    """Count a follow-up job's run (kind: a key of FOLLOWUP_COUNTERS) in its own counter."""
+    counter, labels = FOLLOWUP_COUNTERS[kind]
+    add(redis, counter, 1, result=result, **labels)

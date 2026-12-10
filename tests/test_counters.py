@@ -21,13 +21,13 @@ def count(redis, counter: counters.Counter, component: str | None = None, **labe
 
 def test_counts_add_up_by_labels():
     redis = fakeredis.FakeRedis()
-    counters.add(redis, counters.FOLLOWUPS, kind="details", result="fetched")
-    counters.add(redis, counters.FOLLOWUPS, 2, kind="details", result="fetched")
-    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
+    counters.add(redis, counters.DETAILS_FETCHES, result="fetched")
+    counters.add(redis, counters.DETAILS_FETCHES, 2, result="fetched")
+    counters.add(redis, counters.CONDITIONS_LOOKUPS, kind="weather", result="stored")
     counters.add(redis, counters.TRICKLE_STARTED)
     counters.add(redis, counters.DETAILS_QUEUED, 0, by="trickle")  # nothing to add
-    assert count(redis, counters.FOLLOWUPS, kind="details", result="fetched") == 3
-    assert count(redis, counters.FOLLOWUPS, kind="weather", result="stored") == 1
+    assert count(redis, counters.DETAILS_FETCHES, result="fetched") == 3
+    assert count(redis, counters.CONDITIONS_LOOKUPS, kind="weather", result="stored") == 1
     assert count(redis, counters.TRICKLE_STARTED) == 1
     assert not redis.hexists(counters.COUNTERS_KEY, 'details_queued{"by":"trickle"}')
 
@@ -55,7 +55,7 @@ def test_known_labels_match_each_counters_labels():
 
 def test_labels_must_be_the_counters_own():
     with pytest.raises(ValueError, match="takes labels"):
-        counters.add(fakeredis.FakeRedis(), counters.FOLLOWUPS, kind="details")
+        counters.add(fakeredis.FakeRedis(), counters.CONDITIONS_LOOKUPS, kind="weather")
 
 
 def test_a_redis_failure_never_breaks_the_work_being_counted():
@@ -97,18 +97,22 @@ def test_a_bad_field_is_skipped_and_counted_not_fatal(field, value):
 
 
 def test_counts_from_0_20_0_read_as_the_workers_and_add_up(in_worker):
-    """0.20.0 stored fields without a component (only the worker counted then)."""
+    """0.20.0 stored fields without a component (only the worker counted then). Its
+    followups counter was split in 0.21.0: those fields are an old release's, skipped
+    without counting as unreadable."""
     redis = fakeredis.FakeRedis()
-    redis.hset(counters.COUNTERS_KEY, 'followups{"kind":"weather","result":"stored"}', 4)
-    counters.add(redis, counters.FOLLOWUPS, kind="weather", result="stored")
-    labels = {"kind": "weather", "result": "stored"}
-    assert count(redis, counters.FOLLOWUPS, component="worker", **labels) == 5
+    redis.hset(counters.COUNTERS_KEY, 'strava_syncs{"kind":"full","result":"done"}', 4)
+    redis.hset(counters.COUNTERS_KEY, 'followups{"kind":"weather","result":"stored"}', 7)
+    counters.add(redis, counters.STRAVA_SYNCS, kind="full", result="done")
+    labels = {"kind": "full", "result": "done"}
+    assert count(redis, counters.STRAVA_SYNCS, component="worker", **labels) == 5
+    values = counters.read(redis)
     samples = [
-        s
-        for s in counters.read(redis).samples
-        if s.counter is counters.FOLLOWUPS and s.labels == labels
+        s for s in values.samples if s.counter is counters.STRAVA_SYNCS and s.labels == labels
     ]
     assert len(samples) == 1
+    assert values.unreadable == 0
+    assert count(redis, counters.CONDITIONS_LOOKUPS, kind="weather", result="stored") == 0
 
 
 def test_each_count_carries_its_process(monkeypatch):

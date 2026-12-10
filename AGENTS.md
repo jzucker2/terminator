@@ -266,7 +266,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
     without it); gauges are current values and never end in `_total`. Base units in the name
     when there's a unit (`_seconds`, `_bytes`), never milliseconds or minutes. Help text says
     what's counted and, for a gauge, against what. No ratios or percentages: export both
-    numbers and divide in PromQL. Every series starts at 0 (`KNOWN`, with `component`, or
+    numbers and divide in PromQL. Summing a metric over any label must mean something: a
+    `state` label only for states that don't overlap (a subset, such as superusers among
+    active users, is a metric of its own), and one set of `result`s per counter (different
+    things get different counters, not a `kind` with its own results). Every series starts at 0 (`KNOWN`, with `component`, or
     `.labels(...)` in `Metrics.__init__`), except where the label combinations are too many
     to list (`strava_responses`, by status and endpoint): then a pre-seeded counter beside it
     holds what alerts need (`strava_rate_limited`).
@@ -286,8 +289,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
     (`app/core/counters.py`), which `/metrics` serves as a counter at each scrape. Declare the
     `Counter` there, list it in `COUNTERS` and its expected labels in `KNOWN` (so it's 0 from
     the start). Jobs get their Redis from `followups.counter_redis()`. Follow-up jobs count
-    their results through `followups._counted`; a new follow-up kind adds its results to
-    `FOLLOWUP_RESULTS`.
+    their results through `followups._counted`, each kind in its own counter: a new kind adds
+    its results to `FOLLOWUP_RESULTS` and its counter to `FOLLOWUP_COUNTERS` (a new
+    `Counter`, unless it does the same thing as one there, as air quality does weather's).
   - State that already lives in Redis or the database (a pause, a day's usage, a setting): read
     it at scrape time in `get_metrics` (Redis reads go in `_read_redis`, so they go missing
     together when Redis is down), never kept in a process.

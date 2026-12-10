@@ -140,7 +140,7 @@ tests:
     input_series:
       - series: up{job="terminator",instance="api:8847"}
         values: 1x10
-      - series: terminator_followups_total{component="worker",kind="details",result="fetched",job="terminator",instance="api:8847"}
+      - series: terminator_counters_unreadable{component="api",job="terminator",instance="api:8847"}
         values: 0x10
     alert_rule_test:
       - eval_time: 6m
@@ -381,33 +381,91 @@ tests:
         alertname: TerminatorStravaEventsFailing
         exp_alerts: []
 
-  # A webhook's receiver failing every minute: fires, per kind.
+  # Details jobs raising every minute: fires.
   - interval: 1m
     input_series:
-      - series: terminator_followups_total{component="worker",kind="webhook",result="failed",job="terminator",instance="api:8847"}
+      - series: terminator_details_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
         values: 0+1x30
     alert_rule_test:
       - eval_time: 10m
-        alertname: TerminatorFollowupsFailing
+        alertname: TerminatorDetailsFetchesFailing
         exp_alerts:
           - exp_labels:
-              kind: webhook
               component: worker
               severity: warning
             exp_annotations:
-              summary: webhook follow-ups are failing
+              summary: Full details jobs are failing
               description: >-
-                More than 5 runs failed in an hour (they're retried). For
-                webhooks, "failed" means the receiver answered with an error.
+                More than 5 runs raised in an hour (they're retried). Strava's
+                rate limits are counted apart (TerminatorStravaRateLimited); see
+                the worker's logs.
 
-  # Five failures in the hour: quiet (more than 5 fires).
+  # Five errors in the hour: quiet (more than 5 fires).
   - interval: 1m
     input_series:
-      - series: terminator_followups_total{component="worker",kind="webhook",result="failed",job="terminator",instance="api:8847"}
+      - series: terminator_details_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
         values: 0 1 2 3 4 5x30
     alert_rule_test:
       - eval_time: 10m
-        alertname: TerminatorFollowupsFailing
+        alertname: TerminatorDetailsFetchesFailing
+        exp_alerts: []
+
+  # Air quality lookups raising every minute: fires, per kind.
+  - interval: 1m
+    input_series:
+      - series: terminator_conditions_lookups_total{component="worker",kind="air_quality",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorConditionsLookupsFailing
+        exp_alerts:
+          - exp_labels:
+              kind: air_quality
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: air_quality lookups are failing
+              description: >-
+                More than 5 runs raised in an hour (they're retried): is the
+                National Weather Service or AirNow down, or the AirNow key
+                wrong? See the worker's logs.
+
+  # Lookups finding nothing (not errors): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_conditions_lookups_total{component="worker",kind="air_quality",result="none",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorConditionsLookupsFailing
+        exp_alerts: []
+
+  # Deliveries raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhook_deliveries_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorWebhookDeliveriesFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Webhook deliveries are failing on terminator's side
+              description: >-
+                More than 5 delivery runs raised in an hour, not counting
+                receivers that answered with an error. See the worker's logs.
+
+  # Receivers failing them (their side, not ours): quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_webhook_deliveries_total{component="worker",result="failed",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorWebhookDeliveriesFailing
         exp_alerts: []
 
   # Strava answered a sync with 429: fires, per caller.
@@ -612,4 +670,3 @@ tests:
       - eval_time: 8m
         alertname: TerminatorCountersUnreadable
         exp_alerts: []
-

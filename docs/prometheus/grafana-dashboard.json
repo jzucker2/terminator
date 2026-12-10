@@ -149,7 +149,7 @@
     {
       "type": "stat",
       "title": "Users",
-      "description": "Users by state.",
+      "description": "Accounts by state, active superusers, and linked Strava accounts.",
       "id": 4,
       "datasource": {
         "type": "prometheus",
@@ -166,6 +166,24 @@
           "refId": "A",
           "expr": "terminator_users{job=~\"$job\"}",
           "legendFormat": "{{state}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "terminator_superusers{job=~\"$job\"}",
+          "legendFormat": "superusers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "terminator_strava_accounts{job=~\"$job\"}",
+          "legendFormat": "Strava linked",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -208,7 +226,16 @@
         {
           "refId": "A",
           "expr": "terminator_activities{job=~\"$job\"}",
-          "legendFormat": "{{state}}",
+          "legendFormat": "stored",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "terminator_activities_missing_details{job=~\"$job\"}",
+          "legendFormat": "missing details",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -655,8 +682,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Follow-ups",
-      "description": "Follow-up job runs (details, weather, air quality, webhooks) by kind and result, in each interval.",
+      "title": "Weather and air quality",
+      "description": "Lookup job runs by kind and result, in each interval.",
       "id": 16,
       "datasource": {
         "type": "prometheus",
@@ -664,15 +691,63 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 43
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind, result) (increase(terminator_followups_total{job=~\"$job\"}[$__rate_interval])) > 0",
+          "expr": "sum by (kind, result) (increase(terminator_conditions_lookups_total{job=~\"$job\"}[$__rate_interval])) > 0",
           "legendFormat": "{{kind}} {{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Webhook deliveries",
+      "description": "Users' webhook delivery runs by result (failed: the receiver answered with an error), in each interval.",
+      "id": 17,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 43
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (increase(terminator_webhook_deliveries_total{job=~\"$job\"}[$__rate_interval])) > 0",
+          "legendFormat": "{{result}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -704,7 +779,7 @@
     {
       "type": "row",
       "title": "Strava API",
-      "id": 17,
+      "id": 18,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -718,7 +793,7 @@
       "type": "timeseries",
       "title": "Responses by status",
       "description": "Strava's answers a second, by status code (both processes).",
-      "id": 18,
+      "id": 19,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -767,7 +842,7 @@
       "type": "timeseries",
       "title": "Calls by caller",
       "description": "Calls to Strava a second, by what made them.",
-      "id": 19,
+      "id": 20,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -816,7 +891,7 @@
       "type": "timeseries",
       "title": "Rate limits used",
       "description": "How much of each of Strava's rate limits is used, as of its last answer (shared by every user).",
-      "id": 20,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -883,7 +958,7 @@
       "type": "timeseries",
       "title": "Rate-limited calls (429)",
       "description": "Strava's 429 answers by caller, in each interval.",
-      "id": 21,
+      "id": 22,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -931,7 +1006,7 @@
       "type": "timeseries",
       "title": "Responses by endpoint",
       "description": "Strava's answers a second, by endpoint (ids replaced by {id}).",
-      "id": 22,
+      "id": 23,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -979,7 +1054,7 @@
     {
       "type": "row",
       "title": "Full details",
-      "id": 23,
+      "id": 24,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -993,7 +1068,7 @@
       "type": "timeseries",
       "title": "Today's details quota",
       "description": "Full details start times reserved for today, against STRAVA_DETAILS_PER_DAY.",
-      "id": 24,
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1050,7 +1125,7 @@
       "type": "timeseries",
       "title": "Nightly trickle",
       "description": "Tonight's trickle claimed so far, against its number per night (0 is off).",
-      "id": 25,
+      "id": 26,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1107,7 +1182,7 @@
       "type": "timeseries",
       "title": "Queued and refused",
       "description": "Details jobs queued by backfills and the trickle, and activities they couldn't queue (no start time left), in each interval.",
-      "id": 26,
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1162,9 +1237,9 @@
     },
     {
       "type": "timeseries",
-      "title": "Paused and missing",
-      "description": "Whether details jobs are paused after a 429 (1), and activities still missing full details.",
-      "id": 27,
+      "title": "Details fetches",
+      "description": "Full details job runs by result, in each interval.",
+      "id": 28,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1178,6 +1253,54 @@
       "targets": [
         {
           "refId": "A",
+          "expr": "sum by (result) (increase(terminator_details_fetches_total{job=~\"$job\"}[$__rate_interval])) > 0",
+          "legendFormat": "{{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Paused and missing",
+      "description": "Whether details jobs are paused after a 429 (1), and activities still missing full details.",
+      "id": 29,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 93
+      },
+      "targets": [
+        {
+          "refId": "A",
           "expr": "terminator_details_paused{job=~\"$job\"}",
           "legendFormat": "paused",
           "datasource": {
@@ -1187,7 +1310,7 @@
         },
         {
           "refId": "B",
-          "expr": "terminator_activities{job=~\"$job\", state=\"missing_details\"}",
+          "expr": "terminator_activities_missing_details{job=~\"$job\"}",
           "legendFormat": "missing details",
           "datasource": {
             "type": "prometheus",
@@ -1233,13 +1356,13 @@
     {
       "type": "row",
       "title": "Webhooks and Redis",
-      "id": 28,
+      "id": 30,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 93
+        "y": 101
       },
       "panels": []
     },
@@ -1247,7 +1370,7 @@
       "type": "timeseries",
       "title": "Users' webhooks",
       "description": "Webhooks by state (active, paused).",
-      "id": 29,
+      "id": 31,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1256,7 +1379,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 94
+        "y": 102
       },
       "targets": [
         {
@@ -1295,7 +1418,7 @@
       "type": "timeseries",
       "title": "Unreadable counts",
       "description": "Fields of the counts hash in Redis that can't be read (should stay 0).",
-      "id": 30,
+      "id": 32,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1304,7 +1427,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 94
+        "y": 102
       },
       "targets": [
         {

@@ -94,16 +94,40 @@ groups:
           summary: Strava webhook events are failing
           description: More than 3 Strava webhook events raised in an hour (they're retried).
 
-      - alert: TerminatorFollowupsFailing
-        expr: sum by (kind) (increase(terminator_followups_total{result=~"error|failed"}[1h])) > 5
+      - alert: TerminatorDetailsFetchesFailing
+        expr: sum(increase(terminator_details_fetches_total{result="error"}[1h])) > 5
         labels:
           component: worker
           severity: warning
         annotations:
-          summary: "{{ $labels.kind }} follow-ups are failing"
+          summary: Full details jobs are failing
           description: >-
-            More than 5 runs failed in an hour (they're retried). For webhooks, "failed" means
-            the receiver answered with an error.
+            More than 5 runs raised in an hour (they're retried). Strava's rate limits are
+            counted apart (TerminatorStravaRateLimited); see the worker's logs.
+
+      - alert: TerminatorConditionsLookupsFailing
+        expr: sum by (kind) (increase(terminator_conditions_lookups_total{result="error"}[1h])) > 5
+        labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: "{{ $labels.kind }} lookups are failing"
+          description: >-
+            More than 5 runs raised in an hour (they're retried): is the National Weather
+            Service or AirNow down, or the AirNow key wrong? See the worker's logs.
+
+      - alert: TerminatorWebhookDeliveriesFailing
+        # Only "error" (something went wrong on our side): receivers answering with an error
+        # ("failed") are their owners' to fix, and pause the webhook (TerminatorWebhookPaused).
+        expr: sum(increase(terminator_webhook_deliveries_total{result="error"}[1h])) > 5
+        labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: Webhook deliveries are failing on terminator's side
+          description: >-
+            More than 5 delivery runs raised in an hour, not counting receivers that answered
+            with an error. See the worker's logs.
 
       - alert: TerminatorStravaRateLimited
         # Strava answered 429: one of its rate limits (shared by every user) is used up. By
@@ -192,8 +216,9 @@ groups:
   - name: terminator-infra
     rules:
       - alert: TerminatorRedisUnavailable
-        # on(): absent() returns a series with no labels, which never matches up's as-is.
-        expr: up{job="terminator"} == 1 and on() absent(terminator_followups_total)
+        # terminator_counters_unreadable is served whenever Redis could be read. on(): absent()
+        # returns a series with no labels, which never matches up's as-is.
+        expr: up{job="terminator"} == 1 and on() absent(terminator_counters_unreadable)
         for: 5m
         labels:
           component: infra

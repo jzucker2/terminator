@@ -225,10 +225,26 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Gauges with a `state` label only where the states don't overlap, so summing over
+        # it means something; a subset (superusers, activities missing details) is its own.
         self.users = Gauge(
             "users",
-            "Accounts by state (active, inactive, superuser, strava_linked), at scrape time",
+            "Accounts by state (active, inactive), at scrape time",
             ["component", "state"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.superusers = Gauge(
+            "superusers",
+            "Active accounts that are superusers, of terminator_users, at scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.strava_accounts = Gauge(
+            "strava_accounts",
+            "Linked Strava accounts, at scrape time",
+            ["component"],
             namespace=NAMESPACE,
             registry=self.registry,
         )
@@ -244,9 +260,17 @@ class Metrics:
         # exception to keeping scrapes cheap (agreed; see AGENTS.md's metrics rules).
         self.activities = Gauge(
             "activities",
-            "Stored Strava activities (stored), and how many still need full details "
-            "(missing_details: none yet, or from an older details version), at scrape time",
-            ["component", "state"],
+            "Stored Strava activities, at scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.activities_missing_details = Gauge(
+            "activities_missing_details",
+            "Stored Strava activities that backfills and the trickle would still fetch full "
+            "details for (none yet, or from an older details version), of "
+            "terminator_activities, at scrape time",
+            ["component"],
             namespace=NAMESPACE,
             registry=self.registry,
         )
@@ -320,10 +344,14 @@ def metrics_router(metrics: Metrics) -> APIRouter:
 
     @router.get(METRICS_PATH, include_in_schema=False, dependencies=[scraper])
     async def get_metrics(session: SessionDep, queue: QueueDep) -> Response:
-        for state, n in (await user_counts(session)).items():
-            metrics.users.labels(API, state).set(n)
-        for state, n in (await activity_counts(session)).items():
-            metrics.activities.labels(API, state).set(n)
+        users = await user_counts(session)
+        for state in ("active", "inactive"):
+            metrics.users.labels(API, state).set(users[state])
+        metrics.superusers.labels(API).set(users["superuser"])
+        metrics.strava_accounts.labels(API).set(users["strava_linked"])
+        activities = await activity_counts(session)
+        metrics.activities.labels(API).set(activities["stored"])
+        metrics.activities_missing_details.labels(API).set(activities["missing_details"])
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
