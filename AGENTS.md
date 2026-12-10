@@ -299,7 +299,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   kind or rename one it shows. `tests/test_prometheus_alerts.py` fails if an alert
   uses a metric `/metrics` doesn't serve, so renaming or removing a metric means fixing its
   alerts in the same change. After changing `alerts.yml`, run `make alerts-check` (promtool:
-  is the PromQL valid?) as well as `make check`.
+  is the PromQL valid, and do the rule tests in `alerts.test.yml` pass?) as well as `make
+  check`. A rule that joins series (`and`, `unless`, `on`) gets a test there that it fires:
+  series from different components never share labels, so join with `on()` (or `on (...)`
+  the labels they do share), or the alert silently never fires.
 - **Web GUI** (`app/web/`): pages call the same services as the API, never duplicate queries
   in routes (move shared logic into `services/` first, as for API keys). Pages use `WebUser`
   (cookie login) and `render()`; every POST has `dependencies=[CSRFChecked]` and answers with

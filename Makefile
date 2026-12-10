@@ -58,9 +58,11 @@ check: lint test ## Lint and tests (CI also runs alerts-check)
 PROMETHEUS_IMAGE ?= prom/prometheus:v3.16.0
 
 .PHONY: alerts-check
-alerts-check: ## Check docs/prometheus/alerts.yml with promtool (needs Docker)
+alerts-check: ## Check docs/prometheus/alerts.yml with promtool, and run its tests (needs Docker)
 	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" \
 		$(PROMETHEUS_IMAGE) check rules /rules/alerts.yml
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/docs/prometheus:/rules:ro" -w /rules \
+		$(PROMETHEUS_IMAGE) test rules alerts.test.yml
 
 ##@ Run (Docker)
 .PHONY: up

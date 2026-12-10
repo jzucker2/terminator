@@ -128,7 +128,10 @@ groups:
             queued. They'll be picked up later; raise the limit only if Strava's allows it.
 
       - alert: TerminatorTrickleNotStarting
-        expr: terminator_details_trickle_per_night > 0 and increase(terminator_details_trickle_started_total[26h]) == 0
+        # on(): the two come from different components, so their labels never match as-is.
+        expr: >-
+          terminator_details_trickle_per_night > 0
+          and on() increase(terminator_details_trickle_started_total[26h]) == 0
         labels:
           component: worker
           severity: warning
@@ -151,7 +154,8 @@ groups:
   - name: terminator-infra
     rules:
       - alert: TerminatorRedisUnavailable
-        expr: up{job="terminator"} == 1 and absent(terminator_followups_total)
+        # on(): absent() returns a series with no labels, which never matches up's as-is.
+        expr: up{job="terminator"} == 1 and on() absent(terminator_followups_total)
         for: 5m
         labels:
           component: infra

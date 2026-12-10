@@ -816,7 +816,8 @@ increase(terminator_strava_syncs_total{result="error"}[1h]) > 3
 # A webhook got paused
 delta(terminator_webhooks{state="paused"}[1h]) > 0
 # The trickle is on but didn't start in the last day and a bit
-terminator_details_trickle_per_night > 0 and increase(terminator_details_trickle_started_total[26h]) == 0
+terminator_details_trickle_per_night > 0
+  and on() increase(terminator_details_trickle_started_total[26h]) == 0
 ```
 
 The requests are instrumented by
@@ -1393,7 +1394,8 @@ Bigger features, roughly in order:
   - **Dashboards**: a Grafana dashboard (JSON in `docs/prometheus/`, or provisioned) for
     the API (requests, latency, errors), jobs and follow-ups, Strava syncs and full details
     (quota used, trickle progress, activities still missing details), and users; plus
-    `promtool test rules` unit tests for the alerts.
+    `promtool test rules` tests (`docs/prometheus/alerts.test.yml`) for every alert, not
+    just the ones that join series.
 - [ ] **Strava response metrics**: count every response from Strava by status code (200, 404,
   429, 500, ...), endpoint pattern (ids removed) and what made the call (`sync`, `webhook`,
   `edit`, `rename`, `token`, ...), as `terminator_strava_responses_total`. A response hook on
@@ -1525,7 +1527,7 @@ activity or unlinks an athlete after the Strava API confirms it.
 ```bash
 make install   # uv sync, and the git hooks (no commits to or pushes to master; use a branch)
 make check     # lint + tests (tests need Docker for testcontainers)
-make alerts-check   # check docs/prometheus/alerts.yml with promtool (Docker; CI runs it)
+make alerts-check   # check docs/prometheus/alerts.yml and run its tests with promtool (Docker; CI runs it)
 make watch     # stack with live code sync into containers
 make migration m="add something"   # autogenerate a migration (stack must be up)
 ```
