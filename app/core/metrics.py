@@ -115,9 +115,9 @@ class RedisReading:
 
 
 class RedisCollector(Collector):
-    """Serves the last scrape's RedisReading: the worker's counters (app/core/counters.py)
-    and where full details jobs stand. Nothing at all when Redis couldn't be read, so
-    alerts on absent() notice, rather than counts that look current."""
+    """Serves the last scrape's RedisReading: the counters in Redis (app/core/counters.py),
+    where full details jobs stand, and Strava's rate limits. Nothing at all when Redis
+    couldn't be read, so alerts on absent() notice, rather than counts that look current."""
 
     def __init__(self) -> None:
         self.reading: RedisReading | None = None

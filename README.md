@@ -792,7 +792,9 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     its name. Remove it with `redis-cli HDEL metrics:counters '<field>'` (in the Redis
     container: `docker compose exec redis redis-cli ...`).
 - **Calls to Strava**, from the API and the worker alike (a response hook on every Strava
-  client, `app/services/strava_metrics.py`), counted in Redis and served at each scrape:
+  client from `strava.new_client`, `app/services/strava_metrics.py`), counted in Redis and
+  served at each scrape. (Not the webhook subscription commands, `app.strava_webhook_cli`,
+  which run by hand.)
   - `terminator_strava_responses_total{status, endpoint, caller}`: every answer from Strava's
     API. `status` is the code (`200`, `404`, `429`, `500`, ...); `endpoint` the path with ids
     replaced (`/athlete/activities`, `/activities/{id}`, `/gear/{id}`, `/oauth/token`, ...;
