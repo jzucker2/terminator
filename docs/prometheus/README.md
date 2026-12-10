@@ -8,7 +8,9 @@ How to scrape terminator (the metrics API key, the scrape config) is in the main
 ## Using them
 
 1. Copy `alerts.yml` next to your Prometheus config, e.g. `/etc/prometheus/terminator-alerts.yml`.
-2. Check it: `promtool check rules /etc/prometheus/terminator-alerts.yml`.
+2. Check it: `promtool check rules /etc/prometheus/terminator-alerts.yml`. (In this repo,
+   `make alerts-check` does that with Prometheus's Docker image, and CI runs it on every pull
+   request.)
 3. Load it from `prometheus.yml`, and reload Prometheus:
 
    ```yaml

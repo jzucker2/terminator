@@ -36,6 +36,14 @@ jobs:
       # Tests start their own Postgres with testcontainers (Docker is on the runner).
       - run: make test-cov
 
+  alerts:
+    name: Alert rules (make alerts-check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # promtool, from Prometheus's image (Docker is on the runner): the rules must load.
+      - run: make alerts-check
+
   migrations:
     name: Migrations match models
     runs-on: ubuntu-latest

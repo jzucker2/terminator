@@ -1508,6 +1508,7 @@ activity or unlinks an athlete after the Strava API confirms it.
 ```bash
 make install   # uv sync, and the git hooks (no commits to or pushes to master; use a branch)
 make check     # lint + tests (tests need Docker for testcontainers)
+make alerts-check   # check docs/prometheus/alerts.yml with promtool (Docker; CI runs it)
 make watch     # stack with live code sync into containers
 make migration m="add something"   # autogenerate a migration (stack must be up)
 ```

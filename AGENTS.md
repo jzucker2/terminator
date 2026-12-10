@@ -20,7 +20,8 @@ Use the Makefile. Run `make help` for the full list.
 | Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
 | Auto-fix | `make fmt` |
 | Tests | `make test` (needs Docker: testcontainers starts Postgres) |
-| Everything CI runs | `make check` |
+| Lint + tests | `make check` |
+| Alert rules | `make alerts-check` (promtool via Docker; CI runs it too) |
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
@@ -270,7 +271,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   (and to its README's table), and update the README's sample of each kind of metric when you
   add a new kind or rename one it shows. `tests/test_prometheus_alerts.py` fails if an alert
   uses a metric `/metrics` doesn't serve, so renaming or removing a metric means fixing its
-  alerts in the same change.
+  alerts in the same change. After changing `alerts.yml`, run `make alerts-check` (promtool:
+  is the PromQL valid?) as well as `make check`.
 - **Web GUI** (`app/web/`): pages call the same services as the API, never duplicate queries
   in routes (move shared logic into `services/` first, as for API keys). Pages use `WebUser`
   (cookie login) and `render()`; every POST has `dependencies=[CSRFChecked]` and answers with
