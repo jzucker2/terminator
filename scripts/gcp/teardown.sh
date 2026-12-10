@@ -63,8 +63,8 @@ if exists secrets describe "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)" &&
   exists secrets describe "$(secret_name STRAVA_CLIENT_ID)" &&
   exists secrets describe "$(secret_name STRAVA_CLIENT_SECRET)"; then
   unsubscribed=""
-  if current=$(strava_subscription); then
-    if [[ -z $current ]] || ! ours "${current#* }"; then
+  if token=$(webhook_token) && current=$(strava_subscription); then
+    if [[ -z $current ]] || ! ours "${current#* }" "$token"; then
       unsubscribed=1
     else
       echo "== Unsubscribing the Strava app (${current%% *})"

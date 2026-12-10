@@ -57,7 +57,10 @@ update_both() {
   fi
 }
 
-WEBHOOK=$(webhook_url "$(public_url)")
+# Each on its own line: a failure stops the script (inside another's arguments it wouldn't).
+url=$(public_url)
+token=$(webhook_token)
+WEBHOOK=$(webhook_url "$url" "$token")
 current=$(strava_subscription)
 current_id=${current%% *}
 current_url=${current#* }
@@ -72,7 +75,7 @@ unsubscribe() {
 }
 
 if [[ -n $OFF ]]; then
-  if [[ -n $current ]] && ours "$current_url"; then
+  if [[ -n $current ]] && ours "$current_url" "$token"; then
     unsubscribe
   elif [[ -n $current ]]; then
     echo "The Strava app's subscription ($current_id) is another deployment's; left alone."
@@ -89,7 +92,7 @@ EOF
   exit 0
 fi
 
-if [[ -n $current ]] && ! ours "$current_url"; then
+if [[ -n $current ]] && ! ours "$current_url" "$token"; then
   die "the Strava app already has a webhook subscription ($current_id, for $(shown "$current_url")),
 and Strava allows one. Remove it where it was made (python -m app.strava_webhook_cli delete
 $current_id, or that deployment's strava-webhook.sh --off), then run this again."
@@ -118,11 +121,12 @@ if [[ -n $current ]]; then
   id=$current_id
 else
   echo "== Subscribing the Strava app to $(shown "$WEBHOOK")"
-  reply=$(strava_subscriptions POST "" "callback_url=$WEBHOOK" \
-    "verify_token=$(secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)")")
-  [[ $(status_of "$reply") == 2* ]] ||
-    die "Strava refused the subscription (HTTP $(status_of "$reply")): $(body_of "$reply" |
-      tr -d '\n' | sed 's|/strava/webhook/[^"/?]*|/strava/webhook/***|g' | cut -c1-300)"
+  reply=$(strava_subscriptions POST "" "callback_url=$WEBHOOK" "verify_token=$token")
+  if [[ $(status_of "$reply") != 2* ]]; then
+    # Strava's message, without the token (JSON may escape the slashes around it).
+    message=$(body_of "$reply" | tr -d '\n' | tr -d "\\\\" | cut -c1-300)
+    die "Strava refused the subscription (HTTP $(status_of "$reply")): ${message//"$token"/***}"
+  fi
   id=$(body_of "$reply" | tr -d ' \n' | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   [[ -n $id ]] || die "Strava didn't say the subscription's id"
 fi

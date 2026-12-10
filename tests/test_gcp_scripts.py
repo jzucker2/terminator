@@ -498,6 +498,39 @@ def test_the_webhook_stops_if_strava_refuses(cloud: Cloud) -> None:
     assert not cloud.where("update")
 
 
+def test_the_webhook_stops_on_a_bad_public_url_before_doing_anything(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = webhook_on(cloud, "--public-url", "http://terminator.example.com", check=False)
+    assert done.returncode != 0 and "--public-url" in done.stderr
+    assert not strava_calls(cloud) and not cloud.where("update")
+
+
+def test_stravas_refusal_is_shown_without_the_token(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    token = cloud.secrets()["terminator-strava-webhook-verify-token"]
+    done = webhook_on(cloud, check=False, FAKE_STRAVA_POST_CODE="400")
+    assert done.returncode != 0 and "HTTP 400" in done.stderr and "(fake) refused" in done.stderr
+    assert token not in done.stdout + done.stderr
+    assert "/strava/webhook/***" in done.stderr
+
+
+def test_a_secret_that_cant_be_read_stops_the_webhook_script(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    unreadable = "--secret=terminator-strava-client-secret"
+    done = webhook_on(cloud, check=False, FAKE_FAIL=unreadable)
+    assert done.returncode != 0 and "couldn't read the secret" in done.stderr
+    assert not strava_calls(cloud) and not cloud.where("update")
+    # Teardown only warns, and goes on.
+    webhook_on(cloud)
+    done = cloud.run("teardown.sh", "--confirm", "my-proj", FAKE_FAIL=unreadable)
+    assert "warning: couldn't check or remove" in done.stderr
+    assert [m for m, _ in strava_calls(cloud)] == []
+    assert not [k for k in json.loads(cloud.state.read_text()) if k.startswith("secrets/")]
+
+
 def test_teardown_unsubscribes_the_strava_app(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)

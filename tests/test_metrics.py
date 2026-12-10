@@ -158,6 +158,9 @@ async def test_handler_labels_are_always_templates(metrics_app, mclient):
         "/metrics/",
         "/health/live/",
         "/version/",
+        "/api/v1/strava/webhook/test-webhook-token-0123",  # the token is a secret
+        "/api/v1/strava/webhook/test-webhook-token-0123?hub.verify_token=x",
+        "/api/v1/strava/webhook/not-the-token-at-all",
     ]
     for path in paths:
         for method in ("GET", "POST", "DELETE", "BREW"):
@@ -171,6 +174,7 @@ async def test_handler_labels_are_always_templates(metrics_app, mclient):
     assert labels, "nothing was recorded"
     assert labels <= _known_handlers(metrics_app), labels - _known_handlers(metrics_app)
     assert not any(str(some_id) in label for label in labels)
+    assert not any("token-0123" in label or "not-the-token" in label for label in labels)
 
 
 async def test_metrics_not_in_openapi(mclient):

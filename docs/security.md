@@ -12,6 +12,10 @@
 - API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
   key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
   `make revoke-api-key`.
+- Strava doesn't sign its webhook events, so the [Strava webhook](strava-webhook.md)'s address
+  ends in a secret, `STRAVA_WEBHOOK_VERIFY_TOKEN`: only Strava, which has the address, can send
+  events. The app's logs hide it, but a reverse proxy's or Cloud Run's request logs show it. If
+  it leaks, replace it and subscribe again.
 
 ## Reporting a vulnerability
 

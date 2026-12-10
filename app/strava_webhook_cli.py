@@ -16,14 +16,18 @@ from urllib.parse import urlsplit
 
 from stravalib import Client
 
-from app.core.config import Settings, get_settings
+from app.core.config import WEBHOOK_TOKEN, Settings, get_settings
 
 
 def callback_url(settings: Settings, address: str) -> tuple[str, str]:
     """The webhook's address under the app's public `address` (https://host[/path]), and the
     token in it."""
-    if settings.strava_webhook_verify_token is None:
-        raise SystemExit("Set STRAVA_WEBHOOK_VERIFY_TOKEN first")
+    token = settings.strava_webhook_verify_token
+    if token is None or not WEBHOOK_TOKEN.fullmatch(token.get_secret_value()):
+        raise SystemExit(
+            "Set STRAVA_WEBHOOK_VERIFY_TOKEN first: at least 16 letters, digits, - or _ "
+            "(python -m app.envgen --secret STRAVA_WEBHOOK_VERIFY_TOKEN prints one)"
+        )
     parts = urlsplit(address)
     if parts.scheme != "https" or not parts.netloc or parts.query or parts.fragment:
         raise SystemExit(
@@ -31,8 +35,8 @@ def callback_url(settings: Settings, address: str) -> tuple[str, str]:
         )
     if "/strava/webhook" in parts.path:
         raise SystemExit("Give the app's address only: the webhook's path is added to it")
-    token = settings.strava_webhook_verify_token.get_secret_value()
-    return f"{address.rstrip('/')}{settings.api_v1_prefix}/strava/webhook/{token}", token
+    value = token.get_secret_value()
+    return f"{address.rstrip('/')}{settings.api_v1_prefix}/strava/webhook/{value}", value
 
 
 def shown(url: str) -> str:

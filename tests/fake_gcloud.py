@@ -109,7 +109,8 @@ def gcloud(argv: list[str]) -> int:
 
 def strava(argv: list[str], form: str) -> tuple[str, object]:
     """Strava's push subscriptions API: one subscription per app, kept in $FAKE_STATE.
-    $FAKE_STRAVA_CODE makes every call answer with that status."""
+    $FAKE_STRAVA_CODE makes every call answer with that status, $FAKE_STRAVA_POST_CODE only
+    a subscribe."""
     url = next(a for a in reversed(argv) if a.startswith("https://"))
     method = option(argv, "-X") or ("GET" if "-G" in argv else "POST")
     fields = {k: v[0] for k, v in parse_qs(form).items()}
@@ -117,6 +118,9 @@ def strava(argv: list[str], form: str) -> tuple[str, object]:
         return "401", {"message": "Authorization Error"}
     if code := os.environ.get("FAKE_STRAVA_CODE"):
         return code, {"message": "(fake) refused"}
+    if method == "POST" and (code := os.environ.get("FAKE_STRAVA_POST_CODE")):
+        # Naming what it refused, as an API's error might: the address, token and all.
+        return code, {"message": "(fake) refused", "callback_url": fields.get("callback_url")}
     state_file = Path(os.environ["FAKE_STATE"])
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
     sub = state.get("strava subscription")

@@ -5,7 +5,7 @@ import logging.config
 
 import pytest
 import structlog
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from uvicorn.config import LOGGING_CONFIG
 
 from app import strava_webhook_cli as cli
@@ -56,6 +56,23 @@ def test_subscribe_adds_the_webhooks_path_to_the_address(address: str) -> None:
 def test_subscribe_refuses_anything_but_the_apps_https_address(address: str) -> None:
     with pytest.raises(SystemExit):
         cli.callback_url(get_settings(), address)
+
+
+@pytest.mark.parametrize("token", [None, "short"])
+def test_subscribe_refuses_a_missing_or_weak_token(token: str | None) -> None:
+    off = settings(strava_webhook_enabled=False, strava_webhook_verify_token=token)
+    with pytest.raises(SystemExit, match="STRAVA_WEBHOOK_VERIFY_TOKEN"):
+        cli.callback_url(off, "https://example.com")
+
+
+def test_a_short_token_never_mangles_other_log_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the webhook off, a short leftover token isn't looked for in every line."""
+    monkeypatch.setattr(get_settings(), "strava_webhook_verify_token", SecretStr("api"))
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, "%s", ("GET /api/v1/x",), None
+    )
+    app_logging.HideWebhookToken().filter(record)
+    assert record.args == ("GET /api/v1/x",)
 
 
 @pytest.fixture

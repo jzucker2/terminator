@@ -161,9 +161,19 @@ public_url() {
   fi
 }
 
-# A secret's latest value (for the scripts' own use: never shown).
+# A secret's latest value (for the scripts' own use: never shown). It stops the script if the
+# secret can't be read or is empty: assign it on its own (`v=$(secret_value NAME)`), as a
+# failure inside another command's arguments wouldn't stop anything.
 secret_value() {
-  gq secrets versions access latest --secret="$1"
+  local value
+  value=$(gq secrets versions access latest --secret="$1") || die "couldn't read the secret $1"
+  [[ -n $value ]] || die "the secret $1 is empty"
+  printf '%s' "$value"
+}
+
+# The Strava webhook's token (STRAVA_WEBHOOK_VERIFY_TOKEN).
+webhook_token() {
+  secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"
 }
 
 # Percent-encodes $1 for a form field.
@@ -185,10 +195,12 @@ urlencode() {
 # and its HTTP status. GET and DELETE send the form as the query, as Strava wants.
 STRAVA_SUBSCRIPTIONS="https://www.strava.com/api/v3/push_subscriptions"
 strava_subscriptions() {
-  local method=$1 path=${2:-} form field get=()
+  local method=$1 path=${2:-} form field get=() client_id client_secret
   shift $(($# < 2 ? $# : 2))
-  form="client_id=$(urlencode "$(secret_value "$(secret_name STRAVA_CLIENT_ID)")")"
-  form+="&client_secret=$(urlencode "$(secret_value "$(secret_name STRAVA_CLIENT_SECRET)")")"
+  # `|| exit 1` (secret_value said why): this runs inside if-tests too, where set -e doesn't.
+  client_id=$(secret_value "$(secret_name STRAVA_CLIENT_ID)") || exit 1
+  client_secret=$(secret_value "$(secret_name STRAVA_CLIENT_SECRET)") || exit 1
+  form="client_id=$(urlencode "$client_id")&client_secret=$(urlencode "$client_secret")"
   for field in "$@"; do
     form+="&${field%%=*}=$(urlencode "${field#*=}")"
   done
@@ -201,21 +213,22 @@ strava_subscriptions() {
 # The Strava app's subscription, if it has one: "ID CALLBACK_URL" (nothing if none).
 strava_subscription() {
   local reply code
-  reply=$(strava_subscriptions GET)
+  reply=$(strava_subscriptions GET) || exit 1
   code=${reply##*$'\n'}
   [[ $code == 200 ]] || die "Strava didn't list the app's webhook subscriptions (HTTP $code)"
   printf '%s\n' "${reply%$'\n'*}" | tr -d "\\\\" | tr '{' '\n' |
     sed -n 's/.*"id": *\([0-9][0-9]*\).*"callback_url": *"\([^"]*\)".*/\1 \2/p' | sed -n 1p
 }
 
-# The webhook's address under the app's public address, with its token.
+# The webhook's address under the app's public address ($1), with its token ($2).
 webhook_url() {
-  echo "$1/api/v1/strava/webhook/$(secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)")"
+  echo "$1/api/v1/strava/webhook/$2"
 }
 
-# Whether a webhook address is this deployment's: it ends in its token (whatever the host).
+# Whether a webhook address ($1) is this deployment's: it ends in its token ($2), whatever
+# the host.
 ours() {
-  [[ $1 == */strava/webhook/"$(secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)")" ]]
+  [[ -n $2 && $1 == */strava/webhook/"$2" ]]
 }
 
 # A webhook address with its token hidden, to show.

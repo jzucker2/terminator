@@ -4,7 +4,7 @@ import re
 import structlog
 from structlog.typing import EventDict, Processor, WrappedLogger
 
-from app.core.config import get_settings
+from app.core.config import WEBHOOK_TOKEN, get_settings
 
 
 def add_severity(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
@@ -29,6 +29,8 @@ class HideWebhookToken(logging.Filter):
         if isinstance(record.args, tuple):
             token = get_settings().strava_webhook_verify_token
             secret = token.get_secret_value() if token is not None else ""
+            if not WEBHOOK_TOKEN.fullmatch(secret):  # too short to look for safely: never used
+                secret = ""
             record.args = tuple(_hide(a, secret) if isinstance(a, str) else a for a in record.args)
         return True
 
