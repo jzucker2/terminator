@@ -184,9 +184,12 @@ Bigger features, roughly in order:
     and lists show it only in the optional Device column; neither is the attribution Garmin
     asks for. `device_name` is set from full details, and from summaries only when they have
     it, so activities without full details may not know their device.
-- [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
-  doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
-  uv, Docker and GitHub Actions dependencies up to date.
+- [x] **Scanning the image for vulnerabilities** (0.30.0): `make image-scan` (Trivy, from its
+  image pinned by digest) in CI on every change, and weekly on the latest release's image
+  (`.github/workflows/image-scan.yml`), failing on fixable high and critical vulnerabilities.
+  The first scan found nine in Debian's packages and five in the copies of packages vendored
+  inside the base image's `pip`: the Dockerfile now installs Debian's security fixes and
+  removes `pip`. See [Development and releases](development.md#ci--images).
 - [ ] **Email (SMTP)**: the app sends no email today, so a forgotten password needs someone
   with server access (`set-password`). With SMTP settings (host, port, TLS, user, a password
   as a secret, a From address), off until configured, it could send password-reset links

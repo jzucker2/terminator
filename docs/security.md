@@ -16,6 +16,9 @@
   ends in a secret, `STRAVA_WEBHOOK_VERIFY_TOKEN`: only Strava, which has the address, can send
   events. The app's logs hide it, but a reverse proxy's or Cloud Run's request logs show it. If
   it leaks, replace it and subscribe again.
+- The Docker image is scanned for known vulnerabilities (Trivy) on every change and every
+  week for the latest release, and installs Debian's security fixes when it's built (see
+  [Development and releases](development.md#ci--images)). Pull new releases to get them.
 
 ## Reporting a vulnerability
 

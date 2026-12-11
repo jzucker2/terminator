@@ -91,6 +91,31 @@ docs-secrets-check: ## Scan the built docs site for secrets before it's publishe
 	@test -d docs/_build/html || { echo "Run make docs first."; exit 1; }
 	$(GITLEAKS) dir $(GITLEAKS_ARGS) /repo/docs/_build/html
 
+# Trivy, from its image, pinned by digest: its GitHub Action and some of its images were
+# hijacked in March 2026 (CVE-2026-33634), so never a moving tag. Bump it by hand: a release's
+# digest from `docker buildx imagetools inspect ghcr.io/aquasecurity/trivy:<version>`.
+TRIVY_IMAGE ?= ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+# Its vulnerability database is kept in a volume between runs. No Docker socket: the image is
+# handed over as a file, .image-scan/image.tar (ignored by git and docker build; each scan
+# overwrites it, and it's safe to delete).
+TRIVY = docker run --rm -v terminator-trivy-cache:/root/.cache/trivy \
+	-v "$(CURDIR)/.trivyignore:/src/.trivyignore:ro"
+# Fails on high and critical vulnerabilities that have a fix (a newer package to move to);
+# ones without a fix are left out, since nothing here can act on them yet.
+TRIVY_ARGS = image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+	--no-progress --ignorefile /src/.trivyignore
+
+.PHONY: image-scan
+image-scan: ## Scan the Docker image for fixable high and critical vulnerabilities with Trivy (needs Docker; CI runs it): make image-scan [image=ghcr.io/jzucker2/terminator:latest]
+	@if [ -n "$(image)" ]; then \
+		$(TRIVY) $(TRIVY_IMAGE) $(TRIVY_ARGS) "$(image)"; \
+	else \
+		docker build -q -t terminator:scan . >/dev/null && mkdir -p .image-scan && \
+		docker save terminator:scan -o .image-scan/image.tar && \
+		$(TRIVY) -v "$(CURDIR)/.image-scan:/scan:ro" $(TRIVY_IMAGE) $(TRIVY_ARGS) \
+			--input /scan/image.tar; \
+	fi
+
 DOCS_PORT ?= 8848
 
 .PHONY: docs

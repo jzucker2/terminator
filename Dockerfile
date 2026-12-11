@@ -18,6 +18,14 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 # ---- runtime: slim image, non-root ----
 FROM python:${PYTHON_VERSION}-slim AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:$PATH"
+# Debian's security fixes, which the python image gets only when it's rebuilt (make
+# image-scan fails on fixable ones). And no pip: the app never uses it (uv installs into
+# /app/.venv above), and its vendored copies of other packages would be scanned as installed.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y --root-user-action=ignore pip
 RUN groupadd --system app && useradd --system --gid app --home /app app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app

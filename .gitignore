@@ -25,3 +25,5 @@ release-notes.md
 docs/_build/
 docs/reference/
 docs/_extra/
+# make image-scan's copy of the image
+.image-scan/
