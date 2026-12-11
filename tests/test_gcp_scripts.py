@@ -60,14 +60,25 @@ class Cloud:
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "FAKE_LOG": str(self.log),
             "FAKE_STATE": str(self.state),
+            # The scripts' defaults file: never the repo's own scripts/gcp/local.env, which
+            # holds a real project if the user made one. Tests write this one when they need it.
+            "TERMINATOR_GCP_ENV": str(tmp / "local.env"),
         }
+        self.local_env = tmp / "local.env"
 
     def run(
-        self, script: str, *args: str, stdin: str = "", check: bool = True, **env: str
+        self,
+        script: str,
+        *args: str,
+        stdin: str = "",
+        check: bool = True,
+        base: bool = True,
+        **env: str,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a script, with BASE's --project and --region unless `base` is False."""
         self.log.write_text("")
         done = subprocess.run(  # noqa: S603 (our own scripts)
-            [BASH, str(SCRIPTS / script), *BASE, *args],
+            [BASH, str(SCRIPTS / script), *(BASE if base else []), *args],
             input=stdin,
             capture_output=True,
             text=True,
@@ -919,3 +930,86 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
             if f not in help_text and f"--[no-]{f[2:]}" not in help_text and not negated:
                 missing.append(f"gcloud {' '.join(path)} {f}")
     assert not missing
+
+
+# --- Defaults from local.env ------------------------------------------------------------------
+
+
+def _project_region_service(cloud: Cloud) -> tuple[str, str, str]:
+    """What settings.sh acted on: gcloud's --project, the --region and the service's name."""
+    (call,) = cloud.where("services", "update")
+    argv = call["argv"]
+    project = argv[argv.index("--project") + 1]
+    return project, flag(call, "--region"), argv[argv.index("update") + 1]
+
+
+def test_defaults_come_from_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text(
+        '# my project\n\nPROJECT=file-proj\r\nREGION="europe-west1"\n  # indented comment\n'
+        "NAME=club\n"
+    )
+    done = cloud.run("settings.sh", "A=b", base=False)
+    assert _project_region_service(cloud) == ("file-proj", "europe-west1", "club")
+    # It says so, every time, so a default never acts on a project unnoticed.
+    assert "Using project, region, name from" in done.stderr
+    assert "project file-proj, region europe-west1" in done.stderr
+
+
+def test_arguments_win_over_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text("PROJECT=file-proj\nREGION=europe-west1\nNAME=club\n")
+    done = cloud.run("settings.sh", "A=b", "--name", "other")  # BASE's project and region
+    assert _project_region_service(cloud) == ("my-proj", "us-central1", "other")
+    assert "Using" not in done.stderr  # nothing came from the file
+
+
+def test_some_from_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text("PROJECT=file-proj\n")
+    done = cloud.run("settings.sh", "A=b", "--region", "asia-east1", base=False)
+    assert _project_region_service(cloud) == ("file-proj", "asia-east1", "terminator")
+    assert "Using project from" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("PROJECT file-proj\n", "line 1: expected KEY=value"),
+        ("PROJECT=p\nREGION=r\nTOKEN_ENCRYPTION_KEY=x\n", "line 3: TOKEN_ENCRYPTION_KEY isn't"),
+        ("project=p\n", "line 1: expected KEY=value"),
+    ],
+)
+def test_a_bad_local_env_stops_it(cloud: Cloud, content: str, message: str) -> None:
+    cloud.local_env.write_text(content)
+    done = cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.calls() == []
+
+
+def test_local_env_is_read_not_run(cloud: Cloud) -> None:
+    marker = cloud.tmp / "ran"
+    cloud.local_env.write_text(f"PROJECT=$(touch {marker})\nREGION=r\n")
+    cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert not marker.exists()
+
+
+def test_without_local_env_project_is_required(cloud: Cloud) -> None:
+    done = cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert done.returncode != 0
+    assert "--project is required, or PROJECT= in" in done.stderr
+
+
+def test_teardown_still_asks_for_the_project(cloud: Cloud) -> None:
+    """A default never stands in for typing the project to tear it down."""
+    cloud.local_env.write_text("PROJECT=file-proj\nREGION=europe-west1\n")
+    done = cloud.run("teardown.sh", base=False, check=False)
+    assert done.returncode != 0 and "--confirm file-proj" in done.stderr
+    assert cloud.where("delete") == []
+
+
+def test_local_env_is_ignored_by_git() -> None:
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "scripts/gcp/local.env"],  # noqa: S607
+        cwd=ROOT,
+        check=False,
+    )
+    assert ignored.returncode == 0
+    assert (SCRIPTS / "local.env.example").exists()

@@ -52,8 +52,12 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   there's nothing to update to yet. `make image-scan image=ghcr.io/jzucker2/terminator:<version>`
   scans a published image instead. Two places run it:
   - CI, on every change, which catches a dependency update that brings one in.
-  - `.github/workflows/image-scan.yml`, every Monday, on the latest release's image, since
-    vulnerabilities are found after an image ships. If it fails, a rebuild usually fixes it:
+  - `.github/workflows/image-scan.yml`, on released images: each release's, once the Docker
+    workflow has pushed it (a few minutes after the release is published, so not on the
+    release itself), and the latest release's every Monday and by hand (Actions > Image scan >
+    Run workflow), since vulnerabilities are found after an image ships. If the latest
+    release's image isn't on ghcr.io yet, it fails saying so. If a scan finds something, a
+    rebuild usually fixes it:
     Actions > Release > Run workflow (on `master`) rebuilds the current version's image, and
     the Dockerfile installs Debian's security fixes as it builds. A fix in a Python package
     needs the dependency updated (`uv lock --upgrade-package <name>`) and a new release.

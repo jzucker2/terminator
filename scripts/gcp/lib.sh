@@ -7,14 +7,19 @@
 # arrays expanded as ${a[@]+"${a[@]}"} (set -u).
 #
 # Every script takes --project, --region and --name (default terminator, the prefix of every
-# resource it makes). They never change gcloud's own configuration, and never put a secret on
-# a command line (where it would show in `ps` and gcloud's logs): secrets go on stdin.
+# resource it makes), or reads them from local.env (see local.env.example). They never change
+# gcloud's own configuration, and never put a secret on a command line (where it would show in
+# `ps` and gcloud's logs): secrets go on stdin.
 
 set -euo pipefail
 
 PROJECT=""
 REGION=""
-NAME="terminator"
+NAME=""
+# Defaults for --project, --region and --name, so they needn't be typed every time: KEY=value
+# lines (PROJECT, REGION, NAME) in scripts/gcp/local.env, which git ignores. Arguments win over
+# it. It's read, never sourced: nothing in it runs. TERMINATOR_GCP_ENV names another file.
+LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
 # The rest of the arguments, for the script to read (common_args fills it).
 ARGS=()
 
@@ -23,7 +28,33 @@ die() {
   exit 1
 }
 
-# Reads --project, --region, --name and --help; anything else is left in ARGS.
+# PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give.
+read_local_env() {
+  [[ -f $LOCAL_ENV ]] || return 0
+  local line key value n=0 used=""
+  local pattern='^([A-Z_]+)=(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    [[ -z ${line//[[:space:]]/} || $line =~ ^[[:space:]]*# ]] && continue
+    [[ $line =~ $pattern ]] || die "$LOCAL_ENV line $n: expected KEY=value"
+    key=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    value=${value#\"}
+    value=${value%\"}
+    case $key in
+      PROJECT) [[ -n $PROJECT ]] || { PROJECT=$value; used="${used:+$used, }project"; } ;;
+      REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
+      NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
+      *) die "$LOCAL_ENV line $n: $key isn't a setting here (PROJECT, REGION or NAME)" ;;
+    esac
+  done <"$LOCAL_ENV"
+  # Said every time, so a default never acts on a project unnoticed.
+  [[ -z $used ]] || echo "Using $used from $LOCAL_ENV: project $PROJECT, region $REGION." >&2
+}
+
+# Reads --project, --region, --name and --help; anything else is left in ARGS. Missing ones
+# come from local.env, if it has them.
 common_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -34,8 +65,10 @@ common_args() {
       *) ARGS+=("$1"); shift ;;
     esac
   done
-  [[ -n $PROJECT ]] || die "--project is required (usage: $0 --help)"
-  [[ -n $REGION ]] || die "--region is required (usage: $0 --help)"
+  read_local_env
+  NAME=${NAME:-terminator}
+  [[ -n $PROJECT ]] || die "--project is required, or PROJECT= in $LOCAL_ENV (usage: $0 --help)"
+  [[ -n $REGION ]] || die "--region is required, or REGION= in $LOCAL_ENV (usage: $0 --help)"
   [[ $NAME =~ ^[a-z][a-z0-9-]{1,18}[a-z0-9]$ ]] ||
     die "--name must be 3-20 lower-case letters, digits and dashes, starting with a letter"
   command -v gcloud >/dev/null || die "gcloud isn't installed: https://cloud.google.com/sdk/docs/install"

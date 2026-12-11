@@ -51,6 +51,24 @@ of everything it creates, so two copies can share a project. Each prints the gcl
 it runs, and `--help` lists its options. They never change gcloud's own configuration, and
 never put a secret on a command line, where `ps` and gcloud's logs would see it.
 
+### Saving the project and region
+
+To skip typing them, copy
+[`scripts/gcp/local.env.example`](https://github.com/jzucker2/terminator/blob/master/scripts/gcp/local.env.example)
+to `scripts/gcp/local.env` (git ignores it) and fill it in:
+
+```sh
+PROJECT=my-project
+REGION=us-central1
+# NAME=terminator
+```
+
+Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
+a script that uses a value from it says so first (`Using project, region from ...`). The file
+is read, never run: only `PROJECT`, `REGION` and `NAME` lines, comments and blank lines, and
+anything else stops the script. `teardown.sh` still asks you to confirm the project by name.
+The examples below give `--project` and `--region` in full.
+
 ## 1. Set up, once
 
 ```sh
