@@ -24,3 +24,6 @@
   </section>
   {% endfor %}
 </div>
+{% if rotation.paused %}
+<p class="muted rotation-paused">Paused for now: {{ rotation.paused | join(", ") }}. <a href="/rotation#rules">Change</a></p>
+{% endif %}

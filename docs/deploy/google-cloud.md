@@ -273,7 +273,23 @@ open the site, then find the app's own line for that request in the service's lo
 
 `/metrics` is on the public address, and needs an API key with the metrics scope (create one
 under Settings). In the scrape config from [Metrics](../metrics.md), use `scheme: https` and
-the service's host as the target.
+the service's host as the target (no port), and keep `job_name: terminator`, which the
+[suggested alerts and dashboard](../prometheus/index.md) expect. Cloud Run needs nothing else
+for it: Prometheus pulls, as it does from the compose stack.
+
+**Scraping? Run one API instance**: `scripts/gcp/deploy.sh ... --max-instances 1`. Each
+scrape reaches whichever instance Cloud Run picks, and some numbers are counted inside each
+instance: the HTTP metrics (`http_requests_total`, request durations), the login and sign-up
+counters, and `process_*` and `python_*`. With two instances running, those jump between the
+two instances' totals, so `rate()` and `increase()` over them, and the alerts and panels built
+on them, mean nothing. Everything kept in Redis or the database (the worker's counters, jobs,
+the full details quota) is right whichever instance answers. One instance is plenty for this
+app; if you want more, watch requests and errors in Cloud Run's own metrics (Cloud Monitoring,
+counted across instances) instead of the HTTP alerts.
+
+Scrapes also keep the service from scaling to zero (they're requests: short ones, so cheap,
+but not free). With `--min-instances 0`, a scrape that lands on a cold start may time out;
+`TerminatorDown` waits 5 minutes, so that alone doesn't fire it.
 
 ## Tearing it down
 

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Injuries{% endblock %}
+{% block content %}
+<h1>Injuries</h1>
+<p class="muted">Keep track of an injury: what and where it is, when it started and when it was over, with check-ins on how it feels, so you can see its course beside your activities. Kept only for you: it's never sent anywhere, and it's deleted with your account (see <a href="/privacy">Privacy</a>).</p>
+
+{% if injuries %}
+<section class="card">
+  <div class="scroll">
+  <table class="injuries-table">
+    <thead><tr><th>Injury</th><th>Where</th><th>Since</th><th>Last check-in</th></tr></thead>
+    <tbody>
+    {% for i in injuries %}
+    <tr>
+      <td><a href="/injuries/{{ i.id }}">{{ i.name }}</a>
+        {% if i.ended_on %}<span class="status">over</span>{% else %}<span class="status failed">current</span>{% endif %}</td>
+      <td>{{ i.body_part or "" }}</td>
+      <td class="nowrap">{{ i.started_on.strftime("%-d %b %Y") }}{% if i.ended_on %} – {{ i.ended_on.strftime("%-d %b %Y") }}{% endif %}</td>
+      <td>{% if i.last_check_in %}{{ i.last_check_in.checked_on.strftime("%-d %b") }}{% if i.last_check_in.pain is not none %}: pain {{ i.last_check_in.pain }}/{{ pain_max }}{% endif %}{% if i.last_check_in.feeling %}, {{ i.last_check_in.feeling.value }}{% endif %}{% else %}<span class="muted">none yet</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="card" id="add">
+  <h2>Add an injury</h2>
+  {% if injury_error %}<p class="flash error">{{ injury_error }}</p>{% endif %}
+  {% if injuries | length < injury_max %}
+  {% include "_injury_fields.html" %}
+  {% else %}
+  <p class="muted">You have the most injuries allowed ({{ injury_max }}). Delete an old one to add another.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -5,6 +5,18 @@
 <h2 class="rotation-head"><a href="/rotation">Workout rotation</a></h2>
 {% include "_rotation.html" %}
 {% endif %}
+{% if current_injuries %}
+<section class="card current-injuries" aria-label="Current injuries">
+  <h2><a href="/injuries">Current injuries</a></h2>
+  <ul>
+    {% for i in current_injuries %}
+    <li><a href="/injuries/{{ i.id }}">{{ i.name }}</a>{% if i.body_part %} <span class="muted">({{ i.body_part }})</span>{% endif %}:
+      {% if i.last_check_in %}last check-in {{ i.last_check_in.checked_on.strftime("%-d %b") }}{% if i.last_check_in.pain is not none %}, pain {{ i.last_check_in.pain }}{% endif %}{% else %}no check-ins yet{% endif %}
+      · <a href="/injuries/{{ i.id }}#check-in">Check in</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <div id="week">
   {% include "_week.html" %}
 </div>

@@ -1,0 +1,16 @@
+{#- The form to add an injury (no `injury`) or change one. `form`: what was given, on an error. #}
+{%- set editing = injury is defined and injury %}
+{%- macro value(field, current) %}{{ form[field] if field in form else (current if current is not none else "") }}{% endmacro %}
+<form method="post" action="{{ '/injuries/%s' | format(injury.id) if editing else '/injuries' }}" class="stack">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <label>What it is <input type="text" name="name" value="{{ value('name', injury.name if editing else none) }}" maxlength="{{ injury_name_max }}" placeholder="Sprained ankle" required></label>
+  <label>Where <input type="text" name="body_part" value="{{ value('body_part', injury.body_part if editing else none) }}" maxlength="{{ body_part_max }}" list="body-parts" placeholder="optional"></label>
+  <datalist id="body-parts">{% for p in body_parts %}<option value="{{ p }}">{% endfor %}</datalist>
+  <div class="row">
+    <label>Started <input type="date" name="started_on" value="{{ value('started_on', injury.started_on if editing else today) }}" max="{{ today }}" required></label>
+    <label>Over <input type="date" name="ended_on" value="{{ value('ended_on', injury.ended_on if editing else none) }}" max="{{ today }}"></label>
+  </div>
+  <p class="hint muted">Leave "Over" blank while it lasts.</p>
+  <label>Note <textarea name="note" rows="3" maxlength="{{ note_max }}" placeholder="optional: how it happened, what helps">{{ value('note', injury.note if editing else none) }}</textarea></label>
+  <button type="submit">{{ "Save" if editing else "Add injury" }}</button>
+</form>

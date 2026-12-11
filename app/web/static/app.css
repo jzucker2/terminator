@@ -286,7 +286,7 @@ details.by-sport summary { cursor: pointer; color: var(--muted); }
 fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.9rem 0.8rem; margin: 0; }
 legend { color: var(--muted); font-size: 0.9rem; padding: 0 0.3rem; }
 .hint { margin: 0 0 0.5rem 1.6rem; font-size: 0.85rem; }
-form.stack .row { display: flex; align-items: center; gap: 1rem; }
+form.stack .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 dialog.modal {
   width: min(480px, calc(100vw - 2rem)); border: 1px solid var(--border); border-radius: 12px;
   background: var(--card); color: var(--text); padding: 1.25rem; position: relative;
@@ -337,7 +337,12 @@ h2 > .icon { width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
 .rotation-day { margin: 0; }
 .rotation-table { margin-bottom: 1rem; }
 .rotation-table tr.chosen td:first-child { font-weight: 600; }
-.clear-rotation-form { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px dashed var(--border); }
+.clear-rotation-form, .delete-injury-form { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px dashed var(--border); }
+.rotation-paused { font-size: 0.9rem; margin: 0.5rem 0 1rem; }
+.check-in { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+.check-in + .check-in { margin-top: 0.4rem; }
+.check-in form { margin: 0; }
+.current-injuries ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
 .rotation-day.today { border-color: var(--accent); }
 .rotation-day h2 { font-size: 1.05rem; margin-bottom: 0.5rem; }
 .rotation-day .workouts { list-style: none; margin: 0; padding: 0; }

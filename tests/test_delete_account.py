@@ -1,7 +1,7 @@
 """Deleting an account: Settings, DELETE /users/me and the delete-user command. Everything of
 the user's goes, after revoking our access at Strava; if Strava can't be reached, nothing does."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from sqlmodel import select
@@ -10,7 +10,17 @@ from stravalib import exc
 from app.cli import CliError, delete_user, main
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.models import ApiKey, Device, StravaAccount, StravaActivity, StravaGear, User, Webhook
+from app.models import (
+    ApiKey,
+    Device,
+    Injury,
+    InjuryCheckIn,
+    StravaAccount,
+    StravaActivity,
+    StravaGear,
+    User,
+    Webhook,
+)
 from app.models.api_key import ApiKeyScope
 from app.models.device import DevicePlatform
 from app.services import strava
@@ -40,19 +50,32 @@ def _counts() -> dict[str, int]:
         "devices": Device,
         "webhooks": Webhook,
         "api_keys": ApiKey,
+        "injuries": Injury,
+        "injury_check_ins": InjuryCheckIn,
     }
     with sync_session() as s:
         return {name: len(s.exec(select(table)).all()) for name, table in tables.items()}
 
 
 EMPTY = dict.fromkeys(
-    ("users", "strava_accounts", "activities", "gear", "devices", "webhooks", "api_keys"), 0
+    (
+        "users",
+        "strava_accounts",
+        "activities",
+        "gear",
+        "devices",
+        "webhooks",
+        "api_keys",
+        "injuries",
+        "injury_check_ins",
+    ),
+    0,
 )
 
 
 async def _user_with_everything(client) -> None:
-    """A signed-up, Strava-linked user with a device, a webhook and an API key (a metrics
-    key, so they're a superuser: the only scope there is)."""
+    """A signed-up, Strava-linked user with a device, a webhook, an API key (a metrics key, so
+    they're a superuser: the only scope there is) and an injury with a check-in."""
     await signup(client)
     await link_strava(client)
     with sync_session() as s:
@@ -69,6 +92,10 @@ async def _user_with_everything(client) -> None:
         s.add(Webhook(user_id=user.id, url="https://hooks.example.com/x", secret_enc="x"))
         key, _ = new_api_key(user, "prometheus", [ApiKeyScope.metrics])
         s.add(key)
+        injury = Injury(user_id=user.id, name="Sprained ankle", started_on=date(2026, 12, 1))
+        s.add(injury)
+        s.flush()
+        s.add(InjuryCheckIn(injury_id=injury.id, checked_on=date(2026, 12, 2), pain=3))
         s.commit()
     assert _counts() == {
         "users": 1,
@@ -78,6 +105,8 @@ async def _user_with_everything(client) -> None:
         "devices": 1,
         "webhooks": 1,
         "api_keys": 1,
+        "injuries": 1,
+        "injury_check_ins": 1,
     }
 
 

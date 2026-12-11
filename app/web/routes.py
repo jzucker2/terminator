@@ -40,7 +40,15 @@ from app.core.db import sync_session
 from app.core.security import create_token, hash_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
+from app.models import injury as injury_model
 from app.models.api_key import ApiKeyScope
+from app.models.injury import (
+    CheckInCreate,
+    Feeling,
+    Injury,
+    InjuryCreate,
+    InjuryUpdate,
+)
 from app.models.rotation import RotationRules
 from app.models.server_setting import SourceSwitch
 from app.models.strava import (
@@ -71,6 +79,7 @@ from app.services import (
     config_view,
     devices,
     gear,
+    injuries,
     presets,
     rate_limit,
     rotation,
@@ -199,6 +208,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
+    "injury_added": ("ok", "Injury added. Check in on it below whenever you like."),
+    "injury_saved": ("ok", "Injury saved."),
+    "injury_over": ("ok", "Marked as over today. Hope it stays that way."),
+    "injury_deleted": ("ok", "Injury deleted, with its check-ins."),
+    "check_in_added": ("ok", "Check-in saved."),
+    "check_in_deleted": ("ok", "Check-in deleted."),
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
         "error",
@@ -290,6 +305,7 @@ templates.env.filters.update(
     wind=_wind,
     when=_when,
     local=_local,
+    preset_key=presets.key,
 )
 
 
@@ -515,6 +531,7 @@ async def home(
     rules = rotation.rules(user)
     if rules.days and rules.show_on_home:
         context["rotation"] = await rotation.status(session, user)
+    context["current_injuries"] = await injuries.current(session, user.id)
     return render(request, "home.html", user, **context)
 
 
@@ -1159,12 +1176,15 @@ async def _rotation_page(
     chosen: dict[str, str] | None = None,
     show_on_home: bool | None = None,
     error: str | None = None,
+    paused: list[str] | None = None,
 ) -> Response:
     """The rotation page: yesterday, today and tomorrow, then a day for each name preset
-    (`chosen`, workout -> day number, as given on an error)."""
+    (`chosen`, workout -> day number, and `paused`, as given on an error)."""
     rules = rotation.rules(user)
     if chosen is None:
         chosen = {w: str(n) for n, day in enumerate(rules.days, 1) for w in day}
+    if paused is None:
+        paused = rules.paused
     return render(
         request,
         "rotation.html",
@@ -1174,6 +1194,7 @@ async def _rotation_page(
         rules=rules,
         choices=rotation.choices(user),
         chosen=chosen,
+        paused={presets.key(name) for name in paused},
         show_on_home=rules.show_on_home if show_on_home is None else show_on_home,
         day_numbers=range(1, rotation.MAX_DAYS + 1),
         rotation_error=error,
@@ -1193,17 +1214,23 @@ async def save_rotation(
     workout: Annotated[list[str] | None, Form()] = None,
     day: Annotated[list[str] | None, Form()] = None,
     show_on_home: Annotated[bool, Form()] = False,
+    paused: Annotated[list[str] | None, Form()] = None,
 ) -> Response:
-    """Replace the rotation: a `day` number ("" for none) for each `workout`, in pairs."""
+    """Replace the rotation: a `day` number ("" for none) for each `workout`, in pairs, and the
+    workouts `paused` for now."""
     workouts, numbers = workout or [], day or []
     try:
         days = rotation.days_from_choices(workouts, numbers)
         saved = await rotation.set_rules(
-            session, user, RotationRules(days=days, show_on_home=show_on_home)
+            session,
+            user,
+            RotationRules(days=days, show_on_home=show_on_home, paused=paused or []),
         )
     except rotation.RotationError as error:
         chosen = dict(zip(workouts, numbers, strict=False))
-        return await _rotation_page(request, session, user, chosen, show_on_home, str(error))
+        return await _rotation_page(
+            request, session, user, chosen, show_on_home, str(error), paused or []
+        )
     return redirect("/rotation", "rotation_saved" if saved.days else "rotation_removed")
 
 
@@ -1211,6 +1238,233 @@ async def save_rotation(
 async def clear_rotation(session: SessionDep, user: WebUser) -> Response:
     await rotation.clear(session, user)
     return redirect("/rotation", "rotation_removed")
+
+
+# --- Injuries -----------------------------------------------------------------------
+
+
+# Suggestions for "where"; anything else can be typed.
+BODY_PARTS = (
+    "Ankle", "Achilles", "Back", "Calf", "Elbow", "Foot", "Groin", "Hamstring", "Hip", "Knee",
+    "Neck", "Quad", "Shin", "Shoulder", "Wrist",
+)  # fmt: skip
+INJURY_LIMITS = {
+    "injury_name_max": injury_model.NAME_MAX,
+    "body_part_max": injury_model.BODY_PART_MAX,
+    "note_max": injury_model.NOTE_MAX,
+    "pain_max": injury_model.PAIN_MAX,
+    "feelings": list(Feeling),
+    "body_parts": BODY_PARTS,
+}
+
+
+def _form_date(value: str, what: str) -> date | None:
+    """A date field ("" for none). Raises InjuryError."""
+    if not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        raise injuries.InjuryError(f"{what} isn't a date (yyyy-mm-dd).") from None
+
+
+def _invalid(exc: ValidationError) -> injuries.InjuryError:
+    """A form's validation error, as one message."""
+    msg = str(exc.errors()[0].get("msg", "Invalid value."))
+    return injuries.InjuryError(msg.removeprefix("Value error, "))
+
+
+async def _owned_injury(session: SessionDep, user: User, injury_id: uuid.UUID) -> Injury:
+    injury = await injuries.get(session, user.id, injury_id)
+    if injury is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Injury not found")
+    return injury
+
+
+async def _injuries_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    error: str | None = None,
+    form: dict[str, str] | None = None,
+) -> Response:
+    """Your injuries, current ones first, and a form to add one (`form`: as given on an error)."""
+    return render(
+        request,
+        "injuries.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        injuries=await injuries.list_injuries(session, user.id),
+        injury_max=injuries.MAX_PER_USER,
+        injury_error=error,
+        form=form or {},
+        **INJURY_LIMITS,
+    )
+
+
+@router.get("/injuries")
+async def injuries_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    return await _injuries_page(request, session, user)
+
+
+@router.post("/injuries", dependencies=[CSRFChecked])
+async def add_injury(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    name: Annotated[str, Form()] = "",
+    body_part: Annotated[str, Form()] = "",
+    started_on: Annotated[str, Form()] = "",
+    ended_on: Annotated[str, Form()] = "",
+    note: Annotated[str, Form()] = "",
+) -> Response:
+    form = {"name": name, "body_part": body_part, "started_on": started_on, "ended_on": ended_on,
+            "note": note}  # fmt: skip
+    try:
+        start = _form_date(started_on, "The start")
+        try:
+            body = InjuryCreate(
+                name=name,
+                body_part=body_part or None,
+                started_on=start or server_time.today(),
+                ended_on=_form_date(ended_on, "The end"),
+                note=note or None,
+            )
+        except ValidationError as exc:
+            raise _invalid(exc) from None
+        injury = await injuries.create(session, user.id, body)
+    except injuries.InjuryError as error:
+        return await _injuries_page(request, session, user, str(error), form)
+    return redirect(f"/injuries/{injury.id}", "injury_added")
+
+
+async def _injury_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    injury: Injury,
+    error: str | None = None,
+    check_in_error: str | None = None,
+    form: dict[str, str] | None = None,
+) -> Response:
+    """An injury: its course (check-ins beside each day's activities), a check-in form, and
+    its details to edit (`form`: as given on an error)."""
+    return render(
+        request,
+        "injury.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error or check_in_error else status.HTTP_200_OK,
+        injury=await injuries.detail(session, injury),
+        course=await injuries.course(session, injury),
+        course_days=injuries.COURSE_DAYS,
+        has_rotation=bool(rotation.rules(user).days),
+        injury_error=error,
+        check_in_error=check_in_error,
+        form=form or {},
+        **INJURY_LIMITS,
+    )
+
+
+@router.get("/injuries/{injury_id}")
+async def injury_page(
+    request: Request, session: SessionDep, user: WebUser, injury_id: uuid.UUID
+) -> Response:
+    return await _injury_page(request, session, user, await _owned_injury(session, user, injury_id))
+
+
+@router.post("/injuries/{injury_id}", dependencies=[CSRFChecked])
+async def save_injury(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    injury_id: uuid.UUID,
+    name: Annotated[str, Form()] = "",
+    body_part: Annotated[str, Form()] = "",
+    started_on: Annotated[str, Form()] = "",
+    ended_on: Annotated[str, Form()] = "",
+    note: Annotated[str, Form()] = "",
+) -> Response:
+    """Replace its details (a blank end: it's still going)."""
+    injury = await _owned_injury(session, user, injury_id)
+    form = {"name": name, "body_part": body_part, "started_on": started_on, "ended_on": ended_on,
+            "note": note}  # fmt: skip
+    try:
+        start = _form_date(started_on, "The start")
+        if start is None:
+            raise injuries.InjuryError("Say when it started.")
+        try:
+            changes = InjuryUpdate(
+                name=name,
+                body_part=body_part,
+                started_on=start,
+                ended_on=_form_date(ended_on, "The end"),
+                note=note,
+            )
+        except ValidationError as exc:
+            raise _invalid(exc) from None
+        await injuries.update(session, injury, changes)
+    except injuries.InjuryError as error:
+        await session.refresh(injury)
+        return await _injury_page(request, session, user, injury, error=str(error), form=form)
+    return redirect(f"/injuries/{injury.id}", "injury_saved")
+
+
+@router.post("/injuries/{injury_id}/over", dependencies=[CSRFChecked])
+async def injury_over(session: SessionDep, user: WebUser, injury_id: uuid.UUID) -> Response:
+    """It's over today."""
+    injury = await _owned_injury(session, user, injury_id)
+    await injuries.update(session, injury, InjuryUpdate(ended_on=server_time.today()))
+    return redirect(f"/injuries/{injury.id}", "injury_over")
+
+
+@router.post("/injuries/{injury_id}/delete", dependencies=[CSRFChecked])
+async def delete_injury(session: SessionDep, user: WebUser, injury_id: uuid.UUID) -> Response:
+    await injuries.delete(session, await _owned_injury(session, user, injury_id))
+    return redirect("/injuries", "injury_deleted")
+
+
+@router.post("/injuries/{injury_id}/check-ins", dependencies=[CSRFChecked])
+async def add_check_in(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    injury_id: uuid.UUID,
+    checked_on: Annotated[str, Form()] = "",
+    pain: Annotated[str, Form()] = "",
+    feeling: Annotated[str, Form()] = "",
+    note: Annotated[str, Form()] = "",
+) -> Response:
+    injury = await _owned_injury(session, user, injury_id)
+    form = {"checked_on": checked_on, "pain": pain, "feeling": feeling, "check_in_note": note}
+    try:
+        on = _form_date(checked_on, "The date")
+        try:
+            body = CheckInCreate.model_validate(
+                {
+                    "checked_on": on,
+                    "pain": pain or None,
+                    "feeling": feeling or None,
+                    "note": note,
+                }
+            )
+        except ValidationError as exc:
+            raise _invalid(exc) from None
+        await injuries.add_check_in(session, injury, body)
+    except injuries.InjuryError as error:
+        return await _injury_page(
+            request, session, user, injury, check_in_error=str(error), form=form
+        )
+    return redirect(f"/injuries/{injury.id}", "check_in_added", _anchor="course")
+
+
+@router.post("/injuries/{injury_id}/check-ins/{check_in_id}/delete", dependencies=[CSRFChecked])
+async def delete_check_in(
+    session: SessionDep, user: WebUser, injury_id: uuid.UUID, check_in_id: uuid.UUID
+) -> Response:
+    injury = await _owned_injury(session, user, injury_id)
+    if not await injuries.delete_check_in(session, injury, check_in_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Check-in not found")
+    return redirect(f"/injuries/{injury.id}", "check_in_deleted", _anchor="course")
 
 
 GEAR_SHOW = {"active": True, "inactive": False, "all": None}

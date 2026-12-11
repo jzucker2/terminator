@@ -1,0 +1,342 @@
+"""Injuries and their check-ins: the API, the pages, the course beside activities, and that
+they stay their owner's."""
+
+import itertools
+import re
+from datetime import date, datetime, time, timedelta
+
+import pytest
+from sqlmodel import select
+
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import Injury, InjuryCheckIn, StravaActivity, User
+from app.services import injuries
+from tests.test_web import csrf, other_client, signup
+
+API = "/api/v1/injuries"
+TODAY = date(2026, 12, 9)
+_ids = itertools.count(5000)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_day(clock) -> None:
+    clock(datetime.combine(TODAY, time(20), get_settings().timezone))
+
+
+def _ago(days: int) -> str:
+    return (TODAY - timedelta(days=days)).isoformat()
+
+
+def _activity(days_ago: int, name: str, local_name: str | None = None) -> None:
+    when = datetime.combine(TODAY - timedelta(days=days_ago), time(7), get_settings().timezone)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        s.add(
+            StravaActivity(
+                strava_id=next(_ids),
+                user_id=user.id,
+                name=name,
+                local_name=local_name,
+                sport_type="Run",
+                start_date=when,
+                raw={},
+            )
+        )
+        s.commit()
+
+
+async def _create(client, headers, **fields) -> dict:
+    body = {"name": "Sprained ankle", "body_part": "Ankle", "started_on": _ago(10), **fields}
+    r = await client.post(API, headers=headers, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def test_add_change_end_and_delete(client, auth_headers):
+    injury = await _create(client, auth_headers, name="  Sprained ankle ", note=" rolled it ")
+    assert (injury["name"], injury["note"], injury["ended_on"]) == (
+        "Sprained ankle",
+        "rolled it",
+        None,
+    )
+    assert injury["check_ins"] == [] and injury["last_check_in"] is None
+    url = f"{API}/{injury['id']}"
+
+    r = await client.patch(url, headers=auth_headers, json={"ended_on": _ago(1)})
+    assert r.status_code == 200 and r.json()["ended_on"] == _ago(1)
+    assert r.json()["body_part"] == "Ankle"  # unchanged: not given
+    r = await client.patch(url, headers=auth_headers, json={"ended_on": None, "body_part": ""})
+    assert (r.json()["ended_on"], r.json()["body_part"]) == (None, None)  # current again
+
+    assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    assert (await client.get(url, headers=auth_headers)).status_code == 404
+
+
+async def test_current_ones_first(client, auth_headers):
+    await _create(client, auth_headers, name="Old knee", started_on=_ago(300), ended_on=_ago(200))
+    await _create(client, auth_headers, name="Shin splints", started_on=_ago(20))
+    await _create(client, auth_headers, name="Back", started_on=_ago(5))
+    await _create(
+        client, auth_headers, name="Older wrist", started_on=_ago(900), ended_on=_ago(800)
+    )
+    names = [i["name"] for i in (await client.get(API, headers=auth_headers)).json()]
+    assert names == ["Back", "Shin splints", "Old knee", "Older wrist"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "detail"),
+    [
+        ({"started_on": _ago(-1)}, "can't start after today"),
+        ({"ended_on": _ago(11)}, "over before it started"),
+        ({"ended_on": _ago(-1)}, "over after today"),
+        ({"name": "   "}, "Say what it is"),
+    ],
+)
+async def test_refused_injuries(client, auth_headers, fields, detail):
+    body = {"name": "Knee", "started_on": _ago(10), **fields}
+    r = await client.post(API, headers=auth_headers, json=body)
+    assert r.status_code == 422 and detail in r.text
+
+
+async def test_changes_are_checked_too(client, auth_headers):
+    injury = await _create(client, auth_headers)
+    url = f"{API}/{injury['id']}"
+    for body, detail in [
+        ({"started_on": None}, "Say when it started"),
+        ({"name": None}, "Say what it is"),
+        ({"started_on": _ago(-1)}, "can't start after today"),
+        ({"ended_on": _ago(20)}, "over before it started"),
+    ]:
+        r = await client.patch(url, headers=auth_headers, json=body)
+        assert r.status_code == 422 and detail in r.text, body
+    body = (await client.get(url, headers=auth_headers)).json()
+    assert (body["name"], body["started_on"]) == ("Sprained ankle", _ago(10))  # unchanged
+
+
+async def test_at_most_so_many(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(injuries, "MAX_PER_USER", 1)
+    await _create(client, auth_headers)
+    r = await client.post(API, headers=auth_headers, json={"name": "B", "started_on": _ago(1)})
+    assert r.status_code == 422 and "already have 1" in r.text
+
+
+async def test_check_ins(client, auth_headers):
+    injury = await _create(client, auth_headers)
+    url = f"{API}/{injury['id']}/check-ins"
+    r = await client.post(url, headers=auth_headers, json={"pain": 6, "checked_on": _ago(3)})
+    assert r.status_code == 201
+    first = r.json()
+    r = await client.post(url, headers=auth_headers, json={"feeling": "better", "note": " ok "})
+    assert r.status_code == 201
+    assert (r.json()["checked_on"], r.json()["note"]) == (TODAY.isoformat(), "ok")  # today
+    body = (await client.get(f"{API}/{injury['id']}", headers=auth_headers)).json()
+    assert [c["checked_on"] for c in body["check_ins"]] == [TODAY.isoformat(), _ago(3)]
+    assert body["last_check_in"]["feeling"] == "better"
+    listed = (await client.get(API, headers=auth_headers)).json()
+    assert listed[0]["last_check_in"]["feeling"] == "better"
+
+    r = await client.delete(f"{url}/{first['id']}", headers=auth_headers)
+    assert r.status_code == 204
+    assert (await client.delete(f"{url}/{first['id']}", headers=auth_headers)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        ({"note": "  "}, "needs a pain score"),
+        ({"pain": 11}, "less than or equal to 10"),
+        ({"pain": 2, "checked_on": _ago(-1)}, "after today"),
+        ({"pain": 2, "checked_on": _ago(11)}, "before the injury started"),
+        ({"feeling": "meh"}, "better"),
+    ],
+)
+async def test_refused_check_ins(client, auth_headers, body, detail):
+    injury = await _create(client, auth_headers)
+    r = await client.post(f"{API}/{injury['id']}/check-ins", headers=auth_headers, json=body)
+    assert r.status_code == 422 and detail in r.text
+
+
+async def test_course_puts_check_ins_beside_activities(client, auth_headers):
+    injury = await _create(client, auth_headers, started_on=_ago(5))
+    url = f"{API}/{injury['id']}"
+    await client.post(
+        f"{url}/check-ins", headers=auth_headers, json={"pain": 7, "checked_on": _ago(4)}
+    )
+    late = await client.post(
+        f"{url}/check-ins", headers=auth_headers, json={"pain": 3, "checked_on": _ago(1)}
+    )
+    _activity(6, "Before it")  # before it started: not in its course
+    _activity(4, "Strava name", local_name="Easy Run")
+    _activity(2, "Long Run")
+    days = (await client.get(f"{url}/course", headers=auth_headers)).json()
+    assert [d["date"] for d in days] == [_ago(1), _ago(2), _ago(4)]
+    assert [c["pain"] for c in days[0]["check_ins"]] == [3] and days[0]["activities"] == []
+    assert [a["name"] for a in days[1]["activities"]] == ["Long Run"]
+    assert days[2]["check_ins"][0]["pain"] == 7
+    assert [a["name"] for a in days[2]["activities"]] == ["Easy Run"]  # as shown here
+
+    await client.patch(url, headers=auth_headers, json={"ended_on": _ago(3)})
+    days = (await client.get(f"{url}/course", headers=auth_headers)).json()
+    # Over, with a check-in since: its course reaches that check-in.
+    assert [d["date"] for d in days] == [_ago(1), _ago(2), _ago(4)]
+    await client.delete(f"{url}/check-ins/{late.json()['id']}", headers=auth_headers)
+    days = (await client.get(f"{url}/course", headers=auth_headers)).json()
+    assert [d["date"] for d in days] == [_ago(4)]  # without it, the course stops at its end
+
+
+async def test_only_their_owner_sees_them(client, auth_headers, app):
+    injury = await _create(client, auth_headers)
+    async with await other_client(app) as other:
+        await other.post(
+            "/api/v1/auth/register", json={"email": "other@example.com", "password": "x" * 12}
+        )
+        token = (
+            await other.post(
+                "/api/v1/auth/login", data={"username": "other@example.com", "password": "x" * 12}
+            )
+        ).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"{API}/{injury['id']}"
+        assert (await other.get(API, headers=headers)).json() == []
+        for method, path in [("GET", ""), ("PATCH", ""), ("DELETE", ""), ("GET", "/course")]:
+            r = await other.request(method, url + path, headers=headers, json={})
+            assert r.status_code == 404, (method, path)
+        r = await other.post(f"{url}/check-ins", headers=headers, json={"pain": 1})
+        assert r.status_code == 404
+    assert (await client.get(API)).status_code == 401  # and a login is needed
+
+
+async def test_deleting_one_deletes_its_check_ins(client, auth_headers):
+    injury = await _create(client, auth_headers)
+    await client.post(f"{API}/{injury['id']}/check-ins", headers=auth_headers, json={"pain": 1})
+    await client.delete(f"{API}/{injury['id']}", headers=auth_headers)
+    with sync_session() as s:
+        assert s.exec(select(Injury)).all() == [] and s.exec(select(InjuryCheckIn)).all() == []
+
+
+# --- The pages ------------------------------------------------------------------------
+
+
+async def test_gui_add_check_in_end_and_delete(client):
+    await signup(client)
+    page = await client.get("/injuries")
+    assert page.status_code == 200 and 'href="/injuries" aria-current="page"' in page.text
+    r = await client.post(
+        "/injuries",
+        data={
+            "name": "Shin splints",
+            "body_part": "Shin",
+            "started_on": _ago(3),
+            "csrf": csrf(client),
+        },
+    )
+    assert r.status_code == 303
+    url = r.headers["location"].split("?")[0]
+    assert r.headers["location"].endswith("?msg=injury_added")
+
+    _activity(1, "Morning Run")
+    r = await client.post(
+        f"{url}/check-ins",
+        data={
+            "checked_on": _ago(1),
+            "pain": "4",
+            "feeling": "worse",
+            "note": "",
+            "csrf": csrf(client),
+        },
+    )
+    assert r.headers["location"] == f"{url}?msg=check_in_added#course"
+    page = (await client.get(url)).text
+    assert "Shin · since 6 Dec 2026 (4 days so far)" in page
+    assert re.search(r"pain 4/10</span>\s*<span class=\"tag\">worse", page)
+    assert ">Morning Run</a>" in page  # the same day's activity, beside it
+
+    home = (await client.get("/")).text
+    assert "Current injuries" in home and "last check-in 8 Dec, pain 4" in home
+
+    r = await client.post(f"{url}/over", data={"csrf": csrf(client)})
+    assert r.headers["location"] == f"{url}?msg=injury_over"
+    page = (await client.get(url)).text
+    assert "over 9 Dec 2026 (4 days)" in page and "It&#39;s over today" not in page
+    assert "Current injuries" not in (await client.get("/")).text
+
+    check_in = re.search(r"/check-ins/([0-9a-f-]+)/delete", page)
+    assert check_in
+    r = await client.post(f"{url}/check-ins/{check_in[1]}/delete", data={"csrf": csrf(client)})
+    assert r.headers["location"] == f"{url}?msg=check_in_deleted#course"
+
+    r = await client.post(f"{url}/delete", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/injuries?msg=injury_deleted"
+    assert (await client.get(url)).status_code == 404
+
+
+async def test_gui_errors_keep_what_was_given(client):
+    await signup(client)
+    r = await client.post(
+        "/injuries",
+        data={"name": "Knee", "started_on": _ago(1), "ended_on": _ago(2), "note": "my note",
+              "csrf": csrf(client)},
+    )  # fmt: skip
+    assert r.status_code == 400 and "over before it started" in r.text
+    assert 'value="Knee"' in r.text and ">my note</textarea>" in r.text
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": "soon", "csrf": csrf(client)}
+    )
+    assert r.status_code == 400 and "The start isn&#39;t a date" in r.text
+
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": _ago(2), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    r = await client.post(
+        f"{url}/check-ins", data={"checked_on": _ago(1), "note": " ", "csrf": csrf(client)}
+    )
+    assert r.status_code == 400 and "A check-in needs a pain score" in r.text
+    r = await client.post(
+        url,
+        data={
+            "name": "Bad knee",
+            "started_on": _ago(2),
+            "ended_on": _ago(-3),
+            "csrf": csrf(client),
+        },
+    )
+    assert r.status_code == 400 and "over after today" in r.text
+    assert 'value="Bad knee"' in r.text
+    with sync_session() as s:
+        assert s.exec(select(Injury)).one().name == "Knee"  # unchanged
+
+    r = await client.post(
+        url, data={"name": "Bad knee", "started_on": _ago(2), "csrf": csrf(client)}
+    )
+    assert r.headers["location"] == f"{url}?msg=injury_saved"
+
+
+async def test_gui_suggests_pausing_rotation_workouts(client):
+    await signup(client)
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": _ago(2), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    assert "pause them on the" not in (await client.get(url)).text  # no rotation
+    data = {
+        "workout": ["Planks & Abs", "Back & Bis"], "day": ["1", "2"], "csrf": csrf(client),
+    }  # fmt: skip
+    assert (await client.post("/rotation", data=data)).status_code == 303
+    assert 'pause them on the <a href="/rotation#rules">' in (await client.get(url)).text
+
+
+async def test_gui_needs_csrf_and_its_owner(client, app):
+    await signup(client)
+    r = await client.post("/injuries", data={"name": "Knee", "started_on": _ago(2)})
+    assert r.status_code == 403
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": _ago(2), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    async with await other_client(app) as other:
+        await signup(other, "other@example.com")
+        assert (await other.get(url)).status_code == 404
+        r = await other.post(f"{url}/delete", data={"csrf": csrf(other)})
+        assert r.status_code == 404

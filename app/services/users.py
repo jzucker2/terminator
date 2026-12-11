@@ -251,7 +251,8 @@ def delete_user(session: Session, user_id: uuid.UUID) -> None:
     `delete_account`). Revokes our access at Strava first, deleting what came from it
     (`strava.revoke_and_unlink`); if that fails it raises `StravaRevokeError` and nothing is
     deleted, so it can be tried again. The rest goes with the user's row: activities, gear,
-    weather and air quality, devices, webhooks, API keys, presets and preferences."""
+    weather and air quality, devices, webhooks, API keys, injuries and their check-ins,
+    presets and preferences."""
     try:
         strava.revoke_and_unlink(session, user_id)
     except Exception as error:

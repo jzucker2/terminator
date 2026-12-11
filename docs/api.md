@@ -49,7 +49,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
-| `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts; `DELETE` clears them |
+| `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
+| `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins, and each one's course beside your activities (see [Injuries](injuries.md)) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -192,6 +193,14 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   its workouts as `done` and `remaining`; until you start one, `today` is the next day and
   `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,
   today becomes that day and tomorrow follows it.
+- **Pausing a workout** leaves it out for a while (an injury, a break from one kind of
+  workout) without taking it out of its day or changing its totals: tick Paused beside it on
+  the Rotation page, or list it in `paused` (`"paused": ["Leg Day"]` with `PUT`; names not in
+  `days` are dropped). Paused workouts aren't planned: a day shows only its others, and a day
+  whose workouts are all paused is skipped when picking today and tomorrow (with everything
+  paused, nothing is planned). Dates already done still count as the days they were, so doing
+  a paused workout anyway still moves the rotation on; it's listed under "Also". `PUT`
+  replaces the rules whole, so leaving `paused` out turns every workout back on.
 - Two to 7 days, at most 10 workouts a day, and each workout in only one day.
   `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
   rotation. Dates are in `TIMEZONE`, as for weekly totals.
