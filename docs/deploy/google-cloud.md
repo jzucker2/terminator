@@ -160,7 +160,8 @@ scripts/gcp/settings.sh --project my-project --region us-central1 --remove-secre
 
 It stores the value as a secret named after the setting (`terminator-airnow-api-key`), lets the
 app's service account read it, and gives it to the API and the worker, restarting both when the
-value changed (they read secrets only when they start). The same value again changes nothing.
+value changed (they read secrets only when they start). The same value again stores no new
+version and restarts nothing.
 `--remove-secret` takes it off both and deletes the secret. These secrets are labelled
 `settings_for=terminator`, so `teardown.sh` deletes them too. The secrets `setup.sh` makes
 (`SECRET_KEY`, `DATABASE_URL`, ...) aren't changed this way: run `setup.sh` again for those.

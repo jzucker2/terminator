@@ -45,7 +45,7 @@ while [[ $# -gt 0 ]]; do
     --secret) SECRETS+=("${2:?}"); shift 2 ;;
     --remove-secret) REMOVE_SECRETS+=("${2:?}"); shift 2 ;;
     [A-Z]*=*) SET+=("$1"); shift ;;
-    *) die "expected KEY=VALUE or --remove KEY, not $1" ;;
+    *) die "expected KEY=VALUE, --remove KEY, --secret KEY or --remove-secret KEY, not $1" ;;
   esac
 done
 [[ ${#SET[@]} -gt 0 || ${#REMOVE[@]} -gt 0 || ${#SECRETS[@]} -gt 0 ||
@@ -56,6 +56,11 @@ for item in ${SET[@]+"${SET[@]}"} ${REMOVE[@]+"${REMOVE[@]}"} ${SECRETS[@]+"${SE
 done
 for key in ${SECRETS[@]+"${SECRETS[@]}"} ${REMOVE_SECRETS[@]+"${REMOVE_SECRETS[@]}"}; do
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "$key isn't a setting's name (like AIRNOW_API_KEY)"
+  # The scripts' own secrets share the naming: never one of those.
+  case $(secret_name "$key") in
+    "$RESTART_MARKER" | "$REDIS_CA_SECRET" | "$NAME-new-user-password")
+      die "$key would be one of the scripts' own secrets" ;;
+  esac
 done
 
 # Secrets first, so the API and worker find them: each read, then stored only if it changed.

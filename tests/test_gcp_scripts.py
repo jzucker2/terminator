@@ -910,6 +910,11 @@ def test_settings_remove_secret_takes_it_off_both_then_deletes_it(cloud: Cloud) 
         (["--remove-secret", "DATABASE_URL"], "", "set by deploy.sh, setup.sh"),
         (["--secret", "airnow_api_key"], "x\n", "isn't a setting's name"),
         (["--secret", "AIRNOW_API_KEY"], "\n", "no value given for AIRNOW_API_KEY"),
+        (["--secret", "RESTART_PENDING"], "x\n", "one of the scripts' own secrets"),
+        (["--remove-secret", "RESTART_PENDING"], "", "one of the scripts' own secrets"),
+        (["--secret", "NEW_USER_PASSWORD"], "x\n", "one of the scripts' own secrets"),
+        (["--secret", "REDIS_CA"], "x\n", "one of the scripts' own secrets"),
+        (["--bogus"], "", "--secret KEY or --remove-secret KEY"),
     ],
 )
 def test_settings_refuses_secrets_it_shouldnt_touch(
