@@ -1677,7 +1677,7 @@ async def gear_item_page(
     )
 
 
-# --- Integrations (Strava) and sync ---------------------------------------------------------------
+# --- Integrations (Strava) and sync -------------------------------------------------
 
 
 async def _account(session: SessionDep, user: User) -> StravaAccount | None:

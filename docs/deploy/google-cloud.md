@@ -304,10 +304,11 @@ but not free). With `--min-instances 0`, a scrape that lands on a cold start may
 cold start, and the counters kept inside the instance aren't started afresh each time it
 would have slept. But Strava's events are requests too, and they come in bursts (an upload
 from a watch that saved up several activities, or Strava sending again after a slow answer).
-While `--max-instances` is above 1, a burst can start a second instance, and scrapes then
-reach either: so with the webhook on, `--max-instances 1` matters more. With it, a burst waits
-its turn on the one instance (each event takes milliseconds; the work is queued for the
-worker). The events count in `http_requests_total` like any request, and in the dashboard's
+Cloud Run starts another instance when the one it has gets busy, so while `--max-instances`
+is above 1 a burst can start a second, and scrapes then reach either: with the webhook on,
+`--max-instances 1` matters more. One instance copes with a burst: it answers many requests at
+once (80 by default), and each event takes milliseconds, since its work is queued for the
+worker. The events count in `http_requests_total` like any request, and in the dashboard's
 "Strava webhook events".
 
 Whatever the settings, a deploy runs the old and the new revision side by side for a moment,
