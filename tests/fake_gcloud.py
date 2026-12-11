@@ -46,6 +46,26 @@ def option(argv: list[str], name: str) -> str | None:
     return None
 
 
+def not_found(group: str, name: str, project: str | None) -> str:
+    """What gcloud says when a describe finds nothing, by kind, as its own source words it:
+    Cloud Run's commands and Cloud SQL's instance describe have messages of their own (Cloud
+    SQL answers 403 for a missing instance); the rest are API errors in gcloud's standard
+    format (status, then the API's message), whose message here is only an example."""
+    command = f"gcloud.{group.replace(' ', '.').replace('-', '_')}.describe"
+    message = {
+        "run services": f"Cannot find service [{name}]",
+        "run worker-pools": f"Cannot find worker pool [{name}]",
+        "run jobs": f"Cannot find job [{name}].",
+        "sql instances": f"There was no instance found at projects/{project}/instances/{name} "
+        "or you are not authorized to access it.",
+        "sql databases": "HTTPError 404: Not Found",
+        "secrets": f"NOT_FOUND: Secret [projects/{PROJECT_NUMBER}/secrets/{name}] not found.",
+        "iam service-accounts": "NOT_FOUND: Unknown service account",
+        "artifacts repositories": "NOT_FOUND: Requested entity was not found.",
+    }.get(group, f"NOT_FOUND: Resource '{name}' was not found")
+    return f"ERROR: ({command}) {message}"
+
+
 def gcloud(argv: list[str]) -> int:
     stdin = sys.stdin.read() if "--data-file=-" in argv else None
     if stdin is None and os.environ.get("FAKE_GCLOUD_READS_STDIN"):
@@ -88,7 +108,7 @@ def gcloud(argv: list[str]) -> int:
         print(PROJECT_NUMBER)
     elif verb == "describe":
         if key not in state:
-            print(f"ERROR: (fake) {key} not found", file=sys.stderr)
+            print(not_found(group, name, project), file=sys.stderr)
             return 1
         values = {
             "value(connectionName)": f"{project}:us-central1:{name}",

@@ -148,5 +148,6 @@ Bigger features, roughly in order:
   `TOKEN_ENCRYPTION_KEY` (losing every stored Strava token), `SECRET_KEY` or the database
   password again, or have `deploy.sh` treat the service as new and reset `SIGNUPS`. Those
   messages are matched as gcloud words them (`NOT_FOUND`, "not found", "Cannot find", "does
-  not exist", `is in DISABLED state`), not yet seen from a real project: if one is worded
-  otherwise, the script stops showing it, having changed nothing.
+  not exist", `HTTPError 404`, Cloud SQL's "There was no instance found", `is in DISABLED
+  state`), checked against gcloud's own source but not yet seen from a real project: if one is
+  worded otherwise, the script stops showing it, having changed nothing.

@@ -100,6 +100,10 @@ exists() {
   case $out in
     *NOT_FOUND* | *"not found"* | *"Not found"* | *"Not Found"* | *"Cannot find"* | \
       *"does not exist"* | *"HTTPError 404"*) return 1 ;;
+    # Cloud SQL answers 403 for an instance that isn't there, and gcloud says this. Taking it
+    # for "missing" is safe: if it's there after all, setup.sh's create fails and stops, and
+    # teardown.sh leaves it alone (as before).
+    *"There was no instance found"*) return 1 ;;
   esac
   die "couldn't check whether it exists (gcloud $*): $out"
 }

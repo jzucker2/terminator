@@ -369,6 +369,8 @@ def test_only_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) 
         "HTTPError 404: The Cloud SQL instance does not exist.",
         "HTTPError 404: Not Found",
         "Cannot find service [terminator]",
+        "There was no instance found at projects/p/instances/i or you are not authorized to "
+        "access it.",
     ],
 )
 def test_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) -> None:
