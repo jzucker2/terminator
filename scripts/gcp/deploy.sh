@@ -55,7 +55,10 @@ for setting in "${SECRET_SETTINGS[@]}"; do
   exists secrets describe "$(secret_name "$setting")" ||
     die "no secret $(secret_name "$setting"): run setup.sh first"
 done
-exists secrets describe "$REDIS_CA_SECRET" || die "no secret $REDIS_CA_SECRET: run setup.sh first"
+# Before 0.31.0, REDIS_URL named a mounted file for Memorystore's CA, which worker pools can't
+# mount: setup.sh now puts the CA in the URL itself.
+[[ $(secret_value "$(secret_name REDIS_URL)") != *ssl_ca_certs=* ]] ||
+  die "REDIS_URL still names the CA as a file: run setup.sh again first (it updates it)"
 NEW_SERVICE=""
 exists run services describe "$SERVICE" --region="$REGION" || NEW_SERVICE=1
 PUBLIC_URL=$(public_url)

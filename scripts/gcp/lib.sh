@@ -85,13 +85,13 @@ common_args() {
   WORKER="$NAME-worker"
   MIGRATE_JOB="$NAME-migrate"
   ADMIN_JOB="$NAME-admin"
-  # Settings kept in Secret Manager, each in a secret named after it (the Redis CA is mounted
-  # as a file instead). STRAVA_CLIENT_ID isn't secret, but there every job and service gets
-  # it the same way.
+  # Settings kept in Secret Manager, each in a secret named after it. STRAVA_CLIENT_ID isn't
+  # secret, but there every job and service gets it the same way.
   SECRET_SETTINGS=(SECRET_KEY TOKEN_ENCRYPTION_KEY STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET
     DATABASE_URL REDIS_URL STRAVA_WEBHOOK_VERIFY_TOKEN)
+  # Where setups before 0.31.0 kept Memorystore's CA, mounted as a file (worker pools can't
+  # mount secrets): it's in REDIS_URL now. Only teardown.sh still deletes it.
   REDIS_CA_SECRET="$NAME-redis-ca"
-  REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
   # A secret that exists while the API and worker still run with an older version of one of
   # the app's secrets (see restart_pending).
   RESTART_MARKER="$NAME-restart-pending"
@@ -179,14 +179,15 @@ restart_setting() {
   echo "SECRETS_UPDATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# --set-secrets for the app: each secret setting, and the Redis CA as a file.
+# --set-secrets for the app: each secret setting.
 secrets_flag() {
   local flag="" setting
   for setting in "${SECRET_SETTINGS[@]}"; do
     flag+="$setting=$(secret_name "$setting"):latest,"
   done
-  echo "$flag$REDIS_CA_PATH=$REDIS_CA_SECRET:latest"
+  echo "${flag%,}"
 }
+
 
 # The image, pulled through the Artifact Registry repository that mirrors ghcr.io.
 image() {
@@ -224,7 +225,7 @@ webhook_token() {
   secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"
 }
 
-# Percent-encodes $1 for a form field.
+# Percent-encodes $1 for a form field or a URL's query.
 urlencode() {
   local s=$1 out="" c i
   for ((i = 0; i < ${#s}; i++)); do

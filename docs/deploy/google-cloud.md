@@ -84,7 +84,8 @@ waiting for Cloud SQL and Memorystore):
   AUTH, TLS, and a snapshot every hour.
 - Secret Manager: `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `STRAVA_WEBHOOK_VERIFY_TOKEN`
   (made up), the Strava values, and `DATABASE_URL` and `REDIS_URL` (with the passwords in
-  them), plus Memorystore's CA certificate.
+  them; `REDIS_URL` holds Memorystore's CA certificate too, as `ssl_ca_data`, since Cloud Run
+  worker pools can't mount secrets as files).
 - A service account, `terminator-run`, that the app runs as: it can read those secrets and
   connect to Cloud SQL, nothing else.
 - The Artifact Registry repository that pulls the image from ghcr.io.
@@ -127,6 +128,11 @@ as the job ends. Then log in, and invite others from the Admin page.
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
 old version keeps running. Read the release notes before skipping several versions.
+
+From scripts older than 0.31.0, run `setup.sh` once more before deploying: it moves
+Memorystore's CA certificate into `REDIS_URL` (the worker pool can't mount it as a file), and
+`deploy.sh` stops until it has. The old `terminator-redis-ca` secret is no longer used;
+`teardown.sh` deletes it.
 
 ## Settings
 

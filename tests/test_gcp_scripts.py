@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
+from redis import Redis
 
 from tests import fake_gcloud
 
@@ -123,7 +124,7 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
     assert set(secrets) == {
         "terminator-secret-key", "terminator-token-encryption-key",
         "terminator-strava-client-id", "terminator-strava-client-secret",
-        "terminator-database-url", "terminator-redis-url", "terminator-redis-ca",
+        "terminator-database-url", "terminator-redis-url",
         "terminator-strava-webhook-verify-token",
         MARKER,  # nothing to restart yet: the first deploy clears it
     }  # fmt: skip
@@ -140,11 +141,15 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
     )
     assert match, url
     db_password = match.group(1)
-    assert secrets["terminator-redis-url"] == (
+    redis_url = secrets["terminator-redis-url"]
+    assert redis_url.startswith(
         f"rediss://:{fake_gcloud.REDIS_AUTH}@{fake_gcloud.REDIS_HOST}:{fake_gcloud.REDIS_PORT}/0"
-        "?ssl_ca_certs=/secrets/redis-ca/ca.pem&ssl_cert_reqs=required&ssl_check_hostname=false"
+        "?ssl_cert_reqs=required&ssl_check_hostname=false&ssl_ca_data="
     )
-    assert secrets["terminator-redis-ca"] == fake_gcloud.REDIS_CA
+    # redis-py reads the CA from the URL itself: no file, which worker pools can't mount.
+    kwargs = Redis.from_url(redis_url).connection_pool.connection_kwargs
+    assert kwargs["ssl_ca_data"] == fake_gcloud.REDIS_CA
+    assert kwargs["ssl_cert_reqs"] == "required"
 
     # The database password went to Cloud SQL's API in the body, the token in a header file.
     (user,) = cloud.calls("curl")
@@ -323,7 +328,7 @@ def test_a_disabled_or_destroyed_secret_is_stored_again(cloud: Cloud, state: str
     error = f"FAILED_PRECONDITION: Secret Version [.../versions/2] is in {state} state."
     cloud.run("setup.sh", FAKE_ACCESS_ERROR=error)
     stored = {c["argv"][c["argv"].index("add") + 1] for c in cloud.where("add")}
-    assert {"terminator-redis-url", "terminator-redis-ca"} <= stored
+    assert "terminator-redis-url" in stored
     assert len(cloud.where("update")) == 2  # and the API and worker restart with them
 
 
@@ -424,6 +429,22 @@ def deploy(cloud: Cloud, *args: str) -> list[Call]:
     return cloud.calls()
 
 
+def test_deploy_wants_the_ca_in_redis_url(cloud: Cloud) -> None:
+    """A REDIS_URL from before 0.31.0 names a mounted CA file, which worker pools can't have."""
+    set_up(cloud)
+    state = json.loads(cloud.state.read_text())
+    state["secrets/terminator-redis-url"] = (
+        "rediss://:pw@10.0.0.3:6378/0?ssl_ca_certs=/secrets/redis-ca/ca.pem&ssl_cert_reqs=required"
+    )
+    cloud.state.write_text(json.dumps(state))
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
+    assert done.returncode != 0 and "run setup.sh again first" in done.stderr
+    assert cloud.where("deploy") == []
+    cloud.run("setup.sh")  # rewrites it, and then the deploy goes ahead
+    assert "ssl_ca_data=" in cloud.secrets()["terminator-redis-url"]
+    deploy(cloud)
+
+
 def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> None:
     set_up(cloud)
     calls = deploy(cloud)
@@ -446,7 +467,8 @@ def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> Non
     for setting in ["SECRET_KEY", "TOKEN_ENCRYPTION_KEY", "STRAVA_CLIENT_ID", "DATABASE_URL",
                     "REDIS_URL"]:  # fmt: skip
         assert f"{setting}=terminator-{setting.lower().replace('_', '-')}:latest" in secrets
-    assert "/secrets/redis-ca/ca.pem=terminator-redis-ca:latest" in secrets
+    assert "redis-ca" not in secrets  # worker pools can't mount secrets as files
+    assert flag(job, "--set-secrets") == flag(worker, "--update-secrets") == secrets
     env = flag(service, "--update-env-vars")
     url = "https://terminator-123456789012.us-central1.run.app"
     assert f"STRAVA_REDIRECT_URI={url}/api/v1/strava/callback" in env
