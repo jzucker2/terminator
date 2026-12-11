@@ -169,3 +169,9 @@ Bigger features, roughly in order:
 - [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
   doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
   uv, Docker and GitHub Actions dependencies up to date.
+- [ ] **Email (SMTP)**: the app sends no email today, so a forgotten password needs someone
+  with server access (`set-password`). With SMTP settings (host, port, TLS, user, a password
+  as a secret, a From address), off until configured, it could send password-reset links
+  (single-use, short-lived), verify addresses at sign-up, and send invites; perhaps
+  notifications later. Sending belongs in jobs, with metrics for sent and failed mail, and
+  the Google Cloud scripts would need the SMTP password as a secret.

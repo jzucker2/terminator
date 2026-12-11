@@ -58,8 +58,8 @@ docker compose exec api python -m app.cli set-password ada@example.com
 make set-password email=ada@example.com   # in development
 ```
 
-It ends all of that user's logins, as changing a password in the GUI does: other browsers,
-access and refresh tokens, and phone app devices. Their API keys keep working. Tell the user
+It ends all of that user's logins: every browser, access and refresh tokens, and phone app
+devices. Their API keys keep working. Tell the user
 their new password some private way, and have them change it in Settings. On Google Cloud
 there's no script for it yet ([roadmap](roadmap.md)).
 
