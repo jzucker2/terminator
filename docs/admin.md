@@ -43,7 +43,8 @@ On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
 - Inactive users can't be made superusers, but the flag can be removed from them.
 - It takes effect on the next request; no new token is needed, because the flag is read from the
   database each time.
-- To see who has it: `make psql` (on a server: `docker compose exec db psql -U app app`), then
+- To see who has it: `make psql` (on a server:
+  `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'`), then
   `SELECT email FROM users WHERE is_superuser;`.
 
 ## API keys

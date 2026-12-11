@@ -177,6 +177,57 @@ def _pages() -> list[Path]:
     return pages
 
 
+def _pages() -> list[Path]:
+    """The hand-written pages (not the generated reference, not a build)."""
+    return [
+        p
+        for p in DOCS.rglob("*.md")
+        if not p.is_relative_to(DOCS / "_build") and not p.is_relative_to(DOCS / "reference")
+    ]
+
+
+def test_server_psql_uses_the_databases_own_names(tmp_path: Path):
+    """`docker compose exec db sh -c '...'` runs in the db container, whose POSTGRES_USER and
+    POSTGRES_DB are the stack's (from .env, `app` by default): the command must use those,
+    not fixed names. Run each such example as the container would, with a psql that echoes."""
+    import os
+    import subprocess
+
+    import yaml
+
+    compose = yaml.safe_load((DOCS / "deploy" / "compose.yaml").read_text())
+    assert {"POSTGRES_USER", "POSTGRES_DB"} <= set(compose["services"]["db"]["environment"])
+
+    for page in _pages():
+        assert "docker compose exec db psql" not in page.read_text(), f"{page}: fixed names"
+
+    psql = tmp_path / "psql"
+    psql.write_text('#!/bin/sh\necho "$@"\n')
+    psql.chmod(0o755)
+    scripts = [
+        script
+        for page in _pages()
+        for script in re.findall(r"docker compose exec db sh -c '([^']*)'", page.read_text())
+    ]
+    assert scripts, "no server psql example found"
+    for script in scripts:
+        env = {
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "POSTGRES_USER": "u1",
+            "POSTGRES_DB": "d1",
+        }
+        done = subprocess.run(  # noqa: S603 (an example from our own docs)
+            ["/bin/sh", "-c", script], env=env, capture_output=True, text=True, check=True
+        )
+        assert done.stdout.split() == ["-U", "u1", "d1"], script
+
+
+def test_shell_examples_have_no_make_escaped_dollars():
+    """`$$` is how a Makefile writes `$`; typed into a shell it's the shell's process id."""
+    for page in _pages():
+        assert "$$" not in page.read_text(), page
+
+
 def test_links_to_repo_files_point_at_files_that_exist():
     for page in _pages():
         for path in REPO_LINK.findall(page.read_text()):
