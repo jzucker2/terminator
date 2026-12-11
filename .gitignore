@@ -27,3 +27,5 @@ docs/reference/
 docs/_extra/
 # make image-scan's copy of the image
 .image-scan/
+# the Google Cloud scripts' defaults (scripts/gcp/local.env.example)
+scripts/gcp/local.env

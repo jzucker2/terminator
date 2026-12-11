@@ -25,7 +25,7 @@ Use the Makefile. Run `make help` for the full list.
 | Shell scripts | `make scripts-check` (shellcheck via Docker; CI runs it too) |
 | Docs site | `make docs` (strict build), `make docs-serve` (http://localhost:8848), `make docs-linkcheck` |
 | Secrets | `make secrets-check` (every commit), `make docs-secrets-check` (the built site); gitleaks via Docker, CI runs both |
-| Image vulnerabilities | `make image-scan` (Trivy via Docker, pinned by digest; CI runs it, and weekly on the latest release) |
+| Image vulnerabilities | `make image-scan` (Trivy via Docker, pinned by digest; CI runs it, and on each release's published image and weekly) |
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
@@ -406,7 +406,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `exists` gets its not-found wording, from gcloud's own source, in `not_found` in
   `tests/fake_gcloud.py`, so the first-run tests check `exists` matches it. Read a secret's value strictly
   too (`secret_value`, `secret_differs`). They never change gcloud's configuration, and take the
-  project and region as arguments. Test changes in `tests/test_gcp_scripts.py`, against
+  project and region as arguments or from the gitignored `scripts/gcp/local.env` (read, never
+  sourced; arguments win). Test changes in `tests/test_gcp_scripts.py`, against
   `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
   gcloud installed run `GCLOUD_HELP_CHECK=1 uv run pytest tests/test_gcp_scripts.py`, which
   checks every command and flag against gcloud's own help. A new setting that's a secret goes

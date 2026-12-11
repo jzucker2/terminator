@@ -20,7 +20,8 @@ usage() {
 Usage: $0 --project PROJECT --region REGION [options]
 
   --name NAME        prefix of every resource (default: terminator)
-  --public-url URL   the address people use, if not the run.app one (as given to deploy.sh)
+  --public-url URL   the address people use, if not the run.app one (as given to
+                     deploy.sh; default: PUBLIC_URL= in local.env)
   --off              unsubscribe, and turn the webhook off (the API then sleeps when idle
                      again only after: deploy.sh ... --min-instances 0)
 EOF
@@ -58,9 +59,13 @@ update_both() {
 }
 
 # Each on its own line: a failure stops the script (inside another's arguments it wouldn't).
-url=$(public_url)
 token=$(webhook_token)
-WEBHOOK=$(webhook_url "$url" "$token")
+# The address, checked before anything is asked of Strava; not when turning it off, which needs
+# none, so a bad --public-url (or local.env's) can't stop that.
+if [[ -z $OFF ]]; then
+  url=$(public_url)
+  WEBHOOK=$(webhook_url "$url" "$token")
+fi
 current=$(strava_subscription)
 current_id=${current%% *}
 current_url=${current#* }

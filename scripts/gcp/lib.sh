@@ -7,14 +7,23 @@
 # arrays expanded as ${a[@]+"${a[@]}"} (set -u).
 #
 # Every script takes --project, --region and --name (default terminator, the prefix of every
-# resource it makes). They never change gcloud's own configuration, and never put a secret on
-# a command line (where it would show in `ps` and gcloud's logs): secrets go on stdin.
+# resource it makes), or reads them from local.env (see local.env.example), as deploy.sh and
+# strava-webhook.sh do --public-url. They never change gcloud's own configuration, and never put
+# a secret on a command line (where it would show in `ps` and gcloud's logs): secrets go on
+# stdin.
 
 set -euo pipefail
 
 PROJECT=""
 REGION=""
-NAME="terminator"
+NAME=""
+# --public-url's default from local.env (public_url uses it).
+LOCAL_PUBLIC_URL=""
+# Defaults for --project, --region, --name and --public-url, so they needn't be typed every
+# time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL) in scripts/gcp/local.env, which git
+# ignores. Arguments win over it. It's read, never sourced: nothing in it runs.
+# TERMINATOR_GCP_ENV names another file.
+LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
 # The rest of the arguments, for the script to read (common_args fills it).
 ARGS=()
 
@@ -23,7 +32,38 @@ die() {
   exit 1
 }
 
-# Reads --project, --region, --name and --help; anything else is left in ARGS.
+# PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give, and
+# LOCAL_PUBLIC_URL.
+read_local_env() {
+  [[ -f $LOCAL_ENV ]] || return 0
+  local line key value n=0 used=""
+  local pattern='^([A-Z_]+)=(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    [[ -z ${line//[[:space:]]/} || $line =~ ^[[:space:]]*# ]] && continue
+    [[ $line =~ $pattern ]] || die "$LOCAL_ENV line $n: expected KEY=value"
+    key=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    value=${value#\"}
+    value=${value%\"}
+    # None of these has spaces: one is most likely a comment after the value, kept by mistake.
+    [[ ! $value =~ [[:space:]] ]] ||
+      die "$LOCAL_ENV line $n: no spaces (comments go on a line of their own)"
+    case $key in
+      PROJECT) [[ -n $PROJECT ]] || { PROJECT=$value; used="${used:+$used, }project"; } ;;
+      REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
+      NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
+      PUBLIC_URL) LOCAL_PUBLIC_URL=$value ;;
+      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL" ;;
+    esac
+  done <"$LOCAL_ENV"
+  # Said every time, so a default never acts on a project unnoticed.
+  [[ -z $used ]] || echo "Using $used from $LOCAL_ENV: project $PROJECT, region $REGION." >&2
+}
+
+# Reads --project, --region, --name and --help; anything else is left in ARGS. Missing ones
+# come from local.env, if it has them.
 common_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -34,8 +74,10 @@ common_args() {
       *) ARGS+=("$1"); shift ;;
     esac
   done
-  [[ -n $PROJECT ]] || die "--project is required (usage: $0 --help)"
-  [[ -n $REGION ]] || die "--region is required (usage: $0 --help)"
+  read_local_env
+  NAME=${NAME:-terminator}
+  [[ -n $PROJECT ]] || die "--project is required, or PROJECT= in $LOCAL_ENV (usage: $0 --help)"
+  [[ -n $REGION ]] || die "--region is required, or REGION= in $LOCAL_ENV (usage: $0 --help)"
   [[ $NAME =~ ^[a-z][a-z0-9-]{1,18}[a-z0-9]$ ]] ||
     die "--name must be 3-20 lower-case letters, digits and dashes, starting with a letter"
   command -v gcloud >/dev/null || die "gcloud isn't installed: https://cloud.google.com/sdk/docs/install"
@@ -52,13 +94,15 @@ common_args() {
   WORKER="$NAME-worker"
   MIGRATE_JOB="$NAME-migrate"
   ADMIN_JOB="$NAME-admin"
-  # Settings kept in Secret Manager, each in a secret named after it (the Redis CA is mounted
-  # as a file instead). STRAVA_CLIENT_ID isn't secret, but there every job and service gets
-  # it the same way.
+  # Settings kept in Secret Manager, each in a secret named after it. STRAVA_CLIENT_ID isn't
+  # secret, but there every job and service gets it the same way.
   SECRET_SETTINGS=(SECRET_KEY TOKEN_ENCRYPTION_KEY STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET
     DATABASE_URL REDIS_URL STRAVA_WEBHOOK_VERIFY_TOKEN)
+  # Where setups before 0.31.0 kept Memorystore's CA, mounted as a file (worker pools can't
+  # mount secrets): it's in REDIS_URL now. deploy.sh removes the mount from the service, and
+  # teardown.sh deletes the secret.
   REDIS_CA_SECRET="$NAME-redis-ca"
-  REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
+  OLD_REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
   # A secret that exists while the API and worker still run with an older version of one of
   # the app's secrets (see restart_pending).
   RESTART_MARKER="$NAME-restart-pending"
@@ -146,13 +190,13 @@ restart_setting() {
   echo "SECRETS_UPDATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# --set-secrets for the app: each secret setting, and the Redis CA as a file.
+# --set-secrets for the app: each secret setting.
 secrets_flag() {
   local flag="" setting
   for setting in "${SECRET_SETTINGS[@]}"; do
     flag+="$setting=$(secret_name "$setting"):latest,"
   done
-  echo "$flag$REDIS_CA_PATH=$REDIS_CA_SECRET:latest"
+  echo "${flag%,}"
 }
 
 # The image, pulled through the Artifact Registry repository that mirrors ghcr.io.
@@ -160,10 +204,14 @@ image() {
   echo "$REGION-docker.pkg.dev/$PROJECT/$REPO/jzucker2/terminator:$1"
 }
 
-# The address people use: PUBLIC_URL if given (--public-url), else Cloud Run's for the service,
-# https://<service>-<project number>.<region>.run.app.
+# The address people use: PUBLIC_URL if given (--public-url, else PUBLIC_URL= in local.env),
+# else Cloud Run's for the service, https://<service>-<project number>.<region>.run.app.
 public_url() {
   local number
+  if [[ -z ${PUBLIC_URL:-} && -n $LOCAL_PUBLIC_URL ]]; then
+    PUBLIC_URL=$LOCAL_PUBLIC_URL
+    echo "Using public URL $PUBLIC_URL from $LOCAL_ENV." >&2
+  fi
   if [[ -n ${PUBLIC_URL:-} ]]; then
     [[ $PUBLIC_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
       die "--public-url must be an https:// address, like https://terminator.example.com"
@@ -191,7 +239,7 @@ webhook_token() {
   secret_value "$(secret_name STRAVA_WEBHOOK_VERIFY_TOKEN)"
 }
 
-# Percent-encodes $1 for a form field.
+# Percent-encodes $1 for a form field or a URL's query.
 urlencode() {
   local s=$1 out="" c i
   for ((i = 0; i < ${#s}; i++)); do

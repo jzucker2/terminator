@@ -50,13 +50,18 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   Action and some of its images were hijacked in March 2026, so never a moving tag). It fails on
   high and critical vulnerabilities that have a fix; ones without a fix are left out, since
   there's nothing to update to yet. `make image-scan image=ghcr.io/jzucker2/terminator:<version>`
-  scans a published image instead. Two places run it:
+  scans a published image instead. Three places run it:
   - CI, on every change, which catches a dependency update that brings one in.
-  - `.github/workflows/image-scan.yml`, every Monday, on the latest release's image, since
-    vulnerabilities are found after an image ships. If it fails, a rebuild usually fixes it:
-    Actions > Release > Run workflow (on `master`) rebuilds the current version's image, and
-    the Dockerfile installs Debian's security fixes as it builds. A fix in a Python package
-    needs the dependency updated (`uv lock --upgrade-package <name>`) and a new release.
+  - The Docker workflow, on each release's image as soon as it pushes it (a few minutes after
+    the release is published).
+  - `.github/workflows/image-scan.yml`, on the latest release's image every Monday and by hand
+    (Actions > Image scan > Run workflow), since vulnerabilities are found after an image
+    ships. If that image isn't on ghcr.io yet, it fails saying so.
+
+  If a scan of a release finds something, a rebuild usually fixes it: Actions > Release > Run
+  workflow (on `master`) rebuilds the current version's image (and scans it again), and the
+  Dockerfile installs Debian's security fixes as it builds. A fix in a Python package needs the
+  dependency updated (`uv lock --upgrade-package <name>`) and a new release.
 
   The runtime image has no `pip` (the app never uses it; uv installs everything), so its
   vendored copies of other packages aren't there to flag. A finding that doesn't apply goes in

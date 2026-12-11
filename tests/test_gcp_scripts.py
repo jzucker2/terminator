@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
+from redis import Redis
 
 from tests import fake_gcloud
 
@@ -60,14 +61,25 @@ class Cloud:
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "FAKE_LOG": str(self.log),
             "FAKE_STATE": str(self.state),
+            # The scripts' defaults file: never the repo's own scripts/gcp/local.env, which
+            # holds a real project if the user made one. Tests write this one when they need it.
+            "TERMINATOR_GCP_ENV": str(tmp / "local.env"),
         }
+        self.local_env = tmp / "local.env"
 
     def run(
-        self, script: str, *args: str, stdin: str = "", check: bool = True, **env: str
+        self,
+        script: str,
+        *args: str,
+        stdin: str = "",
+        check: bool = True,
+        base: bool = True,
+        **env: str,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a script, with BASE's --project and --region unless `base` is False."""
         self.log.write_text("")
         done = subprocess.run(  # noqa: S603 (our own scripts)
-            [BASH, str(SCRIPTS / script), *BASE, *args],
+            [BASH, str(SCRIPTS / script), *(BASE if base else []), *args],
             input=stdin,
             capture_output=True,
             text=True,
@@ -112,7 +124,7 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
     assert set(secrets) == {
         "terminator-secret-key", "terminator-token-encryption-key",
         "terminator-strava-client-id", "terminator-strava-client-secret",
-        "terminator-database-url", "terminator-redis-url", "terminator-redis-ca",
+        "terminator-database-url", "terminator-redis-url",
         "terminator-strava-webhook-verify-token",
         MARKER,  # nothing to restart yet: the first deploy clears it
     }  # fmt: skip
@@ -129,11 +141,15 @@ def test_setup_makes_everything_and_keeps_secrets_off_command_lines(cloud: Cloud
     )
     assert match, url
     db_password = match.group(1)
-    assert secrets["terminator-redis-url"] == (
+    redis_url = secrets["terminator-redis-url"]
+    assert redis_url.startswith(
         f"rediss://:{fake_gcloud.REDIS_AUTH}@{fake_gcloud.REDIS_HOST}:{fake_gcloud.REDIS_PORT}/0"
-        "?ssl_ca_certs=/secrets/redis-ca/ca.pem&ssl_cert_reqs=required&ssl_check_hostname=false"
+        "?ssl_cert_reqs=required&ssl_check_hostname=false&ssl_ca_data="
     )
-    assert secrets["terminator-redis-ca"] == fake_gcloud.REDIS_CA
+    # redis-py reads the CA from the URL itself: no file, which worker pools can't mount.
+    kwargs = Redis.from_url(redis_url).connection_pool.connection_kwargs
+    assert kwargs["ssl_ca_data"] == fake_gcloud.REDIS_CA
+    assert kwargs["ssl_cert_reqs"] == "required"
 
     # The database password went to Cloud SQL's API in the body, the token in a header file.
     (user,) = cloud.calls("curl")
@@ -312,7 +328,7 @@ def test_a_disabled_or_destroyed_secret_is_stored_again(cloud: Cloud, state: str
     error = f"FAILED_PRECONDITION: Secret Version [.../versions/2] is in {state} state."
     cloud.run("setup.sh", FAKE_ACCESS_ERROR=error)
     stored = {c["argv"][c["argv"].index("add") + 1] for c in cloud.where("add")}
-    assert {"terminator-redis-url", "terminator-redis-ca"} <= stored
+    assert "terminator-redis-url" in stored
     assert len(cloud.where("update")) == 2  # and the API and worker restart with them
 
 
@@ -413,6 +429,26 @@ def deploy(cloud: Cloud, *args: str) -> list[Call]:
     return cloud.calls()
 
 
+def test_deploy_wants_the_ca_in_redis_url(cloud: Cloud) -> None:
+    """A REDIS_URL from before 0.31.0 names a mounted CA file, which worker pools can't have."""
+    set_up(cloud)
+    state = json.loads(cloud.state.read_text())
+    state["secrets/terminator-redis-url"] = (
+        "rediss://:pw@10.0.0.3:6378/0?ssl_ca_certs=/secrets/redis-ca/ca.pem&ssl_cert_reqs=required"
+    )
+    cloud.state.write_text(json.dumps(state))
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
+    assert done.returncode != 0 and "run setup.sh again first" in done.stderr
+    assert cloud.where("deploy") == []
+    # An unreadable REDIS_URL stops it too, rather than skipping the check.
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False, FAKE_ACCESS_ERROR="DENIED")
+    assert done.returncode != 0 and "couldn't read the secret terminator-redis-url" in done.stderr
+    assert cloud.where("deploy") == []
+    cloud.run("setup.sh")  # rewrites it, and then the deploy goes ahead
+    assert "ssl_ca_data=" in cloud.secrets()["terminator-redis-url"]
+    deploy(cloud)
+
+
 def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> None:
     set_up(cloud)
     calls = deploy(cloud)
@@ -435,7 +471,12 @@ def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> Non
     for setting in ["SECRET_KEY", "TOKEN_ENCRYPTION_KEY", "STRAVA_CLIENT_ID", "DATABASE_URL",
                     "REDIS_URL"]:  # fmt: skip
         assert f"{setting}=terminator-{setting.lower().replace('_', '-')}:latest" in secrets
-    assert "/secrets/redis-ca/ca.pem=terminator-redis-ca:latest" in secrets
+    assert "redis-ca" not in secrets  # worker pools can't mount secrets as files
+    assert flag(job, "--set-secrets") == flag(worker, "--update-secrets") == secrets
+    # The service drops the CA file it mounted before 0.31.0; the worker pool never had it, and
+    # gcloud refuses any file path for one.
+    assert flag(service, "--remove-secrets") == "/secrets/redis-ca/ca.pem"
+    assert not any(a.startswith("--remove-secrets") for a in worker["argv"])
     env = flag(service, "--update-env-vars")
     url = "https://terminator-123456789012.us-central1.run.app"
     assert f"STRAVA_REDIRECT_URI={url}/api/v1/strava/callback" in env
@@ -919,3 +960,118 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
             if f not in help_text and f"--[no-]{f[2:]}" not in help_text and not negated:
                 missing.append(f"gcloud {' '.join(path)} {f}")
     assert not missing
+
+
+# --- Defaults from local.env ------------------------------------------------------------------
+
+
+def _project_region_service(cloud: Cloud) -> tuple[str, str, str]:
+    """What settings.sh acted on: gcloud's --project, the --region and the service's name."""
+    (call,) = cloud.where("services", "update")
+    argv = call["argv"]
+    project = argv[argv.index("--project") + 1]
+    return project, flag(call, "--region"), argv[argv.index("update") + 1]
+
+
+def test_defaults_come_from_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text(
+        '# my project\n\nPROJECT=file-proj\r\nREGION="europe-west1"\n  # indented comment\n'
+        "NAME=club\n"
+    )
+    done = cloud.run("settings.sh", "A=b", base=False)
+    assert _project_region_service(cloud) == ("file-proj", "europe-west1", "club")
+    # It says so, every time, so a default never acts on a project unnoticed.
+    assert "Using project, region, name from" in done.stderr
+    assert "project file-proj, region europe-west1" in done.stderr
+
+
+def test_arguments_win_over_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text("PROJECT=file-proj\nREGION=europe-west1\nNAME=club\n")
+    done = cloud.run("settings.sh", "A=b", "--name", "other")  # BASE's project and region
+    assert _project_region_service(cloud) == ("my-proj", "us-central1", "other")
+    assert "Using" not in done.stderr  # nothing came from the file
+
+
+def test_some_from_local_env(cloud: Cloud) -> None:
+    cloud.local_env.write_text("PROJECT=file-proj\n")
+    done = cloud.run("settings.sh", "A=b", "--region", "asia-east1", base=False)
+    assert _project_region_service(cloud) == ("file-proj", "asia-east1", "terminator")
+    assert "Using project from" in done.stderr
+
+
+def test_public_url_from_local_env(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=https://terminator.example.com/\n")
+    done = cloud.run("deploy.sh", "--version", "0.25.0")
+    (service,) = [c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"]]
+    redirect = "STRAVA_REDIRECT_URI=https://terminator.example.com/api/v1/strava/callback"
+    assert redirect in flag(service, "--update-env-vars")
+    assert "Using public URL https://terminator.example.com/ from" in done.stderr
+    # --public-url wins over it.
+    cloud.run("deploy.sh", "--version", "0.25.0", "--public-url", "https://other.example.com")
+    (service,) = [c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"]]
+    assert "https://other.example.com/api/v1/strava/callback" in flag(service, "--update-env-vars")
+
+
+def test_a_bad_public_url_in_local_env_doesnt_stop_turning_the_webhook_off(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=http://terminator.example.com\n")
+    done = cloud.run("strava-webhook.sh", "--off", check=False)
+    assert done.returncode == 0, done.stderr
+    assert "The webhook is off" in done.stdout
+
+
+def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=http://terminator.example.com\n")
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
+    assert done.returncode != 0 and "must be an https:// address" in done.stderr
+    assert cloud.where("deploy") == []
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("PROJECT file-proj\n", "line 1: expected KEY=value"),
+        ("PROJECT=p\nREGION=r\nTOKEN_ENCRYPTION_KEY=x\n", "line 3: TOKEN_ENCRYPTION_KEY isn't"),
+        ("PROJECT=p  # mine\n", "line 1: no spaces"),
+        ("project=p\n", "line 1: expected KEY=value"),
+    ],
+)
+def test_a_bad_local_env_stops_it(cloud: Cloud, content: str, message: str) -> None:
+    cloud.local_env.write_text(content)
+    done = cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.calls() == []
+
+
+def test_local_env_is_read_not_run(cloud: Cloud) -> None:
+    marker = cloud.tmp / "ran"
+    cloud.local_env.write_text(f"PROJECT=$(touch {marker})\nREGION=r\n")
+    cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert not marker.exists()
+
+
+def test_without_local_env_project_is_required(cloud: Cloud) -> None:
+    done = cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert done.returncode != 0
+    assert "--project is required, or PROJECT= in" in done.stderr
+
+
+def test_teardown_still_asks_for_the_project(cloud: Cloud) -> None:
+    """A default never stands in for typing the project to tear it down."""
+    cloud.local_env.write_text("PROJECT=file-proj\nREGION=europe-west1\n")
+    done = cloud.run("teardown.sh", base=False, check=False)
+    assert done.returncode != 0 and "--confirm file-proj" in done.stderr
+    assert cloud.where("delete") == []
+
+
+def test_local_env_is_ignored_by_git() -> None:
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "scripts/gcp/local.env"],  # noqa: S607
+        cwd=ROOT,
+        check=False,
+    )
+    assert ignored.returncode == 0
+    assert (SCRIPTS / "local.env.example").exists()

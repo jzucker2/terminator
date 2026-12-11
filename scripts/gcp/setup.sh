@@ -177,20 +177,19 @@ redis_port=$(gq redis instances describe "$REDIS" --region="$REGION" --format="v
 redis_auth=$(gq redis instances get-auth-string "$REDIS" --region="$REGION" --format="value(authString)")
 [[ $redis_auth =~ ^[A-Za-z0-9-]+$ ]] || die "unexpected characters in Memorystore's AUTH string"
 # Memorystore's CA is the instance's own, so it pins the server by itself; the app connects to
-# an IP address, so the host name check is off (ssl_check_hostname=false).
-redis_url=$(printf 'rediss://:%s@%s:%s/0?ssl_ca_certs=%s&ssl_cert_reqs=required&ssl_check_hostname=false' \
-  "$redis_auth" "$redis_host" "$redis_port" "$REDIS_CA_PATH")
-unset redis_auth
+# an IP address, so the host name check is off (ssl_check_hostname=false). The CA goes in the
+# URL itself (ssl_ca_data, which redis-py hands to the connection), not in a file: Cloud Run
+# worker pools can't mount secrets as files.
 redis_ca=$(gq redis instances describe "$REDIS" --region="$REGION" --format="value(serverCaCerts[0].cert)")
+[[ $redis_ca == "-----BEGIN CERTIFICATE-----"* ]] || die "no CA certificate from Memorystore"
+redis_url=$(printf 'rediss://:%s@%s:%s/0?ssl_cert_reqs=required&ssl_check_hostname=false&ssl_ca_data=%s' \
+  "$redis_auth" "$redis_host" "$redis_port" "$(urlencode "$redis_ca")")
+unset redis_auth
 if secret_differs "$(secret_name REDIS_URL)" "$redis_url"; then
   note_restart
   printf '%s' "$redis_url" | put_secret "$(secret_name REDIS_URL)"
 fi
 unset redis_url
-if secret_differs "$REDIS_CA_SECRET" "$redis_ca"; then
-  note_restart
-  printf '%s' "$redis_ca" | put_secret "$REDIS_CA_SECRET"
-fi
 
 # Grants are tied to the service account as it was when granted: after it's recreated (a
 # teardown with --keep-database, say), the secrets kept need granting again.
@@ -199,8 +198,6 @@ for setting in "${SECRET_SETTINGS[@]}"; do
   g secrets add-iam-policy-binding "$(secret_name "$setting")" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
 done
-g secrets add-iam-policy-binding "$REDIS_CA_SECRET" --member="serviceAccount:$SA" \
-  --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
 
 # The API and worker read secrets when they start: after one changed (in this run or an earlier
 # one whose restart failed), give both a new revision (note_restart in lib.sh). Before the
