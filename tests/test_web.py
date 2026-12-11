@@ -908,7 +908,12 @@ def test_the_docs_pages_templates_link_to_exist():
                 r"docs_url\(\s*'([^']*)'(?:\s*,\s*'([^']*)')?\s*\)", template.read_text()
             )
     assert ("webhooks", "checking-the-signature") in calls
+    generated = (root / "docs" / "_ext" / "generate.py").read_text()
     for page, anchor in calls:
+        if page.startswith("reference/"):  # written at build time by docs/_ext/generate.py
+            assert f'"{page.removeprefix("reference/")}.md"' in generated, page
+            assert not anchor, f"{page}: its headings aren't checked here"
+            continue
         md = root / "docs" / f"{page}.md"
         if not md.exists():
             md = root / "docs" / page / "index.md"

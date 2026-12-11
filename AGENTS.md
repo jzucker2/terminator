@@ -90,6 +90,8 @@ app/
   services/airnow.py    Air quality from AirNow (httpx, sync; jobs only). Key is in the URL.
   services/conditions.py  Which activities get weather/air quality, the lookups, the reads
   services/server_settings.py  Runtime switches superusers change (server_settings table)
+  services/config_view.py  Admin > Settings: each setting's value, default and source (never a
+                        secret's), and the switches
   services/webhooks.py  Users' outbound webhooks: add/list/remove (async), signed delivery
                         (sync; jobs only), and the private-address check
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
@@ -216,7 +218,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   covers every combination, so extend it when adding a source or a switch.
 - **Server settings** (`services/server_settings.py`): runtime switches superusers change (a
   key in `DEFAULTS`, no migration needed), as opposed to `Settings` from the environment. Read
-  them in the request or job that needs them; never cache them in a process.
+  them in the request or job that needs them; never cache them in a process. A new one gets a
+  line in `DESCRIPTIONS`, for Admin > Settings.
 - **Job failure modes**: docs/jobs.md ("How jobs run, and what happens when something fails") says
   which service holds what and what happens when the API, worker or Redis dies, restarts or
   updates. Keep it true: update its text and table whenever you change how jobs are queued or
@@ -385,7 +388,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   too (e.g. the settings table in docs/follow-ups.md). `tests/test_env_examples.py` fails
   when an example misses a setting, names one that doesn't exist, or shows a default that
   isn't the real one; a setting operators shouldn't change goes in its `INTERNAL` set, and
-  one an example leaves out on purpose in `NOT_IN`, each with the reason.
+  one an example leaves out on purpose in `NOT_IN`, each with the reason. Admin > Settings
+  (`services/config_view.py`) shows every setting's value to superusers: a new one is a
+  `SecretStr` (shown only as set or not), in `config_view.HIDDEN` (holds a password without
+  being a secret, as `DATABASE_URL` does), or in `SHOWN` in `tests/test_admin_settings.py`,
+  which fails until it's one of the three.
 - **Reverse proxies** (`docs/deploy/proxy/`, `docs/deploy/reverse-proxy.md`): the three setups
   do the same things (HTTPS, `FORWARDED_ALLOW_IPS` set to exactly the proxy network's subnet,
   `SECURE_COOKIES=true`, the API's port unpublished, `/metrics` blocked, 1 MB requests);

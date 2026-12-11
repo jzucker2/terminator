@@ -143,6 +143,9 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .narrow { max-width: 420px; margin: 2rem auto; }
 .muted { color: var(--muted); }
 .nowrap { white-space: nowrap; }
+/* Admin › Settings: long values (URLs, lists) wrap; each setting's description under its name. */
+.settings-table code { overflow-wrap: anywhere; }
+.settings-table .setting-note { font-size: 0.85rem; }
 .scroll { overflow-x: auto; }
 
 .flash { padding: 0.6rem 0.9rem; border-radius: 8px; margin: 0 0 1rem; }
