@@ -89,6 +89,11 @@ Refused requests (a wrong token, another subscription) count in `http_requests_t
 token or subscription change without subscribing again, Strava's own events are refused, and
 pushes stop until you do.
 
+On Google Cloud, if Prometheus scrapes the API, run it as one instance
+(`deploy.sh ... --max-instances 1`, kept by later deploys): bursts of events could otherwise
+start a second one, and scrapes would reach either. See
+[Hosting on Google Cloud](deploy/google-cloud.md#logs-and-metrics).
+
 ## On a server (the compose stack)
 
 With the stack from [Deploying](deploy/index.md) behind a [reverse proxy](deploy/reverse-proxy.md)

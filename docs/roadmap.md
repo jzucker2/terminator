@@ -166,7 +166,7 @@ Bigger features, roughly in order:
   [Deleting an account](accounts.md#deleting-an-account), and
   [Deleting a superuser](accounts.md#deleting-a-superuser) for what more goes with one.
 - [x] **Strava's brand guidelines** (0.29.0): Strava's own "Connect with Strava" button on the
-  Account page, "Powered by Strava" in every page's footer (black, or white in dark mode), and
+  Integrations page (Account until 0.34.0), "Powered by Strava" in every page's footer (black, or white in dark mode), and
   "View on Strava" links in Strava's orange (`#FC5200`), as
   [the guidelines](https://developers.strava.com/guidelines/) ask.
 - [x] **A privacy policy** (0.29.0): `/privacy` on every server, public and linked from the
@@ -208,10 +208,17 @@ Bigger features, roughly in order:
   dated check-ins (pain, how it feels, a note) and its course beside that day's activities
   ([Injuries](injuries.md)). Only for its user, deleted with the account, never sent on;
   a current injury's page suggests pausing workouts in the rotation.
-- [ ] **A clearer top bar**: redo the navigation and Log out at the top of every page so
-  it's easier to take in at a glance, combining some of its items (it's grown to eight links
-  plus Admin and Log out, and scrolls sideways on phones). What exactly to combine is to be
-  decided when we start it.
+- [x] **A clearer top bar** (0.34.0): the bar keeps the everyday pages (Home, Activities,
+  Totals, Gear, Rotation, Injuries); Integrations, Settings, Admin and Log out moved into a
+  menu behind a round avatar with your initials at the top right. Account became
+  **Integrations**, with Strava as its first section. See [Web GUI](web-gui.md#the-top-bar).
+- [ ] **Profile pictures**: let people replace the initials on their avatar with a picture of
+  their own. Where it's kept matters: in Postgres (a small `bytea` per user, which every
+  deployment already has, Cloud Run included, where the container's disk doesn't last) rather
+  than a disk volume or a bucket, which would be a new thing to run and back up. An upload
+  can't be trusted, so it needs checking and re-encoding (a new dependency such as Pillow),
+  resizing to a small square, a size limit, a route that serves it only to its user (with
+  the CSP's `img-src 'self'`), deleting it with the account, and a line on the privacy page.
 - [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
   - **An exercise library**: start from an open data set rather than writing our own, such as
     [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of

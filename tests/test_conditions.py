@@ -572,7 +572,7 @@ async def test_new_activities_from_a_sync_are_followed_up(client, sources, monke
     )
     monkeypatch.setattr(strava, "new_client", fake)
     await link_strava(client)
-    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client)})
     assert r.status_code == 303
     [weather] = _rows(ActivityWeather)
     [air] = _rows(ActivityAirQuality)

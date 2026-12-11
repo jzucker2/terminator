@@ -119,7 +119,7 @@ async def test_rename_here_only_survives_syncs(linked, fake):
     assert "Mine" in page.text and "On Strava it" in page.text
 
     # A full sync rewrites Strava's fields, but not the local name.
-    await linked.post("/account/sync", data={"csrf": csrf(linked), "full": "true"})
+    await linked.post("/integrations/strava/sync", data={"csrf": csrf(linked), "full": "true"})
     stored = _activity(2)
     assert stored.name == "Morning Run" and stored.local_name == "Mine"
     assert "Mine" in (await linked.get("/activities")).text
@@ -211,7 +211,7 @@ async def test_dialog_for_htmx_page_without(linked, fake):
 
 async def test_allowing_edits_relinks_without_a_backfill(linked, fake):
     activity = _activity(2)
-    r = await linked.get(f"/account/strava/connect?write=true&next=/activities/{activity.id}")
+    r = await linked.get(f"/integrations/strava/connect?write=true&next=/activities/{activity.id}")
     url = r.headers["location"]
     assert fake.calls[-1][1]["scope"][-1] == "activity:write"
     state = parse_qs(urlparse(url).query)["state"][0]

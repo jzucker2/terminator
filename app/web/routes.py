@@ -218,17 +218,17 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
         "error",
-        "Strava hasn't allowed edits yet. Allow editing on the Account page, then try again.",
+        "Strava hasn't allowed edits yet. Allow editing on the Integrations page, then try again.",
     ),
     "edit_refused": (
         "error",
-        "Strava refused the change. Allow editing on the Account page again, then retry.",
+        "Strava refused the change. Allow editing on the Integrations page again, then retry.",
     ),
     "edit_not_found": ("error", "Strava doesn't have that activity any more."),
     "edit_rate_limited": ("error", "Strava's rate limit is used up. Try again in a while."),
     "strava_revoked": (
         "error",
-        "Strava no longer allows this app access. Link Strava again on the Account page.",
+        "Strava no longer allows this app access. Link Strava again on the Integrations page.",
     ),
     "edit_failed": ("error", "Changing it on Strava failed. Nothing changed; please try again."),
     "edited": ("ok", "Changed on Strava and here."),
@@ -357,6 +357,15 @@ def _injury_where(injury: Any) -> str:
     return ""
 
 
+def _initials(user: User) -> str:
+    """The letters on someone's avatar: the first and last of their name's words ("Ada
+    Lovelace" is AL), or their email's first letter without a name."""
+    words = (user.full_name or "").split()
+    if not words:
+        return user.email[:1].upper()
+    return (words[0][:1] + (words[-1][:1] if len(words) > 1 else "")).upper()
+
+
 def _preset_icon(name: str | None) -> Markup:
     """The icon for a name preset, or nothing: only the default presets have one."""
     symbol = icons.preset_icon(name)
@@ -370,6 +379,7 @@ templates.env.globals.update(
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,
     injury_where=_injury_where,
+    initials=_initials,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
@@ -706,7 +716,7 @@ async def register(
         )
     auth_events.signup(request, "success")
     log.info("web.registered", user_id=str(user.id))
-    response = redirect("/account", "welcome")
+    response = redirect("/integrations", "welcome")
     start_session(response, user)
     return response
 
@@ -1667,7 +1677,7 @@ async def gear_item_page(
     )
 
 
-# --- Account and sync ---------------------------------------------------------------
+# --- Integrations (Strava) and sync ---------------------------------------------------------------
 
 
 async def _account(session: SessionDep, user: User) -> StravaAccount | None:
@@ -1677,7 +1687,15 @@ async def _account(session: SessionDep, user: User) -> StravaAccount | None:
 
 
 @router.get("/account")
-async def account_page(
+async def old_account(request: Request) -> RedirectResponse:
+    """Integrations was Account until 0.34.0: old bookmarks and links go there (a browser that
+    went to Strava from the old page comes back to /account)."""
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(f"/integrations{query}", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/integrations")
+async def integrations_page(
     request: Request,
     session: SessionDep,
     user: WebUser,
@@ -1688,7 +1706,7 @@ async def account_page(
     summary = await run_in_threadpool(job_service.summarize, queue, JobFilters(user_id=user.id), 10)
     return render(
         request,
-        "account.html",
+        "integrations.html",
         user,
         account=account,
         can_write=account is not None and strava.can_write(account),
@@ -1697,10 +1715,10 @@ async def account_page(
     )
 
 
-@router.get("/account/strava/connect")
+@router.get("/integrations/strava/connect")
 async def strava_connect(user: WebUser, write: bool = False, next: str | None = None) -> Response:
     """Send the browser to Strava's consent page. `write` also asks to edit activities.
-    Afterwards the browser returns to `next` (a path here), or Account."""
+    Afterwards the browser returns to `next` (a path here), or Integrations."""
     state = create_token(user.id, "strava_state", timedelta(seconds=RETURN_COOKIE_MAX_AGE_S))
     response = RedirectResponse(
         strava.authorization_url(state, write=write), status_code=status.HTTP_303_SEE_OTHER
@@ -1708,7 +1726,7 @@ async def strava_connect(user: WebUser, write: bool = False, next: str | None = 
     # The callback (an API route) sends the browser back here when it's done.
     response.set_cookie(
         RETURN_COOKIE,
-        safe_next(next, "/account"),
+        safe_next(next, "/integrations"),
         max_age=RETURN_COOKIE_MAX_AGE_S,
         httponly=True,
         secure=get_settings().secure_cookies,
@@ -1717,7 +1735,7 @@ async def strava_connect(user: WebUser, write: bool = False, next: str | None = 
     return response
 
 
-@router.post("/account/sync", dependencies=[CSRFChecked])
+@router.post("/integrations/strava/sync", dependencies=[CSRFChecked])
 async def strava_sync(
     session: SessionDep,
     user: WebUser,
@@ -1725,7 +1743,7 @@ async def strava_sync(
     full: Annotated[bool, Form()] = False,
 ) -> Response:
     if await _account(session, user) is None:
-        return redirect("/account", "not_linked")
+        return redirect("/integrations", "not_linked")
     queued = enqueue_once(
         queue,
         jobs.strava_sync_key(user.id),
@@ -1737,7 +1755,7 @@ async def strava_sync(
         retry=jobs.SYNC_RETRY,
     )
     msg = "sync_queued" if queued.created else "sync_running"
-    return redirect("/account", msg, job=queued.job_id)
+    return redirect("/integrations", msg, job=queued.job_id)
 
 
 def _own_job(queue: QueueDep, job_id: str, user: User) -> dict[str, Any] | None:
@@ -1759,7 +1777,7 @@ def _own_job(queue: QueueDep, job_id: str, user: User) -> dict[str, Any] | None:
     }
 
 
-@router.get("/account/jobs/{job_id}")
+@router.get("/integrations/jobs/{job_id}")
 async def job_fragment(request: Request, user: WebUser, queue: QueueDep, job_id: str) -> Response:
     """The job status box. HTMX polls it while the job is active."""
     found = await run_in_threadpool(_own_job, queue, job_id, user)
@@ -1768,10 +1786,10 @@ async def job_fragment(request: Request, user: WebUser, queue: QueueDep, job_id:
     return render(request, "_job.html", user, job=found)
 
 
-@router.post("/account/strava/unlink", dependencies=[CSRFChecked])
+@router.post("/integrations/strava/unlink", dependencies=[CSRFChecked])
 async def strava_unlink(session: SessionDep, user: WebUser) -> Response:
     if await _account(session, user) is None:
-        return redirect("/account", "not_linked")
+        return redirect("/integrations", "not_linked")
 
     def _revoke() -> bool:
         with sync_session() as sync:
@@ -1781,8 +1799,8 @@ async def strava_unlink(session: SessionDep, user: WebUser) -> Response:
         await run_in_threadpool(_revoke)
     except Exception:
         log.warning("strava.deauthorize_failed", user_id=str(user.id), exc_info=True)
-        return redirect("/account", "unlink_failed")
-    return redirect("/account", "strava_unlinked")
+        return redirect("/integrations", "unlink_failed")
+    return redirect("/integrations", "strava_unlinked")
 
 
 # --- Settings -----------------------------------------------------------------------

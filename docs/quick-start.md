@@ -14,5 +14,6 @@ You need Docker (with Compose), [uv](https://docs.astral.sh/uv/) and `make`.
    make up           # db, redis, migrations, api, worker
    ```
 
-4. Open <http://localhost:8847/> for the web GUI (sign up, then link Strava from Account),
+4. Open <http://localhost:8847/> for the web GUI (sign up, then link Strava from Integrations, in the menu behind your
+   initials at the top right),
    or <http://localhost:8847/docs> for the API.

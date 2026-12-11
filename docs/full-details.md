@@ -99,7 +99,7 @@ versions existed are version 1.
   then wait for that time. This is rare.
 - **The oldest rows are left out.** Activities stored before `athlete_id` existed (it's
   empty for them) are never chosen by backfills. The button still fetches their details.
-- **Account › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
+- **Integrations › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
   details jobs.
 - **The overnight trickle shares the day's start times.** It counts towards
   `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave

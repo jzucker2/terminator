@@ -21,22 +21,35 @@
   <header class="top">
     <a class="brand" href="/"><img class="brand-icon" src="{{ static_url("favicon.svg") }}" alt="" width="28" height="28"><span class="brand-name">{{ project_name }}</span></a>
     {% if user %}
+    {% set here = request.url.path %}
     <nav>
-      {% set here = request.url.path %}
       <a href="/" {% if here == '/' %}aria-current="page"{% endif %}>Home</a>
       <a href="/activities" {% if here.startswith('/activities') %}aria-current="page"{% endif %}>Activities</a>
       <a href="/totals" {% if here.startswith('/totals') %}aria-current="page"{% endif %}>Totals</a>
       <a href="/gear" {% if here.startswith('/gear') %}aria-current="page"{% endif %}>Gear</a>
       <a href="/rotation" {% if here.startswith('/rotation') %}aria-current="page"{% endif %}>Rotation</a>
       <a href="/injuries" {% if here.startswith('/injuries') %}aria-current="page"{% endif %}>Injuries</a>
-      <a href="/account" {% if here.startswith('/account') %}aria-current="page"{% endif %}>Account</a>
-      <a href="/settings" {% if here.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
-      {% if user.is_superuser %}<a href="/admin" class="admin-link" {% if here.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>{% endif %}
     </nav>
-    <form method="post" action="/logout" class="logout">
-      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-      <button type="submit" class="logout-btn" data-confirm="Log out?" data-confirm-detail="You'll need your password to log in again on this browser.">Log out</button>
-    </form>
+    {#- The profile menu: a <details>, so it opens without JavaScript; app.js closes it on a
+        click outside or Esc. #}
+    {% set in_menu = here.startswith('/integrations') or here.startswith('/settings') or here.startswith('/admin') %}
+    <details class="profile">
+      <summary class="avatar{% if in_menu %} current{% endif %}" title="{{ user.full_name or user.email }}"><span aria-hidden="true">{{ initials(user) }}</span><span class="visually-hidden">Account menu</span></summary>
+      <div class="profile-menu">
+        <div class="profile-head">
+          <span class="avatar large" aria-hidden="true">{{ initials(user) }}</span>
+          {% if user.full_name %}<strong>{{ user.full_name }}</strong>{% endif %}
+          <span class="muted profile-email">{{ user.email }}</span>
+        </div>
+        <a href="/integrations" {% if here.startswith('/integrations') %}aria-current="page"{% endif %}>Integrations</a>
+        <a href="/settings" {% if here.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
+        {% if user.is_superuser %}<a href="/admin" class="admin-link" {% if here.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>{% endif %}
+        <form method="post" action="/logout" class="logout">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="logout-btn" data-confirm="Log out?" data-confirm-detail="You'll need your password to log in again on this browser.">Log out</button>
+        </form>
+      </div>
+    </details>
     {% endif %}
   </header>
   <main>

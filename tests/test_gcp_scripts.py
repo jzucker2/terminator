@@ -534,6 +534,18 @@ def test_deploy_leaves_the_apis_minimum_instances_alone_unless_given(cloud: Clou
     assert flag(service, "--min-instances") == "0"
 
 
+def test_deploy_keeps_the_apis_maximum_instances_unless_given(cloud: Cloud) -> None:
+    """A new service gets 2; --max-instances 1 (for Prometheus) then lasts through deploys."""
+    set_up(cloud)
+
+    def service_of(*args: str) -> Call:
+        return next(c for c in deploy(cloud, *args) if c["argv"][2:4] == ["run", "deploy"])
+
+    assert flag(service_of(), "--max-instances") == "2"  # the first deploy
+    assert flag(service_of("--max-instances", "1"), "--max-instances") == "1"
+    assert not [a for a in service_of()["argv"] if a.startswith("--max-instances")]
+
+
 def test_deploy_stops_if_it_cant_read_the_project_number(cloud: Cloud) -> None:
     """Rather than deploy with a run.app address missing it (STRAVA_REDIRECT_URI)."""
     set_up(cloud)

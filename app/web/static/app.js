@@ -1,6 +1,6 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
-// modals, the "Are you sure?" step, banners that go away, "select all" checkboxes and the
-// offline page.
+// modals, the "Are you sure?" step, banners that go away, "select all" checkboxes, closing the
+// profile menu by clicking outside it, and the offline page.
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -119,3 +119,17 @@ document.addEventListener(
   },
   true,
 );
+
+// The profile menu (base.html) is a <details>: close it on a click outside it, or on Esc
+// (focus goes back to its button).
+const profile = document.querySelector("details.profile");
+if (profile) {
+  document.addEventListener("click", (event) => {
+    if (profile.open && !profile.contains(event.target)) profile.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !profile.open) return;
+    profile.open = false;
+    profile.querySelector("summary").focus();
+  });
+}
