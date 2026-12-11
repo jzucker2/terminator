@@ -177,15 +177,6 @@ def _pages() -> list[Path]:
     return pages
 
 
-def _pages() -> list[Path]:
-    """The hand-written pages (not the generated reference, not a build)."""
-    return [
-        p
-        for p in DOCS.rglob("*.md")
-        if not p.is_relative_to(DOCS / "_build") and not p.is_relative_to(DOCS / "reference")
-    ]
-
-
 def test_server_psql_uses_the_databases_own_names(tmp_path: Path):
     """`docker compose exec db sh -c '...'` runs in the db container, whose POSTGRES_USER and
     POSTGRES_DB are the stack's (from .env, `app` by default): the command must use those,
