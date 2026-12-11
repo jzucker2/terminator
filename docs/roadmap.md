@@ -139,9 +139,10 @@ Bigger features, roughly in order:
   them), as are the service worker's scope, the manifest and the cookies' path. It would need
   a `ROOT_PATH` setting, every one of those built from it (`url_for`, or a prefix in
   templates and redirects), and tests that the GUI works under a prefix.
-- [ ] **`setup.sh` reads secrets strictly**: `secret_differs` (scripts/gcp/setup.sh) counts any
-  failure to read a secret as "different", so a passing error (a network blip) writes an
-  identical new version and restarts the API and worker for nothing. Like `restart_pending`,
-  only "not found" and a disabled or destroyed latest version should count, and anything else
-  stop with gcloud's message. Waits for a run against a real project, to see how gcloud words
-  those errors: a wrong guess would stop setup when it shouldn't.
+- [x] **`setup.sh` reads secrets strictly** (0.27.0): `secret_differs` (scripts/gcp/setup.sh)
+  used to count any failure to read a secret as "different", so a passing error (a network
+  blip) wrote an identical new version and restarted the API and worker for nothing. Like
+  `restart_pending`, only "not found" and a disabled or destroyed latest version count now,
+  and anything else stops with gcloud's message. Those messages are matched as gcloud words
+  them (`NOT_FOUND`, `is in DISABLED state`), not yet seen from a real project: if one is
+  worded otherwise, setup stops showing it, and running it again is safe.

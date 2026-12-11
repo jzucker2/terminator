@@ -278,6 +278,33 @@ def test_setup_stops_if_it_cant_tell_whether_a_restart_is_pending(cloud: Cloud) 
     assert done.returncode != 0 and "couldn't check" in done.stderr
 
 
+def test_setup_stops_if_it_cant_read_a_secret(cloud: Cloud) -> None:
+    """A passing error isn't "different": it would store the same value again and restart
+    the API and worker for nothing."""
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    done = cloud.run(
+        "setup.sh", check=False, FAKE_ACCESS_ERROR="UNAVAILABLE: the service is unavailable"
+    )
+    assert done.returncode != 0
+    assert "couldn't read the secret terminator-redis-url: " in done.stderr
+    assert "UNAVAILABLE" in done.stderr
+    assert cloud.secrets() == before and MARKER not in before
+    assert not cloud.where("add") and not cloud.where("update")
+
+
+@pytest.mark.parametrize("state", ["DISABLED", "DESTROYED"])
+def test_a_disabled_or_destroyed_secret_is_stored_again(cloud: Cloud, state: str) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    error = f"FAILED_PRECONDITION: Secret Version [.../versions/2] is in {state} state."
+    cloud.run("setup.sh", FAKE_ACCESS_ERROR=error)
+    stored = {c["argv"][c["argv"].index("add") + 1] for c in cloud.where("add")}
+    assert {"terminator-redis-url", "terminator-redis-ca"} <= stored
+    assert len(cloud.where("update")) == 2  # and the API and worker restart with them
+
+
 def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:
     done = cloud.run("setup.sh", "--strava-client-id", "1", stdin="", check=False)
     assert done.returncode != 0 and "no Strava client secret" in done.stderr
