@@ -46,7 +46,7 @@
 <section class="card" id="course">
   <h2>Course</h2>
   {% if course %}
-  <p class="muted">Each day with a check-in or an activity, newest first{% if (((injury.ended_on or today) - injury.started_on).days + 1) > course_days %} (the last {{ course_days }} days of it){% endif %}.</p>
+  <p class="muted">Each day with a check-in or an activity, newest first.{% if activities_from %} Activities are shown from {{ activities_from.strftime("%-d %b %Y") }} (the last {{ course_days }} days); every check-in is listed.{% endif %}</p>
   <div class="scroll">
   <table class="course-table">
     <thead><tr><th>Date</th><th>Check-ins</th><th>Activities</th></tr></thead>

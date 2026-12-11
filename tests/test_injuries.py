@@ -114,6 +114,23 @@ async def test_changes_are_checked_too(client, auth_headers):
     assert (body["name"], body["started_on"]) == ("Sprained ankle", _ago(10))  # unchanged
 
 
+async def test_it_cant_start_after_its_first_check_in(client, auth_headers):
+    injury = await _create(client, auth_headers)  # started 10 days ago
+    url = f"{API}/{injury['id']}"
+    r = await client.post(
+        f"{url}/check-ins", headers=auth_headers, json={"pain": 5, "checked_on": _ago(6)}
+    )
+    check_in = r.json()["id"]
+    r = await client.patch(url, headers=auth_headers, json={"started_on": _ago(5)})
+    assert r.status_code == 422 and "after its first check-in (3 Dec 2026)" in r.text
+    for day in (6, 8, 12):  # on the check-in's day, or before it
+        r = await client.patch(url, headers=auth_headers, json={"started_on": _ago(day)})
+        assert r.status_code == 200, day
+    await client.delete(f"{url}/check-ins/{check_in}", headers=auth_headers)
+    r = await client.patch(url, headers=auth_headers, json={"started_on": _ago(2)})
+    assert r.status_code == 200  # no check-ins left to leave out
+
+
 async def test_at_most_so_many(client, auth_headers, monkeypatch):
     monkeypatch.setattr(injuries, "MAX_PER_USER", 1)
     await _create(client, auth_headers)
@@ -340,3 +357,38 @@ async def test_gui_needs_csrf_and_its_owner(client, app):
         assert (await other.get(url)).status_code == 404
         r = await other.post(f"{url}/delete", data={"csrf": csrf(other)})
         assert r.status_code == 404
+
+
+async def test_every_check_in_is_in_the_course_and_can_be_deleted(client):
+    await signup(client)
+    r = await client.post(
+        "/injuries", data={"name": "Old knee", "started_on": _ago(500), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    for days_ago in (450, 1):
+        r = await client.post(
+            f"{url}/check-ins",
+            data={"checked_on": _ago(days_ago), "pain": "3", "csrf": csrf(client)},
+        )
+        assert r.status_code == 303
+    _activity(450, "Long ago run")  # more than a year back: not shown
+    _activity(2, "Recent run")
+    page = (await client.get(url)).text
+    assert len(re.findall(r"/check-ins/[0-9a-f-]+/delete", page)) == 2  # both, deletable
+    assert ">Recent run</a>" in page and "Long ago run" not in page
+    assert "Activities are shown from 9 Dec 2025 (the last 366 days)" in page
+
+
+async def test_the_note_follows_a_late_check_in(client):
+    await signup(client)
+    # Over after 11 days, more than a year ago; a check-in today moves the window to today.
+    r = await client.post(
+        "/injuries",
+        data={"name": "Wrist", "started_on": _ago(400), "ended_on": _ago(390),
+              "csrf": csrf(client)},
+    )  # fmt: skip
+    url = r.headers["location"].split("?")[0]
+    assert "Activities are shown from" not in (await client.get(url)).text
+    r = await client.post(f"{url}/check-ins", data={"pain": "1", "csrf": csrf(client)})
+    assert r.status_code == 303
+    assert "Activities are shown from 9 Dec 2025" in (await client.get(url)).text

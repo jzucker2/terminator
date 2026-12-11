@@ -18,8 +18,9 @@ once a day too; delete one you got wrong.
 
 An injury's page shows its **course**: each day with a check-in or an activity, newest first,
 the check-ins beside that day's activities, so you can see how a run or a workout went with
-it. It runs from the day the injury started to the day it was over (today while it lasts),
-or to its last check-in if that's later, at most a year of it. Dates are in the server's
+it. Every check-in is listed. Activities are shown from the day the injury started to the day
+it was over (today while it lasts), or to its last check-in if that's later: at most the last
+year of that, and the page says from when if it's less than all of it. Dates are in the server's
 `TIMEZONE`, as everywhere else.
 
 When it's over, "It's over today" on its page ends it today; or set the day it was over in
@@ -55,7 +56,8 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 | `POST /injuries/{id}/check-ins` | Check in: `checked_on` (today if left out), `pain`, `feeling`, `note`; at least one of the last three |
 | `DELETE /injuries/{id}/check-ins/{check_in_id}` | Delete a check-in |
 
-Dates can't be after today, and an injury can't be over before it started (`422`). At most 200
+Dates can't be after today, an injury can't be over before it started, and its start can't
+move past its first check-in (delete that check-in first) (`422`). At most 200
 injuries each, and 1,000 check-ins an injury. See the [API reference](reference/api.md) for
 every field.
 

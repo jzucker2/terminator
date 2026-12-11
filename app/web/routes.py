@@ -1349,14 +1349,19 @@ async def _injury_page(
 ) -> Response:
     """An injury: its course (check-ins beside each day's activities), a check-in form, and
     its details to edit (`form`: as given on an error)."""
+    details = await injuries.detail(session, injury)
+    last_check_in = details.check_ins[0].checked_on if details.check_ins else None
+    activities_from, _ = injuries.activities_from(injury, last_check_in)
     return render(
         request,
         "injury.html",
         user,
         status_code=status.HTTP_400_BAD_REQUEST if error or check_in_error else status.HTTP_200_OK,
-        injury=await injuries.detail(session, injury),
+        injury=details,
         course=await injuries.course(session, injury),
         course_days=injuries.COURSE_DAYS,
+        # Set when the course leaves out activities from the injury's first days.
+        activities_from=activities_from if activities_from > injury.started_on else None,
         has_rotation=bool(rotation.rules(user).days),
         injury_error=error,
         check_in_error=check_in_error,

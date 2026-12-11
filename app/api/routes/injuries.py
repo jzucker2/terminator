@@ -60,7 +60,8 @@ async def read_injury(injury_id: uuid.UUID, session: SessionDep, user: CurrentUs
 async def update_injury(
     injury_id: uuid.UUID, body: InjuryUpdate, session: SessionDep, user: CurrentUser
 ) -> InjuryDetail:
-    """Change the fields given. `ended_on` set: it's over; `null`: current again."""
+    """Change the fields given. `ended_on` set: it's over; `null`: current again. It can't
+    start after its first check-in (422)."""
     injury = await _owned(session, user, injury_id)
     try:
         await injuries.update(session, injury, body)
@@ -79,8 +80,9 @@ async def delete_injury(injury_id: uuid.UUID, session: SessionDep, user: Current
 async def read_course(
     injury_id: uuid.UUID, session: SessionDep, user: CurrentUser
 ) -> list[CourseDay]:
-    """The injury's course: each date with check-ins or activities, newest first, from its
-    start to its end (today while it lasts), at most a year of it. Dates are in the server's
+    """The injury's course: each date with check-ins or activities, newest first. Every
+    check-in is listed; activities from its start to its end (today while it lasts, or its last
+    check-in if later), at most the last 366 days of that. Dates are in the server's
     TIMEZONE."""
     return await injuries.course(session, await _owned(session, user, injury_id))
 

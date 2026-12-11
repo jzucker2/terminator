@@ -33,7 +33,8 @@ from app.models.injury import (
 
 MAX_PER_USER = 200
 MAX_CHECK_INS = 1000  # per injury
-# How far back an injury's course reaches, from its end (or today, or its last check-in).
+# How far back an injury's course shows activities, from its end (or today, or its last
+# check-in). Its check-ins are all listed.
 COURSE_DAYS = 366
 
 
@@ -142,7 +143,8 @@ async def create(session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate) -
 
 
 async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -> Injury:
-    """Change the fields given (`ended_on: None` makes it current again). Raises InjuryError."""
+    """Change the fields given (`ended_on: None` makes it current again). It can't start after
+    its first check-in. Raises InjuryError."""
     given = changes.model_dump(exclude_unset=True)
     if "name" in given:
         name = _tidy(given["name"])
@@ -154,7 +156,22 @@ async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -
             given[field] = _tidy(given[field])
     if given.get("started_on", injury.started_on) is None:
         raise InjuryError("Say when it started.")
-    _check_dates(given.get("started_on", injury.started_on), given.get("ended_on", injury.ended_on))
+    started_on = given.get("started_on", injury.started_on)
+    _check_dates(started_on, given.get("ended_on", injury.ended_on))
+    if started_on > injury.started_on:
+        # Check-ins can't be before it started: moving the start past one would leave it out.
+        first = (
+            await session.exec(
+                select(func.min(InjuryCheckIn.checked_on)).where(
+                    col(InjuryCheckIn.injury_id) == injury.id
+                )
+            )
+        ).one()
+        if first is not None and started_on > first:
+            raise InjuryError(
+                f"It can't start after its first check-in ({first:%-d %b %Y}): delete that "
+                "check-in first, or start it on or before then."
+            )
     for field, value in given.items():
         setattr(injury, field, value)
     session.add(injury)
@@ -203,15 +220,23 @@ async def delete_check_in(session: AsyncSession, injury: Injury, check_in_id: uu
     return True
 
 
-async def course(session: AsyncSession, injury: Injury) -> list[CourseDay]:
-    """Each date with check-ins or activities, newest first: from the injury's start to its end
-    (or today while it lasts, or its last check-in if later), at most COURSE_DAYS of it. Dates
-    are in the server's TIMEZONE."""
-    details = await detail(session, injury)
+def activities_from(injury: Injury, last_check_in: date | None) -> tuple[date, date]:
+    """The dates an injury's course shows activities for: from its start to its end (or today
+    while it lasts, or its last check-in if later), at most the last COURSE_DAYS of that."""
     last = injury.ended_on or server_time.today()
-    if details.check_ins:
-        last = max(last, details.check_ins[0].checked_on)
-    first = max(injury.started_on, last - timedelta(days=COURSE_DAYS - 1))
+    if last_check_in is not None:
+        last = max(last, last_check_in)
+    return max(injury.started_on, last - timedelta(days=COURSE_DAYS - 1)), last
+
+
+async def course(session: AsyncSession, injury: Injury) -> list[CourseDay]:
+    """Each date with check-ins or activities, newest first. Every check-in is listed; the
+    activities only for the dates `activities_from` gives (at most COURSE_DAYS). Dates are in
+    the server's TIMEZONE."""
+    details = await detail(session, injury)
+    first, last = activities_from(
+        injury, details.check_ins[0].checked_on if details.check_ins else None
+    )
     tz = get_settings().timezone
     rows = await session.exec(
         select(StravaActivity)
@@ -228,8 +253,7 @@ async def course(session: AsyncSession, injury: Injury) -> list[CourseDay]:
         return days.setdefault(on, CourseDay(date=on, check_ins=[], activities=[]))
 
     for check_in in reversed(details.check_ins):  # oldest first within a day
-        if first <= check_in.checked_on <= last:
-            day(check_in.checked_on).check_ins.append(check_in)
+        day(check_in.checked_on).check_ins.append(check_in)
     for activity in rows:
         if activity.start_date is not None:
             day(activity.start_date.astimezone(tz).date()).activities.append(

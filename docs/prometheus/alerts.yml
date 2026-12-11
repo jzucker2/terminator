@@ -7,6 +7,10 @@
 #
 # Grouped by what needs looking at: the api, the worker, or the infra under them. Each alert
 # has a matching `component` label (api, worker, infra) to route on in Alertmanager.
+#
+# Assumes one API instance behind the scrape target. With more than one, the alerts marked
+# "per instance" below need changing: their metrics are counted in each instance's process,
+# and each scrape gets just one (see "One API instance" in index.md).
 groups:
   # The API itself: is it up and answering, and are its rate limits being hit.
   - name: terminator-api
@@ -23,6 +27,7 @@ groups:
             The API is down, unreachable, or refusing the metrics API key (expired or revoked).
 
       - alert: TerminatorServerErrors
+        # Per instance: http_requests_total.
         # job="terminator": http_requests_total is a standard name other apps use too.
         expr: sum(rate(http_requests_total{job="terminator", status=~"5.."}[5m])) > 0.1
         for: 10m
@@ -35,6 +40,7 @@ groups:
             More than one 5xx response every 10 seconds, for 10 minutes. See the API's logs.
 
       - alert: TerminatorLoginRateLimited
+        # Per instance: terminator_auth_logins_total.
         expr: sum by (via) (increase(terminator_auth_logins_total{result="rate_limited"}[15m])) > 0
         labels:
           component: api
@@ -44,6 +50,7 @@ groups:
           description: Someone tried too many logins; a burst may be someone guessing passwords.
 
       - alert: TerminatorSignupRateLimited
+        # Per instance: terminator_auth_signups_total.
         expr: increase(terminator_auth_signups_total{result="rate_limited"}[1h]) > 0
         labels:
           component: api
@@ -53,6 +60,7 @@ groups:
           description: Many sign-ups from one address in a short time.
 
       - alert: TerminatorStravaWebhookRefused
+        # Per instance: http_requests_total.
         # 404: a wrong token in the address; 403: another subscription's event, or a failed
         # subscription check. Strava itself gets these after the token or subscription id
         # changed without subscribing again (then pushes stop); anyone else is guessing.

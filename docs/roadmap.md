@@ -208,6 +208,10 @@ Bigger features, roughly in order:
   dated check-ins (pain, how it feels, a note) and its course beside that day's activities
   ([Injuries](injuries.md)). Only for its user, deleted with the account, never sent on;
   a current injury's page suggests pausing workouts in the rotation.
+- [ ] **A clearer top bar**: redo the navigation and Log out at the top of every page so
+  it's easier to take in at a glance, combining some of its items (it's grown to eight links
+  plus Admin and Log out, and scrolls sideways on phones). What exactly to combine is to be
+  decided when we start it.
 - [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
   - **An exercise library**: start from an open data set rather than writing our own, such as
     [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of

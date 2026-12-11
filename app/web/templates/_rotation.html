@@ -11,8 +11,12 @@
       {% else %}<li>{{ preset_icon(w) }}{{ w }}</li>{% endif %}
       {% endfor %}
     </ul>
+    {% elif d.rotation_day %}
+    <p class="muted">Its workouts are all paused.</p>
     {% elif label == "Yesterday" %}
     <p class="muted">{% if d.activities %}Nothing from the rotation.{% else %}A rest day.{% endif %}</p>
+    {% elif rotation.days %}
+    <p class="muted">Nothing planned: every workout is paused.</p>
     {% endif %}
     {% set others = d.activities | rejectattr("workout") | list %}
     {% if others %}

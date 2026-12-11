@@ -330,3 +330,20 @@ async def test_gui_pauses_workouts(client):
     assert r.status_code == 400
     assert re.search(r'aria-label="Pause Chest &amp; Tris" checked', r.text)
     assert not re.search(r'aria-label="Pause Leg Day" checked', r.text)
+
+
+async def test_gui_says_when_a_day_is_all_paused(client):
+    await signup(client)
+    # Day 1: Planks & Abs, Back & Bis; day 2: Chest & Tris; day 3: Leg Day (paused).
+    data = _form(csrf(client), ["1", "1", "2", "3", ""], paused=["Leg Day"])
+    assert (await client.post("/rotation", data=data)).status_code == 303
+    _add(1, "Leg Day")  # done anyway yesterday: day 3, all paused
+    page = (await client.get("/rotation")).text
+    yesterday = page.split('aria-label="Yesterday"')[1].split("</section>")[0]
+    assert "Day 3" in yesterday and "Its workouts are all paused." in yesterday
+    assert "Nothing from the rotation" not in yesterday
+    data = _form(csrf(client), ["1", "1", "2", "3", ""], paused=DEFAULTS)
+    assert (await client.post("/rotation", data=data)).status_code == 303
+    page = (await client.get("/rotation")).text
+    today = page.split('aria-label="Today"')[1].split("</section>")[0]
+    assert "Nothing planned: every workout is paused." in today
