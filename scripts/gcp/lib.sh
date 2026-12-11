@@ -88,7 +88,8 @@ gq() {
 }
 
 # Whether something exists: `exists sql instances describe NAME`. Only gcloud saying it isn't
-# there counts as no (its wording differs by kind); any other error stops the script, so a
+# there counts as no (its wording differs by kind; never a bare 404, which a project's id or
+# number can hold); any other error stops the script, so a
 # passing error is never taken for "missing": setup.sh would make a secret again (a new
 # TOKEN_ENCRYPTION_KEY loses every stored Strava token), deploy.sh treat the service as new.
 # Check existence only with this, never with a describe whose error is thrown away.
@@ -98,7 +99,7 @@ exists() {
     return 0
   case $out in
     *NOT_FOUND* | *"not found"* | *"Not found"* | *"Not Found"* | *"Cannot find"* | \
-      *"does not exist"* | *404*) return 1 ;;
+      *"does not exist"* | *"HTTPError 404"*) return 1 ;;
   esac
   die "couldn't check whether it exists (gcloud $*): $out"
 }

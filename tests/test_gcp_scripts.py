@@ -342,6 +342,45 @@ def test_a_failed_check_for_a_secret_never_makes_it_again(cloud: Cloud, setting:
     assert not cloud.where("add") and not cloud.where("create") and not cloud.where("update")
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Not "not found", whatever the project's id or number holds.
+        "PERMISSION_DENIED: Permission denied on resource project acme-404.",
+        "UNAVAILABLE: projects/1234040567/secrets/x: the service is unavailable",
+    ],
+)
+def test_only_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    name = "terminator-token-encryption-key"
+    done = cloud.run(
+        "setup.sh", check=False, FAKE_FAIL=f"secrets describe {name}", FAKE_FAIL_MESSAGE=message
+    )
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.secrets() == before and not cloud.where("add") and not cloud.where("create")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "NOT_FOUND: Secret [projects/1/secrets/x] not found or has no versions.",
+        "HTTPError 404: The Cloud SQL instance does not exist.",
+        "HTTPError 404: Not Found",
+        "Cannot find service [terminator]",
+    ],
+)
+def test_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) -> None:
+    # setup.sh, before any secret exists: each wording lets it make TOKEN_ENCRYPTION_KEY.
+    name = "terminator-token-encryption-key"
+    cloud.run(
+        "setup.sh", "--strava-client-id", "12345", stdin=STRAVA_SECRET + "\n",
+        FAKE_FAIL=f"secrets describe {name}", FAKE_FAIL_MESSAGE=message,
+    )  # fmt: skip
+    assert cloud.secrets()[name]
+
+
 def test_a_failed_check_for_the_service_never_redeploys_it_as_new(cloud: Cloud) -> None:
     """deploy.sh sets SIGNUPS=invite on a new service only: a passing error mustn't change a
     SIGNUPS someone set."""
