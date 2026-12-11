@@ -18,9 +18,9 @@
     {% for s in switches %}
     <tr>
       <td><code>{{ s.key }}</code>{% if s.changed %} <span class="tag default-tag">Changed</span>{% endif %}<br><span class="muted setting-note">{{ s.description }}</span></td>
-      <td><code>{{ s.value }}</code></td>
-      <td><code>{{ s.default }}</code></td>
-      <td class="nowrap">{% if s.updated_at %}{{ s.updated_at | local }}{% if s.updated_by %}<br><span class="muted setting-note">{{ s.updated_by }}</span>{% endif %}{% else %}<span class="muted">never</span>{% endif %}</td>
+      <td data-label="Value"><code>{{ s.value }}</code></td>
+      <td data-label="Default"><code>{{ s.default }}</code></td>
+      <td class="nowrap" data-label="Last set">{% if s.updated_at %}{{ s.updated_at | local }}{% if s.updated_by %}<br><span class="muted setting-note">{{ s.updated_by }}</span>{% endif %}{% else %}<span class="muted">never</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -36,9 +36,9 @@
     {% for r in rows %}
     <tr>
       <td><code>{{ r.env }}</code>{% if r.changed and r.default != "required" %} <span class="tag default-tag">Changed</span>{% endif %}<br><span class="muted setting-note">{{ r.description }}</span></td>
-      <td>{% if r.hidden %}<span class="tag" title="A secret, or holds one: never shown">{{ r.value }}</span>{% else %}<code>{{ r.value }}</code>{% endif %}</td>
-      <td>{% if r.default in ("required", "(hidden)") %}<span class="muted">{{ r.default }}</span>{% else %}<code>{{ r.default }}</code>{% endif %}</td>
-      <td class="nowrap">{{ r.source }}</td>
+      <td data-label="Value">{% if r.hidden %}<span class="tag" title="A secret, or holds one: never shown">{{ r.value }}</span>{% else %}<code>{{ r.value }}</code>{% endif %}</td>
+      <td data-label="Default">{% if r.default in ("required", "(hidden)") %}<span class="muted">{{ r.default }}</span>{% else %}<code>{{ r.default }}</code>{% endif %}</td>
+      <td class="nowrap" data-label="From">{{ r.source }}</td>
     </tr>
     {% endfor %}
     </tbody>

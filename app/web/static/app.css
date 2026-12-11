@@ -143,9 +143,23 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .narrow { max-width: 420px; margin: 2rem auto; }
 .muted { color: var(--muted); }
 .nowrap { white-space: nowrap; }
-/* Admin › Settings: long values (URLs, lists) wrap; each setting's description under its name. */
+/* Admin › Settings: long values (URLs, lists) wrap; each setting's description under its name.
+   Wide: the value columns keep room for short values. Narrow: each setting stacks, its value,
+   default and source labelled from data-label. */
 .settings-table code { overflow-wrap: anywhere; }
 .settings-table .setting-note { font-size: 0.85rem; }
+@media (min-width: 641px) {
+  .settings-table td:nth-child(2), .settings-table td:nth-child(3) { min-width: 11rem; }
+}
+@media (max-width: 640px) {
+  .settings-table thead { display: none; }
+  .settings-table, .settings-table tbody, .settings-table tr, .settings-table td { display: block; }
+  .settings-table tr { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
+  .settings-table td { border: 0; padding: 0.1rem 0; white-space: normal; }
+  .settings-table td[data-label]::before {
+    content: attr(data-label) ": "; color: var(--muted); font-size: 0.85rem;
+  }
+}
 .scroll { overflow-x: auto; }
 
 .flash { padding: 0.6rem 0.9rem; border-radius: 8px; margin: 0 0 1rem; }
