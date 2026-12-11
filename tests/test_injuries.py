@@ -492,11 +492,13 @@ async def test_gui_course_filters(client):
     page = (await client.get(url)).text
     assert '<option value="Run" >Run (1)</option>' in page
     assert '<option value="Leg Day" >Leg Day</option>' in page  # a default preset
-    assert ">Morning Run</a>" in page and ">Leg Day</a>" in page and "Clear</a>" not in page
+    assert ">Morning Run</a>" in page and ">Leg Day</a>" in page
+    assert 'disabled" aria-disabled="true" title="No filters are set">Clear filters</span>' in page
     page = (await client.get(f"{url}?sport=Run")).text
     assert '<option value="Run" selected>' in page
     assert ">Morning Run</a>" in page and ">Leg Day</a>" not in page
-    assert "Only the activities that match are shown" in page and "Clear</a>" in page
+    assert "Only the activities that match are shown" in page
+    assert f'<a class="button small secondary" href="{url}#course">Clear filters</a>' in page
     page = (await client.get(f"{url}?preset=Leg+Day")).text
     assert ">Leg Day</a>" in page and ">Morning Run</a>" not in page
 

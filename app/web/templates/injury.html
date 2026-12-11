@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ injury.name }}{% endblock %}
 {% block content %}
+{% from "_clear_filters.html" import clear_filters %}
 <p><a href="/injuries">← Injuries</a></p>
 <div class="title-row">
   <h1>{{ injury.name }} <a class="docs-link" href="{{ docs_url('injuries') }}" target="_blank" rel="noopener" title="More about Injuries in the docs (opens in a new tab)">Docs</a></h1>
@@ -63,7 +64,7 @@
     </label>
     {% endif %}
     <button type="submit" class="small">Filter</button>
-    {% if narrowed %}<a href="/injuries/{{ injury.id }}#course" class="muted">Clear</a>{% endif %}
+    {{ clear_filters("/injuries/%s#course" | format(injury.id), narrowed) }}
   </form>
   {% endif %}
   {% if course %}

@@ -1,0 +1,9 @@
+{#- A "Clear filters" button: a link to `url` (the page without filters) while any filter is
+    set (`active`), greyed out otherwise. Pages that update in place without reloading
+    (htmx) send it again with the results (`oob`), so it follows the filters. #}
+{% macro clear_filters(url, active, label="Clear filters", oob=false) -%}
+<span id="clear-filters" class="clear-filters"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if active %}<a class="button small secondary" href="{{ url }}">{{ label }}</a>
+  {%- else %}<span class="button small secondary disabled" aria-disabled="true" title="No filters are set">{{ label }}</span>{% endif -%}
+</span>
+{%- endmacro %}

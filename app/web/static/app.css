@@ -326,6 +326,8 @@ h2 > .icon { width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
 .week-nav .button { padding: 0.2rem 0.7rem; line-height: 1.4; }
 .week-head h1 .muted { font-size: 0.95rem; font-weight: 400; }
 .button.disabled { opacity: 0.4; cursor: default; }
+.button.disabled[aria-disabled="true"] { pointer-events: none; }
+.clear-filters { display: inline-flex; align-self: end; }
 .about-links { display: flex; align-items: center; gap: 1rem; }
 .github-link { display: inline-flex; color: var(--text); }
 .github-link:hover, .github-link:focus-visible { color: var(--accent); }

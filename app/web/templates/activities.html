@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Activities{% endblock %}
 {% block content %}
+{% from "_clear_filters.html" import clear_filters %}
 <h1>Activities <a class="docs-link" href="{{ docs_url('web-gui') }}" target="_blank" rel="noopener" title="More about the web GUI in the docs (opens in a new tab)">Docs</a></h1>
 {% if not linked and result.total == 0 and not query %}
 <p class="card">No activities yet. <a href="/account">Link your Strava account</a> to sync them.</p>
@@ -38,7 +39,7 @@
   <label>From <input type="date" name="after" value="{{ filters.after or '' }}"></label>
   <label>To <input type="date" name="before" value="{{ filters.before or '' }}"></label>
   <noscript><button type="submit">Filter</button></noscript>
-  <a href="/activities" class="muted">Clear</a>
+  {{ clear_filters("/activities", query) }}
 </form>
 </details>
 <details class="filter-box" id="columns">

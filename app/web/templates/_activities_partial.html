@@ -1,0 +1,4 @@
+{#- The Activities page's results for htmx, with its Clear filters button (out of band). #}
+{% from "_clear_filters.html" import clear_filters %}
+{% include "_activity_rows.html" %}
+{{ clear_filters("/activities", query, oob=true) }}

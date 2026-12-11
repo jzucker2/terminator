@@ -809,7 +809,7 @@ async def activities_page(
         "gear_names": await _gear_names(session, user),
     }
     if _is_htmx(request):
-        return render(request, "_activity_rows.html", user, **context)
+        return render(request, "_activities_partial.html", user, **context)
     sports = await activities.count_activities(session, user.id)
     return render(
         request,
@@ -1072,9 +1072,19 @@ async def totals_page(
     preset: str | None = None,
     span: Annotated[str, Query(pattern="^(default|all)$")] = "default",
 ) -> Response:
+    # Preset workouts mostly have no distance: time says more about them.
+    default_metric = "time" if split == "preset" else "distance"
     if metric not in METRICS:
-        # Preset workouts mostly have no distance: time says more about them.
-        metric = "time" if split == "preset" else "distance"
+        metric = default_metric
+    # Anything not as the page starts: Reset goes back to that.
+    changed = bool(
+        sport
+        or preset
+        or split != "sport"
+        or span != "default"
+        or period != Period.month
+        or metric != default_metric
+    )
     today = server_time.today()
     window = DEFAULT_SPAN.get(period) if span == "default" else None
     after = datetime.combine(today - window, datetime.min.time()) if window else None
@@ -1167,10 +1177,11 @@ async def totals_page(
         "preset": preset,
         "all_presets": all_presets,
         "span": span,
+        "changed": changed,
         "rows": list(reversed(totals.buckets)),
     }
     if _is_htmx(request):
-        return render(request, "_totals.html", user, **context)
+        return render(request, "_totals_partial.html", user, **context)
     return render(request, "totals.html", user, **context)
 
 

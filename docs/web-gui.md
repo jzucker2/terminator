@@ -19,6 +19,9 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 Pages with a section in these docs link to it with a small **Docs** button beside their title
 (it opens in a new tab).
 
+Pages with filters (Activities, Gear, an injury's course) have a **Clear filters** button, and
+Totals a **Reset** one, greyed out until something is set.
+
 How it works:
 
 - Pages are rendered on the server (Jinja2) and use [htmx](https://htmx.org) (vendored in
