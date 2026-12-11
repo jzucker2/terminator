@@ -87,9 +87,20 @@ gq() {
   gcloud --project "$PROJECT" --quiet "$@" </dev/null
 }
 
-# Whether a describe succeeds: `exists sql instances describe NAME`.
+# Whether something exists: `exists sql instances describe NAME`. Only gcloud saying it isn't
+# there counts as no (its wording differs by kind); any other error stops the script, so a
+# passing error is never taken for "missing": setup.sh would make a secret again (a new
+# TOKEN_ENCRYPTION_KEY loses every stored Strava token), deploy.sh treat the service as new.
+# Check existence only with this, never with a describe whose error is thrown away.
 exists() {
-  gcloud --project "$PROJECT" --quiet "$@" --format="value(name)" </dev/null >/dev/null 2>&1
+  local out
+  out=$(gcloud --project "$PROJECT" --quiet "$@" --format="value(name)" </dev/null 2>&1 >/dev/null) &&
+    return 0
+  case $out in
+    *NOT_FOUND* | *"not found"* | *"Not found"* | *"Not Found"* | *"Cannot find"* | \
+      *"does not exist"* | *404*) return 1 ;;
+  esac
+  die "couldn't check whether it exists (gcloud $*): $out"
 }
 
 # Stores stdin as the latest version of a secret, creating it if needed, and lets the
@@ -115,14 +126,9 @@ note_restart() {
     g secrets create "$RESTART_MARKER" --replication-policy=automatic --data-file=- >/dev/null
 }
 
-# Whether a restart is pending. Only "not found" counts as no: any other error stops the
-# script, rather than skip a restart that's needed.
+# Whether a restart is pending (exists stops on an error, rather than skip a needed restart).
 restart_pending() {
-  local out
-  out=$(gcloud --project "$PROJECT" --quiet secrets describe "$RESTART_MARKER" \
-    --format="value(name)" </dev/null 2>&1) && return 0
-  [[ $out == *NOT_FOUND* || $out == *"not found"* ]] && return 1
-  die "couldn't check for $RESTART_MARKER: $out"
+  exists secrets describe "$RESTART_MARKER"
 }
 
 restart_done() {

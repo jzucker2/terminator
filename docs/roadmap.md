@@ -143,6 +143,10 @@ Bigger features, roughly in order:
   used to count any failure to read a secret as "different", so a passing error (a network
   blip) wrote an identical new version and restarted the API and worker for nothing. Like
   `restart_pending`, only "not found" and a disabled or destroyed latest version count now,
-  and anything else stops with gcloud's message. Those messages are matched as gcloud words
-  them (`NOT_FOUND`, `is in DISABLED state`), not yet seen from a real project: if one is
-  worded otherwise, setup stops showing it, and running it again is safe.
+  and anything else stops with gcloud's message. The scripts' `exists` (`lib.sh`) is strict
+  the same way: it took any error for "missing", so a passing error could make
+  `TOKEN_ENCRYPTION_KEY` (losing every stored Strava token), `SECRET_KEY` or the database
+  password again, or have `deploy.sh` treat the service as new and reset `SIGNUPS`. Those
+  messages are matched as gcloud words them (`NOT_FOUND`, "not found", "Cannot find", "does
+  not exist", `is in DISABLED state`), not yet seen from a real project: if one is worded
+  otherwise, the script stops showing it, having changed nothing.

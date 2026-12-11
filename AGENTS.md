@@ -384,7 +384,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   clean under `make scripts-check`. Never put a secret on a command line (`ps` and gcloud's
   logs see it): secrets go to `gcloud ... --data-file=-` on stdin, or in a request body to the
   API (as `setup.sh` sets the database password). `setup.sh` stays safe to run again and never
-  makes new app secrets once they exist. They never change gcloud's configuration, and take the
+  makes new app secrets once they exist. Check whether something exists only with `lib.sh`'s
+  `exists`, which takes nothing but gcloud's "not found" for no and stops on any other error (a
+  passing error taken for "missing" would make a new `TOKEN_ENCRYPTION_KEY`, losing every stored
+  Strava token); never throw away a describe's error (a test checks). Read a secret's value strictly
+  too (`secret_value`, `secret_differs`). They never change gcloud's configuration, and take the
   project and region as arguments. Test changes in `tests/test_gcp_scripts.py`, against
   `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
   gcloud installed run `GCLOUD_HELP_CHECK=1 uv run pytest tests/test_gcp_scripts.py`, which
