@@ -1,0 +1,4 @@
+# Vulnerabilities `make image-scan` (Trivy) doesn't fail on: one id per line, each with a
+# comment saying why it doesn't apply and when to look again. Only after checking it: a
+# finding with a fix is fixed by updating (uv lock --upgrade-package, a newer base image),
+# not by listing it here.

@@ -62,6 +62,16 @@ jobs:
       # gitleaks, from its image (Docker is on the runner), with .gitleaks.toml and .gitleaksignore.
       - run: make secrets-check
 
+  image-scan:
+    name: Image scan (make image-scan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Builds the image as docker.yml does (this runner's platform only) and scans it with
+      # Trivy, from its image pinned by digest: fails on fixable high or critical
+      # vulnerabilities, less what .trivyignore lists.
+      - run: make image-scan
+
   docs:
     name: Docs (make docs)
     runs-on: ubuntu-latest

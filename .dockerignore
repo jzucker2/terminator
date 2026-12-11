@@ -16,3 +16,5 @@ docs/*
 !docs/deploy
 docs/deploy/*
 !docs/deploy/env.example
+# make image-scan's copy of the image
+.image-scan/

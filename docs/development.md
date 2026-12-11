@@ -12,6 +12,7 @@ make docs      # build this site, strictly (any warning fails), into docs/_build
 make docs-serve     # build it and serve it at http://localhost:8848 (DOCS_PORT=...)
 make docs-linkcheck # check the links to other sites
 make secrets-check  # scan every commit for secrets with gitleaks (Docker; CI runs it)
+make image-scan     # build the image and scan it for vulnerabilities with Trivy (Docker; CI runs it)
 ```
 
 See [AGENTS.md](https://github.com/jzucker2/terminator/blob/master/AGENTS.md) for layout and conventions.
@@ -42,7 +43,25 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   scripts-check` (shellcheck on `scripts/gcp/` and the git hooks), an `alembic
   check` that fails if models changed without a migration, `make docs` (the site builds with
   no warnings: no broken links between pages) and `make docs-linkcheck` (links elsewhere), and gitleaks scans of every commit and of
-  the built site (`make secrets-check`, `make docs-secrets-check`).
+  the built site (`make secrets-check`, `make docs-secrets-check`), and a scan of the image
+  for vulnerabilities (`make image-scan`, see below).
+- Vulnerability scans: `make image-scan` builds the image and scans it with
+  [Trivy](https://trivy.dev), which runs from its own image, pinned by digest (Trivy's GitHub
+  Action and some of its images were hijacked in March 2026, so never a moving tag). It fails on
+  high and critical vulnerabilities that have a fix; ones without a fix are left out, since
+  there's nothing to update to yet. `make image-scan image=ghcr.io/jzucker2/terminator:<version>`
+  scans a published image instead. Two places run it:
+  - CI, on every change, which catches a dependency update that brings one in.
+  - `.github/workflows/image-scan.yml`, every Monday, on the latest release's image, since
+    vulnerabilities are found after an image ships. If it fails, a rebuild usually fixes it:
+    Actions > Release > Run workflow (on `master`) rebuilds the current version's image, and
+    the Dockerfile installs Debian's security fixes as it builds. A fix in a Python package
+    needs the dependency updated (`uv lock --upgrade-package <name>`) and a new release.
+
+  The runtime image has no `pip` (the app never uses it; uv installs everything), so its
+  vendored copies of other packages aren't there to flag. A finding that doesn't apply goes in
+  `.trivyignore`, with a comment saying why, only after checking it; a finding with a fix is
+  fixed by updating, not listed there.
 - `.github/workflows/docker.yml`: builds the image on PRs; on `master` and `v*` tags pushes
   multi-arch images to `ghcr.io/<owner>/<repo>` (`latest`, `sha-…`, semver), with OCI labels,
   and the same as annotations on the image index (ghcr.io's package page reads those). It also

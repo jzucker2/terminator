@@ -25,6 +25,7 @@ Use the Makefile. Run `make help` for the full list.
 | Shell scripts | `make scripts-check` (shellcheck via Docker; CI runs it too) |
 | Docs site | `make docs` (strict build), `make docs-serve` (http://localhost:8848), `make docs-linkcheck` |
 | Secrets | `make secrets-check` (every commit), `make docs-secrets-check` (the built site); gitleaks via Docker, CI runs both |
+| Image vulnerabilities | `make image-scan` (Trivy via Docker, pinned by digest; CI runs it, and weekly on the latest release) |
 | Run stack | `make up`, then http://localhost:8847/ (GUI) or /docs (API) |
 | New migration | `make up`, edit models, then `make migration m="describe change"` |
 
