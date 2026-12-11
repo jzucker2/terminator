@@ -160,9 +160,9 @@ Bigger features, roughly in order:
   superusers can only deactivate one, which keeps everything. Disconnecting Strava (or a
   revoke from Strava's side) forgets only the tokens; synced activities and gear are kept on
   purpose. Check Strava's API Agreement for what it requires on request or on
-  deauthorization, then add "Delete my account" to the GUI and `DELETE /users/me` (activities,
-  gear, devices, webhooks, API keys, presets), and decide whether disconnecting deletes the
-  activities too.
+  deauthorization, then add "Delete my account" to the GUI and `DELETE /users/me` (the user
+  and everything of theirs: activities, gear, devices, webhooks, API keys, queued jobs), and
+  decide whether disconnecting deletes the activities too.
 - [ ] **Strava's brand guidelines**: the account page's "Connect with Strava" is a plain button
   and nothing says "Powered by Strava". Check Strava's brand guidelines for what an app must
   show (the official Connect button, the logo beside Strava data), and use their assets.
