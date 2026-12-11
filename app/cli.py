@@ -7,6 +7,7 @@ wrap them.
     python -m app.cli api-keys [--all]
     python -m app.cli revoke-api-key PREFIX
     python -m app.cli create-user EMAIL [--name NAME] [--superuser]
+    python -m app.cli set-password EMAIL
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
@@ -18,6 +19,9 @@ email, unlike `token`, so a privilege is never granted by default.
 are closed or by invite). It reads the password from a prompt, or from stdin when piped, so
 it never appears in the shell history.
 
+`set-password` gives a user a new password the same way (there's no emailed reset), and ends
+all their logins, phone app devices included, as a password change in the GUI does.
+
 `api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
 works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
 one by the prefix those listings show.
@@ -28,12 +32,12 @@ import getpass
 import sys
 from datetime import UTC, datetime, timedelta
 
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, delete, func, select, update
 
 from app.core.config import get_settings
 from app.core.db import get_sync_engine, sync_session
 from app.core.security import create_token, hash_password
-from app.models import ApiKey, User
+from app.models import ApiKey, Device, User
 from app.models.api_key import ApiKeyScope
 from app.services.api_keys import ApiKeyError, new_api_key
 
@@ -158,6 +162,24 @@ def create_user(
     return f"created {email}{' (superuser)' if superuser else ''}"
 
 
+def set_password(session: Session, email: str, password: str) -> str:
+    """Give the user a new password and end their logins (as `users.log_out_everywhere`)."""
+    user = _by_email(session, email)
+    if not 8 <= len(password) <= 128:
+        raise CliError("the password must be 8 to 128 characters")
+    session.exec(
+        update(User)
+        .where(col(User.id) == user.id)
+        .values(
+            hashed_password=hash_password(password),
+            session_epoch=col(User.session_epoch) + 1,
+        )
+    )
+    session.exec(delete(Device).where(col(Device.user_id) == user.id))
+    session.commit()
+    return f"password set for {user.email}; their logins have ended"
+
+
 def read_password() -> str:
     """From stdin when piped (`echo pw | ...`), else a prompt asked twice."""
     if not sys.stdin.isatty():
@@ -206,6 +228,10 @@ def parser() -> argparse.ArgumentParser:
     p_create.add_argument("email", help="Their email, which they log in with")
     p_create.add_argument("--name", help="Full name")
     p_create.add_argument("--superuser", action="store_true", help="Make them a superuser")
+    p_password = sub.add_parser(
+        "set-password", help="Give a user a new password and end their logins"
+    )
+    p_password.add_argument("email", help="The user's email")
     return parser
 
 
@@ -227,6 +253,8 @@ def main(argv: list[str] | None = None) -> None:
             elif args.cmd == "create-user":
                 password = read_password()
                 output = create_user(session, args.email, password, args.name, args.superuser)
+            elif args.cmd == "set-password":
+                output = set_password(session, args.email, read_password())
             else:
                 output = revoke_api_key(session, args.prefix)
     except CliError as exc:

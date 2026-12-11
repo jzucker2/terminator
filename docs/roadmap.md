@@ -151,3 +151,21 @@ Bigger features, roughly in order:
   not exist", `HTTPError 404`, Cloud SQL's "There was no instance found", `is in DISABLED
   state`), checked against gcloud's own source but not yet seen from a real project: if one is
   worded otherwise, the script stops showing it, having changed nothing.
+- [x] **Resetting a forgotten password** (0.28.0): the app sends no email, so there's no reset
+  link; someone who runs the server sets a new one with `set-password`, which ends all the
+  user's logins and removes their phone app devices (see
+  [Forgotten passwords](admin.md#forgotten-passwords)). Still open: a `scripts/gcp/` script
+  for it on Google Cloud, like `superuser.sh`.
+- [ ] **Deleting an account and its data**: users can't delete their own account, and
+  superusers can only deactivate one, which keeps everything. Disconnecting Strava (or a
+  revoke from Strava's side) forgets only the tokens; synced activities and gear are kept on
+  purpose. Check Strava's API Agreement for what it requires on request or on
+  deauthorization, then add "Delete my account" to the GUI and `DELETE /users/me` (activities,
+  gear, devices, webhooks, API keys, presets), and decide whether disconnecting deletes the
+  activities too.
+- [ ] **Strava's brand guidelines**: the account page's "Connect with Strava" is a plain button
+  and nothing says "Powered by Strava". Check Strava's brand guidelines for what an app must
+  show (the official Connect button, the logo beside Strava data), and use their assets.
+- [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
+  doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
+  uv, Docker and GitHub Actions dependencies up to date.

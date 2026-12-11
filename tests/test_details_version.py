@@ -123,9 +123,9 @@ async def test_activity_page_and_settings_say_so(linked, monkeypatch):
 
     monkeypatch.setattr(strava, "DETAILS_VERSION", 2)
     page = (await linked.get(url)).text
-    assert "took more from them: they'll be fetched again." in page
+    assert "last changed what it stores from them: they'll be fetched again." in page
     settings = (await linked.get("/settings")).text
-    assert "3 of yours have none yet, or ones fetched before" in settings
+    assert "<strong>3</strong> of yours have none yet, or have them from before" in settings
 
     r = await linked.post(f"{url}/details", data={"csrf": csrf(linked)})
     assert r.status_code == 303
