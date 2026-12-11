@@ -1013,6 +1013,15 @@ def test_public_url_from_local_env(cloud: Cloud) -> None:
     assert "https://other.example.com/api/v1/strava/callback" in flag(service, "--update-env-vars")
 
 
+def test_a_bad_public_url_in_local_env_doesnt_stop_turning_the_webhook_off(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=http://terminator.example.com\n")
+    done = cloud.run("strava-webhook.sh", "--off", check=False)
+    assert done.returncode == 0, done.stderr
+    assert "The webhook is off" in done.stdout
+
+
 def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
     set_up(cloud)
     cloud.local_env.write_text("PUBLIC_URL=http://terminator.example.com\n")
