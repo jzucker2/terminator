@@ -175,8 +175,7 @@ unset redis_url
 # teardown with --keep-database, say), the secrets kept need granting again.
 echo "== Access to the secrets for $SA"
 for setting in "${SECRET_SETTINGS[@]}"; do
-  g secrets add-iam-policy-binding "$(secret_name "$setting")" --member="serviceAccount:$SA" \
-    --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
+  grant_secret "$(secret_name "$setting")"
 done
 
 # The API and worker read secrets when they start: after one changed (in this run or an earlier

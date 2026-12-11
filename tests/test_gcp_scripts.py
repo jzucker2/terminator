@@ -857,9 +857,11 @@ def test_settings_secret_goes_to_secret_manager_and_both(cloud: Cloud) -> None:
     assert calls.index(grant) < calls.index(service)  # stored before either asks for it
     assert MARKER not in cloud.secrets()  # both restarted
 
-    # The same value again: no new version, so no restart; still given to both.
+    # The same value again: no new version, so no restart; still granted (the service account
+    # may be a new one) and given to both.
     cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin=key + "\n")
-    assert not cloud.where("add") and not cloud.where("create")
+    assert not cloud.where("versions", "add") and not cloud.where("create")
+    assert cloud.where("add-iam-policy-binding", AIRNOW)
     service, worker = cloud.where("update", "--region=us-central1")
     assert flag(service, "--update-secrets") == AIRNOW_REF
     assert not any(a.startswith("--update-env-vars") for a in service["argv"])
@@ -886,6 +888,19 @@ def test_settings_secrets_several_at_once_and_with_plain_ones(cloud: Cloud) -> N
         f"{AIRNOW_REF},OTHER_KEY=terminator-other-key:latest"
     )
     assert flag(service, "--update-env-vars").startswith("^|^LOG_LEVEL=debug|SECRETS_UPDATED_AT=")
+
+
+def test_settings_secret_values_are_only_ever_data(cloud: Cloud) -> None:
+    """Values shells could read as syntax are stored as typed, and never run."""
+    set_up(cloud)
+    deploy(cloud)
+    marker = cloud.tmp / "ran"
+    value = f"!(x) -n ( ) == $(touch {marker}) * `touch {marker}` 'q\" \\"
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin=value + "\n")
+    assert cloud.secrets()[AIRNOW] == value
+    assert not marker.exists()
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin=value + "\n")  # compared too
+    assert not cloud.where("versions", "add")
 
 
 def test_settings_remove_secret_takes_it_off_both_then_deletes_it(cloud: Cloud) -> None:

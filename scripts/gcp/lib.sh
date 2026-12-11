@@ -164,7 +164,13 @@ put_secret() {
   else
     g secrets create "$name" --replication-policy=automatic --data-file=- >/dev/null
   fi
-  g secrets add-iam-policy-binding "$name" --member="serviceAccount:$SA" \
+  grant_secret "$name"
+}
+
+# Lets the app's service account read a secret (again: a grant is tied to the account as it
+# was, so a recreated one needs it anew).
+grant_secret() {
+  g secrets add-iam-policy-binding "$1" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
 }
 

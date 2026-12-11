@@ -74,6 +74,8 @@ for key in ${SECRETS[@]+"${SECRETS[@]}"}; do
   if secret_differs "$name" "$value"; then
     note_restart
     printf '%s' "$value" | put_secret "$name"
+  else
+    grant_secret "$name"  # granted every time, as setup.sh does (a recreated service account)
   fi
   unset value
   # Labelled every time, so one made by hand before (the guide's old steps) is deleted by
