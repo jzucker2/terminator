@@ -18,7 +18,8 @@ Usage: $0 --project PROJECT --region REGION --version VERSION [options]
 
   --name NAME               prefix of every resource (default: terminator)
   --version VERSION         the release to run, e.g. 0.25.0
-  --public-url URL          the address people use, if not the run.app one (a custom domain)
+  --public-url URL          the address people use, if not the run.app one (a custom domain;
+                            default: PUBLIC_URL= in local.env)
   --min-instances N         API instances kept running (default: as it is; 0 for a new
                             service, so it sleeps when idle. strava-webhook.sh sets 1)
   --max-instances N         API instances at most (default: 2)

@@ -20,7 +20,8 @@ usage() {
 Usage: $0 --project PROJECT --region REGION [options]
 
   --name NAME        prefix of every resource (default: terminator)
-  --public-url URL   the address people use, if not the run.app one (as given to deploy.sh)
+  --public-url URL   the address people use, if not the run.app one (as given to
+                     deploy.sh; default: PUBLIC_URL= in local.env)
   --off              unsubscribe, and turn the webhook off (the API then sleeps when idle
                      again only after: deploy.sh ... --min-instances 0)
 EOF

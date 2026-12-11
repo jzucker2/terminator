@@ -991,6 +991,28 @@ def test_some_from_local_env(cloud: Cloud) -> None:
     assert "Using project from" in done.stderr
 
 
+def test_public_url_from_local_env(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=https://terminator.example.com/\n")
+    done = cloud.run("deploy.sh", "--version", "0.25.0")
+    (service,) = [c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"]]
+    redirect = "STRAVA_REDIRECT_URI=https://terminator.example.com/api/v1/strava/callback"
+    assert redirect in flag(service, "--update-env-vars")
+    assert "Using public URL https://terminator.example.com/ from" in done.stderr
+    # --public-url wins over it.
+    cloud.run("deploy.sh", "--version", "0.25.0", "--public-url", "https://other.example.com")
+    (service,) = [c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"]]
+    assert "https://other.example.com/api/v1/strava/callback" in flag(service, "--update-env-vars")
+
+
+def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
+    set_up(cloud)
+    cloud.local_env.write_text("PUBLIC_URL=http://terminator.example.com\n")
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
+    assert done.returncode != 0 and "must be an https:// address" in done.stderr
+    assert cloud.where("deploy") == []
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [

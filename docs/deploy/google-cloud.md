@@ -61,11 +61,12 @@ to `scripts/gcp/local.env` (git ignores it) and fill it in:
 PROJECT=my-project
 REGION=us-central1
 # NAME=terminator
+# PUBLIC_URL=https://terminator.example.com
 ```
 
 Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
 a script that uses a value from it says so first (`Using project, region from ...`). The file
-is read, never run: only `PROJECT`, `REGION` and `NAME` lines, comments and blank lines, and
+is read, never run: only `PROJECT`, `REGION`, `NAME` and `PUBLIC_URL` lines, comments and blank lines, and
 anything else stops the script. `teardown.sh` still asks you to confirm the project by name.
 The examples below give `--project` and `--region` in full.
 
@@ -173,8 +174,13 @@ to it, and update Strava's callback domain:
 scripts/gcp/deploy.sh ... --public-url https://terminator.example.com
 ```
 
-With the Strava webhook on, run `strava-webhook.sh` with the same `--public-url` too: it moves
-the subscription to the new address.
+Every later deploy needs it again: without it, the redirect goes back to the `run.app` address
+and linking Strava from your domain breaks. Put `PUBLIC_URL=https://terminator.example.com` in
+[`local.env`](#saving-the-project-and-region) instead, and `deploy.sh` and `strava-webhook.sh`
+use it whenever `--public-url` isn't given (saying so).
+
+With the Strava webhook on, run `strava-webhook.sh` with the same `--public-url` too (or with
+`PUBLIC_URL` in `local.env`): it moves the subscription to the new address.
 
 ## The Strava webhook
 

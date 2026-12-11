@@ -7,7 +7,8 @@
 # arrays expanded as ${a[@]+"${a[@]}"} (set -u).
 #
 # Every script takes --project, --region and --name (default terminator, the prefix of every
-# resource it makes), or reads them from local.env (see local.env.example). They never change
+# resource it makes), or reads them from local.env (see local.env.example), as deploy.sh and
+# strava-webhook.sh do --public-url. They never change
 # gcloud's own configuration, and never put a secret on a command line (where it would show in
 # `ps` and gcloud's logs): secrets go on stdin.
 
@@ -16,8 +17,11 @@ set -euo pipefail
 PROJECT=""
 REGION=""
 NAME=""
-# Defaults for --project, --region and --name, so they needn't be typed every time: KEY=value
-# lines (PROJECT, REGION, NAME) in scripts/gcp/local.env, which git ignores. Arguments win over
+# --public-url's default from local.env (public_url uses it).
+LOCAL_PUBLIC_URL=""
+# Defaults for --project, --region, --name and --public-url, so they needn't be typed every
+# time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL) in scripts/gcp/local.env, which git
+# ignores. Arguments win over
 # it. It's read, never sourced: nothing in it runs. TERMINATOR_GCP_ENV names another file.
 LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
 # The rest of the arguments, for the script to read (common_args fills it).
@@ -28,7 +32,8 @@ die() {
   exit 1
 }
 
-# PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give.
+# PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give, and
+# LOCAL_PUBLIC_URL.
 read_local_env() {
   [[ -f $LOCAL_ENV ]] || return 0
   local line key value n=0 used=""
@@ -46,7 +51,8 @@ read_local_env() {
       PROJECT) [[ -n $PROJECT ]] || { PROJECT=$value; used="${used:+$used, }project"; } ;;
       REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
       NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
-      *) die "$LOCAL_ENV line $n: $key isn't a setting here (PROJECT, REGION or NAME)" ;;
+      PUBLIC_URL) LOCAL_PUBLIC_URL=$value ;;
+      *) die "$LOCAL_ENV line $n: $key isn't a setting here (PROJECT, REGION, NAME or PUBLIC_URL)" ;;
     esac
   done <"$LOCAL_ENV"
   # Said every time, so a default never acts on a project unnoticed.
@@ -194,10 +200,14 @@ image() {
   echo "$REGION-docker.pkg.dev/$PROJECT/$REPO/jzucker2/terminator:$1"
 }
 
-# The address people use: PUBLIC_URL if given (--public-url), else Cloud Run's for the service,
-# https://<service>-<project number>.<region>.run.app.
+# The address people use: PUBLIC_URL if given (--public-url, else PUBLIC_URL= in local.env),
+# else Cloud Run's for the service, https://<service>-<project number>.<region>.run.app.
 public_url() {
   local number
+  if [[ -z ${PUBLIC_URL:-} && -n $LOCAL_PUBLIC_URL ]]; then
+    PUBLIC_URL=$LOCAL_PUBLIC_URL
+    echo "Using public URL $PUBLIC_URL from $LOCAL_ENV." >&2
+  fi
   if [[ -n ${PUBLIC_URL:-} ]]; then
     [[ $PUBLIC_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
       die "--public-url must be an https:// address, like https://terminator.example.com"
