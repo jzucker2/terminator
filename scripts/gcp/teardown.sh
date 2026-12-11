@@ -99,6 +99,13 @@ for setting in "${SECRET_SETTINGS[@]}"; do
   delete_secret "$(secret_name "$setting")"
 done
 delete_secret "$REDIS_CA_SECRET"
+# The ones settings.sh --secret added (labelled), whatever they're for. Listed on a line of its
+# own, so a failure stops the script (in a for loop's list it wouldn't).
+added=$(gq secrets list --filter="labels.$SETTINGS_LABEL" --format="value(name.basename())") ||
+  die "couldn't list the secrets settings.sh added"
+for name in $added; do
+  delete_secret "$name"
+done
 delete_secret "$NAME-new-user-password"
 delete_secret "$RESTART_MARKER"
 if exists artifacts repositories describe "$REPO" --location="$REGION"; then

@@ -818,7 +818,7 @@ def test_superuser_refuses_a_short_password(cloud: Cloud) -> None:
 
 def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud) -> None:
     cloud.run("settings.sh", "SIGNUPS=closed", "NWS_USER_AGENT=a, b", "--remove", "LOG_LEVEL")
-    service, worker = cloud.calls()
+    service, worker = cloud.where("update")
     for c in [service, worker]:
         assert flag(c, "--update-env-vars") == "^|^SIGNUPS=closed|NWS_USER_AGENT=a, b"
         assert flag(c, "--remove-env-vars") == "LOG_LEVEL"
@@ -830,6 +830,117 @@ def test_settings_updates_the_api_and_worker_and_guards_deploys_own(cloud: Cloud
     for key in owned:  # the first and last of each list too
         assert cloud.run("settings.sh", f"{key}=x", check=False).returncode != 0, key
         assert cloud.run("settings.sh", "--remove", key, check=False).returncode != 0, key
+
+
+AIRNOW = "terminator-airnow-api-key"
+AIRNOW_REF = f"AIRNOW_API_KEY={AIRNOW}:latest"
+
+
+def test_settings_secret_goes_to_secret_manager_and_both(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    key = "made-up-airnow-key-0123"
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin=key + "\n")
+    assert cloud.secrets()[AIRNOW] == key
+    calls = cloud.calls()
+    assert not [c for c in calls if any(key in a for a in c["argv"])]  # only ever on stdin
+    (grant,) = cloud.where("add-iam-policy-binding", AIRNOW)
+    assert (
+        flag(grant, "--member") == "serviceAccount:terminator-run@my-proj.iam.gserviceaccount.com"
+    )
+    state = json.loads(cloud.state.read_text())
+    assert state[f"labels/secrets/{AIRNOW}"] == {"settings_for": "terminator"}
+    service, worker = cloud.where("update", "--region=us-central1")
+    for c in (service, worker):
+        assert flag(c, "--update-secrets") == AIRNOW_REF
+        assert "SECRETS_UPDATED_AT=" in flag(c, "--update-env-vars")  # a new revision reads it
+    assert calls.index(grant) < calls.index(service)  # stored before either asks for it
+    assert MARKER not in cloud.secrets()  # both restarted
+
+    # The same value again: no new version, so no restart; still given to both.
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin=key + "\n")
+    assert not cloud.where("add") and not cloud.where("create")
+    service, worker = cloud.where("update", "--region=us-central1")
+    assert flag(service, "--update-secrets") == AIRNOW_REF
+    assert not any(a.startswith("--update-env-vars") for a in service["argv"])
+
+    # A new value is a new version, and a restart.
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin="another-key\n")
+    assert cloud.secrets()[AIRNOW] == "another-key"
+    assert cloud.where("versions", "add", AIRNOW)
+    (service, worker) = cloud.where("update", "--region=us-central1")
+    assert "SECRETS_UPDATED_AT=" in flag(worker, "--update-env-vars")
+
+
+def test_settings_secrets_several_at_once_and_with_plain_ones(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.run(
+        "settings.sh", "LOG_LEVEL=debug", "--secret", "AIRNOW_API_KEY", "--secret", "OTHER_KEY",
+        stdin="first\nsecond\n",
+    )  # fmt: skip
+    secrets = cloud.secrets()
+    assert secrets[AIRNOW] == "first" and secrets["terminator-other-key"] == "second"
+    service, _ = cloud.where("update", "--region=us-central1")
+    assert flag(service, "--update-secrets") == (
+        f"{AIRNOW_REF},OTHER_KEY=terminator-other-key:latest"
+    )
+    assert flag(service, "--update-env-vars").startswith("^|^LOG_LEVEL=debug|SECRETS_UPDATED_AT=")
+
+
+def test_settings_remove_secret_takes_it_off_both_then_deletes_it(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin="k\n")
+    cloud.run("settings.sh", "--remove-secret", "AIRNOW_API_KEY")
+    calls = cloud.calls()
+    service, worker = cloud.where("update", "--region=us-central1")
+    for c in (service, worker):
+        assert flag(c, "--remove-secrets") == "AIRNOW_API_KEY"
+    (deleted,) = cloud.where("secrets", "delete", AIRNOW)
+    assert calls.index(worker) < calls.index(deleted)  # nothing still uses it
+    assert AIRNOW not in cloud.secrets()
+
+
+@pytest.mark.parametrize(
+    ("args", "stdin", "message"),
+    [
+        (["--secret", "SECRET_KEY"], "x\n", "set by deploy.sh, setup.sh"),
+        (["--secret", "REDIS_URL"], "x\n", "set by deploy.sh, setup.sh"),
+        (["--remove-secret", "DATABASE_URL"], "", "set by deploy.sh, setup.sh"),
+        (["--secret", "airnow_api_key"], "x\n", "isn't a setting's name"),
+        (["--secret", "AIRNOW_API_KEY"], "\n", "no value given for AIRNOW_API_KEY"),
+    ],
+)
+def test_settings_refuses_secrets_it_shouldnt_touch(
+    cloud: Cloud, args: list[str], stdin: str, message: str
+) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    done = cloud.run("settings.sh", *args, stdin=stdin, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.secrets() == before and not cloud.where("update")
+
+
+def test_teardown_deletes_the_secrets_settings_added_and_only_ours(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.run("settings.sh", "--secret", "AIRNOW_API_KEY", stdin="k\n")
+    # Another copy in the same project (--name other) keeps its own.
+    state = json.loads(cloud.state.read_text())
+    state["secrets/other-airnow-api-key"] = "theirs"
+    state["labels/secrets/other-airnow-api-key"] = {"settings_for": "other"}
+    cloud.state.write_text(json.dumps(state))
+    cloud.run("teardown.sh", "--confirm", "my-proj")
+    assert cloud.secrets() == {"other-airnow-api-key": "theirs"}
+
+
+def test_teardown_stops_if_it_cant_list_the_added_secrets(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("teardown.sh", "--confirm", "my-proj", check=False, FAKE_FAIL="secrets list")
+    assert done.returncode != 0 and "couldn't list the secrets settings.sh added" in done.stderr
 
 
 def test_failures_meant_to_be_ignored_are_on_every_bash(cloud: Cloud) -> None:
@@ -942,6 +1053,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: deploy(cloud))
     collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
+    collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
+    collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))
     collect(lambda: cloud.run("strava-webhook.sh"))
     collect(lambda: cloud.run("strava-webhook.sh", "--off"))
     collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))

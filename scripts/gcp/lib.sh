@@ -106,6 +106,9 @@ common_args() {
   # A secret that exists while the API and worker still run with an older version of one of
   # the app's secrets (see restart_pending).
   RESTART_MARKER="$NAME-restart-pending"
+  # The label on secrets settings.sh --secret adds (AIRNOW_API_KEY, say), which teardown.sh
+  # deletes by it: they aren't in SECRET_SETTINGS.
+  SETTINGS_LABEL="settings_for=$NAME"
 }
 
 # A setting's secret: SECRET_KEY -> terminator-secret-key.
@@ -163,6 +166,26 @@ put_secret() {
   fi
   g secrets add-iam-policy-binding "$name" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
+}
+
+# Whether a secret's latest version isn't VALUE: `secret_differs NAME VALUE`. Without a value
+# to compare, only "not found" (no secret, or no versions) and a disabled or destroyed latest
+# version count as differing; any other error stops the script, rather than store the same
+# value again and restart the API and worker for nothing.
+secret_differs() {
+  local value out
+  if value=$(gq secrets versions access latest --secret="$1" 2>/dev/null); then
+    [[ $2 != "$value" ]]
+    return
+  fi
+  # Again for gcloud's message, kept apart from the value (a warning would change it).
+  if out=$(gq secrets versions access latest --secret="$1" 2>&1 >/dev/null); then
+    die "couldn't read the secret $1 (it failed, then worked): run this again"
+  fi
+  case $out in
+    *NOT_FOUND* | *"not found"* | *"DISABLED state"* | *"DESTROYED state"*) return 0 ;;
+  esac
+  die "couldn't read the secret $1: $out"
 }
 
 # Cloud Run reads secrets when an instance starts, so after a secret changes the API and worker

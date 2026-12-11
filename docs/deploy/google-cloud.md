@@ -149,19 +149,27 @@ scripts/gcp/settings.sh --project my-project --region us-central1 SIGNUPS=closed
 scripts/gcp/settings.sh --project my-project --region us-central1 --remove LOG_LEVEL
 ```
 
-A setting that's a secret (such as `AIRNOW_API_KEY`) goes in Secret Manager instead, then on
-both:
+A setting that's a secret (such as `AIRNOW_API_KEY`) goes in Secret Manager instead, with
+`--secret`, which asks for the value without showing it (or reads a line of stdin for each, in
+order), never from the command line:
 
 ```sh
-read -rs VALUE && printf '%s' "$VALUE" | gcloud secrets create terminator-airnow-api-key \
-  --project my-project --data-file=- && unset VALUE
-gcloud secrets add-iam-policy-binding terminator-airnow-api-key --project my-project \
-  --member=serviceAccount:terminator-run@my-project.iam.gserviceaccount.com \
-  --role=roles/secretmanager.secretAccessor
-for kind in "services update terminator" "worker-pools update terminator-worker"; do
-  gcloud run $kind --project my-project --region us-central1 \
-    --update-secrets=AIRNOW_API_KEY=terminator-airnow-api-key:latest
-done
+scripts/gcp/settings.sh --project my-project --region us-central1 --secret AIRNOW_API_KEY
+scripts/gcp/settings.sh --project my-project --region us-central1 --remove-secret AIRNOW_API_KEY
+```
+
+It stores the value as a secret named after the setting (`terminator-airnow-api-key`), lets the
+app's service account read it, and gives it to the API and the worker, restarting both when the
+value changed (they read secrets only when they start). The same value again changes nothing.
+`--remove-secret` takes it off both and deletes the secret. These secrets are labelled
+`settings_for=terminator`, so `teardown.sh` deletes them too. The secrets `setup.sh` makes
+(`SECRET_KEY`, `DATABASE_URL`, ...) aren't changed this way: run `setup.sh` again for those.
+
+So for weather and air quality (each user still turns them on in their own Settings):
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 \
+  'NWS_USER_AGENT=(terminator, you@example.com)' --secret AIRNOW_API_KEY
 ```
 
 ## A domain of your own

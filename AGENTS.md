@@ -410,9 +410,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   sourced; arguments win). Test changes in `tests/test_gcp_scripts.py`, against
   `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
   gcloud installed run `GCLOUD_HELP_CHECK=1 uv run pytest tests/test_gcp_scripts.py`, which
-  checks every command and flag against gcloud's own help. A new setting that's a secret goes
-  in `SECRET_SETTINGS` (`lib.sh`) and `setup.sh`; something new the app needs from its
-  platform (a header, a volume, a port) goes in `deploy.sh` and the guide. Cloud Run reads
+  checks every command and flag against gcloud's own help. A new setting that's a secret the app
+  needs goes in `SECRET_SETTINGS` (`lib.sh`) and `setup.sh`; an optional one (an API key) needs
+  nothing: operators add it with `settings.sh --secret` (labelled, so `teardown.sh` deletes it);
+  something new the app needs from its platform (a header, a volume, a port) goes in `deploy.sh`
+  and the guide. Cloud Run reads
   secrets only when an instance starts: anything that changes a secret the app reads calls
   `note_restart` first, and only a restart of both the API and the worker (or a deploy)
   clears it (`restart_done`). `teardown.sh --keep-database` keeps what the data needs

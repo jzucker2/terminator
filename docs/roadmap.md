@@ -128,7 +128,9 @@ Bigger features, roughly in order:
   worker pool, migrations as a Cloud Run job, Cloud SQL, Memorystore with AUTH and TLS, Secret
   Manager, the image through Artifact Registry. The only app change: JSON logs carry a
   `severity` for Cloud Logging. A VM needs no scripts of its own: the compose stack and a
-  reverse proxy cover it, as on any server. Not yet run against a real project.
+  reverse proxy cover it, as on any server. First run against a real project for 0.31.0, which
+  found that worker pools can't mount secrets as files (the Redis CA now goes in `REDIS_URL`).
+  Since 0.32.0, `settings.sh --secret` adds secret settings such as `AIRNOW_API_KEY`.
 - [x] **Running behind a reverse proxy, properly documented** (0.23.0): [its own
   page](deploy/reverse-proxy.md), with a compose file each for Caddy, nginx with certbot, and
   Nginx Proxy Manager (HTTPS, forwarded headers trusted from the proxy's network only,
@@ -149,8 +151,9 @@ Bigger features, roughly in order:
   password again, or have `deploy.sh` treat the service as new and reset `SIGNUPS`. Those
   messages are matched as gcloud words them (`NOT_FOUND`, "not found", "Cannot find", "does
   not exist", `HTTPError 404`, Cloud SQL's "There was no instance found", `is in DISABLED
-  state`), checked against gcloud's own source but not yet seen from a real project: if one is
-  worded otherwise, the script stops showing it, having changed nothing.
+  state`), checked against gcloud's own source; a first real setup and deploy (0.31.0) got
+  through them. If one is ever worded otherwise, the script stops showing it, having changed
+  nothing.
 - [x] **Resetting a forgotten password** (0.28.0): the app sends no email, so there's no reset
   link; someone who runs the server sets a new one with `set-password`, which ends all the
   user's logins and removes their phone app devices (see

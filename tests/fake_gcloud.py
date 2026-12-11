@@ -2,7 +2,8 @@
 
 Installed as executables named gcloud and curl (see the test's `cloud` fixture). Each call is
 appended to $FAKE_LOG as JSON ({"tool", "argv", "stdin"}). `gcloud` keeps what exists, and
-secrets' values, in $FAKE_STATE, so a describe after a create finds it, as on Google Cloud.
+secrets' values and labels, in $FAKE_STATE, so a describe after a create finds it, as on Google
+Cloud.
 $FAKE_FAIL makes a gcloud call fail when its argv contains that text (with $FAKE_FAIL_MESSAGE,
 if set), and $FAKE_ACCESS_ERROR
 every secret read, with that message; $FAKE_ACCESS_FAILS_ONCE fails only the first read, and
@@ -28,7 +29,7 @@ STRAVA_SUBSCRIPTION_ID = 4321
 VERBS = {
     "describe", "create", "delete", "deploy", "execute", "enable", "update", "patch", "add",
     "access", "add-iam-policy-binding", "remove-iam-policy-binding", "get-auth-string",
-    "print-access-token", "wait",
+    "print-access-token", "wait", "list",
 }  # fmt: skip
 
 
@@ -136,12 +137,28 @@ def gcloud(argv: list[str]) -> int:
             )
             return 1
         sys.stdout.write(state[key])
+    elif group == "secrets" and verb == "update":
+        if key not in state:
+            print(not_found(group, name, project).replace("describe", "update"), file=sys.stderr)
+            return 1
+        labels = state.setdefault(f"labels/{key}", {})
+        for pair in (option(argv, "--update-labels") or "").split(","):
+            if pair:
+                labels.update([pair.split("=", 1)])
+    elif group == "secrets" and verb == "list":
+        # Only --filter="labels.KEY=VALUE" and value(name.basename()), what teardown.sh asks.
+        wanted = (option(argv, "--filter") or "").removeprefix("labels.").split("=", 1)
+        assert len(wanted) == 2 and fmt == "value(name.basename())", argv
+        for k, labels in state.items():
+            if k.startswith("labels/secrets/") and labels.get(wanted[0]) == wanted[1]:
+                print(k.removeprefix("labels/secrets/"))
     elif verb in {"create", "deploy"} or (group == "secrets" and verb == "add"):
         if group == "run" and verb == "deploy":
             key = f"run services/{name}"
         state[key] = stdin if stdin is not None else (option(argv, "--image") or "")
     elif verb == "delete":
         state.pop(key, None)
+        state.pop(f"labels/{key}", None)
         if group == "sql instances":  # its databases go with it
             state = {k: v for k, v in state.items() if not k.startswith("sql databases/")}
     state_file.write_text(json.dumps(state))
