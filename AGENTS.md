@@ -387,7 +387,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   makes new app secrets once they exist. Check whether something exists only with `lib.sh`'s
   `exists`, which takes nothing but gcloud's "not found" for no and stops on any other error (a
   passing error taken for "missing" would make a new `TOKEN_ENCRYPTION_KEY`, losing every stored
-  Strava token); never throw away a describe's error (a test checks). Read a secret's value strictly
+  Strava token); never throw away a describe's error (a test checks). A new kind of resource checked with
+  `exists` gets its not-found wording, from gcloud's own source, in `not_found` in
+  `tests/fake_gcloud.py`, so the first-run tests check `exists` matches it. Read a secret's value strictly
   too (`secret_value`, `secret_differs`). They never change gcloud's configuration, and take the
   project and region as arguments. Test changes in `tests/test_gcp_scripts.py`, against
   `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
