@@ -23,7 +23,8 @@ page or the API.
 
 **Log out everywhere.** Settings › Logins ends every login you have: other browsers, API
 access and refresh tokens, and this browser. `POST /auth/logout-all` does the same from the API.
-Changing your password ends your other logins but keeps the browser you changed it in. API keys
+Changing your password ends your other logins but keeps the browser you changed it in. A
+forgotten password is reset on the server ([Forgotten passwords](admin.md#forgotten-passwords)). API keys
 aren't affected (revoke them separately). Phone app devices are removed too (see below). How it works: each user has a counter that every token
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.

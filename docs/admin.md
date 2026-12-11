@@ -47,6 +47,22 @@ On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
 ([Hosting on Google Cloud](deploy/google-cloud.md)). Every command and option is in
 [Commands](reference/commands.md).
 
+## Forgotten passwords
+
+The app sends no email, so there's no reset link. A user who forgot their password asks someone
+who runs the server, who sets a new one with `set-password` (it asks for the password, or reads
+it from stdin when piped, so it never lands in the shell history):
+
+```bash
+docker compose exec api python -m app.cli set-password ada@example.com
+make set-password email=ada@example.com   # in development
+```
+
+It ends all of that user's logins: every browser, access and refresh tokens, and phone app
+devices. Their API keys keep working. Tell the user
+their new password some private way, and have them change it in Settings. On Google Cloud
+there's no script for it yet ([roadmap](roadmap.md)).
+
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only

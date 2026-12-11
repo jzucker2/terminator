@@ -9,10 +9,11 @@ from httpx import ASGITransport, AsyncClient
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.cli import CliError, create_user
+from app.cli import CliError, create_user, main, set_password
 from app.core.config import Settings, get_settings
 from app.core.db import get_async_engine, sync_session
-from app.models import Invite, User
+from app.models import Device, Invite, User
+from app.models.device import DevicePlatform
 from app.services import users
 from tests.test_web import csrf, other_client, signup
 
@@ -403,6 +404,57 @@ def test_cli_create_user(_migrated_db):
             create_user(s, "x@example.com", "short", None, False)
         user = s.exec(select(User).where(User.email == "boss@example.com")).one()
     assert user.is_superuser and user.full_name == "Boss"
+
+
+async def test_cli_set_password_ends_logins(client):
+    await _register(client, "a@example.com")
+    tokens = (await _login(client, "a@example.com")).json()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    with sync_session() as s:
+        user = s.exec(select(User).where(User.email == "a@example.com")).one()
+        s.add(
+            Device(
+                user_id=user.id,
+                name="Phone",
+                platform=DevicePlatform.ios,
+                last_seen_at=datetime.now(UTC),
+            )
+        )
+        s.commit()
+        assert set_password(s, "A@Example.com", "new-password-1") == (
+            "password set for a@example.com; their logins have ended"
+        )
+        assert s.exec(select(Device)).all() == []
+
+    assert (await client.get(f"{API}/users/me", headers=headers)).status_code == 401
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert r.status_code == 401
+    assert (await _login(client, "a@example.com")).status_code == 401  # the old password
+    assert (await _login(client, "a@example.com", "new-password-1")).status_code == 200
+
+
+def test_cli_set_password_errors(_migrated_db):
+    with sync_session() as s:
+        create_user(s, "a@example.com", PASSWORD, None, False)
+        with pytest.raises(CliError, match="no user"):
+            set_password(s, "nobody@example.com", "new-password-1")
+        with pytest.raises(CliError, match="8 to 128"):
+            set_password(s, "a@example.com", "short")
+        user = s.exec(select(User).where(User.email == "a@example.com")).one()
+        assert user.session_epoch == 0  # a refused one changes nothing
+
+
+def test_cli_set_password_reads_stdin(_migrated_db, monkeypatch, capsys):
+    import io
+
+    with sync_session() as s:
+        create_user(s, "a@example.com", PASSWORD, None, False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("new-password-1\n"))
+    main(["set-password", "a@example.com"])
+    assert capsys.readouterr().out == "password set for a@example.com; their logins have ended\n"
+    with sync_session() as s:
+        user = s.exec(select(User).where(User.email == "a@example.com")).one()
+        assert user.session_epoch == 1
 
 
 async def test_phone_icons(client):

@@ -151,3 +151,27 @@ Bigger features, roughly in order:
   not exist", `HTTPError 404`, Cloud SQL's "There was no instance found", `is in DISABLED
   state`), checked against gcloud's own source but not yet seen from a real project: if one is
   worded otherwise, the script stops showing it, having changed nothing.
+- [x] **Resetting a forgotten password** (0.28.0): the app sends no email, so there's no reset
+  link; someone who runs the server sets a new one with `set-password`, which ends all the
+  user's logins and removes their phone app devices (see
+  [Forgotten passwords](admin.md#forgotten-passwords)). Still open: a `scripts/gcp/` script
+  for it on Google Cloud, like `superuser.sh`.
+- [ ] **Deleting an account and its data**: users can't delete their own account, and
+  superusers can only deactivate one, which keeps everything. Disconnecting Strava (or a
+  revoke from Strava's side) forgets only the tokens; synced activities and gear are kept on
+  purpose. Check Strava's API Agreement for what it requires on request or on
+  deauthorization, then add "Delete my account" to the GUI and `DELETE /users/me` (the user
+  and everything of theirs: activities, gear, devices, webhooks, API keys, queued jobs), and
+  decide whether disconnecting deletes the activities too.
+- [ ] **Strava's brand guidelines**: the account page's "Connect with Strava" is a plain button
+  and nothing says "Powered by Strava". Check Strava's brand guidelines for what an app must
+  show (the official Connect button, the logo beside Strava data), and use their assets.
+- [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
+  doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
+  uv, Docker and GitHub Actions dependencies up to date.
+- [ ] **Email (SMTP)**: the app sends no email today, so a forgotten password needs someone
+  with server access (`set-password`). With SMTP settings (host, port, TLS, user, a password
+  as a secret, a From address), off until configured, it could send password-reset links
+  (single-use, short-lived), verify addresses at sign-up, and send invites; perhaps
+  notifications later. Sending belongs in jobs, with metrics for sent and failed mail, and
+  the Google Cloud scripts would need the SMTP password as a secret.

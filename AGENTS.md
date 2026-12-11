@@ -93,7 +93,7 @@ app/
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key,
-                        create-user (make targets)
+                        create-user, set-password (make targets)
   envgen.py             Server settings with fresh secrets as JSON or .env lines (stdlib only)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint;
                         worker.py is our Worker (short heartbeat, maintenance every minute);
