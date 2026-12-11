@@ -1,8 +1,9 @@
 """Injuries and their check-ins: health data kept only for you (see /privacy)."""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models.injury import (
@@ -78,13 +79,21 @@ async def delete_injury(injury_id: uuid.UUID, session: SessionDep, user: Current
 
 @router.get("/{injury_id}/course")
 async def read_course(
-    injury_id: uuid.UUID, session: SessionDep, user: CurrentUser
+    injury_id: uuid.UUID,
+    session: SessionDep,
+    user: CurrentUser,
+    sport_type: Annotated[list[str] | None, Query()] = None,
+    preset: Annotated[list[str] | None, Query()] = None,
 ) -> list[CourseDay]:
     """The injury's course: each date with check-ins or activities, newest first. Every
     check-in is listed; activities from its start to its end (today while it lasts, or its last
-    check-in if later), at most the last 366 days of that. Dates are in the server's
-    TIMEZONE."""
-    return await injuries.course(session, await _owned(session, user, injury_id))
+    check-in if later), at most the last 366 days of that; only of these `sport_type`s
+    (`unknown`: none) and name `preset`s (renamed with one, or named like one), each
+    repeatable, if given. Dates are in the server's TIMEZONE."""
+    injury = await _owned(session, user, injury_id)
+    return await injuries.course(
+        session, injury, tuple(sport_type or ()), tuple(preset) if preset else None
+    )
 
 
 @router.post("/{injury_id}/check-ins", status_code=status.HTTP_201_CREATED)

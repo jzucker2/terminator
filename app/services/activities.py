@@ -71,6 +71,12 @@ def workout_key() -> ColumnElement[str]:
     return func.lower(func.btrim(func.regexp_replace(name, r"\s+", " ", "g")))
 
 
+def conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
+    """WHERE conditions for the user's activities that match `f`, for other services' queries
+    (an injury's course), so filters mean the same everywhere."""
+    return _conditions(user_id, f)
+
+
 def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
     conds: list[ColumnElement[bool]] = [col(StravaActivity.user_id) == user_id]
     if f.sport_types:

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Account{% endblock %}
 {% block content %}
-<h1>Account</h1>
+<h1>Account <a class="docs-link" href="{{ docs_url('accounts') }}" target="_blank" rel="noopener" title="More about accounts in the docs (opens in a new tab)">Docs</a></h1>
 <section class="card">
   <h2>Strava</h2>
   {% if account %}

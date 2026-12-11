@@ -25,14 +25,23 @@ class Feeling(StrEnum):
     worse = "worse"
 
 
+class Side(StrEnum):
+    """Which side of the body, for a body part that has two."""
+
+    left = "left"
+    right = "right"
+    both = "both"
+
+
 class Injury(UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "injuries"
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     )
-    name: str = Field(max_length=NAME_MAX)  # what it is ("Sprained ankle")
-    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)  # where
+    name: str = Field(max_length=NAME_MAX)  # what it is ("Sprained ankle", "Runner's knee")
+    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)  # where ("Knee")
+    side: str | None = Field(default=None, max_length=5)  # a Side; None: not given, or no side
     started_on: dt.date
     ended_on: dt.date | None = None  # None while it lasts
     note: str | None = Field(default=None, max_length=NOTE_MAX)
@@ -60,8 +69,9 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 class InjuryCreate(SQLModel):
-    name: str = Field(min_length=1, max_length=NAME_MAX)
-    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)
+    name: str = Field(min_length=1, max_length=NAME_MAX)  # what it is: "Sprained ankle"
+    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)  # where: "Ankle"
+    side: Side | None = None
     started_on: dt.date
     ended_on: dt.date | None = None  # leave out while it lasts
     note: str | None = Field(default=None, max_length=NOTE_MAX)
@@ -72,6 +82,7 @@ class InjuryUpdate(SQLModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
     body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)
+    side: Side | None = None
     started_on: dt.date | None = None
     ended_on: dt.date | None = None
     note: str | None = Field(default=None, max_length=NOTE_MAX)
@@ -106,6 +117,7 @@ class InjuryPublic(SQLModel):
     id: uuid.UUID
     name: str
     body_part: str | None
+    side: Side | None
     started_on: dt.date
     ended_on: dt.date | None
     note: str | None

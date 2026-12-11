@@ -392,3 +392,110 @@ async def test_the_note_follows_a_late_check_in(client):
     r = await client.post(f"{url}/check-ins", data={"pain": "1", "csrf": csrf(client)})
     assert r.status_code == 303
     assert "Activities are shown from 9 Dec 2025" in (await client.get(url)).text
+
+
+async def test_side(client, auth_headers):
+    injury = await _create(client, auth_headers, side="left")
+    assert injury["side"] == "left"
+    url = f"{API}/{injury['id']}"
+    r = await client.patch(url, headers=auth_headers, json={"side": "both"})
+    assert r.json()["side"] == "both"
+    r = await client.patch(url, headers=auth_headers, json={"side": None})
+    assert r.json()["side"] is None
+    r = await client.patch(url, headers=auth_headers, json={"side": "up"})
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("body_part", "side", "shown"),
+    [
+        ("Knee", "left", "Knee (left)"),
+        ("ACL", "right", "ACL (right)"),  # as typed: never re-cased
+        ("Knee", "", "Knee"),
+        ("", "both", "Both sides"),
+        ("", "left", "Left side"),
+    ],
+)
+async def test_gui_shows_where_with_its_side(client, body_part, side, shown):
+    await signup(client)
+    r = await client.post(
+        "/injuries",
+        data={"name": "Runner's knee", "body_part": body_part, "side": side,
+              "started_on": _ago(2), "csrf": csrf(client)},
+    )  # fmt: skip
+    url = r.headers["location"].split("?")[0]
+    page = (await client.get(url)).text
+    assert f"{shown} · since" in page
+    if side:
+        assert f'<option value="{side}" selected>' in page
+    assert f"<td>{shown}</td>" in (await client.get("/injuries")).text
+    assert f"· {shown}</span>" in (await client.get("/")).text
+    # Saving the details without a side clears it.
+    r = await client.post(
+        url, data={"name": "Runner's knee", "body_part": body_part, "started_on": _ago(2),
+                   "csrf": csrf(client)},
+    )  # fmt: skip
+    assert r.status_code == 303
+    with sync_session() as s:
+        assert s.exec(select(Injury)).one().side is None
+
+
+def _named(days_ago: int, name: str, sport: str, preset: str | None = None) -> None:
+    when = datetime.combine(TODAY - timedelta(days=days_ago), time(7), get_settings().timezone)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        s.add(
+            StravaActivity(
+                strava_id=next(_ids),
+                user_id=user.id,
+                name=name,
+                preset_name=preset,
+                sport_type=sport,
+                start_date=when,
+                raw={},
+            )
+        )
+        s.commit()
+
+
+async def test_course_filters_by_sport_and_preset(client, auth_headers):
+    injury = await _create(client, auth_headers, started_on=_ago(5))
+    url = f"{API}/{injury['id']}"
+    await client.post(
+        f"{url}/check-ins", headers=auth_headers, json={"pain": 4, "checked_on": _ago(3)}
+    )
+    _named(4, "Morning Run", "Run")
+    _named(2, "Strava name", "Workout", preset="Leg Day")  # renamed with the preset
+    _named(1, "  leg   day ", "Workout")  # named like it
+    _named(1, "Back & Bis", "Workout")
+
+    def names(days):
+        return [[a["name"] for a in d["activities"]] for d in days]
+
+    days = (await client.get(f"{url}/course?sport_type=Run", headers=auth_headers)).json()
+    assert [d["date"] for d in days] == [_ago(3), _ago(4)]  # the check-in's day stays
+    assert names(days) == [[], ["Morning Run"]]
+    days = (await client.get(f"{url}/course?preset=Leg Day", headers=auth_headers)).json()
+    assert names(days) == [["  leg   day "], ["Strava name"], []]
+    r = await client.get(f"{url}/course?sport_type=Run&sport_type=Workout", headers=auth_headers)
+    assert sum(len(d["activities"]) for d in r.json()) == 4
+
+
+async def test_gui_course_filters(client):
+    await signup(client)
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": _ago(5), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    _named(4, "Morning Run", "Run")
+    _named(2, "Leg Day", "Workout")
+    page = (await client.get(url)).text
+    assert '<option value="Run" >Run (1)</option>' in page
+    assert '<option value="Leg Day" >Leg Day</option>' in page  # a default preset
+    assert ">Morning Run</a>" in page and ">Leg Day</a>" in page and "Clear</a>" not in page
+    page = (await client.get(f"{url}?sport=Run")).text
+    assert '<option value="Run" selected>' in page
+    assert ">Morning Run</a>" in page and ">Leg Day</a>" not in page
+    assert "Only the activities that match are shown" in page and "Clear</a>" in page
+    page = (await client.get(f"{url}?preset=Leg+Day")).text
+    assert ">Leg Day</a>" in page and ">Morning Run</a>" not in page

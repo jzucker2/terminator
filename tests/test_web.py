@@ -1004,3 +1004,23 @@ async def test_static_urls_carry_a_content_hash(client, tmp_path, monkeypatch):
     (tmp_path / "x.js").write_text("two, longer")  # a new mtime and contents
     assert routes.static_url("x.js") != first
     assert routes.static_url("missing.js") == "/static/missing.js"
+
+
+@pytest.mark.parametrize(
+    ("path", "page"),
+    [
+        ("/activities", "web-gui/"),
+        ("/totals", "api/#totals"),
+        ("/gear", "api/#gear"),
+        ("/rotation", "api/#workout-rotation"),
+        ("/injuries", "injuries/"),
+        ("/account", "accounts/"),
+        ("/settings", "web-gui/"),
+    ],
+)
+async def test_pages_link_their_docs(client, path, page):
+    """A small Docs link beside the title, to the page's own docs."""
+    await signup(client)
+    text = (await client.get(path)).text
+    title = text.split("<h1>")[1].split("</h1>")[0]
+    assert re.search(r'<a class="docs-link" href="[^"]*/' + re.escape(page) + '"', title), title

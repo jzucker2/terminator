@@ -1,10 +1,21 @@
 # Injuries
 
 Keep track of an injury and how it's healing beside what you did: what it is, where on the
-body, when it started and when it was over, with dated check-ins (a pain score, how it feels,
+body (and which side), when it started and when it was over, with dated check-ins (a pain score, how it feels,
 a note). The **Injuries** page lists yours, current ones first; each one's page has a check-in
 form, its course and its details. Home lists your current injuries, each with a link to check
 in.
+
+## What it is, and where
+
+- **Injury** is what it is or what it's called: "Sprained ankle", "Shin splints", "Runner's
+  knee", "Tendinitis".
+- **Body part** is where it is: "Ankle", "Knee". The form suggests common ones, but they're
+  only suggestions: type any (it's free text, so nothing checks it).
+- **Side**: left, right or both, for a body part that has two; leave it out for one that
+  doesn't (back, neck). It's shown as "Knee (left)".
+
+All but the injury are optional.
 
 ## Check-ins
 
@@ -20,7 +31,10 @@ An injury's page shows its **course**: each day with a check-in or an activity, 
 the check-ins beside that day's activities, so you can see how a run or a workout went with
 it. Every check-in is listed. Activities are shown from the day the injury started to the day
 it was over (today while it lasts), or to its last check-in if that's later: at most the last
-year of that, and the page says from when if it's less than all of it. Dates are in the server's
+year of that, and the page says from when if it's less than all of it. Above it, **Sport**
+and **Preset** narrow the activities to one sport type or one name preset (renamed with it,
+or named like it, as on the Totals page), to see how the runs, or the leg days, went with it;
+the check-ins all stay. Dates are in the server's
 `TIMEZONE`, as everywhere else.
 
 When it's over, "It's over today" on its page ends it today; or set the day it was over in
@@ -37,7 +51,7 @@ a day whose workouts are all paused is skipped. Their totals don't change.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $API/injuries \
-  -d '{"name": "Sprained ankle", "body_part": "Ankle", "started_on": "2026-12-01"}'
+  -d '{"name": "Sprained ankle", "body_part": "Ankle", "side": "left", "started_on": "2026-12-01"}'
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   $API/injuries/<id>/check-ins -d '{"pain": 4, "feeling": "better", "note": "Easy jog was fine"}'
 curl -H "Authorization: Bearer $TOKEN" $API/injuries/<id>/course
@@ -48,11 +62,11 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 | Endpoint | What it does |
 | --- | --- |
 | `GET /injuries` | Yours, current ones first, each with its latest check-in |
-| `POST /injuries` | Add one: `name`, `body_part`, `started_on`, `ended_on` (left out while it lasts), `note` |
+| `POST /injuries` | Add one: `name`, `body_part`, `side` (`left`, `right` or `both`), `started_on`, `ended_on` (left out while it lasts), `note` |
 | `GET /injuries/{id}` | One, with its check-ins, newest first |
 | `PATCH /injuries/{id}` | Change the fields given; `"ended_on": null` makes it current again |
 | `DELETE /injuries/{id}` | Delete it and its check-ins |
-| `GET /injuries/{id}/course` | Its course: each date with check-ins or activities |
+| `GET /injuries/{id}/course` | Its course: each date with check-ins or activities; `sport_type` and `preset` (each repeatable) narrow the activities |
 | `POST /injuries/{id}/check-ins` | Check in: `checked_on` (today if left out), `pain`, `feeling`, `note`; at least one of the last three |
 | `DELETE /injuries/{id}/check-ins/{check_in_id}` | Delete a check-in |
 

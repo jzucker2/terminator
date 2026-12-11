@@ -48,6 +48,7 @@ from app.models.injury import (
     Injury,
     InjuryCreate,
     InjuryUpdate,
+    Side,
 )
 from app.models.rotation import RotationRules
 from app.models.server_setting import SourceSwitch
@@ -346,6 +347,16 @@ def _gear_icon(kind: str | None) -> Markup:
     return icons.icon_svg(static_url("icons.svg"), icons.gear_icon(kind))
 
 
+def _injury_where(injury: Any) -> str:
+    """Where an injury is, as shown: "Knee (left)", "Knee", "Left side", or ""."""
+    side = injury.side.value if injury.side else None
+    if injury.body_part:
+        return f"{injury.body_part} ({side})" if side else injury.body_part
+    if side:
+        return "Both sides" if side == "both" else f"{side.capitalize()} side"
+    return ""
+
+
 def _preset_icon(name: str | None) -> Markup:
     """The icon for a name preset, or nothing: only the default presets have one."""
     symbol = icons.preset_icon(name)
@@ -358,6 +369,7 @@ templates.env.globals.update(
     sport_icon=_sport_icon,
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,
+    injury_where=_injury_where,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
@@ -1254,6 +1266,7 @@ INJURY_LIMITS = {
     "note_max": injury_model.NOTE_MAX,
     "pain_max": injury_model.PAIN_MAX,
     "feelings": list(Feeling),
+    "sides": list(Side),
     "body_parts": BODY_PARTS,
 }
 
@@ -1314,21 +1327,25 @@ async def add_injury(
     user: WebUser,
     name: Annotated[str, Form()] = "",
     body_part: Annotated[str, Form()] = "",
+    side: Annotated[str, Form()] = "",
     started_on: Annotated[str, Form()] = "",
     ended_on: Annotated[str, Form()] = "",
     note: Annotated[str, Form()] = "",
 ) -> Response:
-    form = {"name": name, "body_part": body_part, "started_on": started_on, "ended_on": ended_on,
-            "note": note}  # fmt: skip
+    form = {"name": name, "body_part": body_part, "side": side, "started_on": started_on,
+            "ended_on": ended_on, "note": note}  # fmt: skip
     try:
         start = _form_date(started_on, "The start")
         try:
-            body = InjuryCreate(
-                name=name,
-                body_part=body_part or None,
-                started_on=start or server_time.today(),
-                ended_on=_form_date(ended_on, "The end"),
-                note=note or None,
+            body = InjuryCreate.model_validate(
+                {
+                    "name": name,
+                    "body_part": body_part or None,
+                    "side": side or None,
+                    "started_on": start or server_time.today(),
+                    "ended_on": _form_date(ended_on, "The end"),
+                    "note": note or None,
+                }
             )
         except ValidationError as exc:
             raise _invalid(exc) from None
@@ -1346,9 +1363,12 @@ async def _injury_page(
     error: str | None = None,
     check_in_error: str | None = None,
     form: dict[str, str] | None = None,
+    sport: str = "",
+    preset: str = "",
 ) -> Response:
-    """An injury: its course (check-ins beside each day's activities), a check-in form, and
-    its details to edit (`form`: as given on an error)."""
+    """An injury: its course (check-ins beside each day's activities, which `sport` and
+    `preset` narrow), a check-in form, and its details to edit (`form`: as given on an
+    error)."""
     details = await injuries.detail(session, injury)
     last_check_in = details.check_ins[0].checked_on if details.check_ins else None
     activities_from, _ = injuries.activities_from(injury, last_check_in)
@@ -1358,7 +1378,12 @@ async def _injury_page(
         user,
         status_code=status.HTTP_400_BAD_REQUEST if error or check_in_error else status.HTTP_200_OK,
         injury=details,
-        course=await injuries.course(session, injury),
+        course=await injuries.course(
+            session, injury, (sport,) if sport else (), (preset,) if preset else None
+        ),
+        course_sports=await injuries.course_sports(session, injury),
+        course_presets=presets.ordered(user),
+        course_filters={"sport": sport, "preset": preset},
         course_days=injuries.COURSE_DAYS,
         # Set when the course leaves out activities from the injury's first days.
         activities_from=activities_from if activities_from > injury.started_on else None,
@@ -1372,9 +1397,16 @@ async def _injury_page(
 
 @router.get("/injuries/{injury_id}")
 async def injury_page(
-    request: Request, session: SessionDep, user: WebUser, injury_id: uuid.UUID
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    injury_id: uuid.UUID,
+    sport: str = "",
+    preset: str = "",
 ) -> Response:
-    return await _injury_page(request, session, user, await _owned_injury(session, user, injury_id))
+    """`sport` and `preset` narrow the activities its course shows (check-ins all stay)."""
+    injury = await _owned_injury(session, user, injury_id)
+    return await _injury_page(request, session, user, injury, sport=sport, preset=preset)
 
 
 @router.post("/injuries/{injury_id}", dependencies=[CSRFChecked])
@@ -1385,25 +1417,29 @@ async def save_injury(
     injury_id: uuid.UUID,
     name: Annotated[str, Form()] = "",
     body_part: Annotated[str, Form()] = "",
+    side: Annotated[str, Form()] = "",
     started_on: Annotated[str, Form()] = "",
     ended_on: Annotated[str, Form()] = "",
     note: Annotated[str, Form()] = "",
 ) -> Response:
     """Replace its details (a blank end: it's still going)."""
     injury = await _owned_injury(session, user, injury_id)
-    form = {"name": name, "body_part": body_part, "started_on": started_on, "ended_on": ended_on,
-            "note": note}  # fmt: skip
+    form = {"name": name, "body_part": body_part, "side": side, "started_on": started_on,
+            "ended_on": ended_on, "note": note}  # fmt: skip
     try:
         start = _form_date(started_on, "The start")
         if start is None:
             raise injuries.InjuryError("Say when it started.")
         try:
-            changes = InjuryUpdate(
-                name=name,
-                body_part=body_part,
-                started_on=start,
-                ended_on=_form_date(ended_on, "The end"),
-                note=note,
+            changes = InjuryUpdate.model_validate(
+                {
+                    "name": name,
+                    "body_part": body_part,
+                    "side": side or None,
+                    "started_on": start,
+                    "ended_on": _form_date(ended_on, "The end"),
+                    "note": note,
+                }
             )
         except ValidationError as exc:
             raise _invalid(exc) from None

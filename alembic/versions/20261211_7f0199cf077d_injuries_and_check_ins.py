@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("name", sqlmodel.sql.sqltypes.AutoString(length=100), nullable=False),
         sa.Column("body_part", sqlmodel.sql.sqltypes.AutoString(length=50), nullable=True),
+        sa.Column("side", sqlmodel.sql.sqltypes.AutoString(length=5), nullable=True),
         sa.Column("started_on", sa.Date(), nullable=False),
         sa.Column("ended_on", sa.Date(), nullable=True),
         sa.Column("note", sqlmodel.sql.sqltypes.AutoString(length=2000), nullable=True),

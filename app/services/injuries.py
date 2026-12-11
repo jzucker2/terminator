@@ -30,6 +30,8 @@ from app.models.injury import (
     InjuryPublic,
     InjuryUpdate,
 )
+from app.services import activities
+from app.services.activities import ActivityFilters
 
 MAX_PER_USER = 200
 MAX_CHECK_INS = 1000  # per injury
@@ -132,6 +134,7 @@ async def create(session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate) -
         user_id=user_id,
         name=name,
         body_part=_tidy(new.body_part),
+        side=new.side.value if new.side else None,
         started_on=new.started_on,
         ended_on=new.ended_on,
         note=_tidy(new.note),
@@ -154,6 +157,8 @@ async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -
     for field in ("body_part", "note"):
         if field in given:
             given[field] = _tidy(given[field])
+    if given.get("side") is not None:
+        given["side"] = changes.side.value if changes.side else None
     if given.get("started_on", injury.started_on) is None:
         raise InjuryError("Say when it started.")
     started_on = given.get("started_on", injury.started_on)
@@ -229,24 +234,45 @@ def activities_from(injury: Injury, last_check_in: date | None) -> tuple[date, d
     return max(injury.started_on, last - timedelta(days=COURSE_DAYS - 1)), last
 
 
-async def course(session: AsyncSession, injury: Injury) -> list[CourseDay]:
-    """Each date with check-ins or activities, newest first. Every check-in is listed; the
-    activities only for the dates `activities_from` gives (at most COURSE_DAYS). Dates are in
-    the server's TIMEZONE."""
-    details = await detail(session, injury)
-    first, last = activities_from(
-        injury, details.check_ins[0].checked_on if details.check_ins else None
-    )
+def _window(
+    injury: Injury,
+    last_check_in: date | None,
+    sport_types: tuple[str, ...] = (),
+    presets: tuple[str, ...] | None = None,
+) -> ActivityFilters:
+    """The activities an injury's course may show (see `activities_from`), narrowed to these
+    sport types and presets (as on the Activities and Totals pages)."""
+    first, last = activities_from(injury, last_check_in)
     tz = get_settings().timezone
+    return ActivityFilters(
+        sport_types=sport_types,
+        presets=presets,
+        after=datetime.combine(first, time(), tz),
+        before=datetime.combine(last + timedelta(days=1), time(), tz),
+    )
+
+
+def _last_check_in(details: InjuryDetail) -> date | None:
+    return details.check_ins[0].checked_on if details.check_ins else None
+
+
+async def course(
+    session: AsyncSession,
+    injury: Injury,
+    sport_types: tuple[str, ...] = (),
+    presets: tuple[str, ...] | None = None,
+) -> list[CourseDay]:
+    """Each date with check-ins or activities, newest first. Every check-in is listed; the
+    activities only for the dates `activities_from` gives (at most COURSE_DAYS), and only those
+    of these sport types and presets if given. Dates are in the server's TIMEZONE."""
+    details = await detail(session, injury)
+    window = _window(injury, _last_check_in(details), sport_types, presets)
     rows = await session.exec(
         select(StravaActivity)
-        .where(
-            col(StravaActivity.user_id) == injury.user_id,
-            col(StravaActivity.start_date) >= datetime.combine(first, time(), tz),
-            col(StravaActivity.start_date) < datetime.combine(last + timedelta(days=1), time(), tz),
-        )
+        .where(*activities.conditions(injury.user_id, window))
         .order_by(col(StravaActivity.start_date), col(StravaActivity.id))
     )
+    tz = get_settings().timezone
     days: dict[date, CourseDay] = {}
 
     def day(on: date) -> CourseDay:
@@ -265,3 +291,10 @@ async def course(session: AsyncSession, injury: Injury) -> list[CourseDay]:
                 )
             )
     return [days[on] for on in sorted(days, reverse=True)]
+
+
+async def course_sports(session: AsyncSession, injury: Injury) -> dict[str, int]:
+    """How many activities of each sport type its course could show, for its sport filter."""
+    details = await detail(session, injury)
+    window = _window(injury, _last_check_in(details))
+    return (await activities.count_activities(session, injury.user_id, window)).by_sport_type

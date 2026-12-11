@@ -16,6 +16,9 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
 | Privacy | Public: what this server keeps, who sees it, what it sends elsewhere, and how to have it deleted ([Privacy](privacy.md)) |
 
+Pages with a section in these docs link to it with a small **Docs** button beside their title
+(it opens in a new tab).
+
 How it works:
 
 - Pages are rendered on the server (Jinja2) and use [htmx](https://htmx.org) (vendored in

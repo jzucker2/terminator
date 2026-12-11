@@ -2,7 +2,7 @@
 {% from "_gear_tags.html" import gear_tags %}
 {% block title %}Gear{% endblock %}
 {% block content %}
-<h1>Gear</h1>
+<h1>Gear <a class="docs-link" href="{{ docs_url('api', 'gear') }}" target="_blank" rel="noopener" title="More about gear in the docs (opens in a new tab)">Docs</a></h1>
 {% if total == 0 %}
 <p class="card">No gear yet. Every bike and pair of shoes on your Strava profile is fetched when your activities sync.</p>
 {% else %}
