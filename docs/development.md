@@ -53,7 +53,9 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
   scans a published image instead. Three places run it:
   - CI, on every change, which catches a dependency update that brings one in.
   - The Docker workflow, on each release's image as soon as it pushes it (a few minutes after
-    the release is published).
+    the release is published). It doesn't wait for the image's provenance attestation, a job
+    of its own: if Sigstore is down, that job fails alone, and "Re-run failed jobs" attests
+    the same image again without rebuilding it.
   - `.github/workflows/image-scan.yml`, on the latest release's image every Monday and by hand
     (Actions > Image scan > Run workflow), since vulnerabilities are found after an image
     ships. If that image isn't on ghcr.io yet, it fails saying so.

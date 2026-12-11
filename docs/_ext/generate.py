@@ -14,7 +14,6 @@ an empty folder with fixed settings, so a local `.env` can't change what the doc
 """
 
 import argparse
-import ast
 import importlib
 import inspect
 import json
@@ -53,34 +52,11 @@ def _table(header: Iterable[str], rows: Iterable[Iterable[object]]) -> str:
 
 
 def setting_comments(source: str) -> dict[str, tuple[str, str]]:
-    """Each Settings field's (section, description), from config.py's comments: the comment
-    block right above a field describes it (a field right below another, with no comment of
-    its own, shares that one); a one- or two-word comment line on its own starts a section."""
-    tree = ast.parse(source)
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Settings")
-    lines = source.splitlines()
-    found: dict[str, tuple[str, str]] = {}
-    section, previous_line, previous_text = "General", -2, ""
-    for node in cls.body:
-        if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)):
-            continue
-        line = node.lineno - 1
-        block: list[str] = []
-        i = line - 1
-        while i >= 0 and lines[i].strip().startswith("#"):
-            block.insert(0, lines[i].strip().lstrip("#").strip())
-            i -= 1
-        if block and re.fullmatch(r"[A-Z][\w-]*( [\w-]+)?", block[0]):
-            section = block.pop(0)
-        if block:
-            text = " ".join(block)
-        elif previous_line == line - 1:
-            text = previous_text  # shares the comment of the field just above
-        else:
-            text = ""
-        found[node.target.id] = (section, text)
-        previous_line, previous_text = node.end_lineno - 1 if node.end_lineno else line, text
-    return found
+    """Each Settings field's (section, description), from config.py's comments (the same
+    reading as Admin > Settings: see app.services.config_view)."""
+    from app.services.config_view import setting_comments as parse
+
+    return parse(source)
 
 
 def _default(field: Any) -> str:

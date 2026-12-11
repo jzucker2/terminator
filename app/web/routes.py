@@ -68,6 +68,7 @@ from app.services import (
     activities,
     api_keys,
     conditions,
+    config_view,
     devices,
     gear,
     presets,
@@ -2064,6 +2065,19 @@ async def admin_jobs(
         backfill_counts=BACKFILL_COUNTS,
         switches=await conditions.aswitches(session),
         retention=_retention(get_settings().job_result_ttl_s),
+    )
+
+
+@router.get("/admin/settings")
+async def admin_settings(request: Request, session: SessionDep, user: WebSuperuser) -> Response:
+    """Every setting: its value (never a secret's), default and where it came from; and the
+    server switches."""
+    return render(
+        request,
+        "admin_settings.html",
+        user,
+        sections=config_view.setting_rows(get_settings()),
+        switches=await config_view.switch_rows(session),
     )
 
 

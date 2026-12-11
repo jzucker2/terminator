@@ -31,8 +31,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v7
 
@@ -89,16 +87,33 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Signed provenance (which workflow and commit built this digest), stored by GitHub and
-      # pushed to ghcr.io. Check it: gh attestation verify oci://ghcr.io/jzucker2/terminator:<tag>
-      # --owner jzucker2. GitHub only stores attestations for public repos (or Enterprise
-      # Cloud orgs): if this repo is ever made private, this step fails after the push.
-      - name: Attest build provenance
-        if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@v4
+  # Signed provenance (which workflow and commit built this digest), stored by GitHub and
+  # pushed to ghcr.io. Check it: gh attestation verify oci://ghcr.io/jzucker2/terminator:<tag>
+  # --owner jzucker2. GitHub only stores attestations for public repos (or Enterprise Cloud
+  # orgs): if this repo is ever made private, this job fails. A job of its own, so an outage at
+  # Sigstore (the transparency log it writes to) neither stops the scan below nor needs a
+  # rebuild: "Re-run failed jobs" attests the same digest again.
+  attest:
+    name: Attest build provenance
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
 
   # A release's image, scanned for vulnerabilities as soon as it's pushed (make image-scan). Here

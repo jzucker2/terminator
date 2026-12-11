@@ -103,26 +103,6 @@ sql_user_password() {
   done
 }
 
-# Whether a secret's latest version isn't VALUE: `secret_differs NAME VALUE`. Without a value
-# to compare, only "not found" (no secret, or no versions) and a disabled or destroyed latest
-# version count as differing; any other error stops the script, rather than store the same
-# value again and restart the API and worker for nothing.
-secret_differs() {
-  local value out
-  if value=$(gq secrets versions access latest --secret="$1" 2>/dev/null); then
-    [[ $2 != "$value" ]]
-    return
-  fi
-  # Again for gcloud's message, kept apart from the value (a warning would change it).
-  if out=$(gq secrets versions access latest --secret="$1" 2>&1 >/dev/null); then
-    die "couldn't read the secret $1 (it failed, then worked): run this again"
-  fi
-  case $out in
-    *NOT_FOUND* | *"not found"* | *"DISABLED state"* | *"DESTROYED state"*) return 0 ;;
-  esac
-  die "couldn't read the secret $1: $out"
-}
-
 echo "== Secrets"
 # Made here once, never again.
 if ! exists secrets describe "$(secret_name DATABASE_URL)"; then
@@ -195,8 +175,7 @@ unset redis_url
 # teardown with --keep-database, say), the secrets kept need granting again.
 echo "== Access to the secrets for $SA"
 for setting in "${SECRET_SETTINGS[@]}"; do
-  g secrets add-iam-policy-binding "$(secret_name "$setting")" --member="serviceAccount:$SA" \
-    --role=roles/secretmanager.secretAccessor --condition=None >/dev/null
+  grant_secret "$(secret_name "$setting")"
 done
 
 # The API and worker read secrets when they start: after one changed (in this run or an earlier

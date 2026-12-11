@@ -9,6 +9,8 @@ A superuser is an ordinary user with the `is_superuser` flag set. It allows:
 - Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
 - The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites, and
   background jobs (see [Jobs](jobs.md)).
+- Admin › Settings, which shows how the server is set up (see
+  [the server's settings](#the-servers-settings)).
 
 Superusers have no other extra access.
 
@@ -46,6 +48,23 @@ make create-user email=me@example.com superuser=1   # in development
 On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
 ([Hosting on Google Cloud](deploy/google-cloud.md)). Every command and option is in
 [Commands](reference/commands.md).
+
+### The server's settings
+
+Admin › Settings lists every [setting](reference/settings.md) with its value, its default, and
+where the value came from: the default, an environment variable, or the `.env` file (on Google
+Cloud, Secret Manager's settings arrive as environment variables too), with a "Changed" tag on
+the ones that differ from their default. Settings are changed where the server runs, not on the
+page: in `.env` or the compose file's environment, or with `scripts/gcp/settings.sh` on Google
+Cloud, and the server reads them when it starts.
+
+Secrets (`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, the Strava client secret, `AIRNOW_API_KEY`, the
+webhook token) and the database and Redis addresses, which hold passwords, show only whether
+they're set, never their values.
+
+Below them are the switches superusers change on the Admin page (weather, air quality,
+webhooks, full details overnight), stored in the database: each with its value, its default,
+and when and by whom it was last set.
 
 ## Forgotten passwords
 

@@ -18,6 +18,15 @@ WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users
 # Activities a night to get full details for, for everyone (0: off). See followups.trickle.
 DETAILS_PER_NIGHT = "details_per_night"
 DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True, WEBHOOKS: True, DETAILS_PER_NIGHT: 0}
+# What each does, for Admin > Settings (a test checks every key has one). They're changed on
+# Admin > Users and invites.
+DESCRIPTIONS: dict[str, str] = {
+    WEATHER: "Weather lookups (NWS) for everyone; users still turn them on for themselves.",
+    AIR_QUALITY: "Air quality lookups (AirNow) for everyone; users still turn them on for "
+    "themselves.",
+    WEBHOOKS: "Outbound webhook deliveries for everyone.",
+    DETAILS_PER_NIGHT: "Activities a night to get full details for, for everyone (0: off).",
+}
 
 
 def details_per_night(session: Session) -> int:

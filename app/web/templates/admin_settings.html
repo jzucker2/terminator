@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Settings · Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "_admin_tabs.html" %}
+
+<section class="card">
+  <h2>Server settings</h2>
+  <p class="muted">How this server is set up: each setting's value, its default, and where the value came from: the <strong>default</strong>, an <strong>environment</strong> variable, or the <strong>.env file</strong>. On Google Cloud, Secret Manager's settings arrive as environment variables too. They're changed where the server runs, not here; the server reads them when it starts. Secrets, and the database and Redis addresses (which hold passwords), show only whether they're set. What each does: <a href="{{ docs_url('reference/settings') }}" target="_blank" rel="noopener">the Settings reference</a>.</p>
+</section>
+
+<section class="card" id="switches">
+  <h2>Switches</h2>
+  <p class="muted">Server-wide switches superusers change at any time, on <a href="/admin">Users and invites</a>; stored in the database, not the environment.</p>
+  <table class="settings-table">
+    <thead><tr><th>Switch</th><th>Value</th><th>Default</th><th>Last set</th></tr></thead>
+    <tbody>
+    {% for s in switches %}
+    <tr>
+      <td><code>{{ s.key }}</code>{% if s.changed %} <span class="tag default-tag">Changed</span>{% endif %}<br><span class="muted setting-note">{{ s.description }}</span></td>
+      <td data-label="Value"><code>{{ s.value }}</code></td>
+      <td data-label="Default"><code>{{ s.default }}</code></td>
+      <td class="nowrap" data-label="Last set">{% if s.updated_at %}{{ s.updated_at | local }}{% if s.updated_by %}<br><span class="muted setting-note">{{ s.updated_by }}</span>{% endif %}{% else %}<span class="muted">never</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% for section, rows in sections.items() %}
+<section class="card" id="settings-{{ loop.index }}">
+  <h2>{{ section }}</h2>
+  <table class="settings-table">
+    <thead><tr><th>Setting</th><th>Value</th><th>Default</th><th>From</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><code>{{ r.env }}</code>{% if r.changed and r.default != "required" %} <span class="tag default-tag">Changed</span>{% endif %}<br><span class="muted setting-note">{{ r.description }}</span></td>
+      <td data-label="Value">{% if r.hidden %}<span class="tag" title="A secret, or holds one: never shown">{{ r.value }}</span>{% else %}<code>{{ r.value }}</code>{% endif %}</td>
+      <td data-label="Default">{% if r.default in ("required", "(hidden)") %}<span class="muted">{{ r.default }}</span>{% else %}<code>{{ r.default }}</code>{% endif %}</td>
+      <td class="nowrap" data-label="From">{{ r.source }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% endblock %}
