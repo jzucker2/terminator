@@ -294,6 +294,17 @@ def test_setup_stops_if_it_cant_read_a_secret(cloud: Cloud) -> None:
     assert not cloud.where("add") and not cloud.where("update")
 
 
+def test_setup_stops_if_a_secret_read_fails_then_works(cloud: Cloud) -> None:
+    # The second read is only for gcloud's message: it working (with a warning, even) is
+    # still no value to compare, so nothing is stored.
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("setup.sh", check=False, FAKE_ACCESS_FAILS_ONCE="1")
+    assert done.returncode != 0
+    assert "couldn't read the secret terminator-redis-url (it failed, then worked)" in done.stderr
+    assert not cloud.where("add") and not cloud.where("update")
+
+
 @pytest.mark.parametrize("state", ["DISABLED", "DESTROYED"])
 def test_a_disabled_or_destroyed_secret_is_stored_again(cloud: Cloud, state: str) -> None:
     set_up(cloud)

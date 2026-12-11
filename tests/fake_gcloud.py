@@ -4,7 +4,8 @@ Installed as executables named gcloud and curl (see the test's `cloud` fixture).
 appended to $FAKE_LOG as JSON ({"tool", "argv", "stdin"}). `gcloud` keeps what exists, and
 secrets' values, in $FAKE_STATE, so a describe after a create finds it, as on Google Cloud.
 $FAKE_FAIL makes a gcloud call fail when its argv contains that text, and $FAKE_ACCESS_ERROR
-every secret read, with that message. `curl` answers as the
+every secret read, with that message; $FAKE_ACCESS_FAILS_ONCE fails only the first read, and
+later ones warn on stderr, as gcloud can. `curl` answers as the
 Cloud SQL Admin API does, or, for www.strava.com, as Strava's push subscriptions API.
 """
 
@@ -96,6 +97,13 @@ def gcloud(argv: list[str]) -> int:
         if error := os.environ.get("FAKE_ACCESS_ERROR"):
             print(f"ERROR: (gcloud.secrets.versions.access) {error}", file=sys.stderr)
             return 1
+        if os.environ.get("FAKE_ACCESS_FAILS_ONCE"):
+            if not state.get("fake access failed"):
+                state["fake access failed"] = True
+                state_file.write_text(json.dumps(state))
+                print("ERROR: (gcloud.secrets.versions.access) UNAVAILABLE", file=sys.stderr)
+                return 1
+            print("WARNING: (fake) a newer gcloud is available", file=sys.stderr)
         if key not in state:
             print(
                 f"ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [projects/"

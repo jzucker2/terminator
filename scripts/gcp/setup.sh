@@ -114,11 +114,13 @@ secret_differs() {
     return
   fi
   # Again for gcloud's message, kept apart from the value (a warning would change it).
-  out=$(gq secrets versions access latest --secret="$1" 2>&1 >/dev/null) || true
+  if out=$(gq secrets versions access latest --secret="$1" 2>&1 >/dev/null); then
+    die "couldn't read the secret $1 (it failed, then worked): run this again"
+  fi
   case $out in
     *NOT_FOUND* | *"not found"* | *"DISABLED state"* | *"DESTROYED state"*) return 0 ;;
   esac
-  die "couldn't read the secret $1: ${out:-it failed, then worked; run this again}"
+  die "couldn't read the secret $1: $out"
 }
 
 echo "== Secrets"
