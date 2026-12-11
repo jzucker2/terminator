@@ -66,8 +66,8 @@ REGION=us-central1
 
 Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
 a script that uses a value from it says so first (`Using project, region from ...`). The file
-is read, never run: only `PROJECT`, `REGION`, `NAME` and `PUBLIC_URL` lines, comments and blank lines, and
-anything else stops the script. `teardown.sh` still asks you to confirm the project by name.
+is read, never run: it takes `PROJECT`, `REGION`, `NAME` and `PUBLIC_URL` lines, comments on
+lines of their own and blank lines, and anything else stops the script. `teardown.sh` still asks you to confirm the project by name.
 The examples below give `--project` and `--region` in full.
 
 ## 1. Set up, once
@@ -132,8 +132,9 @@ old version keeps running. Read the release notes before skipping several versio
 
 From scripts older than 0.31.0, run `setup.sh` once more before deploying: it moves
 Memorystore's CA certificate into `REDIS_URL` (the worker pool can't mount it as a file), and
-`deploy.sh` stops until it has. The old `terminator-redis-ca` secret is no longer used;
-`teardown.sh` deletes it.
+`deploy.sh` stops until it has. The deploy then removes the old CA file from the API service,
+after which the `terminator-redis-ca` secret is no longer used: delete it if you like (`gcloud
+secrets delete terminator-redis-ca --project my-project`), or leave it for `teardown.sh`.
 
 ## Settings
 

@@ -8,9 +8,9 @@
 #
 # Every script takes --project, --region and --name (default terminator, the prefix of every
 # resource it makes), or reads them from local.env (see local.env.example), as deploy.sh and
-# strava-webhook.sh do --public-url. They never change
-# gcloud's own configuration, and never put a secret on a command line (where it would show in
-# `ps` and gcloud's logs): secrets go on stdin.
+# strava-webhook.sh do --public-url. They never change gcloud's own configuration, and never put
+# a secret on a command line (where it would show in `ps` and gcloud's logs): secrets go on
+# stdin.
 
 set -euo pipefail
 
@@ -21,8 +21,8 @@ NAME=""
 LOCAL_PUBLIC_URL=""
 # Defaults for --project, --region, --name and --public-url, so they needn't be typed every
 # time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL) in scripts/gcp/local.env, which git
-# ignores. Arguments win over
-# it. It's read, never sourced: nothing in it runs. TERMINATOR_GCP_ENV names another file.
+# ignores. Arguments win over it. It's read, never sourced: nothing in it runs.
+# TERMINATOR_GCP_ENV names another file.
 LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
 # The rest of the arguments, for the script to read (common_args fills it).
 ARGS=()
@@ -47,12 +47,15 @@ read_local_env() {
     value=${BASH_REMATCH[2]}
     value=${value#\"}
     value=${value%\"}
+    # None of these has spaces: one is most likely a comment after the value, kept by mistake.
+    [[ ! $value =~ [[:space:]] ]] ||
+      die "$LOCAL_ENV line $n: no spaces (comments go on a line of their own)"
     case $key in
       PROJECT) [[ -n $PROJECT ]] || { PROJECT=$value; used="${used:+$used, }project"; } ;;
       REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
       NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
       PUBLIC_URL) LOCAL_PUBLIC_URL=$value ;;
-      *) die "$LOCAL_ENV line $n: $key isn't a setting here (PROJECT, REGION, NAME or PUBLIC_URL)" ;;
+      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL" ;;
     esac
   done <"$LOCAL_ENV"
   # Said every time, so a default never acts on a project unnoticed.
@@ -96,8 +99,10 @@ common_args() {
   SECRET_SETTINGS=(SECRET_KEY TOKEN_ENCRYPTION_KEY STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET
     DATABASE_URL REDIS_URL STRAVA_WEBHOOK_VERIFY_TOKEN)
   # Where setups before 0.31.0 kept Memorystore's CA, mounted as a file (worker pools can't
-  # mount secrets): it's in REDIS_URL now. Only teardown.sh still deletes it.
+  # mount secrets): it's in REDIS_URL now. deploy.sh removes the mount from the service, and
+  # teardown.sh deletes the secret.
   REDIS_CA_SECRET="$NAME-redis-ca"
+  OLD_REDIS_CA_PATH="/secrets/redis-ca/ca.pem"
   # A secret that exists while the API and worker still run with an older version of one of
   # the app's secrets (see restart_pending).
   RESTART_MARKER="$NAME-restart-pending"
@@ -193,7 +198,6 @@ secrets_flag() {
   done
   echo "${flag%,}"
 }
-
 
 # The image, pulled through the Artifact Registry repository that mirrors ghcr.io.
 image() {

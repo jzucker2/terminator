@@ -26,6 +26,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -98,3 +100,20 @@ jobs:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+
+  # A release's image, scanned for vulnerabilities as soon as it's pushed (make image-scan). Here
+  # rather than in image-scan.yml: a workflow_run there would also see PR builds, and needn't
+  # fire for this run when release.yml starts it with GITHUB_TOKEN.
+  scan:
+    name: Scan the release's image
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      # Trivy reads the public image from ghcr.io itself (linux/amd64).
+      - env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build.outputs.digest }}
+        run: make image-scan image="$IMAGE"

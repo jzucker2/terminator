@@ -1,20 +1,16 @@
 name: Image scan
 
-# Scans released images for vulnerabilities (make image-scan), since they're found after an
-# image is built: CI's scan only sees each change as it's made.
-# - When the Docker workflow finishes building a release's image (a v* tag), that image. Not
-#   on the release itself: its image is pushed a few minutes after it's published.
-# - Every Monday, and by hand, the latest release's image. If it isn't on ghcr.io (its Docker
-#   build is still running, or failed), this fails saying so.
+# Scans the latest release's image for vulnerabilities (make image-scan) every Monday and by
+# hand, since they're found after an image is built: CI's scan only sees each change as it's
+# made, and the Docker workflow scans each release's image as it pushes it. If the latest
+# release's image isn't on ghcr.io (its Docker build is still running, or failed), this fails
+# saying so.
 # A failed scan means a release has fixable high or critical vulnerabilities. The fix is usually
 # a rebuild: running the Release workflow by hand on master rebuilds the current version's
 # image, which picks up Debian's fixes (see the Dockerfile); a fix in a Python package needs a
 # dependency update and a new release.
 
 on:
-  workflow_run:
-    workflows: [Docker image]
-    types: [completed]
   schedule:
     - cron: "17 6 * * 1" # Mondays, 06:17 UTC
   workflow_dispatch:
@@ -24,30 +20,20 @@ permissions:
 
 jobs:
   scan:
-    name: Scan a release's image
-    # From the Docker workflow, only a successful build of a release tag (not master's).
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
+    name: Scan the latest release's image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - id: release
-        name: Find the release
+        name: Find the latest release
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILT_TAG: ${{ github.event.workflow_run.head_branch }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            tag=$BUILT_TAG
-          else
-            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          fi
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           image="ghcr.io/${GITHUB_REPOSITORY}:${tag#v}"
           if ! docker buildx imagetools inspect "$image" > /dev/null 2>&1; then
             echo "::error::$image isn't on ghcr.io yet: the Docker workflow for $tag is still" \
-              "running or failed. It's scanned when that build finishes."
+              "running or failed (it scans the image when it pushes it)."
             exit 1
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"

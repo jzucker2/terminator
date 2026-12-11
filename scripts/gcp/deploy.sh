@@ -57,9 +57,12 @@ for setting in "${SECRET_SETTINGS[@]}"; do
     die "no secret $(secret_name "$setting"): run setup.sh first"
 done
 # Before 0.31.0, REDIS_URL named a mounted file for Memorystore's CA, which worker pools can't
-# mount: setup.sh now puts the CA in the URL itself.
-[[ $(secret_value "$(secret_name REDIS_URL)") != *ssl_ca_certs=* ]] ||
+# mount: setup.sh now puts the CA in the URL itself. (Read on its own line: secret_value stops
+# the script only there, not inside a test.)
+redis_url=$(secret_value "$(secret_name REDIS_URL)")
+[[ $redis_url != *ssl_ca_certs=* ]] ||
   die "REDIS_URL still names the CA as a file: run setup.sh again first (it updates it)"
+unset redis_url
 NEW_SERVICE=""
 exists run services describe "$SERVICE" --region="$REGION" || NEW_SERVICE=1
 PUBLIC_URL=$(public_url)
@@ -94,8 +97,11 @@ g run jobs deploy "$MIGRATE_JOB" --region="$REGION" --image="$IMAGE" "${DATA[@]}
 g run jobs execute "$MIGRATE_JOB" --region="$REGION" --wait
 
 echo "== API and web GUI: service $SERVICE"
+# --remove-secrets drops the CA file that services deployed before 0.31.0 mount (a no-op when
+# there's none). Not on the worker pool: gcloud refuses any file path for one, and it never had
+# the mount.
 g run deploy "$SERVICE" --region="$REGION" --image="$IMAGE" "${DATA[@]}" "${VPC[@]}" \
-  --update-secrets="$SECRETS" --update-env-vars="$ENV" \
+  --update-secrets="$SECRETS" --remove-secrets="$OLD_REDIS_CA_PATH" --update-env-vars="$ENV" \
   --port=8847 --allow-unauthenticated --cpu=1 --memory=1Gi --cpu-boost \
   ${MIN[@]+"${MIN[@]}"} --max-instances="$MAX_INSTANCES" \
   --startup-probe=httpGet.path=/health/live,httpGet.port=8847,periodSeconds=5,failureThreshold=24

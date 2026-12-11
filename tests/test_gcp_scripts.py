@@ -440,6 +440,10 @@ def test_deploy_wants_the_ca_in_redis_url(cloud: Cloud) -> None:
     done = cloud.run("deploy.sh", "--version", "0.25.0", check=False)
     assert done.returncode != 0 and "run setup.sh again first" in done.stderr
     assert cloud.where("deploy") == []
+    # An unreadable REDIS_URL stops it too, rather than skipping the check.
+    done = cloud.run("deploy.sh", "--version", "0.25.0", check=False, FAKE_ACCESS_ERROR="DENIED")
+    assert done.returncode != 0 and "couldn't read the secret terminator-redis-url" in done.stderr
+    assert cloud.where("deploy") == []
     cloud.run("setup.sh")  # rewrites it, and then the deploy goes ahead
     assert "ssl_ca_data=" in cloud.secrets()["terminator-redis-url"]
     deploy(cloud)
@@ -469,6 +473,10 @@ def test_deploy_migrates_first_then_runs_the_api_and_worker(cloud: Cloud) -> Non
         assert f"{setting}=terminator-{setting.lower().replace('_', '-')}:latest" in secrets
     assert "redis-ca" not in secrets  # worker pools can't mount secrets as files
     assert flag(job, "--set-secrets") == flag(worker, "--update-secrets") == secrets
+    # The service drops the CA file it mounted before 0.31.0; the worker pool never had it, and
+    # gcloud refuses any file path for one.
+    assert flag(service, "--remove-secrets") == "/secrets/redis-ca/ca.pem"
+    assert not any(a.startswith("--remove-secrets") for a in worker["argv"])
     env = flag(service, "--update-env-vars")
     url = "https://terminator-123456789012.us-central1.run.app"
     assert f"STRAVA_REDIRECT_URI={url}/api/v1/strava/callback" in env
@@ -1018,6 +1026,7 @@ def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
     [
         ("PROJECT file-proj\n", "line 1: expected KEY=value"),
         ("PROJECT=p\nREGION=r\nTOKEN_ENCRYPTION_KEY=x\n", "line 3: TOKEN_ENCRYPTION_KEY isn't"),
+        ("PROJECT=p  # mine\n", "line 1: no spaces"),
         ("project=p\n", "line 1: expected KEY=value"),
     ],
 )

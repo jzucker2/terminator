@@ -17,7 +17,8 @@
   events. The app's logs hide it, but a reverse proxy's or Cloud Run's request logs show it. If
   it leaks, replace it and subscribe again.
 - The Docker image is scanned for known vulnerabilities (Trivy) on every change, for each
-  release once it's published, and every week for the latest release, and installs Debian's security fixes when it's built (see
+  release once it's published, and every week for the latest release, and installs Debian's
+  security fixes when it's built (see
   [Development and releases](development.md#ci--images)). Pull new releases to get them.
 
 ## Reporting a vulnerability
