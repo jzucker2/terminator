@@ -5,13 +5,17 @@
 Writes into <out dir>: reference/api.md and openapi.json (FastAPI's schema),
 reference/settings.md (`Settings`, with the comments above each field), reference/metrics.md
 (every metric /metrics serves), reference/jobs.md (job kinds, their titles, retries and
-limits) and reference/code.md (each module's docstrings).
+limits), reference/commands.md (each command line's subcommands and options, from its argparse
+parser, with the Makefile targets that run them) and reference/code.md (each module's
+docstrings).
 
 The Sphinx extension next to this file runs it before each build, in a subprocess started in
 an empty folder with fixed settings, so a local `.env` can't change what the docs say.
 """
 
+import argparse
 import ast
+import importlib
 import inspect
 import json
 import pkgutil
@@ -24,6 +28,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "app" / "core" / "config.py"
+MAKEFILE = ROOT / "Makefile"
 GENERATED = (
     "```{note}\nThis page is generated from the code each time the docs are built "
     "(`docs/_ext/generate.py`), so it always matches this release. Don't edit it.\n```\n"
@@ -381,6 +386,164 @@ def code_page() -> str:
     return "\n".join(out)
 
 
+# -- Commands ---------------------------------------------------------------------------
+
+# The command lines, each a module with a `parser()`: (module, what it's for, how a server
+# running the published image runs it).
+COMMANDS = (
+    (
+        "app.cli",
+        "Accounts, superusers, login tokens and API keys.",
+        "docker compose exec api python -m app.cli",
+    ),
+    (
+        "app.envgen",
+        "Settings with fresh secrets, for a new server or one setting a `.env` lacks. It reads "
+        "no settings, so it runs whether the stack is up or not (before any `.env`: "
+        "`docker run --rm ghcr.io/jzucker2/terminator:<version> python -m app.envgen`).",
+        "docker compose run --rm --no-deps api python -m app.envgen",
+    ),
+    (
+        "app.strava_webhook_cli",
+        "The Strava app's webhook subscription ([Strava webhook](../strava-webhook.md)).",
+        "docker compose exec api python -m app.strava_webhook_cli",
+    ),
+)
+_TARGET = re.compile(r"^([A-Za-z.][\w.-]*):([^=#]*?)(?:##\s*(.*))?$")
+_RUNS = re.compile(r"python -m (app\.\w+)(?: ([a-z][a-z-]*))?")
+_VARIABLE = re.compile(r"\$\(([a-z]\w*)\)")  # make's own and the Makefile's are upper case
+_REQUIRED = re.compile(r'-n "\$\(([a-z]\w*)\)"')  # test -n "$(email)" [-a -n "$(name)"]
+
+
+class Target:
+    """A Makefile target: what its recipe runs, and the variables it takes."""
+
+    def __init__(self, name: str, deps: list[str], documented: bool) -> None:
+        self.name, self.deps, self.documented = name, deps, documented
+        self.recipe: list[str] = []
+        self.ran: set[tuple[str, str | None]] = set()
+
+    def runs(self, targets: dict[str, "Target"]) -> set[tuple[str, str | None]]:
+        """(module, subcommand) pairs it runs; a target without a recipe runs its
+        prerequisites'."""
+        found = {(m, s or None) for line in self.recipe for m, s in _RUNS.findall(line)}
+        if not self.recipe:
+            for dep in self.deps:
+                if dep in targets:
+                    found |= targets[dep].runs(targets)
+        return found
+
+    def usage(self) -> str:
+        text = " ".join(self.recipe)
+        required = _REQUIRED.findall(text)
+        names = list(dict.fromkeys(_VARIABLE.findall(text)))
+        names.sort(key=lambda n: n not in required)
+        args = [f"{n}=…" if n in required else f"[{n}=…]" for n in names]
+        return " ".join(["make", self.name, *args])
+
+
+def make_targets(makefile: str) -> list[Target]:
+    """The documented targets (`## help`) that run one of the commands."""
+    targets: dict[str, Target] = {}
+    current = None
+    for line in makefile.splitlines():
+        if line.startswith("\t") and current is not None:
+            current.recipe.append(line)
+        elif (match := _TARGET.match(line)) and match[1] != ".PHONY":
+            current = targets[match[1]] = Target(match[1], match[2].split(), bool(match[3]))
+        elif line.strip():
+            current = None
+    for target in targets.values():
+        target.ran = target.runs(targets)
+    return [t for t in targets.values() if t.documented and t.ran]
+
+
+def _one_line(prog: str) -> argparse.HelpFormatter:
+    # A fixed width, so usage lines don't depend on the terminal the docs are built in.
+    return argparse.HelpFormatter(prog, width=1000)
+
+
+def _parser(module: str) -> argparse.ArgumentParser:
+    parser: argparse.ArgumentParser = importlib.import_module(module).parser()
+    parser.formatter_class = _one_line
+    return parser
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> list[tuple[str, str, Any]]:
+    """(name, help, parser) of each subcommand, in order; none for a command without them."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            helps = {a.dest: a.help or "" for a in action._choices_actions}
+            for sub in action.choices.values():
+                sub.formatter_class = _one_line
+            return [(name, helps.get(name, ""), p) for name, p in action.choices.items()]
+    return []
+
+
+def _options(parser: argparse.ArgumentParser) -> list[tuple[str, str]]:
+    rows = []
+    for action in parser._actions:
+        if isinstance(action, argparse._HelpAction | argparse._SubParsersAction):
+            continue
+        value = f" {action.metavar or action.dest.upper()}" if action.nargs != 0 else ""
+        name = ", ".join(f"`{o}{value}`" for o in action.option_strings)
+        name = name or f"`{action.metavar or action.dest}`"
+        text = action.help or ""
+        if action.choices is not None:
+            text += (
+                ("; " if text else "")
+                + "one of "
+                + ", ".join(f"`{getattr(c, 'value', c)}`" for c in action.choices)
+            )
+        if action.required and action.option_strings:
+            text += " (required)"
+        rows.append((name, text))
+    return rows
+
+
+def _usage(parser: argparse.ArgumentParser) -> str:
+    usage = parser.format_usage().removeprefix("usage: ").strip()
+    return re.sub(r" \[-h\]", "", usage)
+
+
+def commands_page() -> str:
+    makefile = make_targets(MAKEFILE.read_text())
+    out = [
+        "# Commands\n",
+        GENERATED,
+        "Admin commands run inside the app's image, with its settings. On a server running the "
+        "published image with the compose stack ([Deploying](../deploy/index.md)), run each "
+        "as its section shows, from the folder with `compose.yaml` (add `-T` after `exec` to "
+        "capture what it prints: `TOKEN=$(docker compose exec -T api python -m app.cli token "
+        "me@example.com)`). In development, the `make` targets listed with each run it in the "
+        "stack for you. On Google Cloud ([Hosting on Google Cloud](../deploy/google-cloud.md)), "
+        "`scripts/gcp/superuser.sh` runs `create-user --superuser` (a new superuser account) "
+        "and `scripts/gcp/strava-webhook.sh` does the webhook's subscription; there's no "
+        "script for the other commands, and API keys, accounts and invites are in the GUI "
+        "(Settings, Admin).\n",
+    ]
+    for module, about, server in COMMANDS:
+        parser = _parser(module)
+        out += [f"## {module}\n", about + "\n", f"On a server: `{server} ...`\n"]
+        subs = _subcommands(parser) or [("", parser.description or "", parser)]
+        for name, help_, sub in subs:
+            if name:
+                out.append(f"### {name}\n")
+            if help_ and name:
+                out.append(help_.rstrip(".") + ".\n")
+            out.append(f"```text\n{_usage(sub)}\n```\n")
+            if rows := _options(sub):
+                out.append(_table(["Argument", "What it does"], rows))
+            targets = [
+                f"`{t.usage()}`"
+                for t in makefile
+                if (module, name or None) in t.ran or (not name and module in dict(t.ran))
+            ]
+            if targets:
+                out.append("In development: " + ", ".join(targets) + ".\n")
+    return "\n".join(out)
+
+
 # -- Main -------------------------------------------------------------------------------
 
 
@@ -397,6 +560,7 @@ def write(out: Path) -> list[Path]:
         "settings.md": settings_page(),
         "metrics.md": metrics_page(),
         "jobs.md": jobs_page(),
+        "commands.md": commands_page(),
         "code.md": code_page(),
     }
     written = []

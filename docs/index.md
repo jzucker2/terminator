@@ -64,6 +64,7 @@ reference/api
 reference/settings
 reference/metrics
 reference/jobs
+reference/commands
 reference/code
 ```
 

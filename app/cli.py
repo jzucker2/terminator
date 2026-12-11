@@ -175,7 +175,8 @@ def _positive(value: str) -> int:
     return number
 
 
-def main(argv: list[str] | None = None) -> None:
+def parser() -> argparse.ArgumentParser:
+    """The command line (the docs' Commands page is written from it)."""
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="Admin commands")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_token = sub.add_parser("token", help="Print an access token for a user")
@@ -184,7 +185,7 @@ def main(argv: list[str] | None = None) -> None:
         "--minutes", type=_positive, help="Lifetime (default ACCESS_TOKEN_EXPIRE_MINUTES)"
     )
     p_super = sub.add_parser("superuser", help="Grant or remove superuser rights")
-    p_super.add_argument("email")
+    p_super.add_argument("email", help="The user's email")
     p_super.add_argument("--remove", action="store_true", help="Take superuser rights away")
     p_key = sub.add_parser("api-key", help="Create an API key and print it (shown only once)")
     p_key.add_argument("email", help="Owner. Metrics keys need a superuser")
@@ -200,12 +201,16 @@ def main(argv: list[str] | None = None) -> None:
     p_keys = sub.add_parser("api-keys", help="List API keys (not the keys themselves)")
     p_keys.add_argument("--all", action="store_true", help="Include revoked keys")
     p_revoke = sub.add_parser("revoke-api-key", help="Revoke an API key by its prefix")
-    p_revoke.add_argument("prefix")
+    p_revoke.add_argument("prefix", help="The key's prefix, from api-keys")
     p_create = sub.add_parser("create-user", help="Add an account (ignores SIGNUPS)")
-    p_create.add_argument("email")
+    p_create.add_argument("email", help="Their email, which they log in with")
     p_create.add_argument("--name", help="Full name")
     p_create.add_argument("--superuser", action="store_true", help="Make them a superuser")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parser().parse_args(argv)
 
     try:
         with sync_session() as session:

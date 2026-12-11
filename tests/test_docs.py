@@ -109,6 +109,63 @@ def test_the_api_page_lists_every_route(reference: Path):
         assert f"`{path}`" in page, path
 
 
+def test_the_commands_page_lists_every_subcommand_and_option(reference: Path):
+    page = (reference / "commands.md").read_text()
+    for module, _about, server in generate.COMMANDS:
+        assert f"## {module}\n" in page and server in page, module
+        parser = generate._parser(module)
+        for name, _help, sub in generate._subcommands(parser) or [("", "", parser)]:
+            if name:
+                assert f"### {name}\n" in page, (module, name)
+            for action in sub._actions:
+                for option in action.option_strings:
+                    if option not in ("-h", "--help"):
+                        assert f"`{option}" in page, (module, name, option)
+                if not action.option_strings and action.dest != "cmd":
+                    assert f"`{action.dest}`" in page, (module, name, action.dest)
+
+
+def test_the_commands_page_lists_every_make_target_that_runs_one(reference: Path):
+    page = (reference / "commands.md").read_text()
+    modules = "|".join(re.escape(m) for m, _, _ in generate.COMMANDS)
+    target = None
+    found = set()
+    for line in (ROOT / "Makefile").read_text().splitlines():
+        if match := re.match(r"^([\w.-]+):.*##", line):
+            target = match[1]
+        elif not line.startswith("\t"):
+            target = None
+        elif target and re.search(rf"python -m ({modules})\b", line):
+            found.add(target)
+    assert {"token", "superuser", "webhook-token", "strava-subscribe"} <= found
+    for name in found:
+        assert f"`make {name}" in page, name
+    assert "`make env`" in page  # runs app.envgen through its prerequisite, .env
+
+
+def test_the_commands_page_names_each_google_cloud_script_for_them(reference: Path):
+    """Commands can't be run directly on Cloud Run: the page says which scripts do them."""
+    page = (reference / "commands.md").read_text()
+    modules = [module for module, _, _ in generate.COMMANDS]
+    scripts = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / "scripts" / "gcp").glob("*.sh"))
+        if any(module in path.read_text() for module in modules)
+    ]
+    assert scripts
+    for script in scripts:
+        assert f"`{script}`" in page, script
+
+
+def test_every_command_line_is_on_the_commands_page():
+    listed = {module for module, _, _ in generate.COMMANDS}
+    for path in (ROOT / "app").rglob("*.py"):
+        text = path.read_text()
+        if '__name__ == "__main__"' in text and "def parser(" in text:
+            module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+            assert module in listed, f"{module}: add it to generate.COMMANDS"
+
+
 async def test_the_metrics_page_lists_every_metric_served(
     reference: Path,
     metrics_app,
@@ -132,6 +189,48 @@ def _pages() -> list[Path]:
     pages = [ROOT / "README.md", ROOT / "AGENTS.md"]
     pages += [p for p in DOCS.rglob("*.md") if not {"_build", "reference"} & set(p.parts)]
     return pages
+
+
+def test_server_psql_uses_the_databases_own_names(tmp_path: Path):
+    """`docker compose exec db sh -c '...'` runs in the db container, whose POSTGRES_USER and
+    POSTGRES_DB are the stack's (from .env, `app` by default): the command must use those,
+    not fixed names. Run each such example as the container would, with a psql that echoes."""
+    import os
+    import subprocess
+
+    import yaml
+
+    compose = yaml.safe_load((DOCS / "deploy" / "compose.yaml").read_text())
+    assert {"POSTGRES_USER", "POSTGRES_DB"} <= set(compose["services"]["db"]["environment"])
+
+    for page in _pages():
+        assert "docker compose exec db psql" not in page.read_text(), f"{page}: fixed names"
+
+    psql = tmp_path / "psql"
+    psql.write_text('#!/bin/sh\necho "$@"\n')
+    psql.chmod(0o755)
+    scripts = [
+        script
+        for page in _pages()
+        for script in re.findall(r"docker compose exec db sh -c '([^']*)'", page.read_text())
+    ]
+    assert scripts, "no server psql example found"
+    for script in scripts:
+        env = {
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "POSTGRES_USER": "u1",
+            "POSTGRES_DB": "d1",
+        }
+        done = subprocess.run(  # noqa: S603 (an example from our own docs)
+            ["/bin/sh", "-c", script], env=env, capture_output=True, text=True, check=True
+        )
+        assert done.stdout.split() == ["-U", "u1", "d1"], script
+
+
+def test_shell_examples_have_no_make_escaped_dollars():
+    """`$$` is how a Makefile writes `$`; typed into a shell it's the shell's process id."""
+    for page in _pages():
+        assert "$$" not in page.read_text(), page
 
 
 def test_links_to_repo_files_point_at_files_that_exist():
