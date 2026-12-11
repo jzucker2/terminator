@@ -64,7 +64,8 @@ class InjuryCheckIn(UUIDPrimaryKey, table=True):
     )
 
 
-def _blank_to_none(value: str | None) -> str | None:
+def blank_to_none(value: str | None) -> str | None:
+    """Text with its spacing trimmed, or None when nothing is left."""
     return (value or "").strip() or None
 
 
@@ -98,7 +99,7 @@ class CheckInCreate(SQLModel):
 
     @model_validator(mode="after")
     def _something(self) -> "CheckInCreate":
-        self.note = _blank_to_none(self.note)
+        self.note = blank_to_none(self.note)
         if self.pain is None and self.feeling is None and self.note is None:
             raise ValueError("A check-in needs a pain score, how it feels or a note.")
         return self

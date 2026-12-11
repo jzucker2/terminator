@@ -29,6 +29,7 @@ from app.models.injury import (
     InjuryDetail,
     InjuryPublic,
     InjuryUpdate,
+    blank_to_none,
 )
 from app.services import activities
 from app.services.activities import ActivityFilters
@@ -42,10 +43,6 @@ COURSE_DAYS = 366
 
 class InjuryError(ValueError):
     """Something that can't be saved as given."""
-
-
-def _tidy(value: str | None) -> str | None:
-    return (value or "").strip() or None
 
 
 def _check_dates(started_on: date, ended_on: date | None) -> None:
@@ -123,7 +120,7 @@ async def detail(session: AsyncSession, injury: Injury) -> InjuryDetail:
 
 async def create(session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate) -> Injury:
     """Raises InjuryError."""
-    name = _tidy(new.name)
+    name = blank_to_none(new.name)
     if name is None:
         raise InjuryError("Say what it is.")
     _check_dates(new.started_on, new.ended_on)
@@ -133,11 +130,11 @@ async def create(session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate) -
     injury = Injury(
         user_id=user_id,
         name=name,
-        body_part=_tidy(new.body_part),
+        body_part=blank_to_none(new.body_part),
         side=new.side.value if new.side else None,
         started_on=new.started_on,
         ended_on=new.ended_on,
-        note=_tidy(new.note),
+        note=blank_to_none(new.note),
     )
     session.add(injury)
     await session.commit()
@@ -150,13 +147,13 @@ async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -
     its first check-in. Raises InjuryError."""
     given = changes.model_dump(exclude_unset=True)
     if "name" in given:
-        name = _tidy(given["name"])
+        name = blank_to_none(given["name"])
         if name is None:
             raise InjuryError("Say what it is.")
         given["name"] = name
     for field in ("body_part", "note"):
         if field in given:
-            given[field] = _tidy(given[field])
+            given[field] = blank_to_none(given[field])
     if given.get("side") is not None:
         given["side"] = changes.side.value if changes.side else None
     if given.get("started_on", injury.started_on) is None:
@@ -208,7 +205,7 @@ async def add_check_in(session: AsyncSession, injury: Injury, new: CheckInCreate
         checked_on=on,
         pain=new.pain,
         feeling=new.feeling.value if new.feeling else None,
-        note=_tidy(new.note),
+        note=blank_to_none(new.note),
     )
     session.add(check_in)
     await session.commit()
@@ -252,7 +249,8 @@ def _window(
     )
 
 
-def _last_check_in(details: InjuryDetail) -> date | None:
+def last_check_in(details: InjuryDetail) -> date | None:
+    """The date of its latest check-in, if it has any."""
     return details.check_ins[0].checked_on if details.check_ins else None
 
 
@@ -261,12 +259,14 @@ async def course(
     injury: Injury,
     sport_types: tuple[str, ...] = (),
     presets: tuple[str, ...] | None = None,
+    details: InjuryDetail | None = None,
 ) -> list[CourseDay]:
     """Each date with check-ins or activities, newest first. Every check-in is listed; the
     activities only for the dates `activities_from` gives (at most COURSE_DAYS), and only those
-    of these sport types and presets if given. Dates are in the server's TIMEZONE."""
-    details = await detail(session, injury)
-    window = _window(injury, _last_check_in(details), sport_types, presets)
+    of these sport types and presets if given. Dates are in the server's TIMEZONE. `details`:
+    the injury's, if already loaded."""
+    details = details or await detail(session, injury)
+    window = _window(injury, last_check_in(details), sport_types, presets)
     rows = await session.exec(
         select(StravaActivity)
         .where(*activities.conditions(injury.user_id, window))
@@ -293,8 +293,11 @@ async def course(
     return [days[on] for on in sorted(days, reverse=True)]
 
 
-async def course_sports(session: AsyncSession, injury: Injury) -> dict[str, int]:
-    """How many activities of each sport type its course could show, for its sport filter."""
-    details = await detail(session, injury)
-    window = _window(injury, _last_check_in(details))
+async def course_sports(
+    session: AsyncSession, injury: Injury, details: InjuryDetail | None = None
+) -> dict[str, int]:
+    """How many activities of each sport type its course could show, for its sport filter.
+    `details`: the injury's, if already loaded."""
+    details = details or await detail(session, injury)
+    window = _window(injury, last_check_in(details))
     return (await activities.count_activities(session, injury.user_id, window)).by_sport_type

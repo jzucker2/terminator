@@ -1381,8 +1381,7 @@ async def _injury_page(
     `preset` narrow), a check-in form, and its details to edit (`form`: as given on an
     error)."""
     details = await injuries.detail(session, injury)
-    last_check_in = details.check_ins[0].checked_on if details.check_ins else None
-    activities_from, _ = injuries.activities_from(injury, last_check_in)
+    activities_from, _ = injuries.activities_from(injury, injuries.last_check_in(details))
     return render(
         request,
         "injury.html",
@@ -1390,9 +1389,13 @@ async def _injury_page(
         status_code=status.HTTP_400_BAD_REQUEST if error or check_in_error else status.HTTP_200_OK,
         injury=details,
         course=await injuries.course(
-            session, injury, (sport,) if sport else (), (preset,) if preset else None
+            session,
+            injury,
+            (sport,) if sport else (),
+            (preset,) if preset else None,
+            details=details,
         ),
-        course_sports=await injuries.course_sports(session, injury),
+        course_sports=await injuries.course_sports(session, injury, details),
         course_presets=presets.ordered(user),
         course_filters={"sport": sport, "preset": preset},
         course_days=injuries.COURSE_DAYS,
