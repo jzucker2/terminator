@@ -126,8 +126,17 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "strava_expired": ("error", "That Strava link took too long. Please try again."),
     "strava_taken": ("error", "That Strava athlete is already linked to another account."),
     "strava_failed": ("error", "Linking with Strava failed. Please try again."),
-    "strava_unlinked": ("ok", "Strava is unlinked. Your synced activities are kept."),
+    "strava_unlinked": (
+        "ok",
+        "Strava is unlinked, and everything synced from it is deleted: your activities, their "
+        "weather and air quality, and your gear.",
+    ),
     "unlink_failed": ("error", "Couldn't revoke access at Strava. Please try again."),
+    "account_deleted": ("ok", "Your account and all its data are deleted."),
+    "delete_failed": (
+        "error",
+        "Couldn't revoke access at Strava, so nothing was deleted. Please try again.",
+    ),
     "not_linked": ("error", "Link your Strava account first."),
     "sync_queued": ("ok", "Sync queued."),
     "sync_running": ("ok", "A sync is already queued or running; showing that one."),
@@ -516,6 +525,8 @@ PRECACHE_STATIC = (
     "favicon.svg",
     "icons.svg",
     "manifest.webmanifest",
+    "strava-powered-by.svg",  # in every page's footer
+    "strava-powered-by-dark.svg",
 )
 OFFLINE_URL = "/offline"
 
@@ -1505,6 +1516,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "openapi_url": f"{settings.api_v1_prefix}/openapi.json",
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
+        # Deleting a superuser has more effects; the Delete account card says which.
+        "other_superusers": (await users.user_counts(session))["superuser"] - 1
+        if user.is_superuser
+        else None,
         "devices": await devices.list_devices(session, user.id),
         "webhooks": await webhooks.list_webhooks(session, user.id),
         "webhook_max": webhooks.MAX_PER_USER,
@@ -1651,6 +1666,31 @@ async def change_password(
     log.info("web.password_changed", user_id=str(user.id))
     response = redirect("/settings", "password_changed")
     start_session(response, user)
+    return response
+
+
+@router.post("/settings/delete-account", dependencies=[CSRFChecked])
+async def delete_account(
+    request: Request, session: SessionDep, user: WebUser, password: Annotated[str, Form()]
+) -> Response:
+    """Delete the account and everything of theirs (users.delete_account), password first."""
+    if not verify_password(password, user.hashed_password):
+        return render(
+            request,
+            "settings.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            delete_error="The password is wrong.",
+            **await _settings_context(session, user),
+        )
+    try:
+        await users.delete_account(user)
+    except users.StravaRevokeError:
+        log.warning("web.delete_failed", user_id=str(user.id), exc_info=True)
+        return redirect("/settings", "delete_failed", _anchor="delete-account")
+    log.info("web.account_deleted", user_id=str(user.id))
+    response = redirect("/login", "account_deleted")
+    end_session(response)
     return response
 
 

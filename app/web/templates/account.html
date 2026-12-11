@@ -22,11 +22,11 @@
   <form method="post" action="/account/strava/unlink" class="unlink">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit" class="danger" data-confirm="Unlink Strava?"
-            data-confirm-detail="This revokes our access at Strava, so syncs stop until you link again. Your synced activities and gear stay here.">Unlink Strava</button>
+            data-confirm-detail="This revokes our access at Strava and deletes everything synced from it: your activities here (with their weather and air quality) and gear. Linking again syncs them afresh.">Unlink Strava</button>
   </form>
   {% else %}
   <p>Link your Strava account to sync your activities and gear. You'll be sent to Strava to approve access, then back here.</p>
-  <p><a class="button strava" href="/account/strava/connect">Connect with Strava</a></p>
+  <p><a class="strava-connect" href="/account/strava/connect"><img src="{{ static_url('strava-connect.svg') }}" alt="Connect with Strava" width="237" height="48"></a></p>
   {% endif %}
 </section>
 

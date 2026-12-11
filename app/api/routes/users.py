@@ -1,16 +1,38 @@
-from fastapi import APIRouter, HTTPException, status
+import structlog
+from fastapi import APIRouter, HTTPException, Response, status
 
 from app.api.deps import CurrentUser, SessionDep
+from app.core.security import verify_password
 from app.models import User
-from app.models.user import NamePresets, NamePresetsUpdate, Preferences, UserPublic
+from app.models.user import AccountDeletion, NamePresets, NamePresetsUpdate, Preferences, UserPublic
 from app.services import presets, users
 
 router = APIRouter(prefix="/users", tags=["users"])
+log = structlog.get_logger(__name__)
 
 
 @router.get("/me", response_model=UserPublic)
 async def read_me(user: CurrentUser) -> User:
     return user
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_me(body: AccountDeletion, user: CurrentUser) -> Response:
+    """Delete your account and everything of yours, for good: revokes our access at Strava,
+    then deletes your activities, gear, weather and air quality, devices, webhooks, API keys
+    and settings. Takes your password (`403` if it's wrong). A `204` means it's all deleted;
+    a `502` means Strava couldn't be reached and nothing was deleted: try again."""
+    if not verify_password(body.password, user.hashed_password):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong password")
+    try:
+        await users.delete_account(user)
+    except users.StravaRevokeError:
+        log.warning("users.delete_failed", user_id=str(user.id), exc_info=True)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "Could not revoke access at Strava; nothing was deleted"
+        ) from None
+    log.info("users.deleted", user_id=str(user.id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/me/preferences", response_model=UserPublic)

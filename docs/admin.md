@@ -63,6 +63,18 @@ devices. Their API keys keep working. Tell the user
 their new password some private way, and have them change it in Settings. On Google Cloud
 there's no script for it yet ([roadmap](roadmap.md)).
 
+## Deleting accounts
+
+`delete-user` deletes an account and everything of theirs, for a user who asks and can't do it
+themselves (Settings › Delete account); see [Deleting an account](accounts.md#deleting-an-account),
+and [Deleting a superuser](accounts.md#deleting-a-superuser) for what more goes with a
+superuser:
+
+```bash
+docker compose exec api python -m app.cli delete-user ada@example.com --yes
+make delete-user email=ada@example.com yes=1   # in development
+```
+
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only

@@ -364,8 +364,8 @@ async def test_unlink_from_the_account_page(client, fake):
     r = await client.post("/account/strava/unlink", data={"csrf": csrf(client)})
     assert r.headers["location"] == "/account?msg=strava_unlinked"
     r = await client.get("/account")
-    assert "Connect with Strava" in r.text
-    assert "Evening ride" in (await client.get("/activities")).text  # activities are kept
+    assert 'alt="Connect with Strava"' in r.text  # Strava's own button
+    assert "Evening ride" not in (await client.get("/activities")).text  # deleted with it
 
 
 async def test_callback_returns_to_the_gui_with_a_message(client, fake):

@@ -1,4 +1,5 @@
-"""Accounts: sign-up (with SIGNUPS and invites), admin changes, and "log out everywhere".
+"""Accounts: sign-up (with SIGNUPS and invites), admin changes, "log out everywhere" and
+deleting an account.
 
 Shared by the API, the GUI and the CLI (the CLI wraps the async functions it needs).
 """
@@ -10,14 +11,17 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, update
 from sqlalchemy.orm.attributes import set_committed_value
-from sqlmodel import col, func, select
+from sqlmodel import Session, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.core.db import sync_session
 from app.core.security import hash_password
 from app.models import Device, Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
 from app.models.user import AdminUser, Preferences
+from app.services import strava
 
 INVITE_PREFIX = "inv"
 
@@ -235,3 +239,33 @@ async def user_counts(session: AsyncSession) -> dict[str, int]:
     ).one()
     linked = (await session.exec(select(func.count()).select_from(StravaAccount))).one()
     return {"active": row[0], "inactive": row[1], "superuser": row[2], "strava_linked": linked}
+
+
+class StravaRevokeError(Exception):
+    """Revoking our access at Strava failed (it couldn't be reached, say): nothing was
+    deleted."""
+
+
+def delete_user(session: Session, user_id: uuid.UUID) -> None:
+    """Delete a user and everything of theirs, for good (sync: the CLI, or via
+    `delete_account`). Revokes our access at Strava first, deleting what came from it
+    (`strava.revoke_and_unlink`); if that fails it raises `StravaRevokeError` and nothing is
+    deleted, so it can be tried again. The rest goes with the user's row: activities, gear,
+    weather and air quality, devices, webhooks, API keys, presets and preferences."""
+    try:
+        strava.revoke_and_unlink(session, user_id)
+    except Exception as error:
+        raise StravaRevokeError from error
+    session.exec(delete(User).where(col(User.id) == user_id))
+    session.commit()
+
+
+async def delete_account(user: User) -> None:
+    """A user deleting their own account (the GUI and the API). See `delete_user`."""
+    user_id = user.id
+
+    def _delete() -> None:
+        with sync_session() as sync:
+            delete_user(sync, user_id)
+
+    await run_in_threadpool(_delete)

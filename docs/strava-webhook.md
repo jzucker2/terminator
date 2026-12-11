@@ -15,7 +15,8 @@ token in the address is what keeps anyone else from sending them: a request with
 token gets a 404. (Every event for a linked athlete costs a read from the app's Strava quota,
 which every user shares.) The worker doesn't trust an event either: it re-fetches created or
 updated activities with the athlete's token, and only deletes an activity or unlinks an
-athlete after the Strava API confirms it. Setting `STRAVA_WEBHOOK_SUBSCRIPTION_ID` also refuses
+athlete (deleting everything synced from Strava, see
+[Unlinking Strava](accounts.md#unlinking-strava)) after the Strava API confirms it. Setting `STRAVA_WEBHOOK_SUBSCRIPTION_ID` also refuses
 events for any other subscription.
 
 This is the only setup supported, from 0.25.0 on. There's no migration from an earlier

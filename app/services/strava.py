@@ -16,7 +16,7 @@ import requests
 import structlog
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import Session, col, func, select, update
+from sqlmodel import Session, col, delete, func, select, update
 from stravalib import Client, exc
 from stravalib.model import DetailedActivity, SummaryActivity, SummaryAthlete
 from stravalib.strava_model import DetailedGear, SportType
@@ -653,9 +653,24 @@ def sync_activities(
     }
 
 
+def unlink_and_forget(session: Session, account: StravaAccount) -> None:
+    """Delete the link and everything we hold from Strava for its user: their activities
+    (with the weather and air quality looked up for them, which go with them) and gear.
+    Strava's API Policy requires it when a user revokes our access or asks for their data to
+    be deleted. The account goes first: deleting it locks its row, so a sync writing a batch
+    (`still_linked`) finishes before the data is deleted, or finds the link gone after."""
+    user_id = account.user_id
+    session.delete(account)
+    session.flush()
+    session.exec(delete(StravaActivity).where(col(StravaActivity.user_id) == user_id))
+    session.exec(delete(StravaGear).where(col(StravaGear.user_id) == user_id))
+    session.commit()
+
+
 @calls_strava_as("unlink")
 def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
-    """Revoke our access at Strava, then forget the tokens. Synced activities are kept.
+    """Revoke our access at Strava, then forget the tokens and everything synced from it
+    (`unlink_and_forget`).
 
     Refreshes an expired access token first, since Strava rejects deauthorize with one.
     If Strava says the grant is already gone, unlinking still proceeds. Any other error
@@ -671,8 +686,7 @@ def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
         if not grant_revoked(error):
             raise
         log.info("strava.grant_already_revoked", athlete_id=account.athlete_id)
-    session.delete(account)
-    session.commit()
+    unlink_and_forget(session, account)
     return True
 
 
@@ -741,7 +755,8 @@ def delete_activity(session: Session, athlete_id: int, activity_id: int) -> bool
 
 @calls_strava_as("event")
 def unlink_if_revoked(session: Session, athlete_id: int) -> bool:
-    """Unlink only if Strava confirms the athlete really revoked our access."""
+    """Unlink, deleting what we hold from Strava, only if Strava confirms the athlete really
+    revoked our access."""
     account = get_account_by_athlete(session, athlete_id)
     if account is None:
         return False
@@ -750,8 +765,7 @@ def unlink_if_revoked(session: Session, athlete_id: int) -> bool:
     except Exception as error:
         if not grant_revoked(error):
             raise
-        session.delete(account)
-        session.commit()
+        unlink_and_forget(session, account)
         return True
     log.warning("strava.webhook_deauth_not_confirmed", athlete_id=athlete_id)
     return False
