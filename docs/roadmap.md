@@ -196,3 +196,33 @@ Bigger features, roughly in order:
   (single-use, short-lived), verify addresses at sign-up, and send invites; perhaps
   notifications later. Sending belongs in jobs, with metrics for sent and failed mail, and
   the Google Cloud scripts would need the SMTP password as a secret.
+- [ ] **Turning presets on and off in the rotation**: a switch beside each name preset to leave
+  it out of the [workout rotation](api.md#workout-rotation) for a while (an injury, a holiday from one kind of
+  workout) without deleting it or losing its totals. Likely a per-preset flag kept with the
+  user's presets (`services/presets.py`), honoured by `services/rotation.py` when it picks
+  yesterday, today and tomorrow, and shown in the GUI and the API. Small on its own; the
+  injuries below could suggest turning presets off.
+- [ ] **Injuries, with check-ins**: a table of a user's injuries (what, where on the body, when
+  it started, when it's over), each with dated check-ins (how it feels, a pain score, a note),
+  so their course can be seen beside the activities of those days. Health data, so: the
+  [privacy page](privacy.md) says it's kept, it's deleted with the account
+  (`users.delete_user`), never sent on (outbound webhooks) and never in metrics labels.
+- [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
+  - **An exercise library**: start from an open data set rather than writing our own, such as
+    [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of
+    800-odd exercises, with muscles, equipment, instructions and images); check its licence,
+    and the images', before bundling or serving them. Users can add their own and edit
+    copies.
+  - **Yoga poses** the same way: a library of poses (names, including Sanskrit ones, images,
+    cues), customizable per user, with their own images. An open data set with images whose
+    licence allows serving them is the first thing to find; user-uploaded images need storage
+    (the database or a volume, and Google Cloud's equivalent) and size limits.
+  - **Logging what was done**, attached to an activity (a Strava `WeightTraining` or `Yoga`
+    one, say) or on its own: for lifts, sets with reps and weight (stored in kg, shown in the
+    user's units); for yoga, the poses held and for how long. Then totals and progress over
+    time (volume per exercise or muscle, best lifts).
+  - **Routines**: preset sequences of exercises or poses (a sun salutation, a push day), from
+    a few defaults and the user's own, picked when logging; perhaps tied to name presets, so
+    a preset in the rotation brings its routine.
+  - New tables of our own (not Strava's), so syncs never touch them; anything attached to a
+    Strava activity follows the rules for data derived from it (deleted on unlink).
