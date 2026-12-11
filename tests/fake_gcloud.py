@@ -3,7 +3,10 @@
 Installed as executables named gcloud and curl (see the test's `cloud` fixture). Each call is
 appended to $FAKE_LOG as JSON ({"tool", "argv", "stdin"}). `gcloud` keeps what exists, and
 secrets' values, in $FAKE_STATE, so a describe after a create finds it, as on Google Cloud.
-$FAKE_FAIL makes a gcloud call fail when its argv contains that text. `curl` answers as the
+$FAKE_FAIL makes a gcloud call fail when its argv contains that text (with $FAKE_FAIL_MESSAGE,
+if set), and $FAKE_ACCESS_ERROR
+every secret read, with that message; $FAKE_ACCESS_FAILS_ONCE fails only the first read, and
+later ones warn on stderr, as gcloud can. `curl` answers as the
 Cloud SQL Admin API does, or, for www.strava.com, as Strava's push subscriptions API.
 """
 
@@ -43,13 +46,36 @@ def option(argv: list[str], name: str) -> str | None:
     return None
 
 
+def not_found(group: str, name: str, project: str | None) -> str:
+    """What gcloud says when a describe finds nothing, by kind, as its own source words it:
+    Cloud Run's commands and Cloud SQL's instance describe have messages of their own (Cloud
+    SQL answers 403 for a missing instance); the rest are API errors in gcloud's standard
+    format (status, then the API's message), whose message here is only an example."""
+    command = f"gcloud.{group.replace(' ', '.').replace('-', '_')}.describe"
+    message = {
+        "run services": f"Cannot find service [{name}]",
+        "run worker-pools": f"Cannot find worker pool [{name}]",
+        "run jobs": f"Cannot find job [{name}].",
+        "sql instances": f"There was no instance found at projects/{project}/instances/{name} "
+        "or you are not authorized to access it.",
+        "sql databases": "HTTPError 404: Not Found",
+        "secrets": f"NOT_FOUND: Secret [projects/{PROJECT_NUMBER}/secrets/{name}] not found.",
+        "iam service-accounts": "NOT_FOUND: Unknown service account",
+        "artifacts repositories": "NOT_FOUND: Requested entity was not found.",
+    }.get(group, f"NOT_FOUND: Resource '{name}' was not found")
+    return f"ERROR: ({command}) {message}"
+
+
 def gcloud(argv: list[str]) -> int:
     stdin = sys.stdin.read() if "--data-file=-" in argv else None
     if stdin is None and os.environ.get("FAKE_GCLOUD_READS_STDIN"):
         sys.stdin.read()  # as a gcloud that read its stdin would: whatever waits there is gone
     log("gcloud", argv, stdin)
     if (fail := os.environ.get("FAKE_FAIL")) and fail in " ".join(argv):
-        print(f"ERROR: (fake) {fail} failed", file=sys.stderr)
+        print(
+            f"ERROR: (fake) {os.environ.get('FAKE_FAIL_MESSAGE', fail + ' failed')}",
+            file=sys.stderr,
+        )
         return 1
     state_file = Path(os.environ["FAKE_STATE"])
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
@@ -82,7 +108,7 @@ def gcloud(argv: list[str]) -> int:
         print(PROJECT_NUMBER)
     elif verb == "describe":
         if key not in state:
-            print(f"ERROR: (fake) {key} not found", file=sys.stderr)
+            print(not_found(group, name, project), file=sys.stderr)
             return 1
         values = {
             "value(connectionName)": f"{project}:us-central1:{name}",
@@ -92,7 +118,22 @@ def gcloud(argv: list[str]) -> int:
         }
         print(values.get(fmt, state[key] if isinstance(state[key], str) else name))
     elif verb == "access":
+        if error := os.environ.get("FAKE_ACCESS_ERROR"):
+            print(f"ERROR: (gcloud.secrets.versions.access) {error}", file=sys.stderr)
+            return 1
+        if os.environ.get("FAKE_ACCESS_FAILS_ONCE"):
+            if not state.get("fake access failed"):
+                state["fake access failed"] = True
+                state_file.write_text(json.dumps(state))
+                print("ERROR: (gcloud.secrets.versions.access) UNAVAILABLE", file=sys.stderr)
+                return 1
+            print("WARNING: (fake) a newer gcloud is available", file=sys.stderr)
         if key not in state:
+            print(
+                f"ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [projects/"
+                f"{project}/secrets/{name}] not found or has no versions.",
+                file=sys.stderr,
+            )
             return 1
         sys.stdout.write(state[key])
     elif verb in {"create", "deploy"} or (group == "secrets" and verb == "add"):

@@ -264,7 +264,7 @@ def test_changed_secrets_restart_the_api_and_worker(cloud: Cloud) -> None:
 def test_a_restart_that_didnt_happen_happens_next_time(cloud: Cloud, fails: str) -> None:
     set_up(cloud)
     deploy(cloud)
-    # The worker's restart fails, or the worker can't be seen (so it isn't restarted).
+    # The worker's restart fails, or checking for the worker does (setup stops there).
     cloud.run("setup.sh", check=False, FAKE_REDIS_AUTH="a-new-auth-string", FAKE_FAIL=fails)
     assert MARKER in cloud.secrets()
     cloud.run("setup.sh", FAKE_REDIS_AUTH="a-new-auth-string")  # the secrets match now
@@ -276,6 +276,131 @@ def test_setup_stops_if_it_cant_tell_whether_a_restart_is_pending(cloud: Cloud) 
     set_up(cloud)
     done = cloud.run("setup.sh", check=False, FAKE_FAIL=f"secrets describe {MARKER}")
     assert done.returncode != 0 and "couldn't check" in done.stderr
+
+
+def test_setup_stops_if_it_cant_read_a_secret(cloud: Cloud) -> None:
+    """A passing error isn't "different": it would store the same value again and restart
+    the API and worker for nothing."""
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    done = cloud.run(
+        "setup.sh", check=False, FAKE_ACCESS_ERROR="UNAVAILABLE: the service is unavailable"
+    )
+    assert done.returncode != 0
+    assert "couldn't read the secret terminator-redis-url: " in done.stderr
+    assert "UNAVAILABLE" in done.stderr
+    assert cloud.secrets() == before and MARKER not in before
+    assert not cloud.where("add") and not cloud.where("update")
+
+
+def test_setup_stops_if_a_secret_read_fails_then_works(cloud: Cloud) -> None:
+    # The second read is only for gcloud's message: it working (with a warning, even) is
+    # still no value to compare, so nothing is stored.
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("setup.sh", check=False, FAKE_ACCESS_FAILS_ONCE="1")
+    assert done.returncode != 0
+    assert "couldn't read the secret terminator-redis-url (it failed, then worked)" in done.stderr
+    assert not cloud.where("add") and not cloud.where("update")
+
+
+@pytest.mark.parametrize("state", ["DISABLED", "DESTROYED"])
+def test_a_disabled_or_destroyed_secret_is_stored_again(cloud: Cloud, state: str) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    error = f"FAILED_PRECONDITION: Secret Version [.../versions/2] is in {state} state."
+    cloud.run("setup.sh", FAKE_ACCESS_ERROR=error)
+    stored = {c["argv"][c["argv"].index("add") + 1] for c in cloud.where("add")}
+    assert {"terminator-redis-url", "terminator-redis-ca"} <= stored
+    assert len(cloud.where("update")) == 2  # and the API and worker restart with them
+
+
+# Every secret setup.sh checks for before making it (or asking for it), read from the script, so
+# one added later is covered too.
+CHECKED_SECRETS = re.findall(
+    r'exists secrets describe "\$\(secret_name (\w+)\)"', (SCRIPTS / "setup.sh").read_text()
+)
+
+
+def test_setup_checks_the_secrets_it_makes_once() -> None:
+    assert {"DATABASE_URL", "SECRET_KEY", "TOKEN_ENCRYPTION_KEY"} <= set(CHECKED_SECRETS)
+
+
+@pytest.mark.parametrize("setting", CHECKED_SECRETS)
+def test_a_failed_check_for_a_secret_never_makes_it_again(cloud: Cloud, setting: str) -> None:
+    """An error checking for a secret isn't "it's missing": a new TOKEN_ENCRYPTION_KEY would
+    lose every stored Strava token, a new SECRET_KEY log everyone out."""
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    name = "terminator-" + setting.lower().replace("_", "-")
+    done = cloud.run("setup.sh", check=False, FAKE_FAIL=f"secrets describe {name}")
+    assert done.returncode != 0 and "couldn't check whether it exists" in done.stderr
+    assert f"secrets describe {name}" in done.stderr  # and gcloud's own message
+    assert cloud.secrets() == before
+    assert not cloud.where("add") and not cloud.where("create") and not cloud.where("update")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Not "not found", whatever the project's id or number holds.
+        "PERMISSION_DENIED: Permission denied on resource project acme-404.",
+        "UNAVAILABLE: projects/1234040567/secrets/x: the service is unavailable",
+    ],
+)
+def test_only_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    before = cloud.secrets()
+    name = "terminator-token-encryption-key"
+    done = cloud.run(
+        "setup.sh", check=False, FAKE_FAIL=f"secrets describe {name}", FAKE_FAIL_MESSAGE=message
+    )
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.secrets() == before and not cloud.where("add") and not cloud.where("create")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "NOT_FOUND: Secret [projects/1/secrets/x] not found or has no versions.",
+        "HTTPError 404: The Cloud SQL instance does not exist.",
+        "HTTPError 404: Not Found",
+        "Cannot find service [terminator]",
+        "There was no instance found at projects/p/instances/i or you are not authorized to "
+        "access it.",
+    ],
+)
+def test_gcloud_saying_not_found_means_missing(cloud: Cloud, message: str) -> None:
+    # setup.sh, before any secret exists: each wording lets it make TOKEN_ENCRYPTION_KEY.
+    name = "terminator-token-encryption-key"
+    cloud.run(
+        "setup.sh", "--strava-client-id", "12345", stdin=STRAVA_SECRET + "\n",
+        FAKE_FAIL=f"secrets describe {name}", FAKE_FAIL_MESSAGE=message,
+    )  # fmt: skip
+    assert cloud.secrets()[name]
+
+
+def test_a_failed_check_for_the_service_never_redeploys_it_as_new(cloud: Cloud) -> None:
+    """deploy.sh sets SIGNUPS=invite on a new service only: a passing error mustn't change a
+    SIGNUPS someone set."""
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run(
+        "deploy.sh", "--version", "0.27.0", check=False, FAKE_FAIL="run services describe"
+    )
+    assert done.returncode != 0 and "couldn't check whether it exists" in done.stderr
+    assert not cloud.where("deploy") and not cloud.where("execute")  # (this run's calls)
+
+
+def test_no_script_throws_away_a_describes_error() -> None:
+    """Existence is checked only with lib.sh's exists, which stops on anything but "not found"."""
+    for script in sorted(SCRIPTS.glob("*.sh")):
+        for number, line in enumerate(script.read_text().splitlines(), 1):
+            if "describe" in line:
+                assert "/dev/null" not in line and "|| true" not in line, (script.name, number)
 
 
 def test_setup_stops_without_the_strava_secret(cloud: Cloud) -> None:

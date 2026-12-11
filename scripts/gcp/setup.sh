@@ -103,9 +103,24 @@ sql_user_password() {
   done
 }
 
-# Whether a secret's latest version isn't VALUE (or it has none): `secret_differs NAME VALUE`.
+# Whether a secret's latest version isn't VALUE: `secret_differs NAME VALUE`. Without a value
+# to compare, only "not found" (no secret, or no versions) and a disabled or destroyed latest
+# version count as differing; any other error stops the script, rather than store the same
+# value again and restart the API and worker for nothing.
 secret_differs() {
-  [[ $2 != "$(gq secrets versions access latest --secret="$1" 2>/dev/null || true)" ]]
+  local value out
+  if value=$(gq secrets versions access latest --secret="$1" 2>/dev/null); then
+    [[ $2 != "$value" ]]
+    return
+  fi
+  # Again for gcloud's message, kept apart from the value (a warning would change it).
+  if out=$(gq secrets versions access latest --secret="$1" 2>&1 >/dev/null); then
+    die "couldn't read the secret $1 (it failed, then worked): run this again"
+  fi
+  case $out in
+    *NOT_FOUND* | *"not found"* | *"DISABLED state"* | *"DESTROYED state"*) return 0 ;;
+  esac
+  die "couldn't read the secret $1: $out"
 }
 
 echo "== Secrets"
