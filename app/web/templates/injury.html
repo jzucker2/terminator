@@ -95,7 +95,11 @@
   </table>
   </div>
   {% else %}
+  {% if narrowed %}
+  <p class="muted">No activities match these filters, and there are no check-ins yet. <a href="/injuries/{{ injury.id }}#course">Clear the filters</a> to see every activity.</p>
+  {% else %}
   <p class="muted">No check-ins or activities since it started yet.</p>
+  {% endif %}
   {% endif %}
 </section>
 

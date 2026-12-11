@@ -499,3 +499,22 @@ async def test_gui_course_filters(client):
     assert "Only the activities that match are shown" in page and "Clear</a>" in page
     page = (await client.get(f"{url}?preset=Leg+Day")).text
     assert ">Leg Day</a>" in page and ">Morning Run</a>" not in page
+
+
+async def test_gui_filter_matching_nothing_says_so(client):
+    await signup(client)
+    r = await client.post(
+        "/injuries", data={"name": "Knee", "started_on": _ago(5), "csrf": csrf(client)}
+    )
+    url = r.headers["location"].split("?")[0]
+    _named(2, "Morning Run", "Run")  # no check-ins, one run
+    page = (await client.get(f"{url}?preset=Leg+Day")).text
+    assert "No activities match these filters, and there are no check-ins yet." in page
+    assert "since it started yet" not in page
+    assert "since it started yet" not in (await client.get(url)).text  # the run is listed
+    r = await client.post(
+        "/injuries", data={"name": "Wrist", "started_on": _ago(1), "csrf": csrf(client)}
+    )
+    empty = r.headers["location"].split("?")[0]
+    _named(3, "Old ride", "Ride")  # before it started
+    assert "No check-ins or activities since it started yet." in (await client.get(empty)).text
