@@ -1,0 +1,145 @@
+"""Injuries and their check-ins (app/services/injuries.py). Health data: deleted with the
+account, never sent on (outbound webhooks) and never in metrics."""
+
+import datetime as dt
+import uuid
+from enum import StrEnum
+
+from pydantic import model_validator
+from sqlalchemy import Column, DateTime, ForeignKey, func
+from sqlmodel import Field, SQLModel
+
+from app.models.base import Timestamps, UUIDPrimaryKey, utcnow
+
+NAME_MAX = 100
+BODY_PART_MAX = 50
+NOTE_MAX = 2000
+PAIN_MAX = 10
+
+
+class Feeling(StrEnum):
+    """How it feels at a check-in, against the last one."""
+
+    better = "better"
+    same = "same"
+    worse = "worse"
+
+
+class Side(StrEnum):
+    """Which side of the body, for a body part that has two."""
+
+    left = "left"
+    right = "right"
+    both = "both"
+
+
+class Injury(UUIDPrimaryKey, Timestamps, table=True):
+    __tablename__ = "injuries"
+
+    user_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    name: str = Field(max_length=NAME_MAX)  # what it is ("Sprained ankle", "Runner's knee")
+    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)  # where ("Knee")
+    side: str | None = Field(default=None, max_length=5)  # a Side; None: not given, or no side
+    started_on: dt.date
+    ended_on: dt.date | None = None  # None while it lasts
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+
+
+class InjuryCheckIn(UUIDPrimaryKey, table=True):
+    __tablename__ = "injury_check_ins"
+
+    injury_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("injuries.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    checked_on: dt.date
+    pain: int | None = None  # 0 (none) to 10 (worst)
+    feeling: str | None = Field(default=None, max_length=10)  # a Feeling
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+    created_at: dt.datetime = Field(
+        default_factory=utcnow,
+        sa_type=DateTime(timezone=True),
+        sa_column_kwargs={"server_default": func.now()},
+    )
+
+
+def blank_to_none(value: str | None) -> str | None:
+    """Text with its spacing trimmed, or None when nothing is left."""
+    return (value or "").strip() or None
+
+
+class InjuryCreate(SQLModel):
+    name: str = Field(min_length=1, max_length=NAME_MAX)  # what it is: "Sprained ankle"
+    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)  # where: "Ankle"
+    side: Side | None = None
+    started_on: dt.date
+    ended_on: dt.date | None = None  # leave out while it lasts
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+
+
+class InjuryUpdate(SQLModel):
+    """Only the fields given change; `ended_on: null` makes it current again."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
+    body_part: str | None = Field(default=None, max_length=BODY_PART_MAX)
+    side: Side | None = None
+    started_on: dt.date | None = None
+    ended_on: dt.date | None = None
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+
+
+class CheckInCreate(SQLModel):
+    """At least one of `pain`, `feeling` and `note`."""
+
+    checked_on: dt.date | None = None  # today (in TIMEZONE) if left out
+    pain: int | None = Field(default=None, ge=0, le=PAIN_MAX)
+    feeling: Feeling | None = None
+    note: str | None = Field(default=None, max_length=NOTE_MAX)
+
+    @model_validator(mode="after")
+    def _something(self) -> "CheckInCreate":
+        self.note = blank_to_none(self.note)
+        if self.pain is None and self.feeling is None and self.note is None:
+            raise ValueError("A check-in needs a pain score, how it feels or a note.")
+        return self
+
+
+class CheckInPublic(SQLModel):
+    id: uuid.UUID
+    checked_on: dt.date
+    pain: int | None
+    feeling: Feeling | None
+    note: str | None
+    created_at: dt.datetime
+
+
+class InjuryPublic(SQLModel):
+    id: uuid.UUID
+    name: str
+    body_part: str | None
+    side: Side | None
+    started_on: dt.date
+    ended_on: dt.date | None
+    note: str | None
+    created_at: dt.datetime
+    last_check_in: CheckInPublic | None = None  # the latest one, if any
+
+
+class InjuryDetail(InjuryPublic):
+    check_ins: list[CheckInPublic]  # newest first
+
+
+class CourseActivity(SQLModel):
+    id: uuid.UUID
+    name: str | None  # as shown here: a local rename if there is one
+    sport_type: str | None
+    start_date: dt.datetime | None
+
+
+class CourseDay(SQLModel):
+    """One date of an injury's course: its check-ins and that day's activities."""
+
+    date: dt.date
+    check_ins: list[CheckInPublic]
+    activities: list[CourseActivity]

@@ -1,0 +1,4 @@
+{#- The Totals page's chart and table for htmx, with its Reset button (out of band). #}
+{% from "_clear_filters.html" import clear_filters %}
+{% include "_totals.html" %}
+{{ clear_filters("/totals", changed, label="Reset", oob=true) }}

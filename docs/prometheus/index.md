@@ -27,6 +27,26 @@ How to scrape terminator (the metrics API key, the scrape config) is in
 The rules assume the scrape job is called `terminator` (`up{job="terminator"}`); change it if
 yours isn't.
 
+**One API instance.** The alerts and the dashboard assume one API process behind the scrape
+target, as in the compose stack. With more than one (Cloud Run's `--max-instances` above 1,
+several replicas behind a load balancer, or several uvicorn workers), each scrape reaches one
+of them, and the numbers each counts in its own process jump between their totals:
+`http_requests_total` and the request durations, `terminator_auth_logins_total`,
+`terminator_auth_signups_total` and `terminator_auth_logouts_everywhere_total`, and `process_*` and
+`python_*`. Then these need changing before they can be trusted:
+
+- the alerts `TerminatorServerErrors`, `TerminatorLoginRateLimited`,
+  `TerminatorSignupRateLimited` and `TerminatorStravaWebhookRefused`;
+- the dashboard's panels "Requests by status", "Logins" and "Sign-ups" (API row), and the
+  refused requests in "Strava webhook events" (Jobs row).
+
+Possible changes then: scrape each instance on its own, where the platform gives each one an
+address (each is then a series with its own `instance` label, and `sum()` adds them up; Cloud
+Run gives none), or take requests and errors from the platform's own metrics (Cloud
+Monitoring on Cloud Run). Everything else, kept in Redis or the database,
+is right whichever instance answers. See
+[Hosting on Google Cloud](../deploy/google-cloud.md#logs-and-metrics).
+
 ## What's in it
 
 The rules come in three groups, one per `component`:

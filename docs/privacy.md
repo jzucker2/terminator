@@ -9,7 +9,9 @@ page's footer and from the sign-up page. It's public, so people can read it befo
 The page is written from what the app does, and shows only what applies to the server:
 
 - what's kept: the account, what comes from Strava, weather and air quality (named only when
-  the server has them configured), phone app devices, webhooks, cookies, and the server's own
+  the server has them configured), injuries and their check-ins (health information: only for
+  the user, never sent anywhere, webhooks included), phone app devices, webhooks, cookies, and
+  the server's own
   records (request logs with addresses, login failure counts, monitoring totals);
 - who sees it: only the user, plus what superusers see in Admin and whoever runs the server;
 - what's sent elsewhere: Strava, the National Weather Service and AirNow (each only when

@@ -1004,3 +1004,61 @@ async def test_static_urls_carry_a_content_hash(client, tmp_path, monkeypatch):
     (tmp_path / "x.js").write_text("two, longer")  # a new mtime and contents
     assert routes.static_url("x.js") != first
     assert routes.static_url("missing.js") == "/static/missing.js"
+
+
+@pytest.mark.parametrize(
+    ("path", "page"),
+    [
+        ("/activities", "web-gui/"),
+        ("/totals", "api/#totals"),
+        ("/gear", "api/#gear"),
+        ("/rotation", "api/#workout-rotation"),
+        ("/injuries", "injuries/"),
+        ("/account", "accounts/"),
+        ("/settings", "web-gui/"),
+    ],
+)
+async def test_pages_link_their_docs(client, path, page):
+    """A small Docs link beside the title, to the page's own docs."""
+    await signup(client)
+    text = (await client.get(path)).text
+    title = text.split("<h1>")[1].split("</h1>")[0]
+    assert re.search(r'<a class="docs-link" href="[^"]*/' + re.escape(page) + '"', title), title
+
+
+DISABLED_CLEAR = 'aria-disabled="true" title="No filters are set">'
+
+
+@pytest.mark.parametrize(
+    ("path", "filtered", "label"),
+    [
+        ("/activities", "/activities?sport=Run", "Clear filters"),
+        ("/totals", "/totals?period=week", "Reset"),
+    ],
+)
+async def test_clear_filters_greys_out_until_a_filter_is_set(client, path, filtered, label):
+    await signup(client)
+    page = (await client.get(path)).text
+    assert f"{DISABLED_CLEAR}{label}</span>" in page
+    page = (await client.get(filtered)).text
+    assert f'<a class="button small secondary" href="{path}">{label}</a>' in page
+    assert DISABLED_CLEAR not in page
+
+
+@pytest.mark.parametrize(
+    ("path", "filtered", "label"),
+    [
+        ("/activities", "/activities?sport=Run", "Clear filters"),
+        ("/totals", "/totals?sport=Run", "Reset"),
+    ],
+)
+async def test_clear_filters_follows_in_place_updates(client, path, filtered, label):
+    """htmx swaps the results; the button comes along, out of band, to follow the filters."""
+    await signup(client)
+    headers = {"HX-Request": "true"}
+    part = (await client.get(filtered, headers=headers)).text
+    assert '<span id="clear-filters" class="clear-filters" hx-swap-oob="true">' in part
+    assert f'href="{path}">{label}</a>' in part
+    part = (await client.get(path, headers=headers)).text
+    assert f"{DISABLED_CLEAR}{label}</span>" in part
+    assert "<html" not in part  # still a fragment

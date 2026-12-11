@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Rotation{% endblock %}
 {% block content %}
-<h1>Workout rotation</h1>
+<h1>Workout rotation <a class="docs-link" href="{{ docs_url('api', 'workout-rotation') }}" target="_blank" rel="noopener" title="More about the workout rotation in the docs (opens in a new tab)">Docs</a></h1>
 {% if rotation.days %}
 {% include "_rotation.html" %}
 {% else %}
@@ -17,7 +17,7 @@
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <div class="scroll">
     <table class="rotation-table">
-      <thead><tr><th>Workout</th><th>Preset for</th><th>Day</th></tr></thead>
+      <thead><tr><th>Workout</th><th>Preset for</th><th>Day</th><th>Paused</th></tr></thead>
       <tbody>
       {% for name, sport in choices %}
       <tr{% if chosen.get(name) %} class="chosen"{% endif %}>
@@ -30,13 +30,14 @@
             {% for n in day_numbers %}<option value="{{ n }}" {% if chosen.get(name) == n | string %}selected{% endif %}>Day {{ n }}</option>{% endfor %}
           </select>
         </td>
+        <td><input type="checkbox" name="paused" value="{{ name }}" aria-label="Pause {{ name }}" {% if name | preset_key in paused %}checked{% endif %}></td>
       </tr>
       {% endfor %}
       </tbody>
     </table>
     </div>
     <label class="check"><input type="checkbox" name="show_on_home" value="true" {% if show_on_home %}checked{% endif %}> Show on the home page</label>
-    <p class="hint muted">Two to {{ day_numbers | length }} days, numbered in order with none skipped, and up to 10 workouts a day.</p>
+    <p class="hint muted">Two to {{ day_numbers | length }} days, numbered in order with none skipped, and up to 10 workouts a day. Pause a workout to leave it out for a while (an injury, a break from it) without taking it out of its day: it isn't planned until you turn it back on, a day with every workout paused is skipped, and its totals don't change.</p>
     <button type="submit">Save</button>
   </form>
   {% else %}

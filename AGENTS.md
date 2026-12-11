@@ -82,7 +82,10 @@ app/
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
-  services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow
+  services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow;
+                        paused workouts
+  services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
+                        on), each one's course beside the activities
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
                         clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)

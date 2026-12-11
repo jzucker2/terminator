@@ -5,15 +5,22 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 
 | Page | What's there |
 | --- | --- |
-| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too) |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too). Above them, your workout rotation (if you choose) and your current injuries |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: new activities get them by themselves, older ones from "Get full details from Strava" or a backfill in Settings), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars. Or split by name preset (each preset its colour, in your presets' order, with its icon; only activities renamed with a preset or named like one count), or pick one preset |
 | Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
-| Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through. Optionally on Home too |
+| Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through, with a Paused switch beside each workout to leave it out for a while. Optionally on Home too |
+| Injuries | Your injuries, current ones first; each one's page has check-ins (pain, how it feels, a note), its course beside that day's activities, and its details. Current ones are listed on Home too ([Injuries](injuries.md)) |
 | Account | Link Strava (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental or full) and watch it run, recent jobs |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality and webhooks switches, and full details overnight |
 | Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
 | Privacy | Public: what this server keeps, who sees it, what it sends elsewhere, and how to have it deleted ([Privacy](privacy.md)) |
+
+Pages with a section in these docs link to it with a small **Docs** button beside their title
+(it opens in a new tab).
+
+Pages with filters (Activities, Gear, an injury's course) have a **Clear filters** button, and
+Totals a **Reset** one, greyed out until something is set.
 
 How it works:
 

@@ -7,6 +7,7 @@ from app.api.routes import (
     auth,
     devices,
     gear,
+    injuries,
     jobs,
     rotation,
     strava,
@@ -25,6 +26,7 @@ def build_api_router() -> APIRouter:
     router.include_router(activities.router)
     router.include_router(gear.router)
     router.include_router(rotation.router)
+    router.include_router(injuries.router)
     router.include_router(strava.router)
     router.include_router(jobs.router)
     router.include_router(api_keys.router)

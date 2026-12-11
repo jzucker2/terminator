@@ -50,3 +50,9 @@ async def test_lookups_named_only_when_configured(client, monkeypatch):
     page = (await client.get("/privacy")).text
     assert "<strong>Weather and air quality</strong>" in page
     assert "National Weather Service" in page and "AirNow" in page
+
+
+async def test_injuries_are_named_as_kept_and_never_sent(client):
+    page = (await client.get("/privacy")).text
+    assert "<strong>Injuries</strong> you record" in page
+    assert "never sent anywhere (not even to your webhooks)" in page

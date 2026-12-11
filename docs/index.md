@@ -40,6 +40,7 @@ api
 accounts
 follow-ups
 full-details
+injuries
 weather-and-air-quality
 webhooks
 strava-webhook

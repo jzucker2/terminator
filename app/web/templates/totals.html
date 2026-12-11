@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Totals{% endblock %}
 {% block content %}
-<h1>Totals</h1>
+{% from "_clear_filters.html" import clear_filters %}
+<h1>Totals <a class="docs-link" href="{{ docs_url('api', 'totals') }}" target="_blank" rel="noopener" title="More about totals in the docs (opens in a new tab)">Docs</a></h1>
 <form class="filters" method="get" action="/totals"
       hx-get="/totals" hx-target="#totals" hx-push-url="true" hx-trigger="change, submit">
   <label>Per
@@ -41,6 +42,7 @@
     </select>
   </label>
   <noscript><button type="submit">Show</button></noscript>
+  {{ clear_filters("/totals", changed, label="Reset") }}
 </form>
 <div id="totals">
   {% include "_totals.html" %}

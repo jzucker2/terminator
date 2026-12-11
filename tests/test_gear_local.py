@@ -361,3 +361,14 @@ async def test_gear_pages_show_the_kind_s_icon(linked):
     page = (await linked.get(f"/activities/{run.group(1)}")).text
     gear = page.split("<dt>Gear</dt>", 1)[1].split("</dd>", 1)[0]
     assert re.search(r'#(shoe|ride)"/></svg>', gear)
+
+
+async def test_gear_clear_filters_greys_out_until_a_filter_is_set(client, fake):
+    from tests.test_web import DISABLED_CLEAR
+
+    await signup(client)
+    await link_strava(client)
+    page = (await client.get("/gear")).text
+    assert f"{DISABLED_CLEAR}Clear filters</span>" in page
+    page = (await client.get("/gear?show=all")).text
+    assert '<a class="button small secondary" href="/gear">Clear filters</a>' in page

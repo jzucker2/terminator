@@ -7,6 +7,10 @@ elsewhere) counts by name: the name shown here, local renames included, ignoring
 spacing. The rotation day after the last one you did is next, so a missed day shifts the
 rotation instead of skipping workouts.
 
+Paused workouts (`RotationRules.paused`) stay in their days but aren't planned: a day shows only
+its other workouts, and a day whose workouts are all paused is skipped when picking what's next.
+Dates already done still count as the days they were, paused workouts included.
+
 A date counts as a rotation day when any of that day's workouts was done on it. A workout can be
 in only one day, so a date rarely matches two; when it does, the day with the most workouts done
 wins (the earlier day on a tie). Dates are in the server's TIMEZONE, as for weekly totals.
@@ -41,6 +45,7 @@ def rules(user: User) -> RotationRules:
     return RotationRules(
         days=[list(day) for day in stored.get("days", [])],
         show_on_home=stored.get("show_on_home", True),
+        paused=list(stored.get("paused", [])),
     )
 
 
@@ -125,7 +130,11 @@ def days_from_choices(workouts: Sequence[str], day_numbers: Sequence[str]) -> li
 async def set_rules(session: AsyncSession, user: User, new: RotationRules) -> RotationRules:
     """Replace the rotation. No days removes it. Raises RotationError."""
     days = clean_days(new.days, (name for name, _sport in choices(user)))
-    user.workout_rotation = {"days": days, "show_on_home": new.show_on_home} if days else None
+    in_days = {_key(name): name for day in days for name in day}
+    paused = list({_key(n): in_days[_key(n)] for n in new.paused if _key(n) in in_days}.values())
+    user.workout_rotation = (
+        {"days": days, "show_on_home": new.show_on_home, "paused": paused} if days else None
+    )
     session.add(user)
     await session.commit()
     return rules(user)
@@ -183,7 +192,11 @@ def _day(
 async def status(session: AsyncSession, user: User, today: date | None = None) -> RotationStatus:
     tz = get_settings().timezone
     today = today or server_time.today()
-    days = rules(user).days
+    current = rules(user)
+    days = current.days
+    paused = {_key(name) for name in current.paused}
+    # Each day's workouts that aren't paused; an empty one is skipped.
+    planned = [[name for name in day if _key(name) not in paused] for day in days]
     since = datetime.combine(today - timedelta(days=LOOKBACK_DAYS), time(), tz)
     until = datetime.combine(today + timedelta(days=1), time(), tz)
     rows = await session.exec(
@@ -204,6 +217,14 @@ async def status(session: AsyncSession, user: User, today: date | None = None) -
         keys = {_workout_key(a) for a in by_date.get(on, [])}
         return _rotation_day(days, keys)
 
+    def after(index: int | None) -> int | None:
+        """The next day with workouts not paused (the first such day for None), or None."""
+        start = -1 if index is None else index
+        for step in range(1, len(days) + 1):
+            if planned[(start + step) % len(days)]:
+                return (start + step) % len(days)
+        return None
+
     yesterday = today - timedelta(days=1)
     today_index = tomorrow_index = None
     if days:
@@ -211,15 +232,16 @@ async def status(session: AsyncSession, user: User, today: date | None = None) -
         if today_index is None:
             # Not started yet: the day after the last one done (the first day if none was).
             done_before = (index_on(d) for d in sorted(by_date, reverse=True) if d < today)
-            last = next((i for i in done_before if i is not None), None)
-            today_index = 0 if last is None else (last + 1) % len(days)
-        tomorrow_index = (today_index + 1) % len(days)
+            today_index = after(next((i for i in done_before if i is not None), None))
+        if today_index is not None:
+            tomorrow_index = after(today_index)
 
     def show(on: date, index: int | None) -> RotationDay:
-        return _day(on, index, days, by_date.get(on, []))
+        return _day(on, index, planned, by_date.get(on, []))
 
     return RotationStatus(
         days=days,
+        paused=current.paused,
         yesterday=show(yesterday, index_on(yesterday)),
         today=show(today, today_index),
         tomorrow=show(today + timedelta(days=1), tomorrow_index),

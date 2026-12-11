@@ -146,6 +146,7 @@ async def test_rules_are_tidied_and_can_be_removed(client, auth_headers):
     assert r.json() == {
         "days": [["Back & Bis", "Planks & Abs"], ["Leg Day"]],
         "show_on_home": False,
+        "paused": [],
     }
     await _set(client, auth_headers, [])
     assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["days"] == []
@@ -271,3 +272,78 @@ async def test_another_days_workout_is_listed_not_dropped(client, auth_headers):
         ("Planks & Abs", "Planks & Abs"),
         ("Leg Day", None),
     ]
+
+
+THREE = [["Back & Bis", "Planks & Abs"], ["Chest & Tris"], ["Leg Day"]]
+
+
+async def test_paused_workouts_are_left_out_and_their_days_skipped(client, auth_headers):
+    # " leg day": any spelling; "Yoga" isn't in a day, so it's dropped.
+    await _set(client, auth_headers, THREE, paused=["Planks & Abs", " leg day", "Yoga"])
+    rules = (await client.get(f"{API}/rules", headers=auth_headers)).json()
+    assert rules["paused"] == ["Planks & Abs", "Leg Day"]
+    assert rules["days"] == THREE  # still in their days
+    _add(1, "Chest & Tris")  # day 2 yesterday: day 3 is all paused, so day 1 is next
+    body = (await client.get(API, headers=auth_headers)).json()
+    assert body["paused"] == ["Planks & Abs", "Leg Day"]
+    assert (body["today"]["rotation_day"], body["today"]["workouts"]) == (1, ["Back & Bis"])
+    assert body["tomorrow"]["rotation_day"] == 2
+
+
+async def test_a_paused_workout_done_still_counts_its_day(client, auth_headers):
+    await _set(client, auth_headers, THREE, paused=["Leg Day"])
+    _add(1, "Leg Day")  # done anyway: day 3, so day 1 comes next
+    body = (await client.get(API, headers=auth_headers)).json()
+    assert body["yesterday"]["rotation_day"] == 3
+    assert body["yesterday"]["workouts"] == []  # not planned...
+    assert body["yesterday"]["activities"][0]["workout"] is None  # ...so listed as "Also"
+    assert body["today"]["rotation_day"] == 1
+
+
+async def test_everything_paused_plans_nothing(client, auth_headers):
+    await _set(client, auth_headers, DAYS, paused=[w for day in DAYS for w in day])
+    body = (await client.get(API, headers=auth_headers)).json()
+    assert body["today"]["rotation_day"] is None and body["today"]["workouts"] == []
+    assert body["tomorrow"]["rotation_day"] is None
+
+
+async def test_unpausing_and_removing_the_rotation(client, auth_headers):
+    await _set(client, auth_headers, DAYS, paused=["Leg Day"])
+    await _set(client, auth_headers, DAYS)  # replacing the rules without it turns it back on
+    assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["paused"] == []
+    await _set(client, auth_headers, [], paused=["Leg Day"])  # no days: nothing kept
+    assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["paused"] == []
+
+
+async def test_gui_pauses_workouts(client):
+    await signup(client)
+    data = _form(csrf(client), ["1", "1", "2", "2", ""], paused=["Leg Day", "Post Run Stretch"])
+    r = await client.post("/rotation", data=data)
+    assert (r.status_code, r.headers["location"]) == (303, "/rotation?msg=rotation_saved")
+    r = await client.get("/rotation")
+    assert re.search(r'value="Leg Day" aria-label="Pause Leg Day" checked', r.text)
+    assert re.search(r'value="Back &amp; Bis" aria-label="Pause Back &amp; Bis" >', r.text)
+    assert "Paused for now: Leg Day." in r.text  # not in a day: Post Run Stretch dropped
+    # An error keeps what was ticked.
+    data = _form(csrf(client), ["1", "", "3", "", ""], paused=["Chest & Tris"])
+    r = await client.post("/rotation", data=data)
+    assert r.status_code == 400
+    assert re.search(r'aria-label="Pause Chest &amp; Tris" checked', r.text)
+    assert not re.search(r'aria-label="Pause Leg Day" checked', r.text)
+
+
+async def test_gui_says_when_a_day_is_all_paused(client):
+    await signup(client)
+    # Day 1: Planks & Abs, Back & Bis; day 2: Chest & Tris; day 3: Leg Day (paused).
+    data = _form(csrf(client), ["1", "1", "2", "3", ""], paused=["Leg Day"])
+    assert (await client.post("/rotation", data=data)).status_code == 303
+    _add(1, "Leg Day")  # done anyway yesterday: day 3, all paused
+    page = (await client.get("/rotation")).text
+    yesterday = page.split('aria-label="Yesterday"')[1].split("</section>")[0]
+    assert "Day 3" in yesterday and "Its workouts are all paused." in yesterday
+    assert "Nothing from the rotation" not in yesterday
+    data = _form(csrf(client), ["1", "1", "2", "3", ""], paused=DEFAULTS)
+    assert (await client.post("/rotation", data=data)).status_code == 303
+    page = (await client.get("/rotation")).text
+    today = page.split('aria-label="Today"')[1].split("</section>")[0]
+    assert "Nothing planned: every workout is paused." in today

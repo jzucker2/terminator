@@ -2,6 +2,7 @@
 from app.models.api_key import ApiKey
 from app.models.conditions import ActivityAirQuality, ActivityWeather
 from app.models.device import Device
+from app.models.injury import Injury, InjuryCheckIn
 from app.models.invite import Invite
 from app.models.server_setting import ServerSetting
 from app.models.strava import StravaAccount, StravaActivity, StravaGear
@@ -13,6 +14,8 @@ __all__ = [
     "ActivityWeather",
     "ApiKey",
     "Device",
+    "Injury",
+    "InjuryCheckIn",
     "Invite",
     "ServerSetting",
     "StravaAccount",

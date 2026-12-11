@@ -30,7 +30,9 @@ async def set_rules(body: RotationRules, session: SessionDep, user: CurrentUser)
     """Replace your rotation. Empty `days` removes it. Workouts must be your name presets (of
     any sport type; see `/users/me/name-presets`), or already in the rotation, since activities
     count as workouts by name. Two to 7 days, at most 10 workouts a day, each workout in only
-    one day. 422 otherwise."""
+    one day. 422 otherwise. `paused` workouts stay in their days but aren't planned, and a day
+    whose workouts are all paused is skipped (for an injury, or a break from one kind of
+    workout); names not in `days` are dropped from it."""
     try:
         return await rotation.set_rules(session, user, body)
     except rotation.RotationError as error:

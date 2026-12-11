@@ -179,7 +179,10 @@ because it always registers on prometheus_client's global registry.
 
 Only the API container has metrics. The worker and the migrate container never load them,
 whatever `METRICS_ENABLED` says. The API runs as a single process, so its numbers are complete; if
-it's ever run with several uvicorn workers, each would report only its own counts.
+it's ever run with several uvicorn workers, or as several instances behind a load balancer
+(Cloud Run's `--max-instances` above 1), each reports only its own HTTP, login and sign-up
+counts and each scrape gets one of them. Counts kept in Redis are shared and stay right. See
+[Hosting on Google Cloud](deploy/google-cloud.md#logs-and-metrics).
 
 A scrape config for Prometheus:
 

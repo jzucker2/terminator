@@ -199,17 +199,19 @@ Bigger features, roughly in order:
   (single-use, short-lived), verify addresses at sign-up, and send invites; perhaps
   notifications later. Sending belongs in jobs, with metrics for sent and failed mail, and
   the Google Cloud scripts would need the SMTP password as a secret.
-- [ ] **Turning presets on and off in the rotation**: a switch beside each name preset to leave
-  it out of the [workout rotation](api.md#workout-rotation) for a while (an injury, a holiday from one kind of
-  workout) without deleting it or losing its totals. Likely a per-preset flag kept with the
-  user's presets (`services/presets.py`), honoured by `services/rotation.py` when it picks
-  yesterday, today and tomorrow, and shown in the GUI and the API. Small on its own; the
-  injuries below could suggest turning presets off.
-- [ ] **Injuries, with check-ins**: a table of a user's injuries (what, where on the body, when
-  it started, when it's over), each with dated check-ins (how it feels, a pain score, a note),
-  so their course can be seen beside the activities of those days. Health data, so: the
-  [privacy page](privacy.md) says it's kept, it's deleted with the account
-  (`users.delete_user`), never sent on (outbound webhooks) and never in metrics labels.
+- [x] **Pausing workouts in the rotation** (0.33.0): a Paused switch beside each workout on the
+  Rotation page (`paused` in `PUT /rotation/rules`) leaves it out of the
+  [workout rotation](api.md#workout-rotation) for a while without taking it out of its day or
+  changing its totals; a day with every workout paused is skipped. Kept with the rotation
+  (`users.workout_rotation`), so no migration.
+- [x] **Injuries, with check-ins** (0.33.0): what, where, when it started and was over, with
+  dated check-ins (pain, how it feels, a note) and its course beside that day's activities
+  ([Injuries](injuries.md)). Only for its user, deleted with the account, never sent on;
+  a current injury's page suggests pausing workouts in the rotation.
+- [ ] **A clearer top bar**: redo the navigation and Log out at the top of every page so
+  it's easier to take in at a glance, combining some of its items (it's grown to eight links
+  plus Admin and Log out, and scrolls sideways on phones). What exactly to combine is to be
+  decided when we start it.
 - [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
   - **An exercise library**: start from an open data set rather than writing our own, such as
     [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of

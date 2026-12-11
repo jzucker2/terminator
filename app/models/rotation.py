@@ -13,6 +13,10 @@ class RotationRules(SQLModel):
 
     days: list[list[str]] = Field(default_factory=list)
     show_on_home: bool = True  # also show yesterday, today and tomorrow on the GUI's home page
+    # Workouts left out for a while (an injury, a break from one kind of workout): they stay in
+    # their days, but aren't planned, and a day whose workouts are all paused is skipped. Only
+    # workouts in `days` can be paused; others are dropped. Their totals don't change.
+    paused: list[str] = Field(default_factory=list)
 
 
 class RotationActivity(SQLModel):
@@ -43,6 +47,7 @@ class RotationStatus(SQLModel):
     tomorrow. Dates are in the server's TIMEZONE."""
 
     days: list[list[str]]
+    paused: list[str]  # workouts left out for now (see RotationRules)
     yesterday: RotationDay
     today: RotationDay
     tomorrow: RotationDay

@@ -2,7 +2,8 @@
 {% from "_gear_tags.html" import gear_tags %}
 {% block title %}Gear{% endblock %}
 {% block content %}
-<h1>Gear</h1>
+{% from "_clear_filters.html" import clear_filters %}
+<h1>Gear <a class="docs-link" href="{{ docs_url('api', 'gear') }}" target="_blank" rel="noopener" title="More about gear in the docs (opens in a new tab)">Docs</a></h1>
 {% if total == 0 %}
 <p class="card">No gear yet. Every bike and pair of shoes on your Strava profile is fetched when your activities sync.</p>
 {% else %}
@@ -35,7 +36,7 @@
   </label>
   <label class="check"><input type="checkbox" name="default" value="yes" {% if filters.default %}checked{% endif %}> Defaults only</label>
   <button type="submit">Filter</button>
-  <a href="/gear" class="muted">Clear</a>
+  {{ clear_filters("/gear", active_filters) }}
 </form>
 </details>
 

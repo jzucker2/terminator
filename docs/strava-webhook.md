@@ -7,6 +7,48 @@ within seconds.
 Strava must reach the app from the internet, over HTTPS, and get an answer within 2 seconds.
 Events are queued and handled by the worker, so the endpoint answers fast.
 
+## What Strava sends, and what the app does
+
+Strava's [Webhook Events API](https://developers.strava.com/docs/webhooks/) describes the
+events in full. Each is a small JSON POST that says what changed, not the change itself:
+
+| Field | What it is |
+| --- | --- |
+| `object_type` | `activity` or `athlete` |
+| `object_id` | The activity's id, or the athlete's for an athlete event |
+| `aspect_type` | `create`, `update` or `delete` |
+| `updates` | For an activity update, what changed: `title`, `type` and `private` (`"true"` or `"false"`), one or more of them. For an athlete, `{"authorized": "false"}` |
+| `owner_id` | The athlete whose activity, or who, it is |
+| `subscription_id` | The subscription it came through (checked against `STRAVA_WEBHOOK_SUBSCRIPTION_ID` when that's set) |
+| `event_time` | When it happened (Unix time) |
+
+Strava sends events only for:
+
+- a new activity, and a deleted one;
+- an activity's **title, type or visibility** changing. Other edits on Strava (description,
+  gear, a cropped route, ...) send nothing: the next sync picks them up. One save on Strava can
+  send more than one event, as Strava finishes processing.
+- an athlete taking back the app's access (on Strava's side). Nothing else about an athlete.
+
+A visibility change arrives as an `update` because the app asks for `activity:read_all` (its
+default `STRAVA_SCOPES`). With only `activity:read`, Strava sends a `delete` when an activity
+becomes "Only You", and a `create` when it's shown again.
+
+What the worker does with each (the event's own details are never trusted; see
+[its address](#its-address)):
+
+| Event | What happens |
+| --- | --- |
+| Activity `create` or `update` | Fetches the whole activity from Strava with the athlete's token, which also gives its full details (calories, description, ...), and stores it. A new one gets its [follow-ups](follow-ups.md) (weather, air quality, your webhooks), and its gear is fetched too. One already gone from Strava is skipped |
+| Activity `delete` | Deletes our copy, once Strava's API confirms the activity is gone |
+| Athlete with `"authorized": "false"` | Unlinks the athlete and deletes everything synced from Strava, once Strava's API confirms access is gone ([Unlinking Strava](accounts.md#unlinking-strava)) |
+| Anything else | Acknowledged and counted; nothing changes |
+
+Strava expects a `200` within two seconds and tries an event up to three times in all. The app
+answers at once and queues the work (job kind `strava_webhook`, with retries of its own: see
+[Jobs](jobs.md)). Each event is counted in `terminator_strava_events_total` by
+`object_type`, `aspect` and `result` ([Metrics](metrics.md)).
+
 ## Its address
 
 The webhook's address is the app's public address, then
