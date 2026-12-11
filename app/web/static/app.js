@@ -121,14 +121,18 @@ document.addEventListener(
 );
 
 // The profile menu (base.html) is a <details>: close it on a click outside it, or on Esc
-// (focus goes back to its button).
+// (focus goes back to its button). Not while a dialog is open, such as Log out's "Are you
+// sure?": Esc and Cancel close the dialog, and focus goes back to Log out in the open menu.
 const profile = document.querySelector("details.profile");
 if (profile) {
+  const dialogOpen = () => document.querySelector("dialog[open]") !== null;
   document.addEventListener("click", (event) => {
-    if (profile.open && !profile.contains(event.target)) profile.open = false;
+    if (!profile.open || profile.contains(event.target)) return;
+    if (dialogOpen() || event.target.closest("dialog")) return;
+    profile.open = false;
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !profile.open) return;
+    if (event.key !== "Escape" || !profile.open || dialogOpen()) return;
     profile.open = false;
     profile.querySelector("summary").focus();
   });
