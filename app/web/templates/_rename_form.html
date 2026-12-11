@@ -13,9 +13,9 @@
     </label>
     <p class="hint muted">Also adds “Updated by terminator v{{ version }}” to the end of its Strava description.</p>
     {% if not linked %}
-    <p class="hint muted">Link Strava on the <a href="/account">Account</a> page to rename there too.</p>
+    <p class="hint muted">Link Strava on the <a href="/integrations">Integrations</a> page to rename there too.</p>
     {% elif not can_write %}
-    <p class="hint muted">Strava hasn't allowed edits yet. <a href="/account/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).</p>
+    <p class="hint muted">Strava hasn't allowed edits yet. <a href="/integrations/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).</p>
     {% endif %}
     <label class="check">
       <input type="radio" name="where" value="local" {% if not can_write %}checked{% endif %}>

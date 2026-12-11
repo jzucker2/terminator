@@ -22,7 +22,8 @@ Usage: $0 --project PROJECT --region REGION --version VERSION [options]
                             default: PUBLIC_URL= in local.env)
   --min-instances N         API instances kept running (default: as it is; 0 for a new
                             service, so it sleeps when idle. strava-webhook.sh sets 1)
-  --max-instances N         API instances at most (default: 2)
+  --max-instances N         API instances at most (default: as it is; 2 for a new service.
+                            1 if Prometheus scrapes it; later deploys keep it)
   --worker-cpu CPU          the worker's vCPUs (default: 1)
   --worker-memory SIZE      the worker's memory (default: 1Gi)
 EOF
@@ -31,7 +32,7 @@ EOF
 VERSION=""
 PUBLIC_URL=""
 MIN_INSTANCES=""
-MAX_INSTANCES="2"
+MAX_INSTANCES=""
 WORKER_CPU="1"
 WORKER_MEMORY="1Gi"
 common_args "$@"
@@ -86,6 +87,13 @@ DATA=(--set-cloudsql-instances="$CONNECTION" --service-account="$SA")
 # Left as it is unless given (strava-webhook.sh keeps one running).
 MIN=()
 [[ -z $MIN_INSTANCES ]] || MIN=(--min-instances="$MIN_INSTANCES")
+# Likewise, so --max-instances 1 (one instance, for Prometheus) lasts; a new service gets 2.
+MAX=()
+if [[ -n $MAX_INSTANCES ]]; then
+  MAX=(--max-instances="$MAX_INSTANCES")
+elif ! exists run services describe "$SERVICE" --region="$REGION"; then
+  MAX=(--max-instances=2)
+fi
 VPC=(--network=default --subnet=default --vpc-egress=private-ranges-only)
 
 echo "== Migrations: job $MIGRATE_JOB ($VERSION)"
@@ -103,7 +111,7 @@ echo "== API and web GUI: service $SERVICE"
 g run deploy "$SERVICE" --region="$REGION" --image="$IMAGE" "${DATA[@]}" "${VPC[@]}" \
   --update-secrets="$SECRETS" --remove-secrets="$OLD_REDIS_CA_PATH" --update-env-vars="$ENV" \
   --port=8847 --allow-unauthenticated --cpu=1 --memory=1Gi --cpu-boost \
-  ${MIN[@]+"${MIN[@]}"} --max-instances="$MAX_INSTANCES" \
+  ${MIN[@]+"${MIN[@]}"} ${MAX[@]+"${MAX[@]}"} \
   --startup-probe=httpGet.path=/health/live,httpGet.port=8847,periodSeconds=5,failureThreshold=24
 
 echo "== Worker: worker pool $WORKER"

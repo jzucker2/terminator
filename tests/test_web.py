@@ -15,7 +15,7 @@ from app.core.db import sync_session
 from app.core.security import create_access_token
 from app.models import ApiKey, StravaActivity, User
 from app.services import strava
-from app.web import charts
+from app.web import charts, routes
 from app.web.session import CSRF_COOKIE, SESSION_COOKIE
 from tests.fakes import FakeStrava, make_activity, make_gear
 
@@ -51,11 +51,11 @@ async def signup(client: AsyncClient, email: str = "runner@example.com") -> None
         data={"email": email, "password": PASSWORD, "confirm": PASSWORD, "csrf": csrf(client)},
     )
     assert r.status_code == 303, r.text
-    assert r.headers["location"] == "/account?msg=welcome"
+    assert r.headers["location"] == "/integrations?msg=welcome"
 
 
 async def link_strava(client: AsyncClient) -> None:
-    r = await client.get("/account/strava/connect")
+    r = await client.get("/integrations/strava/connect")
     assert r.status_code == 303
     state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
     r = await client.get(
@@ -63,7 +63,7 @@ async def link_strava(client: AsyncClient) -> None:
         params={"code": "abc", "state": state, "scope": "read,activity:read_all"},
     )
     assert r.status_code == 303, r.text
-    assert r.headers["location"] == "/account?msg=strava_linked"
+    assert r.headers["location"] == "/integrations?msg=strava_linked"
 
 
 def make_superuser(email: str = "runner@example.com") -> None:
@@ -96,7 +96,7 @@ async def test_signup_logs_in_with_safe_cookies(client):
     await signup(client)
     r = await client.get("/register")  # sets cookies again? no: logged in, so redirected
     assert r.status_code == 303
-    r = await client.get("/account")
+    r = await client.get("/integrations")
     assert r.status_code == 200
     assert "Connect with Strava" in r.text
 
@@ -238,7 +238,7 @@ async def test_gui_can_be_turned_off(_migrated_db):
 async def test_link_sync_and_browse(client, fake):
     await signup(client)
     await link_strava(client)
-    r = await client.get("/account?msg=strava_linked")
+    r = await client.get("/integrations?msg=strava_linked")
     assert "Strava is linked" in r.text
     assert "Sync now" in r.text and "strava_sync" in r.text  # the first sync, finished
 
@@ -301,7 +301,7 @@ async def test_a_sync_from_the_account_page_has_retries(app, client, fake, queue
     await link_strava(client)  # runs its backfill on the inline queue
     q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
     app.dependency_overrides[get_queue] = lambda: q
-    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client)})
     job_id = parse_qs(urlparse(r.headers["location"]).query)["job"][0]
     job = Job.fetch(job_id, connection=q.connection)
     assert job.retries_left == jobs.SYNC_RETRY.max
@@ -319,7 +319,7 @@ async def test_a_sync_waiting_for_its_retry_says_so(app, client, fake, queue, mo
     await link_strava(client)
     q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
     app.dependency_overrides[get_queue] = lambda: q
-    r = await client.post("/account/sync", data={"csrf": csrf(client)})
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client)})
     job_id = parse_qs(urlparse(r.headers["location"]).query)["job"][0]
 
     def down(*args, **kwargs):
@@ -327,7 +327,7 @@ async def test_a_sync_waiting_for_its_retry_says_so(app, client, fake, queue, mo
 
     monkeypatch.setattr(strava, "sync_activities", down)
     SimpleWorker([q], connection=q.connection).work(burst=True)
-    box = (await client.get(f"/account/jobs/{job_id}")).text
+    box = (await client.get(f"/integrations/jobs/{job_id}")).text
     assert ">scheduled<" in box
     assert "try again by itself" in box
     assert 'hx-trigger="every 30s"' in box  # still polled, but gently, while it waits
@@ -335,11 +335,11 @@ async def test_a_sync_waiting_for_its_retry_says_so(app, client, fake, queue, mo
 
 async def test_sync_from_the_account_page(client, fake):
     await signup(client)
-    r = await client.post("/account/sync", data={"csrf": csrf(client)})
-    assert r.headers["location"] == "/account?msg=not_linked"
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/integrations?msg=not_linked"
 
     await link_strava(client)
-    r = await client.post("/account/sync", data={"csrf": csrf(client), "full": "true"})
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client), "full": "true"})
     assert r.status_code == 303
     location = urlparse(r.headers["location"])
     query = parse_qs(location.query)
@@ -347,37 +347,37 @@ async def test_sync_from_the_account_page(client, fake):
     job_id = query["job"][0]
 
     # The test queue runs jobs inline, so it's already done and the box stops polling.
-    r = await client.get(f"/account/jobs/{job_id}")
+    r = await client.get(f"/integrations/jobs/{job_id}")
     assert "finished" in r.text and "3 activities" in r.text
     assert "hx-trigger" not in r.text
-    r = await client.get(f"/account?job={job_id}")
+    r = await client.get(f"/integrations?job={job_id}")
     assert "This sync" in r.text
 
     async with await other_client(client._transport.app) as other:  # type: ignore[attr-defined]
         await signup(other, "other@example.com")
-        assert (await other.get(f"/account/jobs/{job_id}")).status_code == 404
+        assert (await other.get(f"/integrations/jobs/{job_id}")).status_code == 404
 
 
 async def test_unlink_from_the_account_page(client, fake):
     await signup(client)
     await link_strava(client)
-    r = await client.post("/account/strava/unlink", data={"csrf": csrf(client)})
-    assert r.headers["location"] == "/account?msg=strava_unlinked"
-    r = await client.get("/account")
+    r = await client.post("/integrations/strava/unlink", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/integrations?msg=strava_unlinked"
+    r = await client.get("/integrations")
     assert 'alt="Connect with Strava"' in r.text  # Strava's own button
     assert "Evening ride" not in (await client.get("/activities")).text  # deleted with it
 
 
 async def test_callback_returns_to_the_gui_with_a_message(client, fake):
     await signup(client)
-    await client.get("/account/strava/connect")  # sets the return cookie
+    await client.get("/integrations/strava/connect")  # sets the return cookie
     r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
-    assert r.headers["location"] == "/account?msg=strava_expired"
+    assert r.headers["location"] == "/integrations?msg=strava_expired"
     assert "after_connect" not in str(client.cookies)
 
-    await client.get("/account/strava/connect")
+    await client.get("/integrations/strava/connect")
     r = await client.get("/api/v1/strava/callback", params={"state": "x", "error": "access_denied"})
-    assert r.headers["location"] == "/account?msg=strava_denied"
+    assert r.headers["location"] == "/integrations?msg=strava_denied"
     assert "declined" in (await client.get(r.headers["location"])).text
 
 
@@ -602,10 +602,10 @@ def test_bar_labels_are_about_70px_apart():
 async def test_return_cookie_is_cleared_with_the_secure_flag(client, monkeypatch, fake):
     await signup(client)  # first: httpx won't send Secure cookies over http
     monkeypatch.setattr(get_settings(), "secure_cookies", True)
-    r = await client.get("/account/strava/connect")
+    r = await client.get("/integrations/strava/connect")
     set_cookie = next(v for k, v in r.headers.multi_items() if "terminator_after_connect=" in v)
     assert "Secure" in set_cookie
-    client.cookies.set("terminator_after_connect", "/account")  # httpx drops Secure on http
+    client.cookies.set("terminator_after_connect", "/integrations")  # httpx drops Secure on http
     r = await client.get("/api/v1/strava/callback", params={"state": "bogus", "code": "x"})
     cleared = next(v for k, v in r.headers.multi_items() if "terminator_after_connect=" in v)
     assert "Secure" in cleared and "Max-Age=0" in cleared
@@ -863,6 +863,49 @@ async def test_admin_link_stands_out_for_superusers(client):
     assert 'class="admin-link"' in (await client.get("/")).text
 
 
+async def test_profile_menu(client):
+    """Integrations, Settings, Admin and Log out sit in the menu behind the avatar at the top
+    right, not among the pages."""
+    from tests.test_admin import _make_superuser
+
+    await signup(client)
+    page = (await client.get("/")).text
+    nav = page.split("<nav>")[1].split("</nav>")[0]
+    menu = page.split('<details class="profile">')[1].split("</details>")[0]
+    for href in ('href="/integrations"', 'href="/settings"', 'action="/logout"'):
+        assert href not in nav and href in menu
+    assert 'href="/admin"' not in menu
+    assert '<span aria-hidden="true">R</span>' in menu  # the email's first letter, no name
+    assert "runner@example.com" in menu
+    assert 'class="avatar current"' not in page  # Home is a page in the bar
+    assert 'class="avatar current"' in (await client.get("/settings")).text
+    _make_superuser("runner@example.com")
+    menu = (await client.get("/admin")).text.split('<details class="profile">')[1]
+    assert 'href="/admin" class="admin-link" aria-current="page"' in menu
+
+
+def test_initials():
+    def user(name: str | None, email: str = "runner@example.com") -> User:
+        return User(email=email, full_name=name, hashed_password="x")
+
+    assert routes._initials(user(None)) == "R"
+    assert routes._initials(user("  ")) == "R"
+    assert routes._initials(user("ada")) == "A"
+    assert routes._initials(user("Ada Byron Lovelace")) == "AL"
+
+
+async def test_account_moved_to_integrations(client):
+    """Integrations was Account: the old address (where a browser that went to Strava from the
+    old page comes back) goes there, keeping its query."""
+    await signup(client)
+    r = await client.get("/account?msg=strava_linked")
+    assert r.status_code == 303 and r.headers["location"] == "/integrations?msg=strava_linked"
+    r = await client.get("/account")
+    assert r.headers["location"] == "/integrations"
+    page = (await client.get("/integrations")).text
+    assert "<h1>Integrations" in page and '<section class="card" id="strava">' in page
+
+
 async def test_settings_links_the_api_docs_and_github(client):
     await signup(client)
     r = await client.get("/settings")
@@ -1014,7 +1057,7 @@ async def test_static_urls_carry_a_content_hash(client, tmp_path, monkeypatch):
         ("/gear", "api/#gear"),
         ("/rotation", "api/#workout-rotation"),
         ("/injuries", "injuries/"),
-        ("/account", "accounts/"),
+        ("/integrations", "web-gui/#integrations"),
         ("/settings", "web-gui/"),
     ],
 )

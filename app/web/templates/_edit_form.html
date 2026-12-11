@@ -1,8 +1,8 @@
 {#- Changes go to Strava, then we store what it returns. Rename has its own form. #}
 {% if not can_write %}
 <p class="flash error">
-  {% if not linked %}Link Strava on the <a href="/account">Account</a> page to edit activities.
-  {% else %}Strava hasn't allowed edits yet. <a href="/account/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).{% endif %}
+  {% if not linked %}Link Strava on the <a href="/integrations">Integrations</a> page to edit activities.
+  {% else %}Strava hasn't allowed edits yet. <a href="/integrations/strava/connect?write=true&amp;next=/activities/{{ activity.id }}">Allow editing</a> (you'll come back here).{% endif %}
 </p>
 {% endif %}
 <form method="post" action="/activities/{{ activity.id }}/edit" class="stack">

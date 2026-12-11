@@ -1,5 +1,5 @@
 <div id="job" class="job"
-     {% if job.active %}hx-get="/account/jobs/{{ job.id }}" hx-trigger="every {{ '30s' if job.status == 'scheduled' else '2s' }}" hx-swap="outerHTML"{% endif %}>
+     {% if job.active %}hx-get="/integrations/jobs/{{ job.id }}" hx-trigger="every {{ '30s' if job.status == 'scheduled' else '2s' }}" hx-swap="outerHTML"{% endif %}>
   <span class="status {{ job.status }}">{{ job.status.replace("_", " ") }}</span>
   {% if job.status == "rate_limited" %}
   <span class="muted">Waiting for another user's sync to finish.</span>

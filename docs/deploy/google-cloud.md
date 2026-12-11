@@ -129,6 +129,8 @@ as the job ends. Then log in, and invite others from the Admin page.
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
 old version keeps running. Read the release notes before skipping several versions.
+`--min-instances` and `--max-instances` stay as they were unless you give them (before
+0.34.0, every deploy set `--max-instances` back to 2).
 
 From scripts older than 0.31.0, run `setup.sh` once more before deploying: it moves
 Memorystore's CA certificate into `REDIS_URL` (the worker pool can't mount it as a file), and
@@ -277,8 +279,14 @@ the service's host as the target (no port), and keep `job_name: terminator`, whi
 [suggested alerts and dashboard](../prometheus/index.md) expect. Cloud Run needs nothing else
 for it: Prometheus pulls, as it does from the compose stack.
 
-**Scraping? Run one API instance**: `scripts/gcp/deploy.sh ... --max-instances 1`. Each
-scrape reaches whichever instance Cloud Run picks, and some numbers are counted inside each
+**Scraping? Run one API instance.** Once:
+
+```sh
+scripts/gcp/deploy.sh ... --version <the release it runs> --max-instances 1
+```
+
+Later deploys keep it, so that's the only time you need it (`--max-instances 2` goes back).
+Why: each scrape reaches whichever instance Cloud Run picks, and some numbers are counted inside each
 instance: the HTTP metrics (`http_requests_total`, request durations), the login and sign-up
 counters, and `process_*` and `python_*`. With two instances running, those jump between the
 two instances' totals, so `rate()` and `increase()` over them, and the alerts and panels built
@@ -290,6 +298,22 @@ counted across instances) instead of the HTTP alerts.
 Scrapes also keep the service from scaling to zero (they're requests: short ones, so cheap,
 but not free). With `--min-instances 0`, a scrape that lands on a cold start may time out;
 `TerminatorDown` waits 5 minutes, so that alone doesn't fire it.
+
+**With the [Strava webhook](#the-strava-webhook) on**, one instance is always running
+(`strava-webhook.sh` sets `--min-instances 1`), which suits scraping: no scrape waits for a
+cold start, and the counters kept inside the instance aren't started afresh each time it
+would have slept. But Strava's events are requests too, and they come in bursts (an upload
+from a watch that saved up several activities, or Strava sending again after a slow answer).
+Cloud Run starts another instance when the one it has gets busy, so while `--max-instances`
+is above 1 a burst can start a second, and scrapes then reach either: with the webhook on,
+`--max-instances 1` matters more. One instance copes with a burst: it answers many requests at
+once (80 by default), and each event takes milliseconds, since its work is queued for the
+worker. The events count in `http_requests_total` like any request, and in the dashboard's
+"Strava webhook events".
+
+Whatever the settings, a deploy runs the old and the new revision side by side for a moment,
+so a scrape or two around it may reach the old one, and the new one's counters start from
+zero: `rate()` and `increase()` take that as a reset, and nothing fires.
 
 ## Tearing it down
 

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Account{% endblock %}
+{% block title %}Integrations{% endblock %}
 {% block content %}
-<h1>Account <a class="docs-link" href="{{ docs_url('accounts') }}" target="_blank" rel="noopener" title="More about accounts in the docs (opens in a new tab)">Docs</a></h1>
-<section class="card">
+<h1>Integrations <a class="docs-link" href="{{ docs_url('web-gui', 'integrations') }}" target="_blank" rel="noopener" title="More about integrations in the docs (opens in a new tab)">Docs</a></h1>
+<p class="muted">Where your activities come from. Each one has its section here.</p>
+<section class="card" id="strava">
   <h2>Strava</h2>
   {% if account %}
   <dl class="stats">
@@ -10,23 +11,23 @@
     <div><dt>Access</dt><dd>{{ (account.scope or "–").replace(",", ", ") }}</dd></div>
     <div><dt>Last sync</dt><dd>{{ account.last_synced_at | local }}</dd></div>
   </dl>
-  <form method="post" action="/account/sync" class="row">
+  <form method="post" action="/integrations/strava/sync" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit">Sync now</button>
     <label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities)</label>
   </form>
   {% if not can_write %}
   <p class="muted">To rename activities on Strava from here, allow editing. Strava asks you to approve it.</p>
-  <p><a class="button secondary" href="/account/strava/connect?write=true">Allow editing activities</a></p>
+  <p><a class="button secondary" href="/integrations/strava/connect?write=true">Allow editing activities</a></p>
   {% endif %}
-  <form method="post" action="/account/strava/unlink" class="unlink">
+  <form method="post" action="/integrations/strava/unlink" class="unlink">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit" class="danger" data-confirm="Unlink Strava?"
             data-confirm-detail="This revokes our access at Strava and deletes everything synced from it: your activities here (with their weather and air quality) and gear. Linking again syncs them afresh.">Unlink Strava</button>
   </form>
   {% else %}
   <p>Link your Strava account to sync your activities and gear. You'll be sent to Strava to approve access, then back here.</p>
-  <p><a class="strava-connect" href="/account/strava/connect"><img src="{{ static_url('strava-connect.svg') }}" alt="Connect with Strava" width="237" height="48"></a></p>
+  <p><a class="strava-connect" href="/integrations/strava/connect"><img src="{{ static_url('strava-connect.svg') }}" alt="Connect with Strava" width="237" height="48"></a></p>
   {% endif %}
 </section>
 

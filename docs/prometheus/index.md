@@ -47,6 +47,11 @@ Monitoring on Cloud Run). Everything else, kept in Redis or the database,
 is right whichever instance answers. See
 [Hosting on Google Cloud](../deploy/google-cloud.md#logs-and-metrics).
 
+On Cloud Run, keep to one: run `scripts/gcp/deploy.sh ... --max-instances 1` once, and later
+deploys keep it. It matters most with the Strava webhook on: its events come in bursts, which
+can start a second instance while the maximum is above 1 (the guide's
+[logs and metrics](../deploy/google-cloud.md#logs-and-metrics) has the details).
+
 ## What's in it
 
 The rules come in three groups, one per `component`:

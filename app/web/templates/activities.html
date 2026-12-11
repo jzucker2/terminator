@@ -4,7 +4,7 @@
 {% from "_clear_filters.html" import clear_filters %}
 <h1>Activities <a class="docs-link" href="{{ docs_url('web-gui') }}" target="_blank" rel="noopener" title="More about the web GUI in the docs (opens in a new tab)">Docs</a></h1>
 {% if not linked and result.total == 0 and not query %}
-<p class="card">No activities yet. <a href="/account">Link your Strava account</a> to sync them.</p>
+<p class="card">No activities yet. <a href="/integrations">Link your Strava account</a> to sync them.</p>
 {% endif %}
 {% set active = filters.values() | select | list | length %}
 {#- Folded away until wanted (a phone has little room); open while any filter is set. #}
