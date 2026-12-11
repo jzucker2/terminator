@@ -144,14 +144,15 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .muted { color: var(--muted); }
 .nowrap { white-space: nowrap; }
 /* Admin › Settings: long values (URLs, lists) wrap; each setting's description under its name.
-   Wide: the value columns keep room for short values. Narrow: each setting stacks, its value,
-   default and source labelled from data-label. */
+   Wide: the value columns keep room for short values. Narrower than 900px (where those columns
+   and the longest names wouldn't fit a card): each setting stacks, its value, default and
+   source labelled from data-label. */
 .settings-table code { overflow-wrap: anywhere; }
 .settings-table .setting-note { font-size: 0.85rem; }
-@media (min-width: 641px) {
+@media (min-width: 900px) {
   .settings-table td:nth-child(2), .settings-table td:nth-child(3) { min-width: 11rem; }
 }
-@media (max-width: 640px) {
+@media (max-width: 899.98px) {
   .settings-table thead { display: none; }
   .settings-table, .settings-table tbody, .settings-table tr, .settings-table td { display: block; }
   .settings-table tr { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
