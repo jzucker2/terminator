@@ -36,6 +36,17 @@ async def test_lookups_named_only_when_configured(client, monkeypatch):
     assert "National Weather Service" not in page and "AirNow" not in page
 
     monkeypatch.setattr(get_settings(), "nws_user_agent", "terminator (ops@example.com)")
+    page = (await client.get("/privacy")).text  # weather only: kept and sent agree
+    assert "<strong>Weather</strong> at the start" in page and "National Weather Service" in page
+    assert "air quality" not in page.lower()
+
+    monkeypatch.setattr(get_settings(), "nws_user_agent", None)
     monkeypatch.setattr(get_settings(), "airnow_api_key", SecretStr("made-up-key"))
+    page = (await client.get("/privacy")).text  # air quality only
+    assert "<strong>Air quality</strong> at the start" in page and "AirNow" in page
+    assert "Weather" not in page
+
+    monkeypatch.setattr(get_settings(), "nws_user_agent", "terminator (ops@example.com)")
     page = (await client.get("/privacy")).text
+    assert "<strong>Weather and air quality</strong>" in page
     assert "National Weather Service" in page and "AirNow" in page

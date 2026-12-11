@@ -1652,11 +1652,11 @@ TOO_MANY_WRONG = "Too many wrong passwords. Wait a few minutes, then try again."
 
 async def _password_again(
     request: Request, redis: RedisDep, user: User, password: str
-) -> bool | None:
-    """The user's password checked again (rate_limit.password_again); None while the login
-    limits are used up."""
+) -> tuple[bool, int]:
+    """The user's password checked again (rate_limit.password_again): (right, wait), where
+    `wait` is the seconds until the login limits allow another try (0 if they do)."""
     try:
-        return await run_in_threadpool(
+        right = await run_in_threadpool(
             rate_limit.password_again,
             redis,
             user.email,
@@ -1664,8 +1664,9 @@ async def _password_again(
             password,
             client_ip(request),
         )
-    except rate_limit.TooManyFailuresError:
-        return None
+    except rate_limit.TooManyFailuresError as error:
+        return False, error.wait
+    return right, 0
 
 
 @router.post("/settings/password", dependencies=[CSRFChecked])
@@ -1679,8 +1680,8 @@ async def change_password(
     confirm: Annotated[str, Form()],
 ) -> Response:
     error, code = None, status.HTTP_400_BAD_REQUEST
-    right = await _password_again(request, redis, user, current)
-    if right is None:
+    right, wait = await _password_again(request, redis, user, current)
+    if wait:
         error, code = TOO_MANY_WRONG, status.HTTP_429_TOO_MANY_REQUESTS
     elif not right:
         error = "The current password is wrong."
@@ -1689,7 +1690,7 @@ async def change_password(
     elif new != confirm:
         error = "The new passwords don't match."
     if error:
-        return render(
+        page = render(
             request,
             "settings.html",
             user,
@@ -1697,6 +1698,9 @@ async def change_password(
             password_error=error,
             **await _settings_context(session, user),
         )
+        if wait:
+            page.headers["Retry-After"] = str(wait)
+        return page
     user.hashed_password = hash_password(new)
     session.add(user)
     await session.commit()
@@ -1717,18 +1721,19 @@ async def delete_account(
     password: Annotated[str, Form()],
 ) -> Response:
     """Delete the account and everything of theirs (users.delete_account), password first."""
-    right = await _password_again(request, redis, user, password)
+    right, wait = await _password_again(request, redis, user, password)
     if not right:
-        return render(
+        page = render(
             request,
             "settings.html",
             user,
-            status_code=status.HTTP_400_BAD_REQUEST
-            if right is False
-            else status.HTTP_429_TOO_MANY_REQUESTS,
-            delete_error="The password is wrong." if right is False else TOO_MANY_WRONG,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS if wait else status.HTTP_400_BAD_REQUEST,
+            delete_error=TOO_MANY_WRONG if wait else "The password is wrong.",
             **await _settings_context(session, user),
         )
+        if wait:
+            page.headers["Retry-After"] = str(wait)
+        return page
     try:
         await users.delete_account(user)
     except users.StravaRevokeError:

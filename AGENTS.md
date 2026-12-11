@@ -252,6 +252,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Strava data or anything derived from it gets a foreign key to `strava_activities` or `users`
   with `ondelete="CASCADE"`, or a delete of its own in `unlink_and_forget`, and a line in
   `tests/test_delete_account.py`'s counts.
+- **Privacy page** (`/privacy`, `templates/privacy.html`, docs/privacy.md): it says what the
+  app keeps, who sees it and what it sends elsewhere. Anything that changes those (a new kind
+  of data stored, a new third party, a new place data goes) updates the page in the same
+  change.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
@@ -263,7 +267,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   epoch)`); check it with `decode_claims(...).current_for(user.session_epoch)` wherever a token
   logs someone in (API, refresh, web session). `log_out_everywhere` bumps it. Count logins,
   sign-ups and log-outs with `app.core.auth_events`, never prometheus_client directly. Granting
-  superuser stays CLI-only. Phone app logins carry a device id too (`create_token(...,
+  superuser stays CLI-only. A password asked for again from someone logged in (changing it,
+  deleting the account) goes through `rate_limit.password_again`, which counts wrong ones
+  against the login limits, never a bare `verify_password`. Phone app logins carry a device id too (`create_token(...,
   device=...)`); `get_current_login` and `/auth/refresh` accept them only while that `Device`
   exists, so removing one logs the phone out. Never tie devices to API keys.
 - **API keys** (`services/api_keys.py`): for machines only. Protect a route with

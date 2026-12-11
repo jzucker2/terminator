@@ -223,10 +223,11 @@ async def test_wrong_passwords_count_against_the_login_limits(client, fake, monk
     # The limit is used up: even the right password waits now.
     r = await _delete(client)
     assert r.status_code == 429 and "Too many wrong passwords" in r.text
+    assert int(r.headers["Retry-After"]) > 0
     r = await client.post(
         "/settings/password", data={**data, "current": PASSWORD, "csrf": csrf(client)}
     )
-    assert r.status_code == 429
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
     r = await client.request(
         "DELETE", f"{API}/users/me", headers=headers, json={"password": PASSWORD}
     )
