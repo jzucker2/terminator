@@ -29,4 +29,6 @@ jobs:
           tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       # Trivy reads the public image from ghcr.io itself (linux/amd64).
-      - run: make image-scan image="ghcr.io/${GITHUB_REPOSITORY}:${{ steps.release.outputs.version }}"
+      - env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: make image-scan image="ghcr.io/${GITHUB_REPOSITORY}:${VERSION}"
