@@ -143,6 +143,20 @@ def test_the_commands_page_lists_every_make_target_that_runs_one(reference: Path
     assert "`make env`" in page  # runs app.envgen through its prerequisite, .env
 
 
+def test_the_commands_page_names_each_google_cloud_script_for_them(reference: Path):
+    """Commands can't be run directly on Cloud Run: the page says which scripts do them."""
+    page = (reference / "commands.md").read_text()
+    modules = [module for module, _, _ in generate.COMMANDS]
+    scripts = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / "scripts" / "gcp").glob("*.sh"))
+        if any(module in path.read_text() for module in modules)
+    ]
+    assert scripts
+    for script in scripts:
+        assert f"`{script}`" in page, script
+
+
 def test_every_command_line_is_on_the_commands_page():
     listed = {module for module, _, _ in generate.COMMANDS}
     for path in (ROOT / "app").rglob("*.py"):

@@ -516,9 +516,11 @@ def commands_page() -> str:
         "as its section shows, from the folder with `compose.yaml` (add `-T` after `exec` to "
         "capture what it prints: `TOKEN=$(docker compose exec -T api python -m app.cli token "
         "me@example.com)`). In development, the `make` targets listed with each run it in the "
-        "stack for you. On Google Cloud, `scripts/gcp/superuser.sh` runs `create-user "
-        "--superuser` for the first account "
-        "([Hosting on Google Cloud](../deploy/google-cloud.md)); the rest is in the GUI.\n",
+        "stack for you. On Google Cloud ([Hosting on Google Cloud](../deploy/google-cloud.md)), "
+        "`scripts/gcp/superuser.sh` runs `create-user --superuser` (a new superuser account) "
+        "and `scripts/gcp/strava-webhook.sh` does the webhook's subscription; there's no "
+        "script for the other commands, and API keys, accounts and invites are in the GUI "
+        "(Settings, Admin).\n",
     ]
     for module, about, server in COMMANDS:
         parser = _parser(module)
