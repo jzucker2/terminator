@@ -166,20 +166,24 @@ Bigger features, roughly in order:
   Account page, "Powered by Strava" in every page's footer (black, or white in dark mode), and
   "View on Strava" links in Strava's orange (`#FC5200`), as
   [the guidelines](https://developers.strava.com/guidelines/) ask.
-- [ ] **The rest of Strava's API Policy**: read for the deletion above, it asks more of an app
-  than this one does today. To check, and change where it applies:
-  - Strava data may be cached for at most 7 days (section 6.2), while this app keeps every
-    activity until it's deleted. Whether a personal server for a few athletes counts the same
-    (6.1 has a different rule for apps with an athlete capacity of 9,999 or less) needs
-    reading closely, or asking Strava.
-  - Activities deleted on Strava must go within 48 hours (6.3): the webhook does that, but
-    without it nothing does (syncs only add and update). Likewise a revoke from Strava's side
-    is only noticed with the webhook (7.4: delete within 30 days).
-  - Strava data may not be disclosed to third parties, even with the user's consent (5.10):
-    weather and air quality lookups send an activity's start to NWS and AirNow, and outbound
-    webhooks send activities to the user's own URL.
-  - Data from Garmin devices needs Garmin's attribution (4.4).
-  - A privacy policy, saying how a user asks for their data to be deleted (2.1, 7.3).
+- [x] **A privacy policy** (0.29.0): `/privacy` on every server, public and linked from the
+  footer and sign-up, written from what the app keeps and sends, with `PRIVACY_CONTACT` for how
+  users reach whoever runs it. See [Privacy](privacy.md).
+- [ ] **The rest of Strava's API Policy**: read for the deletion above, it asks more than the
+  app does today:
+  - Activities deleted on Strava must go within 48 hours (section 6.3): the webhook does that,
+    but without it nothing does (syncs only add and update). Likewise a revoke from Strava's
+    side is noticed only with the webhook (7.4: delete within 30 days). A sync could notice
+    both: activities missing from what it pages through, and a refused token.
+  - Garmin's attribution (4.4), in the form Garmin's
+    [API brand guidelines](https://developer.garmin.com/brand-guidelines/api-brand-guidelines/)
+    require: data from a Garmin device needs "Garmin [device model]" beside its title, above
+    the fold, on every view that shows it (lists per entry or in a header), on charts and
+    totals built from it, and in data sent on (outbound webhooks). Today the activity page
+    lists the device among its stats ("Garmin Forerunner 265", from Strava's `device_name`),
+    and lists show it only in the optional Device column; neither is the attribution Garmin
+    asks for. `device_name` is set from full details, and from summaries only when they have
+    it, so activities without full details may not know their device.
 - [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
   doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
   uv, Docker and GitHub Actions dependencies up to date.

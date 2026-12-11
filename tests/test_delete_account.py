@@ -8,6 +8,7 @@ from sqlmodel import select
 from stravalib import exc
 
 from app.cli import CliError, delete_user, main
+from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import ApiKey, Device, StravaAccount, StravaActivity, StravaGear, User, Webhook
 from app.models.api_key import ApiKeyScope
@@ -201,4 +202,59 @@ async def test_cli_delete_user(client, fake, capsys):
     main(["delete-user", "Runner@Example.com", "--yes"])
     printed = capsys.readouterr().out.splitlines()
     assert printed[-1] == f"deleted {EMAIL} and all their data"
+    assert _counts() == EMPTY
+
+
+async def test_wrong_passwords_count_against_the_login_limits(client, fake, monkeypatch):
+    """A stolen login can't be used to guess the password: wrong ones here count like failed
+    logins, in Settings (deleting, changing the password) and the API."""
+    monkeypatch.setattr(get_settings(), "login_max_failures_per_email", 3)
+    await signup(client)
+    r = await client.post(f"{API}/auth/login", data={"username": EMAIL, "password": PASSWORD})
+    headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    assert (await _delete(client, "wrong-1")).status_code == 400
+    data = {"current": "wrong-2", "new": "new-password-1", "confirm": "new-password-1"}
+    r = await client.post("/settings/password", data={**data, "csrf": csrf(client)})
+    assert r.status_code == 400
+    r = await client.request("DELETE", f"{API}/users/me", headers=headers, json={"password": "w"})
+    assert r.status_code == 403
+
+    # The limit is used up: even the right password waits now.
+    r = await _delete(client)
+    assert r.status_code == 429 and "Too many wrong passwords" in r.text
+    r = await client.post(
+        "/settings/password", data={**data, "current": PASSWORD, "csrf": csrf(client)}
+    )
+    assert r.status_code == 429
+    r = await client.request(
+        "DELETE", f"{API}/users/me", headers=headers, json={"password": PASSWORD}
+    )
+    assert r.status_code == 429 and "Retry-After" in r.headers
+    r = await client.post(f"{API}/auth/login", data={"username": EMAIL, "password": PASSWORD})
+    assert r.status_code == 429  # the same limit as logins
+    assert _counts()["users"] == 1
+
+
+async def test_a_right_password_uses_up_nothing(client, fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "login_max_failures_per_email", 1)
+    await signup(client)
+    for n in range(3):
+        new = f"new-password-{n}"
+        old = PASSWORD if n == 0 else f"new-password-{n - 1}"
+        data = {"current": old, "new": new, "confirm": new, "csrf": csrf(client)}
+        r = await client.post("/settings/password", data=data)
+        assert r.headers["location"] == "/settings?msg=password_changed"
+
+
+async def test_cli_delete_user_with_an_expiring_session(client, fake):
+    """The success line doesn't read the deleted row, even from a session that expires what
+    it loaded on commit (the CLI's doesn't: sync_session sets expire_on_commit=False)."""
+    from sqlmodel import Session
+
+    from app.core.db import get_sync_engine
+
+    await signup(client)
+    with Session(get_sync_engine(), expire_on_commit=True) as s:
+        assert delete_user(s, EMAIL, confirmed=True) == f"deleted {EMAIL} and all their data"
     assert _counts() == EMPTY

@@ -29,7 +29,9 @@ aren't affected (revoke them separately). Phone app devices are removed too (see
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.
 
-**Rate limits.** Failed logins are counted per email and per client address, in Redis:
+**Rate limits.** Failed logins are counted per email and per client address, in Redis. So
+are wrong passwords given while logged in (changing your password, deleting your account), so
+a stolen login can't be used to guess the password:
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -64,7 +66,8 @@ increase(terminator_auth_signups_total{result="rate_limited"}[1h]) > 0          
 
 **Delete account** in Settings (or `DELETE /users/me` with `{"password": "..."}` in the body)
 deletes your account and everything of yours, for good. It asks for your password again, so a
-login left open somewhere isn't enough to do it. In order:
+login left open somewhere isn't enough to do it (wrong ones count against the
+[login limits](#accounts-and-sign-ups)). In order:
 
 1. Our access at Strava is revoked, as unlinking does. If Strava can't be reached, nothing is
    deleted (the GUI says so, the API answers `502`): try again later.

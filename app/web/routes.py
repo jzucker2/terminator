@@ -37,7 +37,7 @@ from app.core import auth_events
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.core.security import create_token, hash_password, verify_password
+from app.core.security import create_token, hash_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
@@ -553,6 +553,20 @@ async def offline_page(request: Request) -> Response:
     """What the service worker shows when a page can't be loaded. Cached as it is when the
     worker installs, so it shows no one's data (and needs no login)."""
     return render(request, "offline.html", None)
+
+
+@router.get("/privacy")
+async def privacy_page(request: Request, user: OptionalUser) -> Response:
+    """The privacy policy: what this server keeps and sends, and how to have it deleted. Public,
+    so anyone can read it before signing up."""
+    return render(
+        request,
+        "privacy.html",
+        user,
+        contact=get_settings().privacy_contact,
+        weather=conditions.weather_configured(),
+        air_quality=conditions.air_quality_configured(),
+    )
 
 
 @router.get("/login")
@@ -1633,17 +1647,42 @@ async def save_preferences(
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 
+TOO_MANY_WRONG = "Too many wrong passwords. Wait a few minutes, then try again."
+
+
+async def _password_again(
+    request: Request, redis: RedisDep, user: User, password: str
+) -> bool | None:
+    """The user's password checked again (rate_limit.password_again); None while the login
+    limits are used up."""
+    try:
+        return await run_in_threadpool(
+            rate_limit.password_again,
+            redis,
+            user.email,
+            user.hashed_password,
+            password,
+            client_ip(request),
+        )
+    except rate_limit.TooManyFailuresError:
+        return None
+
+
 @router.post("/settings/password", dependencies=[CSRFChecked])
 async def change_password(
     request: Request,
     session: SessionDep,
+    redis: RedisDep,
     user: WebUser,
     current: Annotated[str, Form()],
     new: Annotated[str, Form()],
     confirm: Annotated[str, Form()],
 ) -> Response:
-    error = None
-    if not verify_password(current, user.hashed_password):
+    error, code = None, status.HTTP_400_BAD_REQUEST
+    right = await _password_again(request, redis, user, current)
+    if right is None:
+        error, code = TOO_MANY_WRONG, status.HTTP_429_TOO_MANY_REQUESTS
+    elif not right:
         error = "The current password is wrong."
     elif not 8 <= len(new) <= 128:
         error = "The new password must be 8 to 128 characters."
@@ -1654,7 +1693,7 @@ async def change_password(
             request,
             "settings.html",
             user,
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=code,
             password_error=error,
             **await _settings_context(session, user),
         )
@@ -1671,16 +1710,23 @@ async def change_password(
 
 @router.post("/settings/delete-account", dependencies=[CSRFChecked])
 async def delete_account(
-    request: Request, session: SessionDep, user: WebUser, password: Annotated[str, Form()]
+    request: Request,
+    session: SessionDep,
+    redis: RedisDep,
+    user: WebUser,
+    password: Annotated[str, Form()],
 ) -> Response:
     """Delete the account and everything of theirs (users.delete_account), password first."""
-    if not verify_password(password, user.hashed_password):
+    right = await _password_again(request, redis, user, password)
+    if not right:
         return render(
             request,
             "settings.html",
             user,
-            status_code=status.HTTP_400_BAD_REQUEST,
-            delete_error="The password is wrong.",
+            status_code=status.HTTP_400_BAD_REQUEST
+            if right is False
+            else status.HTTP_429_TOO_MANY_REQUESTS,
+            delete_error="The password is wrong." if right is False else TOO_MANY_WRONG,
             **await _settings_context(session, user),
         )
     try:

@@ -1,0 +1,35 @@
+# Privacy
+
+Strava's [API Policy](https://www.strava.com/legal/api_policy) asks every app that uses its
+API to publish a privacy policy (sections 2.1 and 7.3), saying what it does with users' data and
+how they can have it deleted. Each server that runs terminator is its own app, with its own
+Strava API application, so each serves its own: **`/privacy`** in the GUI, linked from every
+page's footer and from the sign-up page. It's public, so people can read it before signing up.
+
+The page is written from what the app does, and shows only what applies to the server:
+
+- what's kept: the account, what comes from Strava, weather and air quality (named only when
+  the server has them configured), phone app devices, webhooks, cookies, and the server's own
+  records (request logs with addresses, login failure counts, monitoring totals);
+- who sees it: only the user, plus what superusers see in Admin and whoever runs the server;
+- what's sent elsewhere: Strava, the National Weather Service and AirNow (each only when
+  configured and only for users who turned the lookups on), and users' own webhooks;
+- how long it's kept, and deleting it ([Deleting an account](accounts.md#deleting-an-account),
+  [Unlinking Strava](accounts.md#unlinking-strava)).
+
+**Set a contact.** `PRIVACY_CONTACT` is how users reach you about their data: an email address
+(shown as a `mailto:` link), an `https://` address, or plain text. Without it the page tells
+people to ask whoever runs the server, which isn't much help to someone who can't log in:
+
+```bash
+PRIVACY_CONTACT=privacy@example.com
+```
+
+On Google Cloud: `scripts/gcp/settings.sh --project my-project --region us-central1
+PRIVACY_CONTACT=privacy@example.com` ([Hosting on Google Cloud](deploy/google-cloud.md)).
+
+**What it doesn't cover.** Your own backups, logs and hosting are yours to describe: the page
+says only that backups, if you keep any, hold copies until they're replaced. If your server
+needs more (a law that applies where you are, a club's own policy), link it from your contact
+page. When the app changes what it keeps or sends, the page changes with it
+(`app/web/templates/privacy.html`).

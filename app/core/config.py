@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     repo_url: str = "https://github.com/jzucker2/terminator"
     # The docs site the GUI links to (its footer, Settings), with pages at <url><page>/.
     docs_url: str = "https://jzucker2.github.io/terminator/"
+    # How users reach whoever runs this server about their data (an email address or a URL),
+    # shown on the privacy page (/privacy). Strava's API Policy asks for a privacy policy.
+    privacy_contact: str | None = None
     # Set at image build time (see Dockerfile); shown on the GUI's settings page.
     build_sha: str | None = None
     build_date: str | None = None

@@ -188,15 +188,16 @@ def set_password(session: Session, email: str, password: str) -> str:
 def delete_user(session: Session, email: str, confirmed: bool) -> str:
     """Delete the user and everything of theirs (`users.delete_user`)."""
     user = _by_email(session, email)
+    email, user_id = user.email, user.id  # read now: the row is gone afterwards
     if not confirmed:
-        raise CliError(f"this deletes {user.email} and all their data for good; add --yes")
+        raise CliError(f"this deletes {email} and all their data for good; add --yes")
     try:
-        users.delete_user(session, user.id)
+        users.delete_user(session, user_id)
     except users.StravaRevokeError:
         raise CliError(
             "couldn't revoke access at Strava, so nothing was deleted; try again"
         ) from None
-    return f"deleted {user.email} and all their data"
+    return f"deleted {email} and all their data"
 
 
 def read_password() -> str:
