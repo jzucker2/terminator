@@ -29,7 +29,9 @@ aren't affected (revoke them separately). Phone app devices are removed too (see
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.
 
-**Rate limits.** Failed logins are counted per email and per client address, in Redis:
+**Rate limits.** Failed logins are counted per email and per client address, in Redis. So
+are wrong passwords given while logged in (changing your password, deleting your account), so
+a stolen login can't be used to guess the password:
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -59,6 +61,70 @@ sum by (via) (increase(terminator_auth_logins_total{result="rate_limited"}[15m])
 sum(rate(terminator_auth_logins_total{result="failure"}[5m]))                          # wrong passwords per second
 increase(terminator_auth_signups_total{result="rate_limited"}[1h]) > 0                 # the sign-up limit was hit
 ```
+
+## Deleting an account
+
+**Delete account** in Settings (or `DELETE /users/me` with `{"password": "..."}` in the body)
+deletes your account and everything of yours, for good. It asks for your password again, so a
+login left open somewhere isn't enough to do it (wrong ones count against the
+[login limits](#accounts-and-sign-ups)). In order:
+
+1. Our access at Strava is revoked, as unlinking does. If Strava can't be reached, nothing is
+   deleted (the GUI says so, the API answers `502`): try again later.
+2. Everything from Strava is deleted: your activities, with the weather and air quality looked
+   up for them, and your gear, including what was ours alone (local names, presets an activity
+   was renamed with, gear marked retired or running, local defaults).
+3. Your account goes, and with it your phone app devices (logged out, no more notifications),
+   outbound webhooks, API keys, name presets, workout rotation and preferences. Every login
+   ends: the GUI sends you to the login page saying it's done, and the API answers `204`.
+
+Your activities on Strava itself aren't touched. Webhook deliveries already sent stay with
+whoever received them, and the server's logs keep what they logged (ids, not activities).
+Jobs already queued for your activities find them gone and stop. The email address is free
+again afterwards, for a new sign-up.
+
+Someone who runs the server can delete any account, for a user who asks and can't log in
+(a forgotten password, a deactivated account):
+
+```bash
+docker compose exec api python -m app.cli delete-user ada@example.com --yes
+make delete-user email=ada@example.com yes=1   # in development
+```
+
+Deactivating an account (Admin) is different: it stops the logins and keeps everything, and
+can be undone.
+
+**Why.** Strava's [API Policy](https://www.strava.com/legal/api_policy) requires an app to delete
+a user's Strava data, and anything derived from it, when the user asks or takes back the
+app's access, and to confirm it was done. So unlinking Strava deletes it too (see below).
+
+### Unlinking Strava
+
+**Unlink Strava** on the Account page (or `DELETE /strava/account`) revokes our access at
+Strava and deletes everything synced from it: your activities (with their weather and air
+quality) and gear. Your account, settings and presets stay. Linking again syncs your
+activities afresh, as the first time; local names and preset renames don't come back.
+
+Taking the app's access back on Strava's side does the same once we hear of it: the
+[Strava webhook](strava-webhook.md) tells us (after checking with Strava). Without the
+webhook, the app doesn't find out until a sync fails, and the data stays until the user
+unlinks here.
+
+### Deleting a superuser
+
+A superuser deletes their account the same way, with more effects, which the Delete account
+card points out:
+
+- **Their API keys go too**, including any that Prometheus (or anything else) uses to scrape
+  `/metrics`. Scrapes start failing with `401` (`up == 0`) until another superuser makes a
+  new key and the scrape config uses it. Make the new key first.
+- **The last superuser.** With nobody left, nobody can use Admin: users, invites, jobs, the
+  full details trickle and the server switches. Nothing stops running, but nobody can change
+  any of it until someone who runs the server makes a superuser again
+  ([`superuser`](reference/commands.md#superuser), see
+  [Superusers](admin.md#superusers)). Grant it to someone else first.
+- **What stays.** Invites they made keep working (they no longer show who made them), and
+  server settings they changed keep their values (without who changed them last).
 
 ## Phone app devices
 

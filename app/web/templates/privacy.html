@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{#- The privacy policy (Strava's API Policy asks for one). Public: it must not show anyone's
+    data. What it says is what the app does; change it with the app (docs/privacy.md). #}
+{% block title %}Privacy{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Privacy</h1>
+  <p>This server runs {{ project_name }}, open-source software that keeps a copy of your Strava activities so you can browse, total and rename them. Whoever runs this server runs it for you and the other people who use it; it's not a Strava app and isn't endorsed by Strava. This page says what it keeps, who sees it, what it sends elsewhere, and how to have it deleted.</p>
+  <p>Questions, or a request about your data:
+    {% if contact %}{% if contact.startswith("http://") or contact.startswith("https://") %}<a href="{{ contact }}" rel="noopener">{{ contact }}</a>{% elif "@" in contact %}<a href="mailto:{{ contact }}">{{ contact }}</a>{% else %}{{ contact }}{% endif %}{% else %}ask whoever runs this server (they haven't set a contact here){% endif %}.</p>
+</section>
+
+<section class="card">
+  <h2>What's kept</h2>
+  <ul>
+    <li><strong>Your account</strong>: your email address, your name if you give one, your password (only a one-way hash of it, never the password), and your settings (preferences, name presets, workout rotation).</li>
+    <li><strong>From Strava</strong>, once you link it: your athlete id, the keys Strava gives us to read your activities (encrypted), and your activities and gear as Strava sends them, including where and when each activity started and its route map. Some activities get their full details too (calories, description, temperature, perceived exertion). Your own changes here (local names, gear marked retired) are kept with them.</li>
+    {% if weather or air_quality %}<li><strong>{% if weather and air_quality %}Weather and air quality{% elif weather %}Weather{% else %}Air quality{% endif %}</strong> at the start of your outdoor activities, if you turn {% if weather and air_quality %}the lookups{% else %}it{% endif %} on in Settings (off until you do).</li>{% endif %}
+    <li><strong>Phone app devices</strong> you log in from: each one's name, kind and notification address.</li>
+    <li><strong>Webhooks</strong> you add: their addresses and signing secrets (encrypted).</li>
+    <li><strong>Cookies</strong>: one that keeps you logged in and one that protects forms. No tracking or advertising cookies.</li>
+    <li><strong>Server records</strong>: logs of requests (with the address they came from) and of background work, counts of failed logins per email and per address for a few minutes, and anonymous totals for monitoring.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>Who sees it</h2>
+  <p>Your activities and gear are shown only to you. Administrators of this server see the list of accounts (email, name, whether Strava is linked, how many activities), background jobs, and the server's records; whoever runs the server can reach its database and backups. Nothing is sold, and there are no ads or analytics.</p>
+</section>
+
+<section class="card">
+  <h2>What's sent elsewhere</h2>
+  <ul>
+    <li><strong>Strava</strong>, to sync your activities, and to change one on Strava when you ask (only if you allowed editing).</li>
+    {% if weather %}<li><strong>The US National Weather Service</strong> (api.weather.gov), if you turn weather on: where and when an activity started, to look up the weather there.</li>{% endif %}
+    {% if air_quality %}<li><strong>AirNow</strong> (the US EPA's air quality service), if you turn air quality on: where an activity started, to look up the air quality there.</li>{% endif %}
+    <li><strong>Your own webhooks</strong>, if you add any: each new activity, sent to the address you gave.</li>
+  </ul>
+  <p>Nothing else leaves this server.</p>
+</section>
+
+<section class="card">
+  <h2>How long, and deleting it</h2>
+  <ul>
+    <li>Everything is kept until you delete it. Activities you delete on Strava go here too when Strava tells us.</li>
+    <li><strong>Unlink Strava</strong> (Account) revokes our access at Strava and deletes everything that came from it: your activities (with anything looked up for them) and your gear. Taking our access back on Strava's side does the same once Strava tells us.</li>
+    <li><strong>Delete account</strong> (Settings) deletes your account and everything of yours, for good, and says so when it's done. If you can't log in, ask whoever runs this server{% if contact %} (above){% endif %} to delete it.</li>
+    <li>Copies in the server's backups, if it keeps any, last until those backups are replaced.</li>
+  </ul>
+</section>
+{% endblock %}

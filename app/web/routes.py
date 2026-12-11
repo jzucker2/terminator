@@ -37,7 +37,7 @@ from app.core import auth_events
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.core.security import create_token, hash_password, verify_password
+from app.core.security import create_token, hash_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
 from app.models.api_key import ApiKeyScope
@@ -126,8 +126,17 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "strava_expired": ("error", "That Strava link took too long. Please try again."),
     "strava_taken": ("error", "That Strava athlete is already linked to another account."),
     "strava_failed": ("error", "Linking with Strava failed. Please try again."),
-    "strava_unlinked": ("ok", "Strava is unlinked. Your synced activities are kept."),
+    "strava_unlinked": (
+        "ok",
+        "Strava is unlinked, and everything synced from it is deleted: your activities, their "
+        "weather and air quality, and your gear.",
+    ),
     "unlink_failed": ("error", "Couldn't revoke access at Strava. Please try again."),
+    "account_deleted": ("ok", "Your account and all its data are deleted."),
+    "delete_failed": (
+        "error",
+        "Couldn't revoke access at Strava, so nothing was deleted. Please try again.",
+    ),
     "not_linked": ("error", "Link your Strava account first."),
     "sync_queued": ("ok", "Sync queued."),
     "sync_running": ("ok", "A sync is already queued or running; showing that one."),
@@ -516,6 +525,8 @@ PRECACHE_STATIC = (
     "favicon.svg",
     "icons.svg",
     "manifest.webmanifest",
+    "strava-powered-by.svg",  # in every page's footer
+    "strava-powered-by-dark.svg",
 )
 OFFLINE_URL = "/offline"
 
@@ -542,6 +553,20 @@ async def offline_page(request: Request) -> Response:
     """What the service worker shows when a page can't be loaded. Cached as it is when the
     worker installs, so it shows no one's data (and needs no login)."""
     return render(request, "offline.html", None)
+
+
+@router.get("/privacy")
+async def privacy_page(request: Request, user: OptionalUser) -> Response:
+    """The privacy policy: what this server keeps and sends, and how to have it deleted. Public,
+    so anyone can read it before signing up."""
+    return render(
+        request,
+        "privacy.html",
+        user,
+        contact=get_settings().privacy_contact,
+        weather=conditions.weather_configured(),
+        air_quality=conditions.air_quality_configured(),
+    )
 
 
 @router.get("/login")
@@ -1505,6 +1530,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "openapi_url": f"{settings.api_v1_prefix}/openapi.json",
         "bug_url": bug_report_url(),
         "keys": await api_keys.list_keys(session) if user.is_superuser else [],
+        # Deleting a superuser has more effects; the Delete account card says which.
+        "other_superusers": (await users.user_counts(session))["superuser"] - 1
+        if user.is_superuser
+        else None,
         "devices": await devices.list_devices(session, user.id),
         "webhooks": await webhooks.list_webhooks(session, user.id),
         "webhook_max": webhooks.MAX_PER_USER,
@@ -1618,31 +1647,60 @@ async def save_preferences(
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 
+TOO_MANY_WRONG = "Too many wrong passwords. Wait a few minutes, then try again."
+
+
+async def _password_again(
+    request: Request, redis: RedisDep, user: User, password: str
+) -> tuple[bool, int]:
+    """The user's password checked again (rate_limit.password_again): (right, wait), where
+    `wait` is the seconds until the login limits allow another try (0 if they do)."""
+    try:
+        right = await run_in_threadpool(
+            rate_limit.password_again,
+            redis,
+            user.email,
+            user.hashed_password,
+            password,
+            client_ip(request),
+        )
+    except rate_limit.TooManyFailuresError as error:
+        return False, error.wait
+    return right, 0
+
+
 @router.post("/settings/password", dependencies=[CSRFChecked])
 async def change_password(
     request: Request,
     session: SessionDep,
+    redis: RedisDep,
     user: WebUser,
     current: Annotated[str, Form()],
     new: Annotated[str, Form()],
     confirm: Annotated[str, Form()],
 ) -> Response:
-    error = None
-    if not verify_password(current, user.hashed_password):
+    error, code = None, status.HTTP_400_BAD_REQUEST
+    right, wait = await _password_again(request, redis, user, current)
+    if wait:
+        error, code = TOO_MANY_WRONG, status.HTTP_429_TOO_MANY_REQUESTS
+    elif not right:
         error = "The current password is wrong."
     elif not 8 <= len(new) <= 128:
         error = "The new password must be 8 to 128 characters."
     elif new != confirm:
         error = "The new passwords don't match."
     if error:
-        return render(
+        page = render(
             request,
             "settings.html",
             user,
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=code,
             password_error=error,
             **await _settings_context(session, user),
         )
+        if wait:
+            page.headers["Retry-After"] = str(wait)
+        return page
     user.hashed_password = hash_password(new)
     session.add(user)
     await session.commit()
@@ -1651,6 +1709,39 @@ async def change_password(
     log.info("web.password_changed", user_id=str(user.id))
     response = redirect("/settings", "password_changed")
     start_session(response, user)
+    return response
+
+
+@router.post("/settings/delete-account", dependencies=[CSRFChecked])
+async def delete_account(
+    request: Request,
+    session: SessionDep,
+    redis: RedisDep,
+    user: WebUser,
+    password: Annotated[str, Form()],
+) -> Response:
+    """Delete the account and everything of theirs (users.delete_account), password first."""
+    right, wait = await _password_again(request, redis, user, password)
+    if not right:
+        page = render(
+            request,
+            "settings.html",
+            user,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS if wait else status.HTTP_400_BAD_REQUEST,
+            delete_error=TOO_MANY_WRONG if wait else "The password is wrong.",
+            **await _settings_context(session, user),
+        )
+        if wait:
+            page.headers["Retry-After"] = str(wait)
+        return page
+    try:
+        await users.delete_account(user)
+    except users.StravaRevokeError:
+        log.warning("web.delete_failed", user_id=str(user.id), exc_info=True)
+        return redirect("/settings", "delete_failed", _anchor="delete-account")
+    log.info("web.account_deleted", user_id=str(user.id))
+    response = redirect("/login", "account_deleted")
+    end_session(response)
     return response
 
 

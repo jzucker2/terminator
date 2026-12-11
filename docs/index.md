@@ -54,6 +54,7 @@ admin
 metrics
 prometheus/index
 security
+privacy
 ```
 
 ```{toctree}

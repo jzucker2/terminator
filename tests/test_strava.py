@@ -5,9 +5,9 @@ from sqlmodel import select
 
 from app.core.db import sync_session
 from app.core.security import create_token, decrypt
-from app.models import StravaAccount, StravaActivity
+from app.models import ActivityWeather, StravaAccount, StravaActivity, StravaGear
 from app.services import strava
-from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
+from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 
 # The Strava webhook's address, with conftest's STRAVA_WEBHOOK_VERIFY_TOKEN.
 WEBHOOK = "/api/v1/strava/webhook/test-webhook-token-0123"
@@ -122,13 +122,64 @@ async def test_jobs_are_private(client, auth_headers, fake):
     assert r.status_code == 404
 
 
+def strava_rows() -> dict[str, int]:
+    """How many rows of Strava data are stored: activities, their weather, gear."""
+    with sync_session() as s:
+        return {
+            name: len(s.exec(select(table)).all())
+            for name, table in (
+                ("activities", StravaActivity),
+                ("weather", ActivityWeather),
+                ("gear", StravaGear),
+            )
+        }
+
+
+def add_weather() -> None:
+    """Weather for one stored activity, as a follow-up would store it."""
+    with sync_session() as s:
+        activity = s.exec(select(StravaActivity)).first()
+        assert activity is not None
+        s.add(
+            ActivityWeather(
+                activity_id=activity.id, station_id="KXYZ", observed_at=datetime.now(UTC), raw={}
+            )
+        )
+        s.commit()
+
+
+def with_gear(fake: FakeStrava, *ids: int) -> None:
+    """The fake's activities become `ids`, all with one pair of shoes (so syncs store gear)."""
+    fake.activities = [make_activity(i, days_ago=n + 1, gear_id="g1") for n, i in enumerate(ids)]
+    fake.gear = {"g1": make_gear("g1")}
+
+
 async def test_unlink(client, auth_headers, fake):
+    with_gear(fake, 1, 2)
     await _link(client, auth_headers, fake)
+    add_weather()
+    assert strava_rows() == {"activities": 2, "weather": 1, "gear": 1}
     r = await client.delete("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 204
     assert ("deauthorize", "access-1") in fake.calls
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 404
+    # Strava's API Policy: revoking access deletes everything we hold from Strava.
+    assert strava_rows() == {"activities": 0, "weather": 0, "gear": 0}
+
+
+async def test_unlink_deletes_only_that_users_data(client, auth_headers, fake):
+    with_gear(fake, 1, 2)
+    await _link(client, auth_headers, fake)
+    other = await _register(client, "second@example.com")
+    fake.athlete_id = 111
+    with_gear(fake, 9, 10)
+    await _link(client, other, fake)
+    assert strava_rows()["activities"] == 4
+    assert (await client.delete("/api/v1/strava/account", headers=auth_headers)).status_code == 204
+    r = await client.get("/api/v1/strava/activities", headers=other)
+    assert r.json()["total"] == 2
+    assert strava_rows() == {"activities": 2, "weather": 0, "gear": 1}
 
 
 async def test_webhook_verify_and_event(client, auth_headers, fake):
@@ -265,6 +316,7 @@ async def test_unlink_keeps_account_when_strava_fails(client, auth_headers, fake
     assert r.status_code == 502
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 200
+    assert strava_rows()["activities"] == 2  # nothing deleted either
 
 
 async def test_unlink_succeeds_when_grant_already_revoked(client, auth_headers, fake):
@@ -314,6 +366,7 @@ async def test_webhook_event_for_an_activity_strava_no_longer_has(client, auth_h
 
 
 async def test_webhook_deauth_needs_strava_confirmation(client, auth_headers, fake):
+    with_gear(fake, 1, 2)
     await _link(client, auth_headers, fake)
     deauth = _event(
         object_type="athlete",
@@ -324,12 +377,14 @@ async def test_webhook_deauth_needs_strava_confirmation(client, auth_headers, fa
     await client.post(WEBHOOK, json=deauth)
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 200  # forged: our token still works
+    assert strava_rows()["activities"] == 2
 
     fake.revoked = True
     _expire_token()
     await client.post(WEBHOOK, json=deauth)
     r = await client.get("/api/v1/strava/account", headers=auth_headers)
     assert r.status_code == 404
+    assert strava_rows() == {"activities": 0, "weather": 0, "gear": 0}
 
 
 async def test_webhook_rejects_other_subscriptions(client, fake, monkeypatch):

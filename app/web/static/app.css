@@ -21,7 +21,7 @@
   --error-bg: #fdecec;
   --error-text: #8a1c1c;
   --danger: #c62828;
-  --strava: #fc4c02;
+  --strava: #fc5200;
   --stripe: #f3f5f8;
   --row-hover: #e8eef9;
   --today: #fff7e0;
@@ -84,6 +84,8 @@ h1 { font-size: 1.6rem; margin: 0.4rem 0 1rem; }
 h2 { font-size: 1.15rem; margin: 0 0 0.75rem; }
 main { max-width: 1100px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1.5rem; }
+footer .powered-by { margin: 0.75rem 0 0; line-height: 0; }
+footer .powered-by img { height: 15px; width: auto; }
 
 .top {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem;
@@ -175,7 +177,9 @@ button.link {
 }
 button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 button.small { padding: 0.2rem 0.55rem; font-size: 0.85rem; }
-.button.strava { background: var(--strava); border-color: var(--strava); color: #fff; }
+/* Strava's own Connect button and logo (developers.strava.com/guidelines), unchanged. */
+.strava-connect { display: inline-block; line-height: 0; }
+.strava-connect img { display: block; height: 48px; width: auto; }
 a.strava { color: var(--strava); font-weight: 600; }
 
 table { width: 100%; border-collapse: collapse; background: var(--card); }

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from redis import Redis
 
 from app.core.config import get_settings
+from app.core.security import verify_password
 
 PREFIX = "ratelimit:"
 
@@ -79,3 +80,24 @@ def refund(redis: Redis, limits: list[Limit]) -> None:
 
 def clear(redis: Redis, limits: list[Limit]) -> None:
     redis.delete(*(PREFIX + limit.key for limit in limits))
+
+
+class TooManyFailuresError(Exception):
+    """The login limits are used up: wait `wait` seconds."""
+
+    def __init__(self, wait: int) -> None:
+        super().__init__(f"try again in {wait} s")
+        self.wait = wait
+
+
+def password_again(redis: Redis, email: str, hashed: str, password: str, ip: str) -> bool:
+    """Check a logged-in user's password again (changing it, deleting the account). A wrong
+    one counts against the login limits, like a failed login, so a stolen login can't be used
+    to guess the password. Raises TooManyFailuresError while those are used up."""
+    limits = login_limits(email, ip)
+    if wait := hit(redis, limits):
+        raise TooManyFailuresError(wait)
+    if not verify_password(password, hashed):
+        return False
+    refund(redis, limits)
+    return True

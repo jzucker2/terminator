@@ -156,16 +156,34 @@ Bigger features, roughly in order:
   user's logins and removes their phone app devices (see
   [Forgotten passwords](admin.md#forgotten-passwords)). Still open: a `scripts/gcp/` script
   for it on Google Cloud, like `superuser.sh`.
-- [ ] **Deleting an account and its data**: users can't delete their own account, and
-  superusers can only deactivate one, which keeps everything. Disconnecting Strava (or a
-  revoke from Strava's side) forgets only the tokens; synced activities and gear are kept on
-  purpose. Check Strava's API Agreement for what it requires on request or on
-  deauthorization, then add "Delete my account" to the GUI and `DELETE /users/me` (the user
-  and everything of theirs: activities, gear, devices, webhooks, API keys, queued jobs), and
-  decide whether disconnecting deletes the activities too.
-- [ ] **Strava's brand guidelines**: the account page's "Connect with Strava" is a plain button
-  and nothing says "Powered by Strava". Check Strava's brand guidelines for what an app must
-  show (the official Connect button, the logo beside Strava data), and use their assets.
+- [x] **Deleting an account and its data** (0.29.0): Settings › Delete account,
+  `DELETE /users/me` and `delete-user` on the server delete a user and everything of theirs,
+  after revoking our access at Strava; unlinking Strava, or a revoke from Strava's side (via the
+  webhook), now deletes everything synced from it, as Strava's API Policy requires. See
+  [Deleting an account](accounts.md#deleting-an-account), and
+  [Deleting a superuser](accounts.md#deleting-a-superuser) for what more goes with one.
+- [x] **Strava's brand guidelines** (0.29.0): Strava's own "Connect with Strava" button on the
+  Account page, "Powered by Strava" in every page's footer (black, or white in dark mode), and
+  "View on Strava" links in Strava's orange (`#FC5200`), as
+  [the guidelines](https://developers.strava.com/guidelines/) ask.
+- [x] **A privacy policy** (0.29.0): `/privacy` on every server, public and linked from the
+  footer and sign-up, written from what the app keeps and sends, with `PRIVACY_CONTACT` for how
+  users reach whoever runs it. See [Privacy](privacy.md).
+- [ ] **The rest of Strava's API Policy**: read for the deletion above, it asks more than the
+  app does today:
+  - Activities deleted on Strava must go within 48 hours (section 6.3): the webhook does that,
+    but without it nothing does (syncs only add and update). Likewise a revoke from Strava's
+    side is noticed only with the webhook (7.4: delete within 30 days). A sync could notice
+    both: activities missing from what it pages through, and a refused token.
+  - Garmin's attribution (4.4), in the form Garmin's
+    [API brand guidelines](https://developer.garmin.com/brand-guidelines/api-brand-guidelines/)
+    require: data from a Garmin device needs "Garmin [device model]" beside its title, above
+    the fold, on every view that shows it (lists per entry or in a header), on charts and
+    totals built from it, and in data sent on (outbound webhooks). Today the activity page
+    lists the device among its stats ("Garmin Forerunner 265", from Strava's `device_name`),
+    and lists show it only in the optional Device column; neither is the attribution Garmin
+    asks for. `device_name` is set from full details, and from summaries only when they have
+    it, so activities without full details may not know their device.
 - [ ] **Scanning the image for vulnerabilities**: CI builds and publishes the Docker image but
   doesn't scan it (Trivy, say, failing on fixable critical findings). Dependabot already keeps
   uv, Docker and GitHub Actions dependencies up to date.

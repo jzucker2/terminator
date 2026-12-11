@@ -8,6 +8,7 @@ wrap them.
     python -m app.cli revoke-api-key PREFIX
     python -m app.cli create-user EMAIL [--name NAME] [--superuser]
     python -m app.cli set-password EMAIL
+    python -m app.cli delete-user EMAIL --yes
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
@@ -21,6 +22,9 @@ it never appears in the shell history.
 
 `set-password` gives a user a new password the same way (there's no emailed reset), and ends
 all their logins, phone app devices included, as a password change in the GUI does.
+
+`delete-user` deletes an account and everything of theirs, for good (Strava's API Policy
+requires it when a user asks), as "Delete account" in Settings does. It needs --yes.
 
 `api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
 works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
@@ -39,6 +43,7 @@ from app.core.db import get_sync_engine, sync_session
 from app.core.security import create_token, hash_password
 from app.models import ApiKey, Device, User
 from app.models.api_key import ApiKeyScope
+from app.services import users
 from app.services.api_keys import ApiKeyError, new_api_key
 
 
@@ -180,6 +185,21 @@ def set_password(session: Session, email: str, password: str) -> str:
     return f"password set for {user.email}; their logins have ended"
 
 
+def delete_user(session: Session, email: str, confirmed: bool) -> str:
+    """Delete the user and everything of theirs (`users.delete_user`)."""
+    user = _by_email(session, email)
+    email, user_id = user.email, user.id  # read now: the row is gone afterwards
+    if not confirmed:
+        raise CliError(f"this deletes {email} and all their data for good; add --yes")
+    try:
+        users.delete_user(session, user_id)
+    except users.StravaRevokeError:
+        raise CliError(
+            "couldn't revoke access at Strava, so nothing was deleted; try again"
+        ) from None
+    return f"deleted {email} and all their data"
+
+
 def read_password() -> str:
     """From stdin when piped (`echo pw | ...`), else a prompt asked twice."""
     if not sys.stdin.isatty():
@@ -232,6 +252,11 @@ def parser() -> argparse.ArgumentParser:
         "set-password", help="Give a user a new password and end their logins"
     )
     p_password.add_argument("email", help="The user's email")
+    p_delete = sub.add_parser(
+        "delete-user", help="Delete an account and everything of theirs, for good"
+    )
+    p_delete.add_argument("email", help="The user's email")
+    p_delete.add_argument("--yes", action="store_true", help="Required: yes, delete it")
     return parser
 
 
@@ -253,6 +278,8 @@ def main(argv: list[str] | None = None) -> None:
             elif args.cmd == "create-user":
                 password = read_password()
                 output = create_user(session, args.email, password, args.name, args.superuser)
+            elif args.cmd == "delete-user":
+                output = delete_user(session, args.email, args.yes)
             elif args.cmd == "set-password":
                 output = set_password(session, args.email, read_password())
             else:

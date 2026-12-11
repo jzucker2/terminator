@@ -33,9 +33,10 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `GET /users/me` | Current user |
+| `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
-| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava |
+| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava and deletes what was synced from it |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |

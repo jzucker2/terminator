@@ -76,7 +76,8 @@ app/
                         headers; calls_strava_as labels who called
   services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
   services/api_keys.py  API keys: create, list, revoke (shared by API, GUI, CLI), authenticate
-  services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere
+  services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere,
+                        deleting an account
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
@@ -93,7 +94,7 @@ app/
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key,
-                        create-user, set-password (make targets)
+                        create-user, set-password, delete-user (make targets)
   envgen.py             Server settings with fresh secrets as JSON or .env lines (stdlib only)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint;
                         worker.py is our Worker (short heartbeat, maintenance every minute);
@@ -244,6 +245,17 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `other`. The hook runs inside every Strava call, renames and edits in the API included:
   keep it to one Redis round trip (a pipeline) on its own client with short timeouts
   (`REDIS_TIMEOUT_S`), never raising.
+- **Deleting Strava data**: Strava's API Policy requires deleting a user's Strava data, and
+  anything derived from it, when they unlink, revoke from Strava's side, or delete their
+  account. All three go through `strava.unlink_and_forget` (deleting the account is
+  `users.delete_user`, which revokes first and then deletes the user's row). A new table holding
+  Strava data or anything derived from it gets a foreign key to `strava_activities` or `users`
+  with `ondelete="CASCADE"`, or a delete of its own in `unlink_and_forget`, and a line in
+  `tests/test_delete_account.py`'s counts.
+- **Privacy page** (`/privacy`, `templates/privacy.html`, docs/privacy.md): it says what the
+  app keeps, who sees it and what it sends elsewhere. Anything that changes those (a new kind
+  of data stored, a new third party, a new place data goes) updates the page in the same
+  change.
 - **Writing to Strava**: only with `activity:write` (`WRITE_SCOPE`), which users grant on
   request (`authorization_url(state, write=True)`), never by default. Check `can_write` first,
   change Strava, then store what Strava returns (every edit goes through `_write`, as
@@ -255,7 +267,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   epoch)`); check it with `decode_claims(...).current_for(user.session_epoch)` wherever a token
   logs someone in (API, refresh, web session). `log_out_everywhere` bumps it. Count logins,
   sign-ups and log-outs with `app.core.auth_events`, never prometheus_client directly. Granting
-  superuser stays CLI-only. Phone app logins carry a device id too (`create_token(...,
+  superuser stays CLI-only. A password asked for again from someone logged in (changing it,
+  deleting the account) goes through `rate_limit.password_again`, which counts wrong ones
+  against the login limits, never a bare `verify_password`. Phone app logins carry a device id too (`create_token(...,
   device=...)`); `get_current_login` and `/auth/refresh` accept them only while that `Device`
   exists, so removing one logs the phone out. Never tie devices to API keys.
 - **API keys** (`services/api_keys.py`): for machines only. Protect a route with

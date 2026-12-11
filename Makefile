@@ -160,6 +160,11 @@ set-password: ## Give a user a new password, prompting for it, and end their log
 	@test -n "$(email)" || (echo 'usage: make set-password email=me@example.com' && exit 1)
 	@$(COMPOSE) exec api python -m app.cli set-password "$(email)"
 
+.PHONY: delete-user
+delete-user: ## Delete an account and everything of theirs, for good (stack up): make delete-user email=me@x.com yes=1
+	@test -n "$(email)" || (echo 'usage: make delete-user email=me@example.com yes=1' && exit 1)
+	@$(COMPOSE) exec -T api python -m app.cli delete-user "$(email)" $(if $(yes),--yes)
+
 .PHONY: revoke-api-key
 revoke-api-key: ## Revoke an API key (stack up): make revoke-api-key prefix=<prefix from api-keys>
 	@test -n "$(prefix)" || (echo 'usage: make revoke-api-key prefix=<prefix>' && exit 1)

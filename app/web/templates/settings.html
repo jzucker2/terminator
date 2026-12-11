@@ -287,6 +287,21 @@
 </section>
 {% endif %}
 
+<section class="card" id="delete-account">
+  <h2>Delete account</h2>
+  <p class="muted">Deletes your account and everything of yours here, for good: we revoke our access at Strava, then delete your activities (with their weather and air quality), gear, phone app devices, webhooks, API keys and settings. Your activities on Strava itself aren't touched.</p>
+  {% if user.is_superuser %}
+  <p><strong>You're a superuser.</strong> Your API keys go too, so anything using one, such as Prometheus scraping <code>/metrics</code>, stops working until it gets a key from another superuser.{% if other_superusers == 0 %} You're also the only superuser: nobody can use Admin afterwards until someone who runs the server makes another one.{% endif %} Invites you made and server settings you changed stay. <a href="{{ docs_url('accounts', 'deleting-a-superuser') }}" target="_blank" rel="noopener">More about deleting a superuser</a>.</p>
+  {% endif %}
+  {% if delete_error %}<p class="flash error">{{ delete_error }}</p>{% endif %}
+  <form method="post" action="/settings/delete-account" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit" class="danger" data-confirm="Delete your account?"
+            data-confirm-detail="Everything of yours here is deleted, for good. This can't be undone.">Delete account</button>
+  </form>
+</section>
+
 <section class="card" id="server">
   <h2>Server</h2>
   <dl class="pairs">

@@ -246,6 +246,12 @@ class TokenPair(SQLModel):
     token_type: str = "bearer"  # noqa: S105
 
 
+class AccountDeletion(SQLModel):
+    """Your password again, so a stolen login alone can't delete the account."""
+
+    password: str = Field(max_length=128)
+
+
 class RefreshRequest(SQLModel):
     refresh_token: str
 
