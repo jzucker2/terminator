@@ -27,6 +27,14 @@ make superuser email=me@example.com            # grant
 make superuser email=me@example.com remove=1   # take it away
 ```
 
+- The email must belong to an existing user; register first. It's case-insensitive.
+- Inactive users can't be made superusers, but the flag can be removed from them.
+- It takes effect on the next request; no new token is needed, because the flag is read from the
+  database each time.
+- To see who has it: `make psql` (on a server:
+  `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'`), then
+  `SELECT email FROM users WHERE is_superuser;`.
+
 To make a new account that's a superuser from the start (the first one, when sign-ups are
 closed), `create-user` asks for its password:
 
@@ -38,14 +46,6 @@ make create-user email=me@example.com superuser=1   # in development
 On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
 ([Hosting on Google Cloud](deploy/google-cloud.md)). Every command and option is in
 [Commands](reference/commands.md).
-
-- The email must belong to an existing user; register first. It's case-insensitive.
-- Inactive users can't be made superusers, but the flag can be removed from them.
-- It takes effect on the next request; no new token is needed, because the flag is read from the
-  database each time.
-- To see who has it: `make psql` (on a server:
-  `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'`), then
-  `SELECT email FROM users WHERE is_superuser;`.
 
 ## API keys
 
