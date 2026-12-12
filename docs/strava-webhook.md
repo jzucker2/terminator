@@ -67,13 +67,14 @@ taking back their access. With the webhook, events do both. Without it, three se
 - **`STRAVA_FORGET_UNLISTED=true`: every sync deletes what Strava no longer lists**, once it
   has listed everything it covers: a full sync, any of the athlete's activities; an incremental
   one, those that started within its window (since 7 days before the last sync). Each activity
-  remembers when Strava last showed it to us (`seen_at`); what the sync didn't see goes, with
-  everything tied to it here: its local name and preset rename, its weather and air quality.
-  An incremental sync asks Strava about each one first (`GET /activities/{id}`, at most 10 a
-  sync), since an activity whose start was moved on Strava to before its window isn't listed
-  in it either: only what Strava says is gone is deleted, the rest is stored as Strava has it
-  now, and one it couldn't ask about stays for the next sync. A full sync's list is complete,
-  so it doesn't ask.
+  remembers when Strava last showed it to us (`seen_at`); what the sync didn't see, and Strava
+  confirms is gone, goes, with everything tied to it here: its local name and preset rename,
+  its weather and air quality. Not being listed isn't proof on its own: an incremental sync
+  misses an activity whose start was moved on Strava to before its window, and any sync can skip
+  one when the user deletes another while it pages through (Strava's pages shift by one). So
+  the sync asks Strava about each one first (`GET /activities/{id}`, one request each, at most
+  50 a sync, oldest first; the rest, the newest, wait for the next): only what Strava says is gone is deleted, the rest is
+  stored as Strava has it now, and one it couldn't ask about stays for the next sync.
   Syncing again brings back what Strava still has, but not those. An activity made "Only You"
   on Strava goes too if the app can't see private ones (without `activity:read_all`). A sync
   that fails partway deletes nothing, and a full sync that resumes counts what its first attempt

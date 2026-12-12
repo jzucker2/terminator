@@ -147,10 +147,10 @@ class Settings(BaseSettings):
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None
-    # Every sync deletes the activities Strava no longer lists among those it covered (deleted
-    # on Strava): a full sync, any; an incremental one, those in its window. With anything tied
-    # to them (local names, weather). Off by default. Without the webhook, Strava's API Policy
-    # needs it (with STRAVA_NIGHTLY_SYNCS).
+    # Every sync deletes the activities Strava no longer lists among those it covered, once
+    # Strava confirms each is gone (deleted on Strava): a full sync, any; an incremental one,
+    # those in its window. With anything tied to them (local names, weather). Off by default.
+    # Without the webhook, Strava's API Policy needs it (with STRAVA_NIGHTLY_SYNCS).
     strava_forget_unlisted: bool = False
     # When Strava refuses a sync as if our access was revoked, ask Strava, and if it confirms,
     # unlink the account and delete what came from Strava, as Unlink does. Off by default.

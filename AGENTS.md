@@ -266,12 +266,12 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   (`REDIS_TIMEOUT_S`), never raising.
 - **Deleted on Strava**: every row from Strava records when Strava last showed it to us
   (`seen_at`, set by `upsert_activity`). A sync that has listed everything it covers deletes
-  what it didn't see (`forget_unlisted`: a full sync, anything; an incremental one, what started
-  in its window, after asking Strava about each, since a start moved out of the window isn't
-  listed either) only while `STRAVA_FORGET_UNLISTED` is on, and a sync refused as if revoked asks
-  Strava and unlinks if it's confirmed (`forget_if_revoked`) only while
-  `STRAVA_UNLINK_IF_REVOKED` is on; both are off by default. Anything new that lists activities from Strava completely can do the
-  same; anything that stores one must go through `upsert_activity`, or it would look unseen.
+  what it didn't see and Strava confirms is gone (`forget_unlisted`: a full sync, anything; an
+  incremental one, what started in its window; never on not being listed alone, since a moved
+  start or a page shifted by a deletion mid-sync hides one too) only while
+  `STRAVA_FORGET_UNLISTED` is on, and a sync refused as if revoked asks Strava and unlinks if
+  it's confirmed (`forget_if_revoked`) only while `STRAVA_UNLINK_IF_REVOKED` is on; both are off
+  by default. Anything new that lists activities from Strava completely can do the same; anything that stores one must go through `upsert_activity`, or it would look unseen.
 - **Garmin attribution**: data recorded on a Garmin device carries "Garmin [device model]"
   (`models.strava.garmin_attribution`, from `device_name`) wherever it's shown or sent: beside
   an activity's title and its name in lists (`templates/_garmin.html`'s `garmin_tag`), on totals

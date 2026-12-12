@@ -343,91 +343,84 @@ def write_if_still_linked(
     return new
 
 
-# The most unlisted activities an incremental sync asks Strava about (one request each); the
-# rest wait for the next sync (or a full one, which needn't ask).
-CONFIRM_UNLISTED_MAX = 10
+# The most unlisted activities a sync asks Strava about (one request each), oldest first; the
+# rest wait for the next sync. Oldest first, because the next incremental window starts later:
+# what's left is the newest, still inside it.
+CONFIRM_UNLISTED_MAX = 50
 
 
 def forget_unlisted(
     session: Session,
     account: StravaAccount,
     link: tuple[Any, Any],
+    client: Client,
     seen_before: datetime,
     started_after: datetime | None = None,
-    client: Client | None = None,
 ) -> int:
     """After a sync listed everything it covers (all of the athlete's activities, or for an
     incremental sync those that started after `started_after`), delete our copies of what it
-    didn't list: deleted on Strava, or made private there with no permission to see private
-    ones. Strava's API Policy asks for deletions within 48 hours; without the webhook, this
-    (only if STRAVA_FORGET_UNLISTED is on, see sync_activities), and the nightly full sync
-    (see jobs.maybe_start_nightly_syncs), is how they're noticed.
+    didn't list and Strava confirms it no longer has: deleted on Strava, or made private there
+    with no permission to see private ones. Strava's API Policy asks for deletions within 48
+    hours; without the webhook, this (only if STRAVA_FORGET_UNLISTED is on, see
+    sync_activities), and the nightly full sync (see jobs.maybe_start_nightly_syncs), is how
+    they're noticed.
 
     Everything the sync listed was marked seen (`upsert_activity`) after `seen_before`, which
     is when the sync began (for a resumed full sync, when the first attempt began, so what the
     earlier attempts listed counts).
 
-    A full sync's list is the whole truth. An incremental one's isn't: an activity whose start
-    was moved on Strava to before its window isn't listed, though Strava still has it. So for
-    an incremental sync each unlisted one is asked about (`client.get_activity`, at most
-    CONFIRM_UNLISTED_MAX): deleted only if Strava says it's gone, else stored as Strava has it
-    now. Returns how many were deleted; raises LinkChangedError like the sync's writes."""
+    Not being listed isn't proof: an incremental sync misses an activity whose start was moved
+    on Strava to before its window, and any sync can skip one when an activity is deleted
+    while it pages through (Strava's pages then shift by one). So each unlisted one is asked
+    about (`client.get_activity`, at most CONFIRM_UNLISTED_MAX a sync, oldest first): deleted
+    only if Strava says it's gone, else stored as Strava has it now; one it couldn't ask about
+    stays for the next sync. Returns how many were deleted; raises LinkChangedError like the
+    sync's writes."""
     unseen = select(StravaActivity.strava_id).where(
         col(StravaActivity.user_id) == account.user_id,
         or_(col(StravaActivity.seen_at).is_(None), col(StravaActivity.seen_at) < seen_before),
     )
-    if started_after is None:
-        with still_linked(session, account, link) as row:
+    if started_after is not None:
+        unseen = unseen.where(col(StravaActivity.start_date) > started_after)
+    candidates = list(
+        session.exec(unseen.order_by(col(StravaActivity.start_date)).limit(CONFIRM_UNLISTED_MAX))
+    )
+    session.commit()  # hold nothing open across the Strava calls
+    if not candidates:
+        return 0
+    gone: list[int] = []
+    still_there: list[DetailedActivity] = []
+    for strava_id in candidates:
+        try:
+            still_there.append(client.get_activity(strava_id))
+        except exc.ObjectNotFound:
+            gone.append(strava_id)
+        except (
+            requests.RequestException,
+            exc.Fault,
+            exc.RateLimitExceeded,
+            ValidationError,
+        ) as error:
+            # Not sure, so it stays; the next sync asks again.
+            log.warning(
+                "strava.unlisted_check_failed", strava_id=strava_id, error=type(error).__name__
+            )
+            if _stop_fetching(error):
+                break
+    removed = 0
+    with still_linked(session, account, link) as row:
+        for activity in still_there:  # Strava still has it: store it as it is now
+            upsert_activity(session, row, activity)
+        if gone:
             removed = int(
                 session.exec(
-                    delete(StravaActivity).where(col(StravaActivity.strava_id).in_(unseen))
+                    delete(StravaActivity).where(
+                        col(StravaActivity.user_id) == row.user_id,
+                        col(StravaActivity.strava_id).in_(gone),
+                    )
                 ).rowcount
                 or 0
             )
-    else:
-        if client is None:
-            raise ValueError("an incremental sync must ask Strava before deleting")
-        candidates = list(
-            session.exec(
-                unseen.where(col(StravaActivity.start_date) > started_after)
-                .order_by(col(StravaActivity.start_date).desc())
-                .limit(CONFIRM_UNLISTED_MAX)
-            )
-        )
-        session.commit()  # hold nothing open across the Strava calls
-        gone: list[int] = []
-        still_there: list[DetailedActivity] = []
-        for strava_id in candidates:
-            try:
-                still_there.append(client.get_activity(strava_id))
-            except exc.ObjectNotFound:
-                gone.append(strava_id)
-            except (
-                requests.RequestException,
-                exc.Fault,
-                exc.RateLimitExceeded,
-                ValidationError,
-            ) as error:
-                # Not sure, so it stays; the next sync asks again.
-                log.warning(
-                    "strava.unlisted_check_failed", strava_id=strava_id, error=type(error).__name__
-                )
-                if _stop_fetching(error):
-                    break
-        with still_linked(session, account, link) as row:
-            for activity in still_there:  # moved out of the window, or otherwise unlisted
-                upsert_activity(session, row, activity)
-            removed = 0
-            if gone:
-                removed = int(
-                    session.exec(
-                        delete(StravaActivity).where(
-                            col(StravaActivity.user_id) == row.user_id,
-                            col(StravaActivity.strava_id).in_(gone),
-                        )
-                    ).rowcount
-                    or 0
-                )
     if removed:
         log.info("strava.unlisted_forgotten", user_id=str(account.user_id), count=removed)
     return removed
@@ -655,9 +648,9 @@ def sync_activities(
     When it finishes, `last_synced_at` is when the *first* attempt began, so anything uploaded
     meanwhile is still within the next incremental sync's window.
 
-    When it has listed everything it covers, it deletes what Strava didn't list
-    (`forget_unlisted`): for a full sync, any activity; for an incremental one, those that
-    started within its window.
+    When it has listed everything it covers, and STRAVA_FORGET_UNLISTED is on, it deletes what
+    Strava didn't list and confirms is gone (`forget_unlisted`): for a full sync, any activity;
+    for an incremental one, those that started within its window.
 
     If the account is relinked or unlinked mid-sync, the sync stops and writes nothing
     more, rather than writing the old link's data back.
@@ -720,10 +713,14 @@ def sync_activities(
         count += len(batch)
         # Everything it covers was listed: forget what wasn't (deleted on Strava), if that's on.
         if get_settings().strava_forget_unlisted:
-            if is_full:
-                removed = forget_unlisted(session, account, link, began)
-            else:
-                removed = forget_unlisted(session, account, link, started_at, after, client)
+            removed = forget_unlisted(
+                session,
+                account,
+                link,
+                client,
+                began if is_full else started_at,
+                None if is_full else after,
+            )
         to_fetch = gear_to_fetch(session, user_id)
         session.commit()  # hold nothing open across the Strava calls
         # The profile lists gear no synced activity uses too (new shoes, old bikes).

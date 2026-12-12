@@ -93,6 +93,42 @@ async def test_a_full_sync_deletes_what_strava_no_longer_lists(client, auth_head
     assert count(redis, counters.ACTIVITIES_REMOVED, by="full_sync") == 2
 
 
+async def test_a_full_sync_keeps_one_strava_skipped_while_paging(client, auth_headers, fake):
+    """Strava's list missed one it still has (its pages shifted while the sync paged through,
+    after a deletion): asked about, it's kept."""
+    await _link(client, auth_headers, fake)
+    skipped = next(a for a in fake.activities if a["id"] == 30)
+    fake.activities = [a for a in fake.activities if a["id"] != 30]  # not listed, not missing
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 0
+    assert _stored() == {1, 2, 30}
+    assert ("get_activity", 30) in fake.calls
+    fake.activities.append(skipped)
+
+
+async def test_at_most_so_many_are_asked_about_a_sync(client, auth_headers, fake, monkeypatch):
+    monkeypatch.setattr(strava, "CONFIRM_UNLISTED_MAX", 1)
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2, 30)
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 1
+    assert _stored() == {1, 2}  # the oldest first; 2 waits for the next sync
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 1
+    assert _stored() == {1}
+
+
+async def test_an_incremental_sync_leaves_the_newest_for_the_next_window(
+    client, auth_headers, fake, monkeypatch
+):
+    """Past the cap, what's left is the newest, which the next incremental window still covers."""
+    monkeypatch.setattr(strava, "CONFIRM_UNLISTED_MAX", 1)
+    fake.activities.append(make_activity(3, days_ago=3))
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2, 3)
+    assert jobs.sync_strava_activities(_user_id())["removed"] == 1
+    assert _stored() == {1, 2, 30}  # 3 (the older) went first
+    assert jobs.sync_strava_activities(_user_id())["removed"] == 1
+    assert _stored() == {1, 30}
+
+
 async def test_with_forgetting_off_syncs_delete_nothing(
     client, auth_headers, fake, queue, monkeypatch
 ):
