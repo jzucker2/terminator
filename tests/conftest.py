@@ -63,7 +63,7 @@ def queue(app, monkeypatch):
     import fakeredis
     from rq import Queue
 
-    from app.worker import followups
+    from app.worker import followups, jobs
     from app.worker.queue import get_queue, get_redis
 
     q = Queue("test", connection=fakeredis.FakeRedis(), is_async=False)
@@ -72,6 +72,7 @@ def queue(app, monkeypatch):
     # Jobs queue follow-ups themselves: onto whichever queue the test uses (an override of
     # the API's, such as an async one, included).
     monkeypatch.setattr(followups, "get_queue", lambda: app.dependency_overrides[get_queue]())
+    monkeypatch.setattr(jobs, "get_queue", lambda: app.dependency_overrides[get_queue]())
     yield q
     app.dependency_overrides.pop(get_queue, None)
     app.dependency_overrides.pop(get_redis, None)

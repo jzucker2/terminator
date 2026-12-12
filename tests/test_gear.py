@@ -1,6 +1,6 @@
 """Strava gear: fetched by the sync job, read from the local database by /gear."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +8,7 @@ from sqlmodel import select
 from stravalib import exc
 
 from app.core.db import sync_session
-from app.models import StravaActivity, StravaGear
+from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import GearKind, gear_kind
 from app.services import strava
 from tests.fakes import FakeStrava, make_activity, make_gear
@@ -31,6 +31,16 @@ def fake(monkeypatch) -> FakeStrava:
     f.gear = {"g1": make_gear("g1", name="Old pair"), "g2": make_gear("g2", primary=True)}
     monkeypatch.setattr(strava, "new_client", f)
     return f
+
+
+def _window_after_everything() -> None:
+    """Make the next incremental sync's window start after every activity, so it lists none
+    (and deletes none: Strava still has them)."""
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        account.last_synced_at = datetime.now(UTC) + timedelta(days=8)
+        s.add(account)
+        s.commit()
 
 
 def _gear_calls(fake: FakeStrava) -> list[str]:
@@ -119,8 +129,7 @@ async def test_unfetched_gear_is_fetched_by_next_sync(client, auth_headers, fake
         for g in s.exec(select(StravaGear)).all():
             s.delete(g)
         s.commit()
-    fake.calls.clear()
-    fake.activities = []  # the incremental sync sees nothing new
+    fake.calls.clear()  # the incremental sync sees nothing new
     await client.post("/api/v1/strava/sync", headers=auth_headers)
     assert sorted(_gear_calls(fake)) == ["g1", "g2"]
 
@@ -229,23 +238,26 @@ async def test_activity_gear_id_comes_from_strava(client, auth_headers, fake):
 async def test_failed_refresh_of_stored_gear_is_retried(client, auth_headers, fake):
     await _link(client, auth_headers, fake)  # g1 and g2 stored
     # A new run with g1, but refreshing g1 fails.
-    fake.activities = [make_activity(5, days_ago=0, gear_id="g1")]
+    fake.activities.append(make_activity(5, days_ago=0, gear_id="g1"))
     fake.gear["g1"]["distance"] = 800000.0
     fake.gear_error = exc.Fault("500 Server Error")
     await client.post("/api/v1/strava/sync", headers=auth_headers)
     r = await client.get(f"{GEAR}/g1", headers=auth_headers)
     assert r.json()["distance_m"] == pytest.approx(719053.0)  # stale
 
-    # The next sync sees no activity with g1, but still retries it.
+    # A later sync sees no activity with g1 (its window starts after them all), but still
+    # retries it. (Strava still has them: emptying its list would delete them here.)
     fake.gear_error = None
-    fake.activities = []
+    _window_after_everything()
     fake.calls.clear()
     await client.post("/api/v1/strava/sync", headers=auth_headers)
-    assert _gear_calls(fake) == ["g1"]
+    # g2's refresh failed too (its run, still on Strava, was listed again): both are retried.
+    assert sorted(_gear_calls(fake)) == ["g1", "g2"]
     r = await client.get(f"{GEAR}/g1", headers=auth_headers)
     assert r.json()["distance_m"] == pytest.approx(800000.0)
 
     # Once fetched, it isn't fetched again until one of its activities changes.
+    _window_after_everything()
     fake.calls.clear()
     await client.post("/api/v1/strava/sync", headers=auth_headers)
     assert _gear_calls(fake) == []

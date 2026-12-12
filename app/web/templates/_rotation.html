@@ -1,9 +1,11 @@
 {#- Yesterday, today and tomorrow in the workout rotation (`rotation`: a RotationStatus). #}
+{% from "_garmin.html" import garmin_note %}
 <div class="rotation-days">
   {% for label, d in [("Yesterday", rotation.yesterday), ("Today", rotation.today), ("Tomorrow", rotation.tomorrow)] %}
   <section class="card rotation-day{% if label == 'Today' %} today{% endif %}" aria-label="{{ label }}">
     <h2>{{ label }} <span class="muted">{{ d.date.strftime("%a %-d %b") }}</span>
       {% if d.rotation_day %}<span class="tag">Day {{ d.rotation_day }}</span>{% endif %}</h2>
+    {{ garmin_note(d.garmin_devices) }}
     {% if d.workouts %}
     <ul class="workouts">
       {% for w in d.workouts %}
@@ -21,6 +23,7 @@
     {% set others = d.activities | rejectattr("workout") | list %}
     {% if others %}
     <p class="muted also">Also: {% for a in others %}<a href="/activities/{{ a.id }}">{{ sport_icon(a.sport_type) }}{{ a.name or "Untitled" }}</a>
+      {%- if a.attribution %} <span class="attribution">{{ a.attribution }}</span>{% endif %}
       {%- if a.generic_name %}{% set rename_url = "/activities/%s/rename?%s" | format(a.id, {"next": request.url.path} | urlencode) %}
       (<a href="{{ rename_url }}" hx-get="{{ rename_url }}" hx-target="#modal" aria-label="Rename {{ a.name }} with a preset">rename</a>){% endif %}
       {%- if not loop.last %}, {% endif %}{% endfor %}</p>

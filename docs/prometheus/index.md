@@ -28,7 +28,7 @@ The rules assume the scrape job is called `terminator` (`up{job="terminator"}`);
 yours isn't.
 
 **One API instance.** The alerts and the dashboard assume one API process behind the scrape
-target, as in the compose stack. With more than one (Cloud Run's `--max-instances` above 1,
+target, as in the compose stack. With more than one (Cloud Run with more than one instance,
 several replicas behind a load balancer, or several uvicorn workers), each scrape reaches one
 of them, and the numbers each counts in its own process jump between their totals:
 `http_requests_total` and the request durations, `terminator_auth_logins_total`,
@@ -47,8 +47,10 @@ Monitoring on Cloud Run). Everything else, kept in Redis or the database,
 is right whichever instance answers. See
 [Hosting on Google Cloud](../deploy/google-cloud.md#logs-and-metrics).
 
-On Cloud Run, keep to one: run `scripts/gcp/deploy.sh ... --max-instances 1` once, and later
-deploys keep it. It matters most with the Strava webhook on: its events come in bursts, which
+On Cloud Run, run exactly one: `SCALING=1` in `scripts/gcp/local.env` (every deploy sets
+it), or `scripts/gcp/deploy.sh ... --scaling 1` once (later deploys keep it); see
+[Scraping? Run one API instance](../deploy/google-cloud.md#scraping-run-one-api-instance). It
+matters most with the Strava webhook on: its events come in bursts, which
 can start a second instance while the maximum is above 1 (the guide's
 [logs and metrics](../deploy/google-cloud.md#logs-and-metrics) has the details).
 
@@ -73,6 +75,8 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
 | worker | `TerminatorDetailsOutOfSlots` | Backfills or the trickle used up `STRAVA_DETAILS_PER_DAY` for the days ahead |
 | worker | `TerminatorTrickleNotStarting` | The nightly trickle has been on for over a day but hasn't started in it |
+| worker | `TerminatorUnlistedNotChecked` | Activities a sync didn't list have waited over a day for their deletion check (`STRAVA_FORGET_UNLISTED`): the checks keep failing on them, or aren't running |
+| worker | `TerminatorNightlySyncsNotStarting` | The nightly syncs (`STRAVA_NIGHTLY_SYNCS`, with the Strava webhook off) have been on for over a day, but haven't started in it (they're how activities deleted on Strava are found) |
 | worker | `TerminatorWebhookPaused` | A user's webhook was paused after repeated failed deliveries |
 | infra | `TerminatorRedisUnavailable` | The API answers but can't read Redis, so jobs can't run |
 | infra | `TerminatorCountersUnreadable` | A field of the counts in Redis is damaged and being skipped |

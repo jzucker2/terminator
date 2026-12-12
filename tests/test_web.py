@@ -240,7 +240,7 @@ async def test_link_sync_and_browse(client, fake):
     await link_strava(client)
     r = await client.get("/integrations?msg=strava_linked")
     assert "Strava is linked" in r.text
-    assert "Sync now" in r.text and "strava_sync" in r.text  # the first sync, finished
+    assert "Sync now" in r.text and "<td>Strava syncs</td>" in r.text  # the first sync, finished
 
     r = await client.get("/activities")
     assert r.status_code == 200

@@ -1,0 +1,10 @@
+{#- Garmin's attribution, as its API brand guidelines ask for data from its devices: beside
+    each activity recorded on one ("Garmin [device model]", see models.strava.garmin_attribution),
+    and below the heading of totals and charts built from them. #}
+{% macro garmin_tag(device_name) -%}
+  {%- set attribution = garmin_attribution(device_name) -%}
+  {%- if attribution %}<span class="attribution">{{ attribution }}</span>{% endif -%}
+{%- endmacro %}
+{% macro garmin_note(devices) -%}
+  {%- if devices %}<p class="attribution garmin-note">Includes data from {% for d in devices %}{{ d }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor %}.</p>{% endif -%}
+{%- endmacro %}

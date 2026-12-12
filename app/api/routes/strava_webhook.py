@@ -11,9 +11,11 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel
+from sqlmodel import select
 
-from app.api.deps import QueueDep
+from app.api.deps import QueueDep, SessionDep
 from app.core.config import get_settings
+from app.models import StravaAccount
 from app.worker import jobs
 from app.worker.queue import enqueue
 
@@ -65,13 +67,26 @@ async def verify(
 
 
 @router.post("", status_code=status.HTTP_200_OK)
-async def receive(event: StravaEvent, queue: QueueDep) -> dict[str, bool]:
+async def receive(event: StravaEvent, queue: QueueDep, session: SessionDep) -> dict[str, bool]:
     """Strava doesn't sign events: only one sent to the address with the right token is taken,
     and the worker re-checks each with the Strava API before changing data. Setting
     STRAVA_WEBHOOK_SUBSCRIPTION_ID also drops events that don't name our subscription."""
     expected = get_settings().strava_webhook_subscription_id
     if expected is not None and event.subscription_id != expected:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown subscription")
-    # Strava expects a 200 within 2 seconds, so just enqueue and return.
-    enqueue(queue, jobs.handle_strava_event, event.model_dump(), retry=jobs.WEBHOOK_RETRY)
+    # The job's owner, when the athlete is linked here, so it shows among the user's jobs
+    # (Integrations, GET /jobs); one indexed lookup. Strava expects a 200 within 2 seconds,
+    # so just that, enqueue and return.
+    owner = (
+        await session.exec(
+            select(StravaAccount.user_id).where(StravaAccount.athlete_id == event.owner_id)
+        )
+    ).first()
+    enqueue(
+        queue,
+        jobs.handle_strava_event,
+        event.model_dump(),
+        user_id=owner,
+        retry=jobs.WEBHOOK_RETRY,
+    )
     return {"ok": True}

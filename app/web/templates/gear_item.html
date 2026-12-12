@@ -68,6 +68,7 @@
   </form>
 </section>
 {% if recent.items %}
+{% from "_garmin.html" import garmin_tag %}
 <h2>Recent activities</h2>
 <table>
   <thead><tr><th>Date</th><th>Name</th><th class="num">Distance</th><th class="num">Time</th></tr></thead>
@@ -75,7 +76,7 @@
   {% for a in recent.items %}
   <tr>
     <td class="nowrap">{{ a.start_date_local | when }}</td>
-    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a></td>
+    <td><a href="/activities/{{ a.id }}">{{ a.local_name or a.name or "Untitled" }}</a>{{ garmin_tag(a.device_name) }}</td>
     <td class="num">{{ a.distance_m | distance }}</td>
     <td class="num">{{ a.moving_time_s | duration }}</td>
   </tr>

@@ -68,9 +68,13 @@ once (each needs a free worker), at the cost of more Strava requests at the same
   each listing scans all of them, and full details jobs can add about 2,100 at the default
   `STRAVA_DETAILS_PER_DAY`, so lower it if job pages get slow),
   failed jobs for a year.
-- Strava webhook events belong to no user, so only superusers see them, with
+- Strava webhook events (`strava_webhook`) belong to the user whose athlete they're about, when
+  that athlete is linked here, so they show among the user's jobs too (GET /jobs, Integrations ›
+  Recent jobs). Events for athletes nobody here has linked, and the nightly syncs' own job (the
+  full syncs it queues are each user's), belong to no user: only superusers see them, with
   `all_users=true` (see [Superusers](admin.md#superusers)). Outbound webhook deliveries (`source`
-  `webhooks`) belong to the webhook's owner, like syncs.
+  `webhooks`) belong to the webhook's owner, like syncs. Integrations and Admin › Jobs show each
+  kind by its title ("Strava webhook events", "Webhooks", "Strava syncs").
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour;
@@ -114,7 +118,8 @@ Three services do the work, and each keeps a different part of it:
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
   the follow-ups for new activities (full details, weather, air quality, outbound webhooks),
   which it queues itself from inside a sync, and full details backfills, and starts the
-  nightly full details trickle from its maintenance. It also runs RQ's
+  nightly full details trickle, and the nightly syncs (if `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off), from
+  its maintenance. It also runs RQ's
   scheduler, which queues jobs whose time has come: retries, and backfills' spaced-out
   details jobs. It's RQ's worker with shorter timings (`app/worker/worker.py`): while a job runs it
   renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
@@ -138,8 +143,10 @@ code never runs against an old schema.
 | Worker updates during a sync | Docker asks RQ to stop and waits 60 seconds (`stop_grace_period` in both compose files), so the batch in progress usually finishes and is saved. A job still running after that is killed, and treated like the next row. |
 | Worker dies during a sync (killed, out of memory, the machine stops) | Batches already saved stay saved. The job looks "started" until its heartbeat expires (at most 90 seconds) and a worker's next check (every minute) finds it, so within about 2½ minutes; **Admin › Jobs › Check for stuck jobs now** does it at once. Then its `STRAVA_SYNC_CONCURRENCY` slot is freed and it's retried (1 minute, 15 minutes, 1 hour); a full sync resumes where it stopped. While it waits for its retry it still holds the user's one-sync claim, so the Sync button returns it rather than starting another. Out of retries, it's failed, the claim is freed and the next sync carries on; **Retry failed** runs it again. Webhook events, weather and air quality jobs are retried the same way, and outbound webhook deliveries too (1 minute, 10 minutes, 1 hour, 6 hours). |
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
+| Strava fails during a deletion check (with `STRAVA_FORGET_UNLISTED`) | The check saves what it learned every 20 activities. A rate limit or a refused token fails it after saving, and it's retried like a sync, carrying on with what's still marked; one run at a time per user (its own claim). An error about one activity leaves just that one marked; the check carries on with the rest, then fails so its retries ask about those again. If they run out, it's a failed job (Admin › Jobs can retry it), and the next sync that marks anything queues a new check. The sync that queued it has already finished and isn't affected. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
+| No worker running at 2am (the nightly syncs, if `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off) | As for the trickle below: the first maintenance run once a worker is back queues that day's `nightly_syncs` job, any time until midnight, and a day with no worker at all is skipped (deletions on Strava then wait for the next night: still within Strava's 48 hours if the worker is back the next day). If queueing it fails, the next maintenance run tries again; the job itself is retried like a sync. It queues a full sync per linked account through each user's sync claim and the syncs' rate limit, so running it twice queues nothing more, and a user whose sync is already queued or running is left to it. With `STRAVA_FORGET_UNLISTED` on, each full sync that lists everything marks what Strava didn't list, and queues a deletion check, which deletes only what Strava confirms is gone (a sync that fails partway marks nothing; its retry resumes). |
 | No worker running at 3am (the overnight trickle) | The first maintenance run once a worker is back queues that day's trickle, any time until midnight; a day with no worker at all is skipped, not made up. If Redis loses the day's key, the trickle can run twice that day, still within `STRAVA_DETAILS_PER_DAY`. If queueing it fails, the next maintenance run (a minute later) tries again; if the trickle job itself fails, it's retried like a follow-up (after 1, 10 and 60 minutes). Each run claims its share of the night's number in Redis before queueing (atomically) and gives back what it didn't queue, so a retry, or a second run that night, only queues what's left; a worker killed partway leaves that night short, never over. |
 | Redis restarts, API and worker keep going | Queued jobs survive, though up to about the last second of changes can be lost. A job running at that moment may lose its connection and fail; it's then retried, or found by the check above if its state was lost. A lost claim only means the next request queues a fresh sync. The counts for `/metrics` (in Redis) lose the same second at most; a count that can't be written is skipped, never failing the job it counts. Counting calls to Strava gives up on Redis within about a second (half a second to connect, half to answer), so a hung Redis doesn't hold up renames and edits either. The containers restart on their own (`unless-stopped`). |
 | API and worker update, Redis doesn't | Fine. One catch: a job queued by the old version runs on the new one, so it fails if its function was renamed or removed. Keep job functions' names, or keep the old name working for a release. |

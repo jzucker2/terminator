@@ -174,3 +174,44 @@ async def switch_rows(session: AsyncSession) -> list[SwitchRow]:
             )
         )
     return rows
+
+
+# --- Strava's API Policy without the webhook ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StravaPolicy:
+    """How this server notices activities deleted on Strava and access revoked from Strava's
+    side (Strava's API Policy: within 48 hours and 30 days), from the settings. Shown on Admin >
+    Settings, and the privacy page says the same. `deletes` and `revokes` are "day" (within a
+    day: the webhook, or the nightly syncs with the setting that acts on what they find),
+    "sync" (only when a sync happens to run) or None (not until the user unlinks)."""
+
+    webhook: bool
+    nightly_setting: bool
+    nightly_run: bool
+    forget_unlisted: bool
+    unlink_if_revoked: bool
+    deletes: str | None
+    revokes: str | None
+
+    @property
+    def met(self) -> bool:
+        return self.deletes == "day" and self.revokes == "day"
+
+
+def strava_policy(settings: Settings) -> StravaPolicy:
+    def timing(enabled: bool) -> str | None:
+        if settings.strava_webhook_enabled or (enabled and settings.nightly_syncs_run):
+            return "day"
+        return "sync" if enabled else None
+
+    return StravaPolicy(
+        webhook=settings.strava_webhook_enabled,
+        nightly_setting=settings.strava_nightly_syncs,
+        nightly_run=settings.nightly_syncs_run,
+        forget_unlisted=settings.strava_forget_unlisted,
+        unlink_if_revoked=settings.strava_unlink_if_revoked,
+        deletes=timing(settings.strava_forget_unlisted),
+        revokes=timing(settings.strava_unlink_if_revoked),
+    )

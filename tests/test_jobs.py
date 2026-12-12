@@ -170,6 +170,39 @@ async def test_webhook_jobs_are_system_jobs(client, auth_headers, queue, monkeyp
     assert body["by_status"] == {"finished": 1}
 
 
+async def test_a_linked_athletes_webhook_events_are_their_users(
+    client, auth_headers, queue, monkeypatch
+):
+    """Recorded with the user's id, so they show among their jobs (GET /jobs, and Integrations,
+    with the kind's title)."""
+    from tests.test_strava import _link
+
+    fake = FakeStrava()
+    monkeypatch.setattr(strava, "new_client", fake)
+    await _link(client, auth_headers, fake)
+    event = {
+        "object_type": "activity",
+        "aspect_type": "create",
+        "object_id": 777,
+        "owner_id": fake.athlete_id,
+        "subscription_id": 1,
+        "event_time": 1700000000,
+    }
+    assert (await client.post(WEBHOOK, json=event)).status_code == 200
+    body = (await client.get(URL, headers=auth_headers)).json()
+    assert body["by_kind"].get("strava_webhook") == 1
+
+
+async def test_integrations_shows_each_jobs_title(client, queue, monkeypatch):
+    from tests.test_web import link_strava, signup
+
+    monkeypatch.setattr(strava, "new_client", FakeStrava())
+    await signup(client)
+    await link_strava(client)  # its sync is one of the user's jobs
+    page = (await client.get("/integrations")).text
+    assert "<td>Strava syncs</td>" in page and "<td>strava_sync</td>" not in page
+
+
 async def test_finished_jobs_kept_for_retention(client, auth_headers, queue, seeded):
     job = queue.fetch_job(seeded["other"])
     assert job.result_ttl == 7 * 24 * 3600

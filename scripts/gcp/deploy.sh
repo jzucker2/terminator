@@ -20,10 +20,15 @@ Usage: $0 --project PROJECT --region REGION --version VERSION [options]
   --version VERSION         the release to run, e.g. 0.25.0
   --public-url URL          the address people use, if not the run.app one (a custom domain;
                             default: PUBLIC_URL= in local.env)
-  --min-instances N         API instances kept running (default: as it is; 0 for a new
-                            service, so it sleeps when idle. strava-webhook.sh sets 1)
-  --max-instances N         API instances at most (default: as it is; 2 for a new service.
-                            1 if Prometheus scrapes it; later deploys keep it)
+  --scaling auto|N          the API's instances: N, always (Cloud Run's manual scaling; 1 if
+                            Prometheus scrapes it), or auto, between --min-instances and
+                            --max-instances (default: SCALING= in local.env, else as it is;
+                            auto for a new service). Later deploys keep it
+  --min-instances N         with auto scaling: API instances kept running (default: as it is;
+                            0 for a new service, so it sleeps when idle. strava-webhook.sh sets
+                            1)
+  --max-instances N         with auto scaling: API instances at most (default: as it is; 2 for
+                            a new service)
   --worker-cpu CPU          the worker's vCPUs (default: 1)
   --worker-memory SIZE      the worker's memory (default: 1Gi)
 EOF
@@ -33,6 +38,7 @@ VERSION=""
 PUBLIC_URL=""
 MIN_INSTANCES=""
 MAX_INSTANCES=""
+SCALING=""
 WORKER_CPU="1"
 WORKER_MEMORY="1Gi"
 common_args "$@"
@@ -43,12 +49,25 @@ while [[ $# -gt 0 ]]; do
     --public-url) PUBLIC_URL=${2:?}; shift 2 ;;
     --min-instances) MIN_INSTANCES=${2:?}; shift 2 ;;
     --max-instances) MAX_INSTANCES=${2:?}; shift 2 ;;
+    --scaling) SCALING=${2:?}; shift 2 ;;
     --worker-cpu) WORKER_CPU=${2:?}; shift 2 ;;
     --worker-memory) WORKER_MEMORY=${2:?}; shift 2 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must be a release, like 0.25.0"
+for count in "$MIN_INSTANCES" "$MAX_INSTANCES"; do
+  [[ -z $count || $count =~ ^[0-9]+$ ]] || die "--min-instances and --max-instances are numbers"
+done
+if [[ -z $SCALING && -n $LOCAL_SCALING ]]; then
+  SCALING=$LOCAL_SCALING
+  echo "Using scaling $SCALING from $LOCAL_ENV." >&2
+fi
+[[ -z $SCALING ]] || valid_scaling "$SCALING" ||
+  die "--scaling must be auto or a whole number, 1 or more"
+# Cloud Run ignores (and gcloud refuses some of) the limits with a fixed number of instances.
+[[ $SCALING == auto || -z $SCALING ]] || [[ -z $MIN_INSTANCES && -z $MAX_INSTANCES ]] ||
+  die "--min-instances and --max-instances are for --scaling auto, not a fixed number"
 
 IMAGE=$(image "$VERSION")
 CONNECTION=$(gq sql instances describe "$SQL" --format="value(connectionName)") ||
@@ -84,15 +103,17 @@ fi
 SECRETS=$(secrets_flag)
 # Postgres through the Cloud SQL connector's unix socket; Redis over the VPC.
 DATA=(--set-cloudsql-instances="$CONNECTION" --service-account="$SA")
-# Left as it is unless given (strava-webhook.sh keeps one running).
-MIN=()
-[[ -z $MIN_INSTANCES ]] || MIN=(--min-instances="$MIN_INSTANCES")
-# Likewise, so --max-instances 1 (one instance, for Prometheus) lasts; a new service gets 2.
-MAX=()
-if [[ -n $MAX_INSTANCES ]]; then
-  MAX=(--max-instances="$MAX_INSTANCES")
-elif ! exists run services describe "$SERVICE" --region="$REGION"; then
-  MAX=(--max-instances=2)
+# The API's scaling, left as it is unless given; a new service autoscales from 0 to 2.
+# --scaling N is Cloud Run's manual scaling (exactly N instances); auto is autoscaling, within
+# the service's limits (--min and --max: for the service, not each revision). Revision-level
+# limits (--min-instances, --max-instances), which deploys before 0.35.0 set, are cleared
+# when new limits are given, so they can't cap the service's.
+SCALE=()
+[[ -z $SCALING ]] || SCALE+=(--scaling="$SCALING")
+[[ -z $MIN_INSTANCES ]] || SCALE+=(--min="$MIN_INSTANCES" --min-instances=default)
+[[ -z $MAX_INSTANCES ]] || SCALE+=(--max="$MAX_INSTANCES" --max-instances=default)
+if [[ -n $NEW_SERVICE && -z $MAX_INSTANCES && ( -z $SCALING || $SCALING == auto ) ]]; then
+  SCALE+=(--max=2)
 fi
 VPC=(--network=default --subnet=default --vpc-egress=private-ranges-only)
 
@@ -111,7 +132,7 @@ echo "== API and web GUI: service $SERVICE"
 g run deploy "$SERVICE" --region="$REGION" --image="$IMAGE" "${DATA[@]}" "${VPC[@]}" \
   --update-secrets="$SECRETS" --remove-secrets="$OLD_REDIS_CA_PATH" --update-env-vars="$ENV" \
   --port=8847 --allow-unauthenticated --cpu=1 --memory=1Gi --cpu-boost \
-  ${MIN[@]+"${MIN[@]}"} ${MAX[@]+"${MAX[@]}"} \
+  ${SCALE[@]+"${SCALE[@]}"} \
   --startup-probe=httpGet.path=/health/live,httpGet.port=8847,periodSeconds=5,failureThreshold=24
 
 echo "== Worker: worker pool $WORKER"

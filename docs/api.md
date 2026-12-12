@@ -141,6 +141,9 @@ combined with AND:
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
+- `attribution` is "Garmin [device model]" (`"Garmin Forerunner 265"`) for an activity recorded
+  on a Garmin device, else `null`. Garmin asks that it's shown with the data wherever it's shown
+  or passed on ([Garmin attribution](web-gui.md#garmin-attribution)).
 
 ## Totals
 
@@ -150,8 +153,12 @@ combined with AND:
 {"period": "month", "timezone": "America/Los_Angeles", "by_sport": false, "by_preset": false,
  "buckets": [{"start": "2026-01-01", "sport_type": null, "preset": null, "count": 30, "distance_m": 307012.4,
               "moving_time_s": 101520, "elapsed_time_s": 108300, "total_elevation_gain_m": 1820.0}],
- "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...}}
+ "total": {"count": 30, "distance_m": 307012.4, "moving_time_s": 101520, ...},
+ "garmin_devices": ["Garmin Forerunner 265"]}
 ```
+
+- `garmin_devices`: the Garmin devices that recorded any of the activities summed, which Garmin
+  asks totals built from its devices' data to name; empty if none.
 
 - `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
   each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
@@ -189,6 +196,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   the last 60 days, it starts again from the first day.
 - Activities that count as no workout are listed under "Also"; those still named generically
   ("Morning Activity") get a rename link, to pick the preset.
+- Each day's activities carry `attribution` like any activity, and each day `garmin_devices`
+  like totals ([Garmin attribution](web-gui.md#garmin-attribution)).
 - A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
   its workouts as `done` and `remaining`; until you start one, `today` is the next day and
   `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,

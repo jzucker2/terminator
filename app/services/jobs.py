@@ -187,6 +187,8 @@ def _resubmit(queue: Queue, job: Job) -> None:
             rate_limit=job_functions.strava_sync_limit(),
             retry=job_functions.SYNC_RETRY,
         )
+    elif kind == "strava_unlisted" and owner:
+        job_functions.queue_unlisted_check(queue, owner)
     elif kind == "lookup_missing":
         target = job.args[0] if job.args else None
         enqueue_once(

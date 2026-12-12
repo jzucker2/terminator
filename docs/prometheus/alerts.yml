@@ -230,6 +230,45 @@ groups:
           description: >-
             It's on, but hasn't been queued in over a day: is the worker running?
 
+      - alert: TerminatorUnlistedNotChecked
+        # Activities a sync didn't list normally wait minutes for their deletion check, and one
+        # it couldn't ask about is retried within about an hour and a quarter (the job's
+        # retries). A day of always some means checks keep failing on them (or aren't running),
+        # and Strava's API Policy wants activities deleted there gone within 48 hours. 0 while
+        # STRAVA_FORGET_UNLISTED is off.
+        expr: terminator_activities_unlisted > 0
+        for: 1d
+        labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: "{{ $value }} activities have waited a day for a deletion check"
+          description: >-
+            Syncs didn't list them, and the deletion checks haven't settled them: see Admin ›
+            Jobs ("Strava deletion checks") and the worker's logs (strava.unlisted_check_failed).
+
+      - alert: TerminatorNightlySyncsNotStarting
+        # The nightly syncs (STRAVA_NIGHTLY_SYNCS, with the Strava webhook off) are on now, for
+        # the whole of the last 26 hours, and around 26 hours ago (so not just turned on, nor
+        # just deployed), yet they never started in them, and they're what deletes what was
+        # deleted on Strava, as its API Policy requires. As for the trickle: both series must
+        # be current, and on() because they come from different components.
+        expr: >-
+          terminator_strava_nightly_syncs_enabled == 1
+          and on() min_over_time(terminator_strava_nightly_syncs_enabled[26h]) == 1
+          and on() terminator_strava_nightly_syncs_enabled offset 26h == 1
+          and on() terminator_strava_nightly_syncs_started_total
+          and on() increase(terminator_strava_nightly_syncs_started_total[26h]) == 0
+        labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: The nightly Strava syncs didn't start
+          description: >-
+            They're on and the Strava webhook is off, so a full sync of every account each
+            night is what deletes activities deleted on Strava; none has been queued in over
+            a day: is the worker running?
+
       - alert: TerminatorWebhookPaused
         expr: delta(terminator_webhooks{state="paused"}[1h]) > 0
         labels:

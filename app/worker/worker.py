@@ -69,12 +69,19 @@ class TerminatorWorker(Worker):
                 self.log.exception("Worker %s: maintenance during a job failed", self.name)
 
     def run_maintenance_tasks(self) -> None:
-        """RQ's maintenance, then the nightly full details trickle if it's due (see
-        followups.maybe_start_trickle). A trickle failure must not stop maintenance."""
+        """RQ's maintenance, then the nightly syncs (if STRAVA_NIGHTLY_SYNCS is on and the
+        Strava webhook off, see jobs.maybe_start_nightly_syncs) and the full details trickle (see
+        followups.maybe_start_trickle) if they're due. A failure in either must not stop
+        maintenance, or the other."""
         super().run_maintenance_tasks()  # type: ignore[no-untyped-call]
-        try:
-            from app.worker import followups  # here: the worker module stays light to import
+        # Imported here: the worker module stays light to import.
+        from app.worker import followups, jobs
 
+        try:
+            jobs.maybe_start_nightly_syncs(self.queues[0])
+        except Exception:
+            self.log.exception("Worker %s: starting the nightly syncs failed", self.name)
+        try:
             followups.maybe_start_trickle(self.queues[0])
         except Exception:
             self.log.exception("Worker %s: starting the full details trickle failed", self.name)

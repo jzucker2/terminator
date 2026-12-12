@@ -19,6 +19,8 @@
 </div>
 
 {% if sports %}
+{% from "_garmin.html" import garmin_note %}
+{{ garmin_note(garmin_devices) }}
 <dl class="stats week-total">
   <div><dt>Activities</dt><dd>{{ total.count }}</dd></div>
   <div><dt>Moving time</dt><dd>{{ total.moving_time_s | duration }}</dd></div>

@@ -31,6 +31,7 @@ from app.models.injury import (
     InjuryUpdate,
     blank_to_none,
 )
+from app.models.strava import garmin_attribution
 from app.services import activities
 from app.services.activities import ActivityFilters
 
@@ -288,6 +289,7 @@ async def course(
                     name=activity.local_name or activity.name,
                     sport_type=activity.sport_type,
                     start_date=activity.start_date,
+                    attribution=garmin_attribution(activity.device_name),
                 )
             )
     return [days[on] for on in sorted(days, reverse=True)]

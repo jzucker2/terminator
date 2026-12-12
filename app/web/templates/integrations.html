@@ -47,7 +47,7 @@
     <tbody>
     {% for j in summary.items %}
     <tr>
-      <td>{{ j.kind }}</td>
+      <td>{{ titles.get(j.kind, (j.kind, ""))[0] }}</td>
       <td><span class="status {{ j.status }}">{{ j.status.replace("_", " ") }}</span></td>
       <td class="nowrap">{{ j.enqueued_at | local }}</td>
       <td class="nowrap">{{ j.ended_at | local }}</td>

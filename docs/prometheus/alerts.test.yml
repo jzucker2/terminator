@@ -8,6 +8,103 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
+  # Activities stayed unlisted for over a day: fires. (Samples every 5 minutes, as `for` needs
+  # them closer together than Prometheus's 5-minute staleness.)
+  - interval: 5m
+    input_series:
+      - series: terminator_activities_unlisted{component="api",job="terminator",instance="api:8847"}
+        values: 3x320
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: TerminatorUnlistedNotChecked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: worker
+              job: terminator
+              instance: api:8847
+            exp_annotations:
+              summary: "3 activities have waited a day for a deletion check"
+              description: "Syncs didn't list them, and the deletion checks haven't settled them: see Admin › Jobs (\"Strava deletion checks\") and the worker's logs (strava.unlisted_check_failed)."
+
+  # Some are marked each day but checked within the hour: quiet.
+  - interval: 5m
+    input_series:
+      - series: terminator_activities_unlisted{component="api",job="terminator",instance="api:8847"}
+        values: 0x24 2x6 0x200 1x6 0x100
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorUnlistedNotChecked
+        exp_alerts: []
+
+  # The nightly syncs are on (and the Strava webhook off) but the worker never started them: fires.
+  - interval: 1h
+    input_series:
+      - series: terminator_strava_nightly_syncs_enabled{component="api",job="terminator",instance="api:8847"}
+        values: 1x30
+      - series: terminator_strava_nightly_syncs_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: TerminatorNightlySyncsNotStarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: worker
+              job: terminator
+              instance: api:8847
+            exp_annotations:
+              summary: The nightly Strava syncs didn't start
+              description: "They're on and the Strava webhook is off, so a full sync of every account each night is what deletes activities deleted on Strava; none has been queued in over a day: is the worker running?"
+
+  # They started each night: quiet.
+  - interval: 1h
+    input_series:
+      - series: terminator_strava_nightly_syncs_enabled{component="api",job="terminator",instance="api:8847"}
+        values: 1x30
+      - series: terminator_strava_nightly_syncs_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 1x24 2x5
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorNightlySyncsNotStarting
+        exp_alerts: []
+
+  # They're off (not turned on, or the webhook is on), so there are none: quiet.
+  - interval: 1h
+    input_series:
+      - series: terminator_strava_nightly_syncs_enabled{component="api",job="terminator",instance="api:8847"}
+        values: 0x30
+      - series: terminator_strava_nightly_syncs_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: TerminatorNightlySyncsNotStarting
+        exp_alerts: []
+
+  # They were turned on a few hours ago: quiet, there hasn't been a night yet.
+  - interval: 1h
+    input_series:
+      - series: terminator_strava_nightly_syncs_enabled{component="api",job="terminator",instance="api:8847"}
+        values: 0x24 1x6
+      - series: terminator_strava_nightly_syncs_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorNightlySyncsNotStarting
+        exp_alerts: []
+
+  # Just deployed (no history), nightly syncs on: quiet until a day has passed.
+  - interval: 1h
+    input_series:
+      - series: terminator_strava_nightly_syncs_enabled{component="api",job="terminator",instance="api:8847"}
+        values: _x24 1x6
+      - series: terminator_strava_nightly_syncs_started_total{component="worker",job="terminator",instance="api:8847"}
+        values: _x24 0x6
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: TerminatorNightlySyncsNotStarting
+        exp_alerts: []
+
   # The trickle is on (per night, from the API) but the worker never started it: fires.
   - interval: 1h
     input_series:

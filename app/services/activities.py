@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.time import with_server_tz
 from app.models import StravaActivity, StravaGear
 from app.models.strava import (
+    GARMIN,
     GENERIC_NAME_PATTERN,
     ActivityCount,
     ActivityPage,
@@ -22,6 +23,7 @@ from app.models.strava import (
     ActivityTotals,
     ActivityTotalsBucket,
     Period,
+    garmin_attribution,
 )
 from app.models.user import User, WeekStart
 from app.services import presets as preset_service
@@ -153,11 +155,27 @@ async def count_missing_details(session: AsyncSession, user_id: uuid.UUID | None
 
 
 async def activity_counts(session: AsyncSession) -> dict[str, int]:
-    """For the activities gauge: every stored activity, and how many of them backfills and
-    the trickle would still fetch full details for. Two counts over strava_activities, so
-    they grow with it (see docs/metrics.md)."""
+    """For the activities gauges: every stored activity, how many of them backfills and the
+    trickle would still fetch full details for (two counts over strava_activities, so they grow
+    with it; see docs/metrics.md), and how many wait for a deletion check (`unlisted_at`)."""
     stored = (await session.exec(select(func.count()).select_from(StravaActivity))).one()
-    return {"stored": stored, "missing_details": await count_missing_details(session, None)}
+    # Uses a partial index (ix_strava_activities_unlisted), so it's cheap at any table size.
+    # 0 while STRAVA_FORGET_UNLISTED is off: no check runs, so marks left from when it was on
+    # aren't waiting for anything (turned on again, the next check asks about them).
+    unlisted = 0
+    if get_settings().strava_forget_unlisted:
+        unlisted = (
+            await session.exec(
+                select(func.count())
+                .select_from(StravaActivity)
+                .where(col(StravaActivity.unlisted_at).is_not(None))
+            )
+        ).one()
+    return {
+        "stored": stored,
+        "missing_details": await count_missing_details(session, None),
+        "unlisted": unlisted,
+    }
 
 
 async def count_activities(
@@ -291,7 +309,28 @@ async def activity_totals(
         by_preset=by_preset is not None,
         buckets=buckets,
         total=total,
+        garmin_devices=await garmin_devices(
+            session, user_id, [*conditions, col(StravaActivity.start_date).is_not(None)]
+        ),
     )
+
+
+async def garmin_devices(
+    session: AsyncSession, user_id: uuid.UUID, where: Sequence[ColumnElement[bool]]
+) -> list[str]:
+    """The Garmin devices that recorded any of the user's activities matching `where` (such
+    as `conditions` gives), named as Garmin asks beside totals built from its devices' data
+    ("Garmin Forerunner 265"); sorted."""
+    names = await session.exec(
+        select(col(StravaActivity.device_name))
+        .where(
+            col(StravaActivity.user_id) == user_id,
+            *where,
+            col(StravaActivity.device_name).ilike(f"{GARMIN}%"),
+        )
+        .distinct()
+    )
+    return sorted({a for name in names if (a := garmin_attribution(name)) is not None})
 
 
 async def get_activity(

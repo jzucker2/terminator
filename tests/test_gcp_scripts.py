@@ -524,26 +524,55 @@ def test_deploy_wants_every_secret_setup_makes(cloud: Cloud) -> None:
     deploy(cloud)
 
 
+def _scaling_flags(call: Call) -> list[str]:
+    return [a for a in call["argv"] if a.startswith(("--min", "--max", "--scaling"))]
+
+
 def test_deploy_leaves_the_apis_minimum_instances_alone_unless_given(cloud: Cloud) -> None:
+    """The service's minimum (--min), clearing the revision's (which deploys before 0.35.0
+    set, and would otherwise still apply)."""
     set_up(cloud)
+    deploy(cloud)
     (service,) = [c for c in deploy(cloud) if c["argv"][2:4] == ["run", "deploy"]]
-    assert not [a for a in service["argv"] if a.startswith("--min-instances")]
+    assert _scaling_flags(service) == []
     (service,) = [
         c for c in deploy(cloud, "--min-instances", "0") if c["argv"][2:4] == ["run", "deploy"]
     ]
-    assert flag(service, "--min-instances") == "0"
+    assert _scaling_flags(service) == ["--min=0", "--min-instances=default"]
 
 
 def test_deploy_keeps_the_apis_maximum_instances_unless_given(cloud: Cloud) -> None:
-    """A new service gets 2; --max-instances 1 (for Prometheus) then lasts through deploys."""
+    """A new service autoscales up to 2; a maximum given then lasts through deploys."""
     set_up(cloud)
 
     def service_of(*args: str) -> Call:
         return next(c for c in deploy(cloud, *args) if c["argv"][2:4] == ["run", "deploy"])
 
-    assert flag(service_of(), "--max-instances") == "2"  # the first deploy
-    assert flag(service_of("--max-instances", "1"), "--max-instances") == "1"
-    assert not [a for a in service_of()["argv"] if a.startswith("--max-instances")]
+    assert _scaling_flags(service_of()) == ["--max=2"]  # the first deploy
+    given = service_of("--max-instances", "3")
+    assert _scaling_flags(given) == ["--max=3", "--max-instances=default"]
+    assert _scaling_flags(service_of()) == []
+
+
+def test_deploy_sets_a_fixed_number_of_instances(cloud: Cloud) -> None:
+    """--scaling 1 (one instance, always: for Prometheus) is Cloud Run's manual scaling, also on
+    a new service, and lasts; --scaling auto goes back. No limits with a fixed number."""
+    set_up(cloud)
+
+    def service_of(*args: str) -> Call:
+        return next(c for c in deploy(cloud, *args) if c["argv"][2:4] == ["run", "deploy"])
+
+    assert _scaling_flags(service_of("--scaling", "1")) == ["--scaling=1"]  # no --max=2
+    assert _scaling_flags(service_of()) == []
+    assert _scaling_flags(service_of("--scaling", "auto", "--max-instances", "2")) == [
+        "--scaling=auto",
+        "--max=2",
+        "--max-instances=default",
+    ]
+    refused = (["--scaling", "1", "--max-instances", "2"], ["--scaling", "0"], ["--scaling", "x"])
+    for args in refused:
+        done = cloud.run("deploy.sh", "--version", "0.25.0", *args, check=False)
+        assert done.returncode != 0 and "--scaling" in done.stderr, args
 
 
 def test_deploy_stops_if_it_cant_read_the_project_number(cloud: Cloud) -> None:
@@ -580,6 +609,26 @@ def strava_calls(cloud: Cloud) -> list[tuple[str, dict[str, str]]]:
     return calls
 
 
+def test_the_webhook_leaves_a_fixed_number_of_instances_alone(cloud: Cloud) -> None:
+    """With deploy.sh --scaling 1, that instance runs all the time already, and gcloud is to
+    refuse a minimum with manual scaling: no --min."""
+    set_up(cloud)
+    deploy(cloud, "--scaling", "1")
+    done = webhook_on(cloud)
+    service = next(c for c in cloud.calls() if c["argv"][2:5] == ["run", "services", "update"])
+    assert flag(service, "--update-env-vars") == "STRAVA_WEBHOOK_ENABLED=true"
+    assert not [a for a in service["argv"] if a.startswith("--min")]
+    assert "its fixed number of API instances runs already" in done.stderr + done.stdout
+
+
+def test_the_webhook_stops_if_it_cant_read_the_scaling(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = webhook_on(cloud, check=False, FAKE_FAIL="value(metadata.annotations)")
+    assert done.returncode != 0 and "couldn't read" in done.stderr
+    assert not [c for c in cloud.calls() if "update" in c["argv"]]
+
+
 def test_the_webhook_goes_on_and_its_token_stays_secret(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -606,11 +655,11 @@ def test_the_webhook_goes_on_and_its_token_stays_secret(cloud: Cloud) -> None:
     post = next(i for i, c in enumerate(cloud.calls("curl")) if "-G" not in c["argv"])
     service, worker, service_id, worker_id = order
     assert flag(service, "--update-env-vars") == "STRAVA_WEBHOOK_ENABLED=true"
-    assert flag(service, "--min-instances") == "1"
+    assert flag(service, "--min") == "1"  # the service's minimum
     assert "worker-pools" in worker["argv"] and flag(worker, "--update-env-vars") == (
         "STRAVA_WEBHOOK_ENABLED=true"
     )
-    assert not [a for a in worker["argv"] if a.startswith("--min-instances") or not a]
+    assert not [a for a in worker["argv"] if a.startswith("--min") or not a]
     expected = f"STRAVA_WEBHOOK_SUBSCRIPTION_ID={fake_gcloud.STRAVA_SUBSCRIPTION_ID}"
     assert flag(service_id, "--update-env-vars") == flag(worker_id, "--update-env-vars") == expected
     log = [json.loads(line) for line in cloud.log.read_text().splitlines()]
@@ -1083,6 +1132,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
 
     collect(lambda: set_up(cloud))
     collect(lambda: deploy(cloud))
+    collect(lambda: deploy(cloud, "--min-instances", "0", "--max-instances", "2"))
+    collect(lambda: deploy(cloud, "--scaling", "1"))
     collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
@@ -1158,6 +1209,26 @@ def test_public_url_from_local_env(cloud: Cloud) -> None:
     assert "https://other.example.com/api/v1/strava/callback" in flag(service, "--update-env-vars")
 
 
+def test_scaling_from_local_env(cloud: Cloud) -> None:
+    """SCALING= (1 for Prometheus) is the default for --scaling, set every deploy, the first one
+    included; --scaling wins over it."""
+    set_up(cloud)
+    cloud.local_env.write_text("SCALING=1\n")
+
+    def service_of(*args: str) -> tuple[Call, str]:
+        done = cloud.run("deploy.sh", "--version", "0.25.0", *args)
+        call = next(c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"])
+        return call, done.stderr
+
+    service, stderr = service_of()
+    assert _scaling_flags(service) == ["--scaling=1"]  # a new service, but the file says 1
+    assert "Using scaling 1 from" in stderr
+    service, stderr = service_of()
+    assert _scaling_flags(service) == ["--scaling=1"]  # every deploy
+    service, stderr = service_of("--scaling", "auto")
+    assert _scaling_flags(service) == ["--scaling=auto"] and "Using scaling" not in stderr
+
+
 def test_a_bad_public_url_in_local_env_doesnt_stop_turning_the_webhook_off(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -1182,6 +1253,8 @@ def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
         ("PROJECT=p\nREGION=r\nTOKEN_ENCRYPTION_KEY=x\n", "line 3: TOKEN_ENCRYPTION_KEY isn't"),
         ("PROJECT=p  # mine\n", "line 1: no spaces"),
         ("project=p\n", "line 1: expected KEY=value"),
+        ("PROJECT=p\nREGION=r\nSCALING=0\n", "line 3: SCALING must be auto or a whole"),
+        ("PROJECT=p\nREGION=r\nSCALING=two\n", "line 3: SCALING must be auto or a whole"),
     ],
 )
 def test_a_bad_local_env_stops_it(cloud: Cloud, content: str, message: str) -> None:

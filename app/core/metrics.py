@@ -274,6 +274,15 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Read through a partial index, so cheap however big strava_activities gets.
+        self.activities_unlisted = Gauge(
+            "activities_unlisted",
+            "Stored Strava activities a sync didn't list, waiting for a deletion check to ask "
+            "Strava about them, at scrape time (0 while STRAVA_FORGET_UNLISTED is off)",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
         self.webhooks = Gauge(
             "webhooks",
             "Users' outbound webhooks by state (active, paused), at scrape time",
@@ -291,6 +300,14 @@ class Metrics:
         self.trickle_per_night = Gauge(
             "details_trickle_per_night",
             "The nightly full details trickle's number (server setting; 0 = off)",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.strava_nightly_syncs_enabled = Gauge(
+            "strava_nightly_syncs_enabled",
+            "1 while the nightly full syncs run (STRAVA_NIGHTLY_SYNCS on and the Strava webhook "
+            "off), else 0",
             ["component"],
             namespace=NAMESPACE,
             registry=self.registry,
@@ -359,10 +376,13 @@ def metrics_router(metrics: Metrics) -> APIRouter:
         activities = await activity_counts(session)
         metrics.activities.labels(API).set(activities["stored"])
         metrics.activities_missing_details.labels(API).set(activities["missing_details"])
+        metrics.activities_unlisted.labels(API).set(activities["unlisted"])
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
         metrics.trickle_per_night.labels(API).set(await server_settings.adetails_per_night(session))
+        nightly = get_settings().nightly_syncs_run
+        metrics.strava_nightly_syncs_enabled.labels(API).set(int(nightly))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
         # Without Redis the other metrics still matter, so the jobs gauge just goes missing
         # (rather than showing stale counts) and the scrape succeeds.

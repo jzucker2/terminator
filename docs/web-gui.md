@@ -97,6 +97,25 @@ full details and the rest, with how each ended.
 
 This page was called Account until 0.34.0; `/account` still leads here.
 
+## Garmin attribution
+
+Strava's API Policy asks apps to follow
+[Garmin's API brand guidelines](https://developer.garmin.com/brand-guidelines/api-brand-guidelines/)
+for data from Garmin devices, which ask for "Garmin [device model]" beside it. So an activity
+recorded on a Garmin device (its device, from Strava, starts with "Garmin") shows
+**Garmin Forerunner 265** (its own model) under its title on its page, and under its name in
+every list: Activities, this week on Home, a gear item's recent activities, an injury's course,
+the workout rotation's other activities. Totals built from such activities (this week's on
+Home, the Totals page) and each day of the workout rotation say which devices under their
+heading: "Includes data from Garmin Forerunner 265 and Garmin Edge 540." The API carries it too
+(`attribution` on each activity, the rotation's included; `garmin_devices` in totals and each
+rotation day), and so do
+[outbound webhooks](webhooks.md#what-a-delivery-looks-like).
+
+Strava names an activity's device only in its full details, so an activity without them (older
+ones, until a backfill or the nightly trickle fetches them; see
+[Full details](full-details.md)) shows no attribution, even if a Garmin recorded it.
+
 ## Installing it as an app
 
 The GUI is a progressive web app: add it to your home screen (iOS: Share › Add to Home Screen

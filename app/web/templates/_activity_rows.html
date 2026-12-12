@@ -1,6 +1,7 @@
 <p class="muted">{{ "{:,}".format(result.total) }} activit{{ "y" if result.total == 1 else "ies" }}</p>
 {#- Columns follow the user's choice (activity_columns, see web/columns.py); the name and the
     Rename button are always there. #}
+{% from "_garmin.html" import garmin_tag %}
 {% macro cell(column, a) -%}
   {%- if column == "date" %}{{ a.start_date_local | when }}
   {%- elif column == "sport" %}{% if a.sport_type %}<span class="nowrap">{{ sport_icon(a.sport_type) }}{{ sport_label(a.sport_type) }}</span>{% else %}–{% endif %}
@@ -48,7 +49,8 @@
     <td>{{ preset_icon(a.preset_name or shown_name) }}<a href="/activities/{{ a.id }}">{{ shown_name or "Untitled" }}</a>
       {%- if is_today %}<span class="visually-hidden"> (today)</span>{% endif %}
       {%- if a.preset_name %} <span class="tag preset-tag" title="Renamed with this name preset">Preset</span>
-      {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}</td>
+      {%- elif a.generic_name %} <span class="tag" title="Still the name Strava gave it">Not renamed</span>{% endif %}
+      {{- garmin_tag(a.device_name) }}</td>
     {%- for column in rest %}
     <td class="{{ 'num' if column_info[column][1] else 'nowrap' if column == 'date' }}">{{ cell(column, a) }}</td>
     {%- endfor %}

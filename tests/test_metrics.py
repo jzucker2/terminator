@@ -479,6 +479,20 @@ async def test_jobs_gauge_drops_kinds_that_went_away(
     )
 
 
+@pytest.mark.parametrize(
+    ("nightly", "webhook", "served"), [(True, False, 1), (True, True, 0), (False, False, 0)]
+)
+async def test_nightly_syncs_enabled_only_while_on_and_the_webhook_off(
+    metrics_app, mclient, scrape_headers, monkeypatch, nightly, webhook, served
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "strava_nightly_syncs", nightly)
+    monkeypatch.setattr(get_settings(), "strava_webhook_enabled", webhook)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert f'terminator_strava_nightly_syncs_enabled{{component="api"}} {served}.0' in body
+
+
 async def test_worker_counters_and_details_state_are_served(
     metrics_app, mclient, scrape_headers, in_worker
 ):
@@ -492,11 +506,19 @@ async def test_worker_counters_and_details_state_are_served(
     assert 'terminator_details_fetches_total{component="worker",result="rate_limited"} 0.0' in body
     assert 'terminator_details_queued_total{by="trickle",component="worker"} 0.0' in body
     assert 'terminator_details_trickle_started_total{component="worker"} 0.0' in body
+    assert 'terminator_activities_removed_total{by="webhook",component="worker"} 0.0' in body
+    assert 'terminator_strava_nightly_syncs_started_total{component="worker"} 0.0' in body
+    assert (
+        'terminator_strava_syncs_total{component="worker",kind="full",result="revoked"} 0.0' in body
+    )
+    # The webhook is on in tests, so the nightly syncs don't run.
+    assert 'terminator_strava_nightly_syncs_enabled{component="api"} 0.0' in body
     assert 'terminator_details_paused{component="api"} 0.0' in body
     assert "terminator_details_slots_per_day " in body
     assert 'terminator_details_trickle_per_night{component="api"} 0.0' in body
     assert 'terminator_activities{component="api"} 0.0' in body
     assert 'terminator_activities_missing_details{component="api"} 0.0' in body
+    assert 'terminator_activities_unlisted{component="api"} 0.0' in body
 
     counters.add(redis, counters.CONDITIONS_LOOKUPS, 3, kind="weather", result="stored")
     followups.pause_details(redis)

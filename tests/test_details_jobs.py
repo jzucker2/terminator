@@ -625,7 +625,7 @@ async def test_activity_counts_for_the_activities_gauge(linked, fake):
 
     async for session in get_async_session():
         # Six stored; the recent one got its full details when it was first synced.
-        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5, "unlisted": 0}
     followups.fetch_details(str(_activity(10).id))
     with sync_session() as s:  # outdated details count as missing again
         row = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 1)).one()
@@ -633,4 +633,4 @@ async def test_activity_counts_for_the_activities_gauge(linked, fake):
         s.add(row)
         s.commit()
     async for session in get_async_session():
-        assert await activity_counts(session) == {"stored": 6, "missing_details": 5}
+        assert await activity_counts(session) == {"stored": 6, "missing_details": 5, "unlisted": 0}

@@ -89,12 +89,19 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.
   - `terminator_details_trickle_started_total`: nightly trickles queued (one a night while it's on).
   - `terminator_strava_syncs_total{kind, result}`: sync job runs, `kind` `full` or `incremental`,
-    `result` `done`, `aborted` (the account was relinked or unlinked meanwhile) or `error`
-    (raised; retried).
+    `result` `done`, `aborted` (the account was relinked or unlinked meanwhile), `revoked`
+    (Strava confirmed our access was taken back, so the account was unlinked and what came from
+    Strava deleted; only with `STRAVA_UNLINK_IF_REVOKED`) or `error` (raised; retried).
+  - `terminator_strava_nightly_syncs_started_total`: nightly full syncs of every account queued
+    (one a night, only while `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off; see
+    [Without the webhook](strava-webhook.md#without-the-webhook)).
   - `terminator_strava_events_total{object_type, aspect, result}`: Strava webhook events processed
     (`activity` `create`/`update`/`delete`, `athlete` `update`; anything else is `other`),
     `result` `handled` or `error`.
   - `terminator_activities_new_total`: new activities stored, from syncs and Strava webhook events.
+  - `terminator_activities_removed_total{by}`: stored activities deleted because Strava no longer
+    has them (deleted there, or made private), by what found it: `sync` (the
+    check of what a sync didn't list, only with `STRAVA_FORGET_UNLISTED`) or `webhook`.
   - `terminator_counters_unreadable`: fields of the Redis hash holding these counts (`metrics:counters`)
     that couldn't be read at this scrape. It should always be 0. Only this app writes there, so
     anything else means the hash was damaged (edited by hand, or a bug): the bad field is
@@ -126,6 +133,15 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   wait out a Strava rate limit), `terminator_details_slots_used` of `terminator_details_slots_per_day` (start times
   given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `terminator_details_trickle_claimed` of
   `terminator_details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
+- `terminator_strava_nightly_syncs_enabled`: 1 while the nightly full syncs run
+  (`STRAVA_NIGHTLY_SYNCS` on and the Strava webhook off), else 0.
+- `terminator_activities_unlisted`: stored activities a sync didn't list, waiting for a deletion
+  check to ask Strava about them (only with `STRAVA_FORGET_UNLISTED`; see
+  [Without the webhook](strava-webhook.md#without-the-webhook)), counted at each scrape through
+  a partial index, so cheap however many activities there are, and 0 while the setting is off.
+  A check normally settles them within minutes, and retries any it couldn't ask about within
+  the hour; some that stay mean Strava keeps failing on them (each later sync's check asks
+  again, one Strava call each), which `TerminatorUnlistedNotChecked` alerts on after a day.
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
 - `terminator_activities` (stored Strava activities) and
@@ -170,6 +186,12 @@ terminator_details_trickle_per_night > 0
   and on() terminator_details_trickle_per_night offset 26h > 0
   and on() terminator_details_trickle_started_total
   and on() increase(terminator_details_trickle_started_total[26h]) == 0
+# Likewise the nightly syncs, while they've been on all day
+terminator_strava_nightly_syncs_enabled == 1
+  and on() min_over_time(terminator_strava_nightly_syncs_enabled[26h]) == 1
+  and on() terminator_strava_nightly_syncs_enabled offset 26h == 1
+  and on() terminator_strava_nightly_syncs_started_total
+  and on() increase(terminator_strava_nightly_syncs_started_total[26h]) == 0
 ```
 
 The requests are instrumented by
@@ -180,7 +202,7 @@ because it always registers on prometheus_client's global registry.
 Only the API container has metrics. The worker and the migrate container never load them,
 whatever `METRICS_ENABLED` says. The API runs as a single process, so its numbers are complete; if
 it's ever run with several uvicorn workers, or as several instances behind a load balancer
-(Cloud Run's `--max-instances` above 1), each reports only its own HTTP, login and sign-up
+(Cloud Run with more than one instance), each reports only its own HTTP, login and sign-up
 counts and each scrape gets one of them. Counts kept in Redis are shared and stay right. See
 [Hosting on Google Cloud](deploy/google-cloud.md#logs-and-metrics).
 
@@ -190,9 +212,30 @@ A scrape config for Prometheus:
 scrape_configs:
   - job_name: terminator
     metrics_path: /metrics
+    scrape_interval: 30s
+    scrape_timeout: 10s
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/terminator-api-key   # the key from `make api-key`
     static_configs:
       - targets: ["api.example.com:8847"]
 ```
+
+**Every 30 seconds, with a 10-second timeout,** suits this app:
+
+- The [suggested alerts](prometheus/index.md) look back at least 5 minutes, and the
+  dashboard's panels use Grafana's `$__rate_interval` (at least four scrapes). Every 30 seconds
+  gives each 5-minute window 10 samples. Don't go above 60 seconds: a 5-minute window would have
+  too few for `rate()` to be dependable.
+- Scraping more often shows nothing new. The counters move only when something happens (a
+  sync, a login), and nothing an alert watches changes within seconds.
+- Each scrape costs the app work: six Postgres queries (five with `STRAVA_FORGET_UNLISTED` off),
+  two of them counts over every stored activity (`terminator_activities`,
+  `terminator_activities_missing_details`), which grow with the table, and a few Redis reads. Every 10 seconds is three times the work of every 30 for the
+  same picture. Checking the API key is cheap (one hash and a lookup).
+- A scrape normally answers in well under a second, so 10 seconds (Prometheus's default) leaves
+  plenty of room for a slow database. On Cloud Run scaled to one instance there's no cold start.
+  With autoscaling from zero, a scrape that wakes the API may time out, but the next one gets
+  the warm instance, and `TerminatorDown` waits 5 minutes.
+- On Cloud Run, each scrape is also a billed request (a short one; see
+  [Scaling and billing](deploy/google-cloud.md#scaling-and-billing)).

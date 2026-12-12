@@ -108,8 +108,11 @@ activities afresh, as the first time; local names and preset renames don't come 
 
 Taking the app's access back on Strava's side does the same once we hear of it: the
 [Strava webhook](strava-webhook.md) tells us (after checking with Strava). Without the
-webhook, the app doesn't find out until a sync fails, and the data stays until the user
-unlinks here.
+webhook, nothing deletes it unless the server turns on `STRAVA_UNLINK_IF_REVOKED` (the next
+sync then checks with Strava when its token is refused) and, for within a day,
+`STRAVA_NIGHTLY_SYNCS` (at a cost in Strava quota); both are off by default, and Strava's API
+Policy needs them without the webhook: see
+[Without the webhook](strava-webhook.md#without-the-webhook).
 
 ### Deleting a superuser
 

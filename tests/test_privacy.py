@@ -1,5 +1,7 @@
 """The privacy page (/privacy): public, and it says what this server keeps and sends."""
 
+import pytest
+
 from app.core.config import get_settings
 from tests.test_web import signup
 
@@ -56,3 +58,27 @@ async def test_injuries_are_named_as_kept_and_never_sent(client):
     page = (await client.get("/privacy")).text
     assert "<strong>Injuries</strong> you record" in page
     assert "never sent anywhere (not even to your webhooks)" in page
+
+
+@pytest.mark.parametrize(
+    ("webhook", "nightly", "forget", "unlink", "deletes", "revokes"),
+    [
+        (True, False, False, False, "within a day", "does the same, within a day"),
+        (False, True, True, True, "within a day", "does the same, within a day"),
+        (False, False, True, True, "soon after the next time your activities", "at the next sync"),
+        (False, True, False, False, "stay here until you unlink", "doesn't delete anything"),
+        (False, False, False, False, "stay here until you unlink", "doesn't delete anything"),
+    ],
+)
+async def test_strava_deletions_and_revokes_as_the_settings_have_them(
+    client, monkeypatch, webhook, nightly, forget, unlink, deletes, revokes
+):
+    for name, value in (
+        ("strava_webhook_enabled", webhook),
+        ("strava_nightly_syncs", nightly),
+        ("strava_forget_unlisted", forget),
+        ("strava_unlink_if_revoked", unlink),
+    ):
+        monkeypatch.setattr(get_settings(), name, value)
+    page = (await client.get("/privacy")).text
+    assert deletes in page and revokes in page

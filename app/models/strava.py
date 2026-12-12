@@ -56,6 +56,21 @@ def is_generic_name(name: str | None) -> bool:
     return name is not None and _GENERIC_NAME.match(name) is not None
 
 
+GARMIN = "Garmin"
+
+
+def garmin_attribution(device_name: str | None) -> str | None:
+    """The attribution Garmin's API brand guidelines ask for beside data from one of its
+    devices, "Garmin [device model]" (Strava's `device_name`, such as "Garmin Forerunner 265"),
+    or None if it wasn't recorded on a Garmin device (or the device isn't known: Strava names it
+    only in an activity's full details)."""
+    name = " ".join((device_name or "").split())
+    brand, _, model = name.partition(" ")
+    if brand.lower() != GARMIN.lower():
+        return None
+    return f"{GARMIN} {model}" if model else GARMIN
+
+
 class StravaAccount(UUIDPrimaryKey, Timestamps, table=True):
     """A user's linked Strava athlete. OAuth tokens are Fernet-encrypted at rest."""
 
@@ -147,6 +162,16 @@ class ActivityBase(SQLModel):
 
 class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "strava_activities"
+    # Only the few activities waiting for a deletion check: keeps check_unlisted's query and
+    # the terminator_activities_unlisted count at scrape time cheap however big the table.
+    __table_args__ = (
+        Index(
+            "ix_strava_activities_unlisted",
+            "user_id",
+            "start_date",
+            postgresql_where=text("unlisted_at IS NOT NULL"),
+        ),
+    )
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -164,6 +189,15 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     # current one counts as missing, so backfills and the nightly trickle fetch them again.
     # Internal, like details_gone_at: not in the API.
     details_version: int | None = None
+    # When Strava last showed it to us (a sync listing it, full details, an edit's answer). With
+    # STRAVA_FORGET_UNLISTED, a finished sync marks the activities in what it covered that
+    # Strava didn't list (`unlisted_at`), and a job deletes those Strava confirms are gone, as
+    # its API Policy asks: see `mark_unlisted` and `check_unlisted` in services/strava.py. None
+    # for rows stored before 0.35.0, until a sync lists them.
+    seen_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # When a sync first didn't list it, until Strava is asked (`check_unlisted`) or shows it
+    # again (any upsert clears it). Internal: not in the API.
+    unlisted_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class GearKind(StrEnum):
@@ -288,6 +322,14 @@ class ActivityPublic(ActivityBase):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
+    def attribution(self) -> str | None:
+        """ "Garmin [device model]" if it was recorded on a Garmin device, which Garmin asks to
+        be kept with the data wherever it's shown or sent on; null otherwise, or while its
+        device isn't known (Strava names it in full details only)."""
+        return garmin_attribution(self.device_name)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
     def generic_name(self) -> bool:
         """True while it has a name Strava gives new activities ("Morning Run"), so it hasn't
         been renamed; a local rename counts."""
@@ -361,6 +403,9 @@ class ActivityTotals(SQLModel):
     # Oldest first. Periods with no activities are left out.
     buckets: list[ActivityTotalsBucket]
     total: ActivitySums  # everything in the buckets
+    # The Garmin devices ("Garmin Forerunner 265") that recorded any of the activities summed:
+    # Garmin asks totals built from its devices' data to name them. Sorted; empty if none.
+    garmin_devices: list[str] = []
 
 
 class ActivityPage(SQLModel):

@@ -59,6 +59,7 @@ from app.models.strava import (
     GearKind,
     GearUpdate,
     Period,
+    garmin_attribution,
     is_generic_name,
 )
 from app.models.user import (
@@ -379,6 +380,7 @@ templates.env.globals.update(
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,
     injury_where=_injury_where,
+    garmin_attribution=garmin_attribution,
     initials=_initials,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
@@ -540,6 +542,9 @@ async def home(
         "next_week": end.isoformat() if start < this_week else None,
         "sports": sports,
         "total": total,
+        "garmin_devices": await activities.garmin_devices(
+            session, user.id, activities.conditions(user.id, filters)
+        ),
         # For _activity_rows.html: one page, and Rename returns to this week.
         "result": listed,
         "page": 1,
@@ -599,11 +604,14 @@ async def offline_page(request: Request) -> Response:
 async def privacy_page(request: Request, user: OptionalUser) -> Response:
     """The privacy policy: what this server keeps and sends, and how to have it deleted. Public,
     so anyone can read it before signing up."""
+    policy = config_view.strava_policy(get_settings())
     return render(
         request,
         "privacy.html",
         user,
         contact=get_settings().privacy_contact,
+        strava_deletes=policy.deletes,
+        strava_revokes=policy.revokes,
         weather=conditions.weather_configured(),
         air_quality=conditions.air_quality_configured(),
     )
@@ -1711,6 +1719,7 @@ async def integrations_page(
         account=account,
         can_write=account is not None and strava.can_write(account),
         summary=summary,
+        titles=JOB_TITLES,
         job=_own_job(queue, job, user) if job else None,
     )
 
@@ -2336,6 +2345,17 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Strava syncs",
         "Pull activities and gear from Strava, one per user at a time.",
     ),
+    "strava_nightly_syncs": (
+        "Nightly syncs",
+        "If turned on (STRAVA_NIGHTLY_SYNCS) while the Strava webhook is off, each night from "
+        "2am, queues a full sync of every linked account (with STRAVA_FORGET_UNLISTED, what they "
+        "don't find is checked and deleted if Strava says it's gone).",
+    ),
+    "strava_unlisted": (
+        "Strava deletion checks",
+        "If turned on (STRAVA_FORGET_UNLISTED), asks Strava about each activity a sync didn't "
+        "list, one call each, and deletes those Strava says are gone.",
+    ),
     "strava_webhook": ("Strava webhook events", "One activity created, changed or deleted."),
     "weather": (
         "Weather",
@@ -2405,6 +2425,8 @@ async def admin_settings(request: Request, session: SessionDep, user: WebSuperus
         user,
         sections=config_view.setting_rows(get_settings()),
         switches=await config_view.switch_rows(session),
+        strava_policy=config_view.strava_policy(get_settings()),
+        timezone=get_settings().timezone.key,
     )
 
 

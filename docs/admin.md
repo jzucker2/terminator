@@ -5,7 +5,8 @@
 A superuser is an ordinary user with the `is_superuser` flag set. It allows:
 
 - `GET /jobs?all_users=true`, which counts and lists every user's jobs plus system jobs such as
-  Strava webhook events. Everyone else gets `403` for `all_users=true`.
+  the nightly syncs, and Strava webhook events for athletes nobody here has linked. Everyone
+  else gets `403` for `all_users=true`.
 - Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
 - The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites, and
   background jobs (see [Jobs](jobs.md)).
@@ -61,6 +62,11 @@ Cloud, and the server reads them when it starts.
 Secrets (`SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, the Strava client secret, `AIRNOW_API_KEY`, the
 webhook token) and the database and Redis addresses, which hold passwords, show only whether
 they're set, never their values.
+
+Its "Strava deletions and revokes" card says, from the settings, whether the nightly full syncs
+actually run (`STRAVA_NIGHTLY_SYNCS` is skipped while the Strava webhook is on), what happens to
+activities deleted and access taken back on Strava, and whether the server meets Strava's API
+Policy: see [Without the webhook](strava-webhook.md#without-the-webhook).
 
 Below them are the switches superusers change on the Admin page (weather, air quality,
 webhooks, full details overnight), stored in the database: each with its value, its default,

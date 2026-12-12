@@ -89,7 +89,7 @@
         </div>
         {% endfor %}
       </td>
-      <td>{% for a in d.activities %}<a href="/activities/{{ a.id }}">{{ sport_icon(a.sport_type) }}{{ a.name or "Untitled" }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% for a in d.activities %}<div class="course-activity"><a href="/activities/{{ a.id }}">{{ sport_icon(a.sport_type) }}{{ a.name or "Untitled" }}</a>{% if a.attribution %}<span class="attribution">{{ a.attribution }}</span>{% endif %}</div>{% endfor %}</td>
     </tr>
     {% endfor %}
     </tbody>
