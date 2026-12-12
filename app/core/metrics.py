@@ -278,7 +278,7 @@ class Metrics:
         self.activities_unlisted = Gauge(
             "activities_unlisted",
             "Stored Strava activities a sync didn't list, waiting for a deletion check to ask "
-            "Strava about them (only with STRAVA_FORGET_UNLISTED), at scrape time",
+            "Strava about them, at scrape time (0 while STRAVA_FORGET_UNLISTED is off)",
             ["component"],
             namespace=NAMESPACE,
             registry=self.registry,

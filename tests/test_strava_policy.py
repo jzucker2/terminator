@@ -181,6 +181,22 @@ async def test_the_unlisted_gauge_counts_what_waits_for_a_check(
         assert (await activity_counts(session))["unlisted"] == 0
 
 
+async def test_the_unlisted_gauge_is_0_while_forgetting_is_off(
+    client, auth_headers, fake, async_queue, monkeypatch
+):
+    """Marks left from when it was on aren't waiting for anything, so they don't alert."""
+    from app.core.db import get_async_session
+    from app.services.activities import activity_counts
+
+    await _link_and_sync(client, auth_headers, fake)
+    _drop(fake, 2)
+    jobs.sync_strava_activities(_user_id(), full=True)
+    monkeypatch.setattr(get_settings(), "strava_forget_unlisted", False)
+    async for session in get_async_session():
+        assert (await activity_counts(session))["unlisted"] == 0
+    assert _marked() == {2}
+
+
 async def test_a_check_keeps_one_strava_skipped_while_paging(client, auth_headers, fake, queue):
     """Strava's list missed one it still has (its pages shifted while the sync paged through,
     after a deletion): asked about, it's kept, and no longer marked."""
@@ -229,18 +245,24 @@ async def test_a_rate_limited_check_saves_what_it_learned_and_fails(
 async def test_an_error_on_one_skips_it_and_the_check_carries_on(
     client, auth_headers, fake, async_queue
 ):
-    """One Strava keeps failing on stays marked for the next check, without failing this one
-    or stopping the rest."""
+    """One Strava fails on stays marked, without stopping the rest; then the check fails, so
+    its retry asks about that one again."""
     fake.activities.append(make_activity(40, days_ago=40))
     await _link_and_sync(client, auth_headers, fake)
     _drop(fake, 30, 40)
     fake.missing.discard(40)
+    real = fake.get_activity
     asked = _failing_on(fake, exc.Fault("500 Server Error"), 40)
     jobs.sync_strava_activities(_user_id(), full=True)
-    assert jobs.check_unlisted_activities(_user_id()) == {"removed": 1, "kept": 0, "left": 1}
-    assert asked == [40, 30]
+    with pytest.raises(strava.UnlistedCheckIncompleteError):  # so RQ retries it soon
+        jobs.check_unlisted_activities(_user_id())
+    assert asked == [40, 30]  # carried on past 40
     assert _stored() == {1, 2, 40}
     assert _marked() == {40}
+    assert count(async_queue.connection, counters.ACTIVITIES_REMOVED, by="sync") == 1
+    fake.get_activity = real  # Strava recovered: the retry asks about 40 again
+    assert jobs.check_unlisted_activities(_user_id()) == {"removed": 0, "kept": 1, "left": 0}
+    assert _marked() == set()
 
 
 async def test_one_strava_answers_but_stravalib_cant_read_is_kept(

@@ -78,8 +78,9 @@ taking back their access. With the webhook, events do both. Without it, three se
   local name and preset rename, its weather and air quality); the rest is stored as Strava has
   it now, which clears the mark. It saves what it learned every 20 activities. If Strava
   rate-limits it or refuses its token, it fails after saving, and its retry carries on with
-  what's still marked; an error about one activity leaves that one marked for the next check
-  (after the next sync). The sync itself never fails over any of this. That's one request per
+  what's still marked; an error about one activity leaves that one marked and moves on, and once
+  through the job fails so its retries (after 1, 15 and 60 minutes) ask about those again.
+  `terminator_activities_unlisted` counts what's waiting ([Metrics](metrics.md)). The sync itself never fails over any of this. That's one request per
   activity deleted on Strava, from the shared quota: a mass deletion costs as many.
   Syncing again brings back what Strava still has, but not those. An activity made "Only You"
   on Strava goes too if the app can't see private ones (without `activity:read_all`). A sync

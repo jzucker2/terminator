@@ -104,7 +104,8 @@ def check_unlisted_activities(user_id: str) -> dict[str, int]:
     """Ask Strava about the activities a sync didn't list (strava.check_unlisted), and delete
     those it confirms are gone. Queued by a sync that marked some, only while
     STRAVA_FORGET_UNLISTED is on (and it checks again when it runs). A rate limit or refused
-    token fails it after storing what it learned; its retry carries on with what's left."""
+    token, or activities it couldn't ask about, fail it after storing what it learned; its
+    retry carries on with what's left."""
     redis = followups.counter_redis()
     try:
         with sync_session() as session:

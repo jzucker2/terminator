@@ -138,8 +138,9 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
 - `terminator_activities_unlisted`: stored activities a sync didn't list, waiting for a deletion
   check to ask Strava about them (only with `STRAVA_FORGET_UNLISTED`; see
   [Without the webhook](strava-webhook.md#without-the-webhook)), counted at each scrape through
-  a partial index, so cheap however many activities there are. A check normally settles them
-  within minutes; some that stay mean Strava keeps failing on them (each later sync's check asks
+  a partial index, so cheap however many activities there are, and 0 while the setting is off.
+  A check normally settles them within minutes, and retries any it couldn't ask about within
+  the hour; some that stay mean Strava keeps failing on them (each later sync's check asks
   again, one Strava call each), which `TerminatorUnlistedNotChecked` alerts on after a day.
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.

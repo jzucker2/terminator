@@ -160,13 +160,17 @@ async def activity_counts(session: AsyncSession) -> dict[str, int]:
     with it; see docs/metrics.md), and how many wait for a deletion check (`unlisted_at`)."""
     stored = (await session.exec(select(func.count()).select_from(StravaActivity))).one()
     # Uses a partial index (ix_strava_activities_unlisted), so it's cheap at any table size.
-    unlisted = (
-        await session.exec(
-            select(func.count())
-            .select_from(StravaActivity)
-            .where(col(StravaActivity.unlisted_at).is_not(None))
-        )
-    ).one()
+    # 0 while STRAVA_FORGET_UNLISTED is off: no check runs, so marks left from when it was on
+    # aren't waiting for anything (turned on again, the next check asks about them).
+    unlisted = 0
+    if get_settings().strava_forget_unlisted:
+        unlisted = (
+            await session.exec(
+                select(func.count())
+                .select_from(StravaActivity)
+                .where(col(StravaActivity.unlisted_at).is_not(None))
+            )
+        ).one()
     return {
         "stored": stored,
         "missing_details": await count_missing_details(session, None),

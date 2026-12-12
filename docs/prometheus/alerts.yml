@@ -231,9 +231,11 @@ groups:
             It's on, but hasn't been queued in over a day: is the worker running?
 
       - alert: TerminatorUnlistedNotChecked
-        # Activities a sync didn't list normally wait minutes for their deletion check. A day
-        # of always some means checks keep failing on them (or aren't running), and Strava's
-        # API Policy wants activities deleted there gone within 48 hours.
+        # Activities a sync didn't list normally wait minutes for their deletion check, and one
+        # it couldn't ask about is retried within about an hour and a quarter (the job's
+        # retries). A day of always some means checks keep failing on them (or aren't running),
+        # and Strava's API Policy wants activities deleted there gone within 48 hours. 0 while
+        # STRAVA_FORGET_UNLISTED is off.
         expr: terminator_activities_unlisted > 0
         for: 1d
         labels:

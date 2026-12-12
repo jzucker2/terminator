@@ -277,6 +277,10 @@ def get_account_by_athlete(session: Session, athlete_id: int) -> StravaAccount |
     return session.exec(select(StravaAccount).where(StravaAccount.athlete_id == athlete_id)).first()
 
 
+class UnlistedCheckIncompleteError(Exception):
+    """check_unlisted couldn't ask Strava about some activities (they stay marked)."""
+
+
 class LinkChangedError(Exception):
     """The account was unlinked or relinked to another athlete while a job was running."""
 
@@ -404,13 +408,15 @@ def check_unlisted(session: Session, user_id: uuid.UUID) -> dict[str, int]:
     marked.
 
     A rate limit or a refused token stops it, raising after storing what it learned: the job's
-    retry carries on. Any other error about one activity leaves it marked (the next check asks
-    again) and moves on, so one Strava keeps failing on never stops the rest. One Strava has
+    retry carries on. Any other error about one activity leaves it marked and moves on, so one
+    Strava keeps failing on never stops the rest; once through, it raises
+    UnlistedCheckIncompleteError, so the job's retry asks about those again. One Strava has
     but stravalib can't read is kept. Only what's still marked when it's deleted goes: a sync
     that listed it meanwhile cleared the mark.
 
     Does nothing (and asks nothing) unless STRAVA_FORGET_UNLISTED is on and the user is linked.
-    Returns how many it deleted, kept (Strava has them), and left marked (couldn't ask)."""
+    Returns how many it deleted and kept (Strava has them); `left` (couldn't ask) is 0 unless
+    it does nothing, since it raises instead."""
     result = {"removed": 0, "kept": 0, "left": 0}
     account = get_account(session, user_id)
     if account is None or not get_settings().strava_forget_unlisted:
@@ -455,7 +461,7 @@ def check_unlisted(session: Session, user_id: uuid.UUID) -> dict[str, int]:
                 if _stop_fetching(error):
                     stop = error
                     break
-                skipped.add(strava_id)  # stays marked, for the next check
+                skipped.add(strava_id)  # stays marked, for the retry
         with still_linked(session, account, link) as row:
             for activity in still_there:  # Strava still has it: store it as it is now
                 upsert_activity(session, row, activity)
@@ -481,6 +487,13 @@ def check_unlisted(session: Session, user_id: uuid.UUID) -> dict[str, int]:
             raise stop
     result["left"] = len(skipped)
     log.info("strava.unlisted_checked", user_id=str(user_id), **result)
+    if skipped:
+        # Fail (everything learned is stored) so the job's retry asks about these again soon,
+        # rather than at the next sync: a passing error clears within the retries, and one that
+        # lasts ends as a failed job (Admin > Jobs, TerminatorJobsFailing).
+        left = UnlistedCheckIncompleteError(f"{len(skipped)} unlisted activities not checked")
+        left.unlisted_removed = result["removed"]  # type: ignore[attr-defined]
+        raise left
     return result
 
 
