@@ -60,6 +60,8 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
                 )
             except Exception as error:
                 session.rollback()
+                if removed := getattr(error, "unlisted_removed", 0):  # before it failed
+                    counters.add(redis, counters.ACTIVITIES_REMOVED, removed, by=f"{kind}_sync")
                 if not strava.grant_revoked(error) or not strava.forget_if_revoked(
                     session, uuid.UUID(user_id)
                 ):

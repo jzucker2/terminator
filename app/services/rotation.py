@@ -26,7 +26,7 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import StravaActivity, User
 from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
-from app.models.strava import is_generic_name
+from app.models.strava import garmin_attribution, is_generic_name
 from app.services import presets
 
 MAX_DAYS = 7
@@ -183,6 +183,7 @@ def _day(
                 workout=planned_by_key.get(_workout_key(a)),
                 preset_name=a.preset_name,
                 generic_name=is_generic_name(a.local_name or a.name),
+                attribution=garmin_attribution(a.device_name),
             )
             for a in activities
         ],

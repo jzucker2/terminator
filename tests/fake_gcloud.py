@@ -112,6 +112,12 @@ def gcloud(argv: list[str]) -> int:
             print(not_found(group, name, project), file=sys.stderr)
             return 1
         values = {
+            # As gcloud prints a dict (key=value;...): a service's scaling mode, from deploy's
+            # --scaling (gcloud's run.googleapis.com/scalingMode annotation, which it sets to
+            # manual or automatic), beside an annotation every service has.
+            "value(metadata.annotations)": ";".join(
+                ["run.googleapis.com/ingress=all", *state.get(f"annotations/{key}", [])]
+            ),
             "value(connectionName)": f"{project}:us-central1:{name}",
             "value(host)": REDIS_HOST,
             "value(port)": REDIS_PORT,
@@ -155,6 +161,15 @@ def gcloud(argv: list[str]) -> int:
     elif verb in {"create", "deploy"} or (group == "secrets" and verb == "add"):
         if group == "run" and verb == "deploy":
             key = f"run services/{name}"
+            if (scaling := option(argv, "--scaling")) is not None:
+                state[f"annotations/{key}"] = (
+                    ["run.googleapis.com/scalingMode=automatic"]
+                    if scaling == "auto"
+                    else [
+                        "run.googleapis.com/manualInstanceCount=" + scaling,
+                        "run.googleapis.com/scalingMode=manual",
+                    ]
+                )
         state[key] = stdin if stdin is not None else (option(argv, "--image") or "")
     elif verb == "delete":
         state.pop(key, None)

@@ -343,9 +343,11 @@ def write_if_still_linked(
     return new
 
 
-# The most unlisted activities a sync asks Strava about (one request each), oldest first; the
-# rest wait for the next sync. Oldest first, because the next incremental window starts later:
-# what's left is the newest, still inside it.
+# The most unlisted activities an incremental sync asks Strava about (one request each), oldest
+# first; the rest wait for the next sync. Oldest first, because the next incremental window
+# starts later: what's left is the newest, still inside it. A full sync asks about all of them
+# (what it leaves could be outside every later incremental window), stopping only when Strava
+# rate-limits it or refuses its token; the rest wait for the next sync.
 CONFIRM_UNLISTED_MAX = 50
 
 
@@ -372,39 +374,46 @@ def forget_unlisted(
     Not being listed isn't proof: an incremental sync misses an activity whose start was moved
     on Strava to before its window, and any sync can skip one when an activity is deleted
     while it pages through (Strava's pages then shift by one). So each unlisted one is asked
-    about (`client.get_activity`, at most CONFIRM_UNLISTED_MAX a sync, oldest first): deleted
-    only if Strava says it's gone, else stored as Strava has it now; one it couldn't ask about
-    stays for the next sync. Returns how many were deleted; raises LinkChangedError like the
-    sync's writes."""
+    about (`client.get_activity`, oldest first; at most CONFIRM_UNLISTED_MAX for an incremental
+    sync): deleted only if Strava says it's gone, else stored as Strava has it now. Returns how
+    many were deleted; raises LinkChangedError like the sync's writes.
+
+    If any couldn't be asked about (Strava failed, rate-limited us or refused our token), it
+    raises that error after storing what it learned (with `unlisted_removed`, how many it
+    deleted), so the sync fails and its retry asks again: the next incremental sync might not
+    cover it."""
     unseen = select(StravaActivity.strava_id).where(
         col(StravaActivity.user_id) == account.user_id,
         or_(col(StravaActivity.seen_at).is_(None), col(StravaActivity.seen_at) < seen_before),
     )
+    unseen = unseen.order_by(col(StravaActivity.start_date))
     if started_after is not None:
-        unseen = unseen.where(col(StravaActivity.start_date) > started_after)
-    candidates = list(
-        session.exec(unseen.order_by(col(StravaActivity.start_date)).limit(CONFIRM_UNLISTED_MAX))
-    )
+        unseen = unseen.where(col(StravaActivity.start_date) > started_after).limit(
+            CONFIRM_UNLISTED_MAX
+        )
+    candidates = list(session.exec(unseen))
     session.commit()  # hold nothing open across the Strava calls
     if not candidates:
         return 0
     gone: list[int] = []
     still_there: list[DetailedActivity] = []
+    failed: Exception | None = None
     for strava_id in candidates:
         try:
             still_there.append(client.get_activity(strava_id))
         except exc.ObjectNotFound:
             gone.append(strava_id)
-        except (
-            requests.RequestException,
-            exc.Fault,
-            exc.RateLimitExceeded,
-            ValidationError,
-        ) as error:
-            # Not sure, so it stays; the next sync asks again.
+        except ValidationError:
+            # Strava has it (it answered with the activity), though stravalib can't read it:
+            # kept as it was. Failing the sync would fail every retry too.
+            log.warning("strava.unlisted_check_unreadable", strava_id=strava_id)
+        except (requests.RequestException, exc.Fault, exc.RateLimitExceeded) as error:
+            # Not sure, so it stays, and the sync fails once it has stored what it did learn:
+            # its retry asks again (the next incremental sync might not cover it).
             log.warning(
                 "strava.unlisted_check_failed", strava_id=strava_id, error=type(error).__name__
             )
+            failed = error
             if _stop_fetching(error):
                 break
     removed = 0
@@ -423,6 +432,9 @@ def forget_unlisted(
             )
     if removed:
         log.info("strava.unlisted_forgotten", user_id=str(account.user_id), count=removed)
+    if failed is not None:
+        failed.unlisted_removed = removed  # type: ignore[attr-defined]  # counted by the job
+        raise failed
     return removed
 
 

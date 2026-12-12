@@ -3,6 +3,7 @@
 import datetime as dt
 import uuid
 
+from pydantic import computed_field
 from sqlmodel import Field, SQLModel
 
 
@@ -29,6 +30,9 @@ class RotationActivity(SQLModel):
     workout: str | None
     preset_name: str | None  # the name preset it was renamed with, if any
     generic_name: bool  # still named as Strava names new ones ("Morning Activity")
+    # "Garmin [device model]" when recorded on a Garmin device (Garmin's attribution, see
+    # models.strava.garmin_attribution), else None.
+    attribution: str | None = None
 
 
 class RotationDay(SQLModel):
@@ -40,6 +44,13 @@ class RotationDay(SQLModel):
     done: list[str]  # those of them done on this date
     remaining: list[str]  # those not done (yet)
     activities: list[RotationActivity]  # everything done on this date, oldest first
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def garmin_devices(self) -> list[str]:
+        """The Garmin devices this date's activities were recorded on (Garmin's attribution for
+        what's built from them, as for totals)."""
+        return sorted({a.attribution for a in self.activities if a.attribution})
 
 
 class RotationStatus(SQLModel):

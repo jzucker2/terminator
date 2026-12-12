@@ -72,9 +72,13 @@ taking back their access. With the webhook, events do both. Without it, three se
   its weather and air quality. Not being listed isn't proof on its own: an incremental sync
   misses an activity whose start was moved on Strava to before its window, and any sync can skip
   one when the user deletes another while it pages through (Strava's pages shift by one). So
-  the sync asks Strava about each one first (`GET /activities/{id}`, one request each, at most
-  50 a sync, oldest first; the rest, the newest, wait for the next): only what Strava says is gone is deleted, the rest is
-  stored as Strava has it now, and one it couldn't ask about stays for the next sync.
+  the sync asks Strava about each one first (`GET /activities/{id}`, one request each, oldest
+  first): only what Strava says is gone is deleted, and the rest is stored as Strava has it now.
+  A full sync asks about all of them; an incremental one about at most 50, and the rest (the
+  newest, still inside the next one's window) wait for the next sync. If Strava fails,
+  rate-limits the sync or refuses its token while it asks, the sync stores what it learned and
+  then fails, so its retry asks about the rest. That's one request per activity deleted on
+  Strava, from the shared quota: a mass deletion costs as many.
   Syncing again brings back what Strava still has, but not those. An activity made "Only You"
   on Strava goes too if the app can't see private ones (without `activity:read_all`). A sync
   that fails partway deletes nothing, and a full sync that resumes counts what its first attempt
@@ -168,8 +172,8 @@ token or subscription change without subscribing again, Strava's own events are 
 pushes stop until you do.
 
 On Google Cloud, if Prometheus scrapes the API, run it as one instance
-(`MAX_INSTANCES=1` in `scripts/gcp/local.env`, or `deploy.sh ... --max-instances 1` once):
-bursts of events could otherwise start a second one, and scrapes would reach either. See
+(`SCALING=1` in `scripts/gcp/local.env`, or `deploy.sh ... --scaling 1` once: exactly one,
+always): bursts of events could otherwise start a second one, and scrapes would reach either. See
 [Scraping? Run one API instance](deploy/google-cloud.md#scraping-run-one-api-instance).
 
 ## On a server (the compose stack)

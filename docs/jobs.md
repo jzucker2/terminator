@@ -68,9 +68,13 @@ once (each needs a free worker), at the cost of more Strava requests at the same
   each listing scans all of them, and full details jobs can add about 2,100 at the default
   `STRAVA_DETAILS_PER_DAY`, so lower it if job pages get slow),
   failed jobs for a year.
-- Strava webhook events belong to no user, so only superusers see them, with
+- Strava webhook events (`strava_webhook`) belong to the user whose athlete they're about, when
+  that athlete is linked here, so they show among the user's jobs too (GET /jobs, Integrations ›
+  Recent jobs). Events for athletes nobody here has linked, and the nightly syncs' own job (the
+  full syncs it queues are each user's), belong to no user: only superusers see them, with
   `all_users=true` (see [Superusers](admin.md#superusers)). Outbound webhook deliveries (`source`
-  `webhooks`) belong to the webhook's owner, like syncs.
+  `webhooks`) belong to the webhook's owner, like syncs. Integrations and Admin › Jobs show each
+  kind by its title ("Strava webhook events", "Webhooks", "Strava syncs").
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour;

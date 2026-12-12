@@ -28,7 +28,7 @@ The rules assume the scrape job is called `terminator` (`up{job="terminator"}`);
 yours isn't.
 
 **One API instance.** The alerts and the dashboard assume one API process behind the scrape
-target, as in the compose stack. With more than one (Cloud Run's `--max-instances` above 1,
+target, as in the compose stack. With more than one (Cloud Run with more than one instance,
 several replicas behind a load balancer, or several uvicorn workers), each scrape reaches one
 of them, and the numbers each counts in its own process jump between their totals:
 `http_requests_total` and the request durations, `terminator_auth_logins_total`,
@@ -47,8 +47,8 @@ Monitoring on Cloud Run). Everything else, kept in Redis or the database,
 is right whichever instance answers. See
 [Hosting on Google Cloud](../deploy/google-cloud.md#logs-and-metrics).
 
-On Cloud Run, keep to one: `MAX_INSTANCES=1` in `scripts/gcp/local.env` (every deploy sets
-it), or `scripts/gcp/deploy.sh ... --max-instances 1` once (later deploys keep it); see
+On Cloud Run, run exactly one: `SCALING=1` in `scripts/gcp/local.env` (every deploy sets
+it), or `scripts/gcp/deploy.sh ... --scaling 1` once (later deploys keep it); see
 [Scraping? Run one API instance](../deploy/google-cloud.md#scraping-run-one-api-instance). It
 matters most with the Strava webhook on: its events come in bursts, which
 can start a second instance while the maximum is above 1 (the guide's

@@ -22,8 +22,8 @@ Usage: $0 --project PROJECT --region REGION [options]
   --name NAME        prefix of every resource (default: terminator)
   --public-url URL   the address people use, if not the run.app one (as given to
                      deploy.sh; default: PUBLIC_URL= in local.env)
-  --off              unsubscribe, and turn the webhook off (the API then sleeps when idle
-                     again only after: deploy.sh ... --min-instances 0)
+  --off              unsubscribe, and turn the webhook off (with auto scaling, the API then
+                     sleeps when idle again only after: deploy.sh ... --min-instances 0)
 EOF
 }
 
@@ -89,7 +89,7 @@ if [[ -n $OFF ]]; then
   update_both --remove-env-vars=STRAVA_WEBHOOK_ENABLED,STRAVA_WEBHOOK_SUBSCRIPTION_ID
   cat <<EOF
 
-The webhook is off. To let the API sleep when idle again (cheaper):
+The webhook is off. With auto scaling, to let the API sleep when idle again (cheaper):
 
   scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME \\
     --version <the release it runs> --min-instances 0
@@ -107,9 +107,20 @@ fi
 exists run services describe "$SERVICE" --region="$REGION" ||
   die "no Cloud Run service $SERVICE: run deploy.sh first"
 
+# One API instance kept running, so Strava's events never wait for a cold start: the service's
+# minimum (--min), unless it has a fixed number of instances (deploy.sh --scaling N), which
+# already run all the time (gcloud is to refuse a minimum then).
+annotations=$(gq run services describe "$SERVICE" --region="$REGION" \
+  --format="value(metadata.annotations)") || die "couldn't read $SERVICE's scaling"
+if [[ ";$annotations;" == *";run.googleapis.com/scalingMode=manual;"* ]]; then
+  SERVICE_ONLY=()
+  kept="its fixed number of API instances runs already"
+else
+  SERVICE_ONLY=(--min=1)
+  kept="one API instance kept running"
+fi
 # On before subscribing: Strava checks the address while it subscribes.
-echo "== Turning the webhook on in $SERVICE and $WORKER (one API instance kept running)"
-SERVICE_ONLY=(--min-instances=1)
+echo "== Turning the webhook on in $SERVICE and $WORKER ($kept)"
 update_both --update-env-vars=STRAVA_WEBHOOK_ENABLED=true
 SERVICE_ONLY=()
 

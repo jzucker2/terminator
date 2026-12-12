@@ -29,7 +29,7 @@ Roughly, in `us-central1`, from Google's list prices at the time of writing (che
 | Cloud SQL, `db-g1-small` (the default), 10 GB of disk, backups | about $30 (`db-f1-micro`: about $12) |
 | Memorystore, Basic tier, 1 GB | about $36 |
 | Worker pool, 1 vCPU and 1 GiB, always on | about $28 (after Cloud Run's monthly free allowance) |
-| API service, sleeping when idle | a few dollars at most; more with one instance kept running (the [Strava webhook](#the-strava-webhook)) |
+| API service, sleeping when idle | a few dollars at most; more with one instance always running (the [Strava webhook](#the-strava-webhook), or `--scaling 1` for Prometheus: billed at Cloud Run's idle rate between requests, see [Scaling and billing](#scaling-and-billing)) |
 | Secret Manager, Artifact Registry, logs | cents |
 
 So about $70–100 a month. Memorystore and the worker pool cost the same whether anyone uses
@@ -62,17 +62,17 @@ PROJECT=my-project
 REGION=us-central1
 # NAME=terminator
 # PUBLIC_URL=https://terminator.example.com
-# MAX_INSTANCES=1
+# SCALING=1
 ```
 
 Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
 a script that uses a value from it says so first (`Using project, region from ...`). The file
-is read, never run: it takes `PROJECT`, `REGION`, `NAME`, `PUBLIC_URL` and `MAX_INSTANCES`
+is read, never run: it takes `PROJECT`, `REGION`, `NAME`, `PUBLIC_URL` and `SCALING`
 lines, comments on
 lines of their own and blank lines, and anything else stops the script. `teardown.sh` still
-asks you to confirm the project by name. `MAX_INSTANCES` is `deploy.sh`'s default for
-`--max-instances`, set on every deploy: `1` if Prometheus scrapes the app (see
-[Scraping? Run one API instance](#scraping-run-one-api-instance)).
+asks you to confirm the project by name. `SCALING` is `deploy.sh`'s default for
+`--scaling`, set on every deploy: `1` if Prometheus scrapes the app (see
+[Scaling and billing](#scaling-and-billing)).
 The examples below give `--project` and `--region` in full.
 
 ## 1. Set up, once
@@ -134,8 +134,11 @@ as the job ends. Then log in, and invite others from the Admin page.
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
 old version keeps running. Read the release notes before skipping several versions.
-`--min-instances` and `--max-instances` stay as they were unless you give them, or
-`MAX_INSTANCES` in `local.env` (before 0.34.0, every deploy set `--max-instances` back to 2).
+`--scaling`, `--min-instances` and `--max-instances` stay as they were unless you give them,
+or `SCALING` in `local.env` (before 0.34.0, every deploy set `--max-instances` back to 2). Before
+0.35.0, `--min-instances` and `--max-instances` (and `strava-webhook.sh`) set each revision's
+limits; now they set the service's, and giving one clears the revision's
+([Scaling and billing](#scaling-and-billing)).
 
 From scripts older than 0.31.0, run `setup.sh` once more before deploying: it moves
 Memorystore's CA certificate into `REDIS_URL` (the worker pool can't mount it as a file), and
@@ -209,7 +212,9 @@ scripts/gcp/strava-webhook.sh --project my-project --region us-central1
 ```
 
 It keeps one API instance running (Strava wants an answer within 2 seconds, faster than one
-starts, so this costs more: see [What it costs](#what-it-costs)), turns the webhook on in the
+starts, so this costs more: see [What it costs](#what-it-costs)): a minimum of 1 with
+autoscaling, nothing to change with `--scaling 1` ([Scaling and billing](#scaling-and-billing)).
+It turns the webhook on in the
 API and worker, subscribes your Strava app to it, and sets `STRAVA_WEBHOOK_SUBSCRIPTION_ID` so
 events for anything else are refused. Later deploys keep all of that. Add `--public-url` if
 you deployed with one.
@@ -224,7 +229,7 @@ deployment's), the script stops and says so. To turn the webhook off again:
 
 ```sh
 scripts/gcp/strava-webhook.sh --project my-project --region us-central1 --off
-scripts/gcp/deploy.sh ... --min-instances 0    # to let the API sleep when idle again
+scripts/gcp/deploy.sh ... --min-instances 0    # with auto scaling: let the API sleep again
 ```
 
 To change the token (if it leaked), turn the webhook off first: the script knows the
@@ -286,17 +291,17 @@ for it: Prometheus pulls, as it does from the compose stack.
 
 ### Scraping? Run one API instance
 
-Put it in [`local.env`](#saving-the-project-and-region), so every deploy sets it, the first
-one included:
+Run exactly one, with manual scaling ([Scaling and billing](#scaling-and-billing)): put it in
+[`local.env`](#saving-the-project-and-region), so every deploy sets it, the first one included,
 
 ```sh
-MAX_INSTANCES=1
+SCALING=1
 ```
 
-Or give it once (later deploys keep it; `--max-instances 2` goes back):
+or give it once (later deploys keep it; `--scaling auto` goes back):
 
 ```sh
-scripts/gcp/deploy.sh ... --version <the release it runs> --max-instances 1
+scripts/gcp/deploy.sh ... --version <the release it runs> --scaling 1
 ```
 
 Why: each scrape reaches whichever instance Cloud Run picks, and some numbers are counted inside each
@@ -308,25 +313,56 @@ the full details quota) is right whichever instance answers. One instance is ple
 app; if you want more, watch requests and errors in Cloud Run's own metrics (Cloud Monitoring,
 counted across instances) instead of the HTTP alerts.
 
-Scrapes also keep the service from scaling to zero (they're requests: short ones, so cheap,
-but not free). With `--min-instances 0`, a scrape that lands on a cold start may time out;
-`TerminatorDown` waits 5 minutes, so that alone doesn't fire it.
-
-**With the [Strava webhook](#the-strava-webhook) on**, one instance is always running
-(`strava-webhook.sh` sets `--min-instances 1`), which suits scraping: no scrape waits for a
-cold start, and the counters kept inside the instance aren't started afresh each time it
-would have slept. But Strava's events are requests too, and they come in bursts (an upload
-from a watch that saved up several activities, or Strava sending again after a slow answer).
-Cloud Run starts another instance when the one it has gets busy, so while `--max-instances`
-is above 1 a burst can start a second, and scrapes then reach either: with the webhook on,
-`--max-instances 1` matters more. One instance copes with a burst: it answers many requests at
-once (80 by default), and each event takes milliseconds, since its work is queued for the
-worker. The events count in `http_requests_total` like any request, and in the dashboard's
-"Strava webhook events".
+One instance, always, also means no scrape waits for a cold start, and the counters kept inside
+the instance aren't started afresh each time it would have slept. With autoscaling instead,
+even a maximum of 1 lets it sleep (a scrape that lands on a cold start may time out;
+`TerminatorDown` waits 5 minutes, so that alone doesn't fire it), and Strava's webhook events,
+which come in bursts (an upload from a watch that saved up several activities, or Strava sending
+again after a slow answer), can start a second instance whenever the maximum is above 1. One
+instance copes with a burst: it answers many requests at once (80 by default), and each event
+takes milliseconds, since its work is queued for the worker. The events count in
+`http_requests_total` like any request, and in the dashboard's "Strava webhook events".
 
 Whatever the settings, a deploy runs the old and the new revision side by side for a moment,
 so a scrape or two around it may reach the old one, and the new one's counters start from
 zero: `rate()` and `increase()` take that as a reset, and nothing fires.
+
+## Scaling and billing
+
+The API service scales one of two ways (Cloud Run's
+[manual scaling](https://cloud.google.com/run/docs/configuring/services/manual-scaling)), set
+with `deploy.sh --scaling` or `SCALING` in `local.env`, and kept by later deploys:
+
+| `--scaling` | Instances | Suits |
+| --- | --- | --- |
+| `auto` (a new service's) | Cloud Run starts them as requests come, between `--min-instances` (0 for a new service: it sleeps when idle) and `--max-instances` (2 for a new service) | No Prometheus, no webhook: the cheapest, asleep most of the time |
+| a number, such as `1` | exactly that many, always, whatever the traffic | Prometheus scraping it, and the [Strava webhook](#the-strava-webhook) |
+
+`--min-instances` and `--max-instances` are the service's limits (gcloud's `--min` and
+`--max`), for autoscaling only: `deploy.sh` refuses them with a number, which Cloud Run would
+ignore. Deploys before 0.35.0 set each revision's limits instead (the console's "Customize
+autoscaling factors"); those stay until you give `--min-instances` or `--max-instances` again
+(which clears them) or switch to a number (which ignores them). The Strava webhook needs an
+instance running all the time: `strava-webhook.sh` sets a minimum of 1 with autoscaling, and
+leaves a number alone (its instances run all the time already).
+
+**Billing: keep request-based (Cloud Run's default).** Cloud Run bills a service one of two
+ways ([billing settings](https://cloud.google.com/run/docs/configuring/billing-settings)):
+request-based charges an instance's CPU and memory only while it handles requests (plus a small
+charge per request), and an instance kept running but idle, a minimum or a manually scaled one,
+at a lower idle rate, with its CPU throttled between requests; instance-based charges the
+instance's whole life at the full rate, with its CPU always on, at a lower price per second and
+no charge per request. This API answers a few short requests a minute (pages, scrapes, Strava's
+events) and does nothing between them, since all its background work runs in the worker pool,
+so the CPU kept on would buy nothing: request-based is the cheaper one, with or without manual
+scaling. That holds with Prometheus scraping it too. Each scrape is busy for a fraction of a
+second (Cloud Run rounds each request up to 100 ms), so even every 15 seconds the instance is
+busy well under 1% of the time, and idle the rest, at the idle rate. Instance-based would bill
+all of it at the full rate: it pays off only for an instance busy most of the time. The charge
+per request is small (a scrape every 30 seconds is under 90,000 a month). The
+[scrape config](../metrics.md) suggests every 30 seconds. The scripts leave billing as Cloud Run's default; the console's Billing setting
+changes it, and Cloud Run's recommender suggests a switch if instance-based would cost you less.
+(The worker pool is billed as always on: it runs all the time.)
 
 ## Tearing it down
 

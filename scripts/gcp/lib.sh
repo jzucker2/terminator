@@ -19,10 +19,10 @@ REGION=""
 NAME=""
 # --public-url's default from local.env (public_url uses it).
 LOCAL_PUBLIC_URL=""
-# deploy.sh's --max-instances default from local.env.
-LOCAL_MAX_INSTANCES=""
-# Defaults for --project, --region, --name, --public-url and --max-instances, so they needn't
-# be typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, MAX_INSTANCES) in
+# deploy.sh's --scaling default from local.env.
+LOCAL_SCALING=""
+# Defaults for --project, --region, --name, --public-url and --scaling, so they needn't be
+# typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, SCALING) in
 # scripts/gcp/local.env, which git
 # ignores. Arguments win over it. It's read, never sourced: nothing in it runs.
 # TERMINATOR_GCP_ENV names another file.
@@ -35,8 +35,14 @@ die() {
   exit 1
 }
 
+# deploy.sh's --scaling: auto (autoscaling, within --min-instances and --max-instances), or a
+# fixed number of API instances (Cloud Run's manual scaling; 1 if Prometheus scrapes it).
+valid_scaling() {
+  [[ $1 == auto || $1 =~ ^[1-9][0-9]*$ ]]
+}
+
 # PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give, and
-# LOCAL_PUBLIC_URL and LOCAL_MAX_INSTANCES.
+# LOCAL_PUBLIC_URL and LOCAL_SCALING.
 read_local_env() {
   [[ -f $LOCAL_ENV ]] || return 0
   local line key value n=0 used=""
@@ -58,12 +64,12 @@ read_local_env() {
       REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
       NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
       PUBLIC_URL) LOCAL_PUBLIC_URL=$value ;;
-      MAX_INSTANCES)
-        [[ $value =~ ^[1-9][0-9]*$ ]] ||
-          die "$LOCAL_ENV line $n: MAX_INSTANCES must be a whole number, 1 or more"
-        LOCAL_MAX_INSTANCES=$value
+      SCALING)
+        valid_scaling "$value" ||
+          die "$LOCAL_ENV line $n: SCALING must be auto or a whole number, 1 or more"
+        LOCAL_SCALING=$value
         ;;
-      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL, MAX_INSTANCES" ;;
+      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL, SCALING" ;;
     esac
   done <"$LOCAL_ENV"
   # Said every time, so a default never acts on a project unnoticed.

@@ -105,14 +105,63 @@ async def test_a_full_sync_keeps_one_strava_skipped_while_paging(client, auth_he
     fake.activities.append(skipped)
 
 
-async def test_at_most_so_many_are_asked_about_a_sync(client, auth_headers, fake, monkeypatch):
+async def test_a_full_sync_asks_about_every_one(client, auth_headers, fake, monkeypatch):
+    """No cap: what a full sync leaves could be outside every later incremental window."""
     monkeypatch.setattr(strava, "CONFIRM_UNLISTED_MAX", 1)
     await _link(client, auth_headers, fake)
     _drop(fake, 2, 30)
-    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 1
-    assert _stored() == {1, 2}  # the oldest first; 2 waits for the next sync
-    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 1
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 2
     assert _stored() == {1}
+
+
+async def test_a_full_sync_stops_asking_when_rate_limited_and_fails(
+    client, auth_headers, fake, queue
+):
+    """It stores what it learned, then fails, so its retry asks about the rest (the next
+    incremental sync might not cover them)."""
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2, 30)
+    real = fake.get_activity
+    limited = exc.Fault("429 Too Many Requests")
+    limited.response = SimpleNamespace(status_code=429)  # type: ignore[attr-defined]
+    asked: list[int] = []
+
+    def rate_limited(activity_id, include_all_efforts=False):
+        asked.append(activity_id)
+        if activity_id == 2:
+            raise limited
+        return real(activity_id, include_all_efforts)
+
+    fake.get_activity = rate_limited
+    with pytest.raises(exc.Fault):
+        jobs.sync_strava_activities(_user_id(), full=True)
+    assert asked == [30, 2]  # oldest first, and stopped at the rate limit
+    assert _stored() == {1, 2}  # 30 went; 2 waits for the retry
+    redis = queue.connection
+    assert count(redis, counters.ACTIVITIES_REMOVED, by="full_sync") == 1
+    assert count(redis, counters.STRAVA_SYNCS, kind="full", result="error") == 1
+    fake.get_activity = real
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 1  # the retry
+    assert _stored() == {1}
+
+
+async def test_one_strava_answers_but_stravalib_cant_read_is_kept(client, auth_headers, fake):
+    """Strava has it, so it stays, and the sync doesn't fail (its retries would too)."""
+    from pydantic import ValidationError
+
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2)
+    fake.missing.discard(2)
+    real = fake.get_activity
+
+    def unreadable(activity_id, include_all_efforts=False):
+        if activity_id == 2:
+            raise ValidationError.from_exception_data("DetailedActivity", [])
+        return real(activity_id, include_all_efforts)
+
+    fake.get_activity = unreadable
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 0
+    assert _stored() == {1, 2, 30}
 
 
 async def test_an_incremental_sync_leaves_the_newest_for_the_next_window(
@@ -179,8 +228,9 @@ async def test_an_incremental_sync_keeps_one_it_couldnt_ask_about(client, auth_h
         return real(activity_id, include_all_efforts)
 
     fake.get_activity = failing
-    assert jobs.sync_strava_activities(_user_id())["removed"] == 0
-    assert _stored() == {1, 2, 30}  # not sure, so it stays; the next sync asks again
+    with pytest.raises(exc.Fault):  # fails, so its retry asks again
+        jobs.sync_strava_activities(_user_id())
+    assert _stored() == {1, 2, 30}  # not sure, so it stays
 
 
 async def test_a_sync_that_fails_partway_deletes_nothing(client, auth_headers, fake):

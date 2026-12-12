@@ -114,3 +114,19 @@ async def test_an_injurys_course_shows_it(linked):
     }
     page = (await linked.get(f"/injuries/{r.json()['id']}")).text
     assert f'<span class="attribution">{WATCH}</span>' in page
+
+
+async def test_the_rotation_shows_it(linked):
+    headers = await _api_headers(linked)
+    # None of today's activities is a workout, so all are under "Also".
+    rules = {"days": [["Back & Bis"], ["Leg Day"]]}
+    r = await linked.put("/api/v1/rotation/rules", headers=headers, json=rules)
+    assert r.is_success, r.text
+    today = (await linked.get("/api/v1/rotation", headers=headers)).json()["today"]
+    assert {a["name"]: a["attribution"] for a in today["activities"]}[
+        make_activity(1)["name"]
+    ] == WATCH
+    assert today["garmin_devices"] == [WATCH]
+    page = (await linked.get("/rotation")).text
+    assert f'<p class="attribution garmin-note">Includes data from {WATCH}.</p>' in page
+    assert f' <span class="attribution">{WATCH}</span>' in page  # beside it, under "Also"

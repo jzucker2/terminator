@@ -1719,6 +1719,7 @@ async def integrations_page(
         account=account,
         can_write=account is not None and strava.can_write(account),
         summary=summary,
+        titles=JOB_TITLES,
         job=_own_job(queue, job, user) if job else None,
     )
 

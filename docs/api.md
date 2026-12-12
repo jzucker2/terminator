@@ -196,6 +196,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   the last 60 days, it starts again from the first day.
 - Activities that count as no workout are listed under "Also"; those still named generically
   ("Morning Activity") get a rename link, to pick the preset.
+- Each day's activities carry `attribution` like any activity, and each day `garmin_devices`
+  like totals ([Garmin attribution](web-gui.md#garmin-attribution)).
 - A date counts as a rotation day when any of that day's workouts was done on it. `today` lists
   its workouts as `done` and `remaining`; until you start one, `today` is the next day and
   `tomorrow` the one after (assuming you do today's). If you do another day's workouts today,

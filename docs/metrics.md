@@ -195,7 +195,7 @@ because it always registers on prometheus_client's global registry.
 Only the API container has metrics. The worker and the migrate container never load them,
 whatever `METRICS_ENABLED` says. The API runs as a single process, so its numbers are complete; if
 it's ever run with several uvicorn workers, or as several instances behind a load balancer
-(Cloud Run's `--max-instances` above 1), each reports only its own HTTP, login and sign-up
+(Cloud Run with more than one instance), each reports only its own HTTP, login and sign-up
 counts and each scrape gets one of them. Counts kept in Redis are shared and stay right. See
 [Hosting on Google Cloud](deploy/google-cloud.md#logs-and-metrics).
 
@@ -205,9 +205,30 @@ A scrape config for Prometheus:
 scrape_configs:
   - job_name: terminator
     metrics_path: /metrics
+    scrape_interval: 30s
+    scrape_timeout: 10s
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/terminator-api-key   # the key from `make api-key`
     static_configs:
       - targets: ["api.example.com:8847"]
 ```
+
+**Every 30 seconds, with a 10-second timeout,** suits this app:
+
+- The [suggested alerts](prometheus/index.md) look back at least 5 minutes, and the
+  dashboard's panels use Grafana's `$__rate_interval` (at least four scrapes). Every 30 seconds
+  gives each 5-minute window 10 samples. Don't go above 60 seconds: a 5-minute window would have
+  too few for `rate()` to be dependable.
+- Scraping more often shows nothing new. The counters move only when something happens (a
+  sync, a login), and nothing an alert watches changes within seconds.
+- Each scrape costs the app work: five Postgres queries, two of them counts over every stored
+  activity (`terminator_activities`, `terminator_activities_missing_details`), which grow with
+  the table, and a few Redis reads. Every 10 seconds is three times the work of every 30 for the
+  same picture. Checking the API key is cheap (one hash and a lookup).
+- A scrape normally answers in well under a second, so 10 seconds (Prometheus's default) leaves
+  plenty of room for a slow database. On Cloud Run scaled to one instance there's no cold start.
+  With autoscaling from zero, a scrape that wakes the API may time out, but the next one gets
+  the warm instance, and `TerminatorDown` waits 5 minutes.
+- On Cloud Run, each scrape is also a billed request (a short one; see
+  [Scaling and billing](deploy/google-cloud.md#scaling-and-billing)).
