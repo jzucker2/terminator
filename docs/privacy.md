@@ -18,7 +18,7 @@ The page is written from what the app does, and shows only what applies to the s
   configured and only for users who turned the lookups on), and users' own webhooks;
 - how long it's kept, and deleting it ([Deleting an account](accounts.md#deleting-an-account),
   [Unlinking Strava](accounts.md#unlinking-strava)), including when activities deleted on Strava,
-  and access taken back on Strava's side, reach the server: within a day, at the next sync, or
+  and access taken back on Strava's side, reach the server: within a day, soon after the next sync, or
   not until the user unlinks, following the Strava webhook and the settings in
   [Without the webhook](strava-webhook.md#without-the-webhook).
 

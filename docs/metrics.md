@@ -229,9 +229,9 @@ scrape_configs:
   too few for `rate()` to be dependable.
 - Scraping more often shows nothing new. The counters move only when something happens (a
   sync, a login), and nothing an alert watches changes within seconds.
-- Each scrape costs the app work: six Postgres queries, two of them counts over every stored
-  activity (`terminator_activities`, `terminator_activities_missing_details`), which grow with
-  the table, and a few Redis reads. Every 10 seconds is three times the work of every 30 for the
+- Each scrape costs the app work: six Postgres queries (five with `STRAVA_FORGET_UNLISTED` off),
+  two of them counts over every stored activity (`terminator_activities`,
+  `terminator_activities_missing_details`), which grow with the table, and a few Redis reads. Every 10 seconds is three times the work of every 30 for the
   same picture. Checking the API key is cheap (one hash and a lookup).
 - A scrape normally answers in well under a second, so 10 seconds (Prometheus's default) leaves
   plenty of room for a slow database. On Cloud Run scaled to one instance there's no cold start.

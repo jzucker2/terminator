@@ -125,7 +125,8 @@ def check_unlisted_activities(user_id: str) -> dict[str, int]:
 # the first worker maintenance run after NIGHTLY_SYNC_HOUR in the server's
 # TIMEZONE queues one `nightly_syncs` job a day (a Redis key per local date, as for the details
 # trickle), which queues a full sync of every linked account: with STRAVA_FORGET_UNLISTED each
-# deletes what Strava no longer has, and with STRAVA_UNLINK_IF_REVOKED finds a revoked grant.
+# marks what Strava no longer lists (and a deletion check deletes what Strava confirms is
+# gone), and with STRAVA_UNLINK_IF_REVOKED finds a revoked grant.
 NIGHTLY_SYNC_HOUR = 2
 
 

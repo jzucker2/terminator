@@ -23,8 +23,8 @@ LOCAL_PUBLIC_URL=""
 LOCAL_SCALING=""
 # Defaults for --project, --region, --name, --public-url and --scaling, so they needn't be
 # typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, SCALING) in
-# scripts/gcp/local.env, which git
-# ignores. Arguments win over it. It's read, never sourced: nothing in it runs.
+# scripts/gcp/local.env, which git ignores. Arguments win over it. It's read, never sourced:
+# nothing in it runs.
 # TERMINATOR_GCP_ENV names another file.
 LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
 # The rest of the arguments, for the script to read (common_args fills it).

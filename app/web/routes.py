@@ -2348,8 +2348,8 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "strava_nightly_syncs": (
         "Nightly syncs",
         "If turned on (STRAVA_NIGHTLY_SYNCS) while the Strava webhook is off, each night from "
-        "2am, queues a full sync of every linked account, which deletes what was deleted on "
-        "Strava.",
+        "2am, queues a full sync of every linked account (with STRAVA_FORGET_UNLISTED, what they "
+        "don't find is checked and deleted if Strava says it's gone).",
     ),
     "strava_unlisted": (
         "Strava deletion checks",

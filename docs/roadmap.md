@@ -176,9 +176,9 @@ Bigger features, roughly in order:
   - Activities deleted on Strava go within 48 hours (section 6.3), and a revoke from Strava's
     side within 30 days (7.4), without the webhook too, once a server turns on three settings
     (all off by default, since each deletes data or costs Strava quota on its own): what syncs
-    no longer find is checked with Strava and deleted if it's gone (`STRAVA_FORGET_UNLISTED`), a sync refused by
-    Strava checks for a revoke (`STRAVA_UNLINK_IF_REVOKED`), and a full sync of every account runs
-    each night (`STRAVA_NIGHTLY_SYNCS`). See
+    no longer find is checked with Strava and deleted if it's gone (`STRAVA_FORGET_UNLISTED`), a
+    sync refused by Strava checks for a revoke (`STRAVA_UNLINK_IF_REVOKED`), and a full sync of
+    every account runs each night (`STRAVA_NIGHTLY_SYNCS`). See
     [Without the webhook](strava-webhook.md#without-the-webhook).
   - Garmin's attribution (4.4), as Garmin's API brand guidelines ask: "Garmin [device model]"
     under an activity's title and name in lists, on totals built from Garmin devices' data, and

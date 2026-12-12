@@ -468,7 +468,10 @@ def check_unlisted(session: Session, user_id: uuid.UUID) -> dict[str, int]:
             if readable_not:
                 session.exec(
                     update(StravaActivity)
-                    .where(col(StravaActivity.strava_id).in_(readable_not))
+                    .where(
+                        col(StravaActivity.user_id) == row.user_id,
+                        col(StravaActivity.strava_id).in_(readable_not),
+                    )
                     .values(unlisted_at=None, seen_at=datetime.now(UTC))
                 )
             if gone:

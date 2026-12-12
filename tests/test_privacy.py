@@ -65,7 +65,7 @@ async def test_injuries_are_named_as_kept_and_never_sent(client):
     [
         (True, False, False, False, "within a day", "does the same, within a day"),
         (False, True, True, True, "within a day", "does the same, within a day"),
-        (False, False, True, True, "next time your activities sync", "at the next sync"),
+        (False, False, True, True, "soon after the next time your activities", "at the next sync"),
         (False, True, False, False, "stay here until you unlink", "doesn't delete anything"),
         (False, False, False, False, "stay here until you unlink", "doesn't delete anything"),
     ],

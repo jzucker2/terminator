@@ -80,8 +80,9 @@ taking back their access. With the webhook, events do both. Without it, three se
   rate-limits it or refuses its token, it fails after saving, and its retry carries on with
   what's still marked; an error about one activity leaves that one marked and moves on, and once
   through the job fails so its retries (after 1, 15 and 60 minutes) ask about those again.
-  `terminator_activities_unlisted` counts what's waiting ([Metrics](metrics.md)). The sync itself never fails over any of this. That's one request per
-  activity deleted on Strava, from the shared quota: a mass deletion costs as many.
+  `terminator_activities_unlisted` counts what's waiting ([Metrics](metrics.md)). The sync
+  itself never fails over any of this. That's one request per activity deleted on Strava, from
+  the shared quota: a mass deletion costs as many.
   Syncing again brings back what Strava still has, but not those. An activity made "Only You"
   on Strava goes too if the app can't see private ones (without `activity:read_all`). A sync
   that fails partway marks nothing, and a full sync that resumes counts what its first attempt
@@ -100,7 +101,7 @@ taking back their access. With the webhook, events do both. Without it, three se
   everyone's activities fresh.
 
 ````{important}
-**Without the webhook, Strava's API Policy needs all three.** Syncs alone delete only what they
+**Without the webhook, Strava's API Policy needs all three.** Syncs alone check only what they
 cover: an incremental sync looks back a week, and a user who never syncs again keeps whatever
 they deleted on Strava. Only a nightly full sync (or the webhook) meets the 48 hours and 30
 days. Turn them on in the server's environment and restart the API and the worker:
@@ -127,8 +128,8 @@ access taken back on Strava, and whether that meets Strava's API Policy.
 
 The privacy page follows these settings: deletions and revokes on Strava reach the app "within
 a day" with the webhook, or with the nightly syncs and the setting that acts on what they find;
-"at the next sync" with that setting alone; and otherwise it says they don't, until the user
-unlinks.
+with that setting alone, deletions "soon after the next time your activities sync" and revokes
+"at the next sync"; and otherwise it says they don't, until the user unlinks.
 
 `terminator_strava_nightly_syncs_enabled` is 1 while the nightly syncs run
 ([Metrics](metrics.md)), and the suggested alert `TerminatorNightlySyncsNotStarting`
