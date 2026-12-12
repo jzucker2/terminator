@@ -95,3 +95,22 @@ def require_api_key(scope: ApiKeyScope) -> Callable[..., Awaitable[ApiKey]]:
         return row
 
     return dependency
+
+
+def login_or_api_key(scope: ApiKeyScope) -> Callable[..., Awaitable[User]]:
+    """A dependency for routes a machine may call on its owner's behalf: the user logged in
+    by an access token, or the owner of an API key with `scope` (a key is told apart by its
+    `tk_` start). The key stands in for its owner only on routes that use this."""
+
+    # The bearer token comes through oauth2_scheme, so /docs shows the route as needing it.
+    async def dependency(session: SessionDep, token: TokenDep) -> User:
+        token = token.strip()
+        if api_keys.split_key(token) is None:
+            return (await get_current_login(session, token)).user
+        row = await api_keys.authenticate(session, token, scope)
+        user = await session.get(User, row.user_id) if row is not None else None
+        if user is None:
+            raise CREDENTIALS_ERROR
+        return user
+
+    return dependency

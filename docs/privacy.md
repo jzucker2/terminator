@@ -10,7 +10,9 @@ The page is written from what the app does, and shows only what applies to the s
 
 - what's kept: the account, what comes from Strava, weather and air quality (named only when
   the server has them configured), injuries and their check-ins (health information: only for
-  the user, never sent anywhere, webhooks included), phone app devices, webhooks, cookies, and
+  the user, never sent anywhere, webhooks included), body measurements from Apple Health or
+  added by hand (health information too, kept the same way), phone app devices, webhooks,
+  cookies, and
   the server's own
   records (request logs with addresses, login failure counts, monitoring totals);
 - who sees it: only the user, plus what superusers see in Admin and whoever runs the server;

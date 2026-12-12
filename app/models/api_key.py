@@ -14,6 +14,8 @@ class ApiKeyScope(StrEnum):
     never stand in for a user's login."""
 
     metrics = "metrics"  # scrape GET /metrics
+    # send Apple Health samples (POST /apple-health/samples) as its owner; nothing else
+    apple_health = "apple_health"
 
 
 # Scopes only a superuser's key may hold. A key with one stops working if its owner stops

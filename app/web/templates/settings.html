@@ -240,7 +240,7 @@
 {% if user.is_superuser %}
 <section class="card" id="api-keys">
   <h2>API keys</h2>
-  <p class="muted">For machines, such as Prometheus scraping <code>/metrics</code>. Only superusers see this.</p>
+  <p class="muted">For machines, such as Prometheus scraping <code>/metrics</code>. Only superusers see this. Everyone makes keys for Apple Health on <a href="/integrations#apple-health">Integrations</a>.</p>
   {% if new_key %}
   <div class="flash ok">
     <p>New key <strong>{{ new_key_name }}</strong>. Copy it now: it won't be shown again.</p>
@@ -251,7 +251,7 @@
   <form method="post" action="/settings/api-keys" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <label>Name <input type="text" name="name" maxlength="100" placeholder="prometheus" required></label>
-    {% for s in scopes %}<label class="check"><input type="checkbox" name="scopes" value="{{ s }}" checked> {{ s }}</label>{% endfor %}
+    {% for s in scopes %}<label class="check"><input type="checkbox" name="scopes" value="{{ s }}"{% if s in default_scopes %} checked{% endif %}> {{ s }}</label>{% endfor %}
     <label>Expires after <input type="number" name="days" min="1" placeholder="never" class="short"> days</label>
     <button type="submit">Create key</button>
   </form>

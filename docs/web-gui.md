@@ -87,8 +87,11 @@ Your own picture in place of the initials is on the [roadmap](roadmap.md).
 
 ## Integrations
 
-Integrations is where your activities come from, a section for each source. Strava is the
-only one so far; Apple Health is planned and will get its section here. In Strava's
+Integrations is where your data comes from, a section for each source: Strava for
+activities, Apple Health for body measurements. In Apple Health's section you make keys for
+a Shortcut (or an app that exports Health data) to send measurements with, and revoke them
+(see [Apple Health](apple-health.md)); the measurements are on the **Measurements** page. In
+Strava's
 section you link your account (you're sent to Strava to approve access, then back), allow
 editing activities, start a sync (recent activities, or a full one of everything) and watch
 it run, or unlink it, which revokes our access at Strava and deletes everything synced from

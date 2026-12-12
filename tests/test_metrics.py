@@ -639,3 +639,46 @@ async def test_metrics_serves_responses_rate_limits_and_429s(
         'terminator_strava_rate_limit_used{component="api",scope="read",window="daily"} 300.0'
         in body
     )
+
+
+async def test_apple_health_samples_are_counted_by_result(metrics_app, mclient, scrape_headers):
+    """Counts only: every result starts at 0, and an upload adds what happened to each."""
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    for result in ("stored", "updated", "unchanged", "deleted", "refused"):
+        assert (
+            f'terminator_apple_health_samples_total{{component="api",result="{result}"}} 0.0'
+            in body
+        )
+    import fakeredis
+
+    from app.worker.queue import get_redis
+
+    redis = fakeredis.FakeRedis()
+    metrics_app.dependency_overrides[get_redis] = lambda: redis  # for login rate limits
+    await mclient.post(
+        "/api/v1/auth/register", json={"email": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    login = await mclient.post(
+        "/api/v1/auth/login", data={"username": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    def sample(id: str, value: float) -> dict[str, object]:
+        return {"id": id, "type": "weight", "value": value, "date": "2026-12-01T08:00:00Z"}
+
+    upload = "/api/v1/apple-health/samples"
+    await mclient.post(upload, headers=headers, json={"samples": [sample("a", 70), sample("b", 0)]})
+    await mclient.post(
+        upload,
+        headers=headers,
+        json={"samples": [sample("a", 70), sample("c", 71)], "deleted": ["a"]},
+    )
+
+    def count(result: str) -> float | None:
+        return _sample(
+            metrics_app, "terminator_apple_health_samples_total", component="api", result=result
+        )
+
+    # The second upload deletes "a" first, so sending it again stores it anew.
+    assert (count("stored"), count("updated"), count("unchanged")) == (3, 0, 0)
+    assert (count("deleted"), count("refused")) == (1, 1)

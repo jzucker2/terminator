@@ -314,6 +314,14 @@ svg.chart .s5, .swatch.s5 { fill: var(--series-5); background: var(--series-5); 
 svg.chart .s-other, .swatch.s-other { fill: var(--series-other); background: var(--series-other); }
 svg.chart g.stack:hover path { opacity: 0.8; }
 svg.chart g.stack path:hover { opacity: 1; }
+/* Line charts (measurements): a 2px line, 8px dots ringed in the card's colour, and a wider
+   invisible circle around each so its tooltip is easy to reach. */
+svg.chart .line { fill: none; stroke: var(--bar); stroke-width: 2; stroke-linejoin: round; }
+svg.chart .dot { fill: var(--bar); stroke: var(--card); stroke-width: 2; }
+svg.chart .hit { fill: transparent; }
+svg.chart g.point:hover .dot { fill: var(--accent); }
+.spans { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0 0 0.75rem; }
+.spans [aria-current] { font-weight: 600; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; list-style: none; padding: 0; margin: -0.5rem 0 1rem; font-size: 0.9rem; }
 .legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
 .swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; }

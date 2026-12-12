@@ -2,9 +2,21 @@
 
 Bigger features, roughly in order:
 
-- [ ] **Apple Health** as a second data source: its own `apple_health_*` tables, service, routes
-  and jobs, mirroring Strava (see AGENTS.md), and a decision on how `/activities`, `/count` and
-  `/totals` combine sources.
+- [x] **Apple Health body measurements** (0.36.0): weight, waist, body fat, lean body mass, BMI
+  and height, sent from the iPhone (`POST /apple-health/samples`, with a login or a user's own
+  `apple_health` key from Integrations) or added by hand, on the Measurements page with a chart
+  per kind. Kinds live in one registry (`app/models/apple_health.py` `KINDS`), so adding one
+  needs no migration. See [Apple Health](apple-health.md).
+- [ ] **Apple Health step counts**: a day's total per day rather than every sample (Health
+  records steps in many small samples, from the phone and the watch at once, and Health's own
+  total removes the overlap, so the phone should send daily totals, from
+  `HKStatisticsCollectionQuery`), in a table of their own (`apple_health_daily`, a user, a
+  date and a value per kind), a chart on Measurements or a page of their own, and perhaps
+  beside the week's activities on Home.
+- [ ] **Apple Health from the phone app**: once the iOS app exists, it reads HealthKit with an
+  anchored query and sends new samples and deletions with its login, in the background.
+- [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a
+  decision on how `/activities`, `/count` and `/totals` combine sources (see AGENTS.md).
 - [x] **Totals split by sport** (0.10.0): with all sports shown, the Totals page stacks each bar by
   sport, with a legend and the same numbers as a table.
 - [x] **Activity list columns** (0.10.0): pick which columns the activity lists show, and their

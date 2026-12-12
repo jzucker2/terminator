@@ -46,7 +46,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.api.deps import QueueDep, SessionDep, require_api_key
-from app.core import counters
+from app.core import apple_health_events, counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
 from app.services import server_settings, strava_metrics, webhooks
@@ -72,6 +72,7 @@ WORKER = counters.WORKER
 AUTH_VIAS = ("web", "api", "device", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
+APPLE_HEALTH_RESULTS = apple_health_events.RESULTS
 # Requests that match no route (404s, scanners) are all labelled handler="none" by the
 # instrumentator; the raw path would make a new time series for every URL anyone tries.
 UNMATCHED = "none"
@@ -225,6 +226,15 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Recorded through app.core.apple_health_events: counts only, never values or kinds.
+        self.apple_health_samples = Counter(
+            "apple_health_samples",
+            "Apple Health samples received, by result (stored: new, updated, unchanged, "
+            "deleted, refused)",
+            ["component", "result"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
         # Gauges with a `state` label only where the states don't overlap, so summing over
         # it means something; a subset (superusers, activities missing details) is its own.
         self.users = Gauge(
@@ -324,6 +334,8 @@ class Metrics:
             self.signups.labels(API, result)
         for by in ("self", "admin"):
             self.logouts_everywhere.labels(API, by)
+        for result in APPLE_HEALTH_RESULTS:
+            self.apple_health_samples.labels(API, result)
         # The Strava webhook's refusals too, so TerminatorStravaWebhookRefused sees the first.
         settings = get_settings()
         if settings.strava_webhook_enabled:

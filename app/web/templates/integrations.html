@@ -2,7 +2,7 @@
 {% block title %}Integrations{% endblock %}
 {% block content %}
 <h1>Integrations <a class="docs-link" href="{{ docs_url('web-gui', 'integrations') }}" target="_blank" rel="noopener" title="More about integrations in the docs (opens in a new tab)">Docs</a></h1>
-<p class="muted">Where your activities come from. Each one has its section here.</p>
+<p class="muted">Where your data comes from: activities from Strava, body measurements from Apple Health. Each one has its section here.</p>
 <section class="card" id="strava">
   <h2>Strava</h2>
   {% if account %}
@@ -28,6 +28,54 @@
   {% else %}
   <p>Link your Strava account to sync your activities and gear. You'll be sent to Strava to approve access, then back here.</p>
   <p><a class="strava-connect" href="/integrations/strava/connect"><img src="{{ static_url('strava-connect.svg') }}" alt="Connect with Strava" width="237" height="48"></a></p>
+  {% endif %}
+</section>
+
+<section class="card" id="apple-health">
+  <h2>Apple Health</h2>
+  <p>Body measurements (weight, waist, body fat and a few more) from Apple Health, shown on <a href="/measurements">Measurements</a>. Apple Health can't be reached from the web, so something on your iPhone sends them: a Shortcut, or an app that exports Health data, with a key from here. <a href="{{ docs_url('apple-health', 'sending-from-your-iphone') }}" target="_blank" rel="noopener">How to set it up</a>.</p>
+  <dl class="stats">
+    <div><dt>Send to</dt><dd><code>{{ health_url }}</code></dd></div>
+  </dl>
+  {% if new_health_key %}
+  <div class="flash ok">
+    <p>New key <strong>{{ new_health_key_name }}</strong>. Copy it now: it won't be shown again.</p>
+    <input class="key" type="text" value="{{ new_health_key }}" readonly>
+  </div>
+  {% endif %}
+  {% if health_key_error %}<p class="flash error">{{ health_key_error }}</p>{% endif %}
+  {% if health_keys %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Key</th><th>Prefix</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {% for k in health_keys %}
+    <tr>
+      <td>{{ k.name }}</td>
+      <td><code>{{ k.prefix }}</code></td>
+      <td class="nowrap">{{ k.created_at | local }}</td>
+      <td class="nowrap">{{ k.last_used_at | local }}</td>
+      <td>
+        <form method="post" action="/integrations/apple-health/keys/{{ k.id }}/revoke">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small danger" data-confirm="Revoke {{ k.name }}?" data-confirm-detail="Anything using it can't send samples any more. Measurements already sent stay." data-confirm-button="Revoke">Revoke</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% if health_keys | length < health_key_max %}
+  <form method="post" action="/integrations/apple-health/keys" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Name <input type="text" name="name" maxlength="100" placeholder="iPhone Shortcut" required></label>
+    <button type="submit">Create key</button>
+  </form>
+  <p class="hint muted">A key can only send Apple Health samples as you: it can't read anything or log in.</p>
+  {% else %}
+  <p class="muted">You have the most keys allowed ({{ health_key_max }}). Revoke one to make another.</p>
   {% endif %}
 </section>
 

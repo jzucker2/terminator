@@ -372,3 +372,95 @@ def route_shape(encoded: str | None, size: float = 480.0, pad: float = 12.0) -> 
     coords = [((x - min_x) * scale + pad, (y - min_y) * scale + pad) for x, y in xy]
     path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in coords)
     return RouteShape(width=width, height=height, path=path, start=coords[0], end=coords[-1])
+
+
+# --- Body measurements (app.models.apple_health) ---------------------------------------
+
+
+def measurement_unit(quantity: str, units: str = METRIC) -> str:
+    """The unit a quantity is shown (and typed) in, for the user's `units`: one of
+    app.models.apple_health.UNITS."""
+    if quantity == "mass":
+        return "lb" if units == IMPERIAL else "kg"
+    if quantity == "length":
+        return "in" if units == IMPERIAL else "cm"
+    if quantity == "fraction":
+        return "%"
+    return "count"
+
+
+def measurement(value: float | None, quantity: str, factor: float, units: str = METRIC) -> str:
+    """A stored measurement as shown: 72.5 kg, 159.8 lb, 81.0 cm, 18.5%, 23.4. `factor`
+    turns the shown unit into the stored one (UNITS[quantity][unit])."""
+    if value is None:
+        return DASH
+    shown = value / factor
+    unit = measurement_unit(quantity, units)
+    if unit == "%":
+        return f"{shown:.1f}%"
+    if unit == "count":
+        return f"{shown:.1f}"
+    return f"{shown:,.1f} {unit}"
+
+
+@dataclass(frozen=True)
+class Dot:
+    x: float
+    y: float
+    title: str  # tooltip
+
+
+@dataclass(frozen=True)
+class LineChart:
+    width: float
+    height: float
+    path: str  # SVG path data through the dots, oldest first
+    dots: list[Dot]
+    top: float  # y of the highest value's grid line
+    baseline: float  # y of the lowest value's grid line
+    max_label: str
+    min_label: str
+    start_label: str  # under the left end
+    end_label: str  # under the right end
+
+
+def line_chart(
+    points: Sequence[tuple[datetime, float]],
+    fmt: Callable[[float], str],
+    when: Callable[[datetime], str],
+) -> LineChart | None:
+    """A line through (time, value) points, oldest first, spaced by time; `fmt` formats a
+    value and `when` a time, for the labels and tooltips."""
+    if not points:
+        return None
+    width, height, pad = MIN_WIDTH, CHART_HEIGHT, 12.0
+    top, baseline = 28.0, height - LABEL_SPACE
+    low, high = min(v for _, v in points), max(v for _, v in points)
+    span = (high - low) or abs(high) * 0.1 or 1.0
+    if high == low:
+        low, high = low - span / 2, high + span / 2
+    start, end = points[0][0], points[-1][0]
+    seconds = (end - start).total_seconds()
+
+    def x(t: datetime) -> float:
+        if seconds <= 0:
+            return width / 2
+        return pad + (t - start).total_seconds() / seconds * (width - 2 * pad)
+
+    def y(v: float) -> float:
+        return baseline - (v - low) / (high - low) * (baseline - top)
+
+    dots = [Dot(x(t), y(v), f"{when(t)}: {fmt(v)}") for t, v in points]
+    path = "M" + " L".join(f"{d.x:.1f},{d.y:.1f}" for d in dots)
+    return LineChart(
+        width=width,
+        height=height,
+        path=path,
+        dots=dots,
+        top=top,
+        baseline=baseline,
+        max_label=fmt(high),
+        min_label=fmt(low),
+        start_label=when(start),
+        end_label=when(end),
+    )

@@ -103,8 +103,14 @@ make delete-user email=ada@example.com yes=1   # in development
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only
-where their scope is accepted; they never stand in for a user's login. The only scope today is
-`metrics` (scrape `GET /metrics`), and only a superuser can own a key with it.
+where their scope is accepted; they never stand in for a user's login. There are two scopes:
+
+- `metrics` (scrape `GET /metrics`): only a superuser can own a key with it. These are the
+  keys this section is about.
+- `apple_health` (send samples to `POST /apple-health/samples` as the key's owner, and nothing
+  else): every user makes and revokes their own, up to five, on Integrations (see
+  [Apple Health](apple-health.md#sending-from-your-iphone)). They're listed here too, with
+  everyone's keys.
 
 On a server running the published image, from the folder with `compose.yaml` (`-T` lets
 `KEY=$(...)` capture the key):
