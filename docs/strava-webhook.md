@@ -60,30 +60,32 @@ taking back their access. With the webhook, events do both. Without it, three se
 
 | Setting | What it does |
 | --- | --- |
-| `STRAVA_FORGET_UNLISTED` | Syncs delete what Strava no longer lists |
+| `STRAVA_FORGET_UNLISTED` | What syncs don't list is checked with Strava, and deleted if gone |
 | `STRAVA_UNLINK_IF_REVOKED` | A sync refused as if revoked unlinks, once Strava confirms it |
 | `STRAVA_NIGHTLY_SYNCS` | A full sync of every linked account each night |
 
-- **`STRAVA_FORGET_UNLISTED=true`: every sync deletes what Strava no longer lists**, once it
-  has listed everything it covers: a full sync, any of the athlete's activities; an incremental
-  one, those that started within its window (since 7 days before the last sync). Each activity
-  remembers when Strava last showed it to us (`seen_at`); what the sync didn't see, and Strava
-  confirms is gone, goes, with everything tied to it here: its local name and preset rename,
-  its weather and air quality. Not being listed isn't proof on its own: an incremental sync
-  misses an activity whose start was moved on Strava to before its window, and any sync can skip
-  one when the user deletes another while it pages through (Strava's pages shift by one). So
-  the sync asks Strava about each one first (`GET /activities/{id}`, one request each, oldest
-  first): only what Strava says is gone is deleted, and the rest is stored as Strava has it now.
-  A full sync asks about all of them; an incremental one about at most 50, and the rest (the
-  newest, still inside the next one's window) wait for the next sync. If Strava fails,
-  rate-limits the sync or refuses its token while it asks, the sync stores what it learned and
-  then fails, so its retry asks about the rest. That's one request per activity deleted on
-  Strava, from the shared quota: a mass deletion costs as many.
+- **`STRAVA_FORGET_UNLISTED=true`: what a sync doesn't list is checked, and deleted if Strava
+  says it's gone.** Once a sync has listed everything it covers (a full sync, all of the
+  athlete's activities; an incremental one, those that started within its window, since 7 days
+  before the last sync), it marks each stored activity it didn't see. Each activity remembers
+  when Strava last showed it to us (`seen_at`), and when a sync first didn't (`unlisted_at`).
+  Not being listed isn't proof on its own: an incremental sync misses an activity whose start
+  was moved on Strava to before its window, and any sync can skip one when the user deletes
+  another while it pages through (Strava's pages shift by one). So a job of its own,
+  `check_unlisted_activities` ("Strava deletion checks"), queued after the sync, one per user at
+  a time, asks Strava about each marked activity (`GET /activities/{id}`, one request each,
+  oldest first): what Strava says is gone is deleted, with everything tied to it here (its
+  local name and preset rename, its weather and air quality); the rest is stored as Strava has
+  it now, which clears the mark. It saves what it learned every 20 activities. If Strava
+  rate-limits it or refuses its token, it fails after saving, and its retry carries on with
+  what's still marked; an error about one activity leaves that one marked for the next check
+  (after the next sync). The sync itself never fails over any of this. That's one request per
+  activity deleted on Strava, from the shared quota: a mass deletion costs as many.
   Syncing again brings back what Strava still has, but not those. An activity made "Only You"
   on Strava goes too if the app can't see private ones (without `activity:read_all`). A sync
-  that fails partway deletes nothing, and a full sync that resumes counts what its first attempt
+  that fails partway marks nothing, and a full sync that resumes counts what its first attempt
   listed. Deleted activities are counted in `terminator_activities_removed_total`, by what found
-  them ([Metrics](metrics.md)). Off, syncs only add and update.
+  them ([Metrics](metrics.md)). Off, syncs only add and update, and mark nothing.
 - **`STRAVA_UNLINK_IF_REVOKED=true`: a sync refused by Strava checks for a revoke**: if listing
   or refreshing the token fails as a revoked grant would, the app asks Strava (`GET /athlete`),
   and if Strava confirms it, unlinks the athlete and deletes everything synced from Strava, as

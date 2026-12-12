@@ -179,11 +179,15 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     # current one counts as missing, so backfills and the nightly trickle fetch them again.
     # Internal, like details_gone_at: not in the API.
     details_version: int | None = None
-    # When Strava last showed it to us (a sync listing it, full details, an edit's answer). A
-    # finished sync deletes the activities in what it covered that Strava didn't list (deleted
-    # or made private there), as Strava's API Policy asks: see `forget_unlisted` in
-    # services/strava.py. None for rows stored before 0.35.0, until a sync lists them.
+    # When Strava last showed it to us (a sync listing it, full details, an edit's answer). With
+    # STRAVA_FORGET_UNLISTED, a finished sync marks the activities in what it covered that
+    # Strava didn't list (`unlisted_at`), and a job deletes those Strava confirms are gone, as
+    # its API Policy asks: see `mark_unlisted` and `check_unlisted` in services/strava.py. None
+    # for rows stored before 0.35.0, until a sync lists them.
     seen_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # When a sync first didn't list it, until Strava is asked (`check_unlisted`) or shows it
+    # again (any upsert clears it). Internal: not in the API.
+    unlisted_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class GearKind(StrEnum):

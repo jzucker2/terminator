@@ -60,8 +60,6 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
                 )
             except Exception as error:
                 session.rollback()
-                if removed := getattr(error, "unlisted_removed", 0):  # before it failed
-                    counters.add(redis, counters.ACTIVITIES_REMOVED, removed, by=f"{kind}_sync")
                 if not strava.grant_revoked(error) or not strava.forget_if_revoked(
                     session, uuid.UUID(user_id)
                 ):
@@ -74,8 +72,45 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
         raise
     outcome = "aborted" if "aborted" in result else "done"
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
-    if result.get("removed"):
-        counters.add(redis, counters.ACTIVITIES_REMOVED, result["removed"], by=f"{kind}_sync")
+    if result.get("unlisted"):
+        queue_unlisted_check(get_queue(), user_id)
+    return result
+
+
+def strava_unlisted_key(user_id: uuid.UUID | str) -> str:
+    """Redis key that allows one queued or running unlisted-activity check per user."""
+    return f"strava:unlisted:{user_id}"
+
+
+def queue_unlisted_check(queue: Queue, user_id: uuid.UUID | str) -> bool:
+    """Queue a check of the user's unlisted activities (check_unlisted_activities), unless one
+    is queued or running already (it gets to what this sync marked too). Returns whether it
+    queued one."""
+    return enqueue_once(
+        queue,
+        strava_unlisted_key(user_id),
+        check_unlisted_activities,
+        str(user_id),
+        user_id=user_id,
+        retry=SYNC_RETRY,
+    ).created
+
+
+def check_unlisted_activities(user_id: str) -> dict[str, int]:
+    """Ask Strava about the activities a sync didn't list (strava.check_unlisted), and delete
+    those it confirms are gone. Queued by a sync that marked some, only while
+    STRAVA_FORGET_UNLISTED is on (and it checks again when it runs). A rate limit or refused
+    token fails it after storing what it learned; its retry carries on with what's left."""
+    redis = followups.counter_redis()
+    try:
+        with sync_session() as session:
+            result = strava.check_unlisted(session, uuid.UUID(user_id))
+    except Exception as error:
+        if removed := getattr(error, "unlisted_removed", 0):  # before it stopped
+            counters.add(redis, counters.ACTIVITIES_REMOVED, removed, by="sync")
+        raise
+    if result["removed"]:
+        counters.add(redis, counters.ACTIVITIES_REMOVED, result["removed"], by="sync")
     return result
 
 
@@ -182,6 +217,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     for func, kind in (
         (sync_strava_activities, ("strava", "strava_sync")),
         (nightly_syncs, ("strava", "strava_nightly_syncs")),
+        (check_unlisted_activities, ("strava", "strava_unlisted")),
         (handle_strava_event, ("strava", "strava_webhook")),
         (followups.fetch_weather, ("nws", "weather")),
         (followups.fetch_air_quality, ("airnow", "air_quality")),

@@ -2351,6 +2351,11 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "2am, queues a full sync of every linked account, which deletes what was deleted on "
         "Strava.",
     ),
+    "strava_unlisted": (
+        "Strava deletion checks",
+        "If turned on (STRAVA_FORGET_UNLISTED), asks Strava about each activity a sync didn't "
+        "list, one call each, and deletes those Strava says are gone.",
+    ),
     "strava_webhook": ("Strava webhook events", "One activity created, changed or deleted."),
     "weather": (
         "Weather",

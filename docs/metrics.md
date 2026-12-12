@@ -100,8 +100,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     `result` `handled` or `error`.
   - `terminator_activities_new_total`: new activities stored, from syncs and Strava webhook events.
   - `terminator_activities_removed_total{by}`: stored activities deleted because Strava no longer
-    has them (deleted there, or made private), by what found it: `full_sync` or
-    `incremental_sync` (only with `STRAVA_FORGET_UNLISTED`), or `webhook`.
+    has them (deleted there, or made private), by what found it: `sync` (the
+    check of what a sync didn't list, only with `STRAVA_FORGET_UNLISTED`) or `webhook`.
   - `terminator_counters_unreadable`: fields of the Redis hash holding these counts (`metrics:counters`)
     that couldn't be read at this scrape. It should always be 0. Only this app writes there, so
     anything else means the hash was damaged (edited by hand, or a bug): the bad field is

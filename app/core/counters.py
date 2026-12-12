@@ -102,7 +102,7 @@ ACTIVITIES_NEW = Counter(
 ACTIVITIES_REMOVED = Counter(
     "activities_removed",
     "Stored activities deleted because Strava no longer has them (deleted, or made private "
-    "there), by what found it (full_sync, incremental_sync, webhook)",
+    "there), by what found it (sync: a check of what a sync didn't list; webhook)",
     ("by",),
 )
 NIGHTLY_SYNCS_STARTED = Counter(
@@ -221,9 +221,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         ]
     ),
     ACTIVITIES_NEW.name: _worker([{}]),
-    ACTIVITIES_REMOVED.name: _worker(
-        [{"by": "full_sync"}, {"by": "incremental_sync"}, {"by": "webhook"}]
-    ),
+    ACTIVITIES_REMOVED.name: _worker([{"by": "sync"}, {"by": "webhook"}]),
     NIGHTLY_SYNCS_STARTED.name: _worker([{}]),
     STRAVA_RESPONSES.name: [],
     STRAVA_RATE_LIMITED.name: [

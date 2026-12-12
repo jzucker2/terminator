@@ -265,11 +265,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   keep it to one Redis round trip (a pipeline) on its own client with short timeouts
   (`REDIS_TIMEOUT_S`), never raising.
 - **Deleted on Strava**: every row from Strava records when Strava last showed it to us
-  (`seen_at`, set by `upsert_activity`). A sync that has listed everything it covers deletes
-  what it didn't see and Strava confirms is gone (`forget_unlisted`: a full sync, anything; an
-  incremental one, what started in its window; never on not being listed alone, since a moved
-  start or a page shifted by a deletion mid-sync hides one too) only while
-  `STRAVA_FORGET_UNLISTED` is on, and a sync refused as if revoked asks Strava and unlinks if
+  (`seen_at`, set by `upsert_activity`, which also clears `unlisted_at`). Only while
+  `STRAVA_FORGET_UNLISTED` is on, a sync that has listed everything it covers marks what it
+  didn't see (`mark_unlisted`: a full sync, anything; an incremental one, what started in its
+  window) and queues `check_unlisted_activities` (`enqueue_once`, per user), which asks Strava
+  about each marked one and deletes what Strava confirms is gone (`check_unlisted`; never on
+  not being listed alone, since a moved start or a page shifted by a deletion mid-sync hides
+  one too). The sync never asks or deletes inline, and never fails over it; and a sync refused as if revoked asks Strava and unlinks if
   it's confirmed (`forget_if_revoked`) only while `STRAVA_UNLINK_IF_REVOKED` is on; both are off
   by default. Anything new that lists activities from Strava completely can do the same; anything that stores one must go through `upsert_activity`, or it would look unseen.
 - **Garmin attribution**: data recorded on a Garmin device carries "Garmin [device model]"
