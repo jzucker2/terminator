@@ -274,6 +274,15 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Read through a partial index, so cheap however big strava_activities gets.
+        self.activities_unlisted = Gauge(
+            "activities_unlisted",
+            "Stored Strava activities a sync didn't list, waiting for a deletion check to ask "
+            "Strava about them (only with STRAVA_FORGET_UNLISTED), at scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
         self.webhooks = Gauge(
             "webhooks",
             "Users' outbound webhooks by state (active, paused), at scrape time",
@@ -367,6 +376,7 @@ def metrics_router(metrics: Metrics) -> APIRouter:
         activities = await activity_counts(session)
         metrics.activities.labels(API).set(activities["stored"])
         metrics.activities_missing_details.labels(API).set(activities["missing_details"])
+        metrics.activities_unlisted.labels(API).set(activities["unlisted"])
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)

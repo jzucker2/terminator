@@ -18,12 +18,12 @@
     <dd>{% if p.webhook %}On: Strava's events delete activities and unlink revoked accounts as they happen{% else %}Off{% endif %}</dd>
     <dt>Nightly full syncs <code>STRAVA_NIGHTLY_SYNCS</code></dt>
     <dd>{% if p.nightly_run %}<strong>Run</strong> every night after 2am ({{ timezone }}): a full sync of every linked account, which costs Strava quota{% elif p.nightly_setting %}<strong>Don't run:</strong> turned on, but the Strava webhook is on, so they aren't needed and are skipped{% else %}<strong>Don't run:</strong> off{% endif %}</dd>
-    <dt>Syncs delete what Strava no longer lists <code>STRAVA_FORGET_UNLISTED</code></dt>
+    <dt>Delete what syncs no longer find on Strava <code>STRAVA_FORGET_UNLISTED</code></dt>
     <dd>{{ "On" if p.forget_unlisted else "Off" }}</dd>
     <dt>A refused sync unlinks a revoked account <code>STRAVA_UNLINK_IF_REVOKED</code></dt>
     <dd>{{ "On" if p.unlink_if_revoked else "Off" }}</dd>
     <dt>Deleted on Strava</dt>
-    <dd>{% if p.deletes == "day" %}Deleted here within a day{% elif p.deletes == "sync" %}Deleted here at the user's next sync (only what it covers){% else %}Kept here until the user unlinks Strava{% endif %}</dd>
+    <dd>{% if p.deletes == "day" %}Deleted here within a day{% elif p.deletes == "sync" %}Deleted here soon after the user's next sync (only what it covers){% else %}Kept here until the user unlinks Strava{% endif %}</dd>
     <dt>Access taken back on Strava's side</dt>
     <dd>{% if p.revokes == "day" %}Unlinked here within a day{% elif p.revokes == "sync" %}Unlinked here at the user's next sync{% else %}Kept here until the user unlinks Strava{% endif %}</dd>
   </dl>

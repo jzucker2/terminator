@@ -175,8 +175,8 @@ Bigger features, roughly in order:
 - [x] **The rest of Strava's API Policy** (0.35.0):
   - Activities deleted on Strava go within 48 hours (section 6.3), and a revoke from Strava's
     side within 30 days (7.4), without the webhook too, once a server turns on three settings
-    (all off by default, since each deletes data or costs Strava quota on its own): syncs delete
-    what Strava no longer lists in what they covered (`STRAVA_FORGET_UNLISTED`), a sync refused by
+    (all off by default, since each deletes data or costs Strava quota on its own): what syncs
+    no longer find is checked with Strava and deleted if it's gone (`STRAVA_FORGET_UNLISTED`), a sync refused by
     Strava checks for a revoke (`STRAVA_UNLINK_IF_REVOKED`), and a full sync of every account runs
     each night (`STRAVA_NIGHTLY_SYNCS`). See
     [Without the webhook](strava-webhook.md#without-the-webhook).

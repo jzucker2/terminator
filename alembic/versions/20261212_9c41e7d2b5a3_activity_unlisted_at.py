@@ -22,7 +22,19 @@ def upgrade() -> None:
     op.add_column(
         "strava_activities", sa.Column("unlisted_at", sa.DateTime(timezone=True), nullable=True)
     )
+    op.create_index(
+        "ix_strava_activities_unlisted",
+        "strava_activities",
+        ["user_id", "start_date"],
+        unique=False,
+        postgresql_where=sa.text("unlisted_at IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "ix_strava_activities_unlisted",
+        table_name="strava_activities",
+        postgresql_where=sa.text("unlisted_at IS NOT NULL"),
+    )
     op.drop_column("strava_activities", "unlisted_at")

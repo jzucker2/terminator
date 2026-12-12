@@ -162,6 +162,16 @@ class ActivityBase(SQLModel):
 
 class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "strava_activities"
+    # Only the few activities waiting for a deletion check: keeps check_unlisted's query and
+    # the terminator_activities_unlisted count at scrape time cheap however big the table.
+    __table_args__ = (
+        Index(
+            "ix_strava_activities_unlisted",
+            "user_id",
+            "start_date",
+            postgresql_where=text("unlisted_at IS NOT NULL"),
+        ),
+    )
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)

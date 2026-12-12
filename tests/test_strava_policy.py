@@ -146,6 +146,41 @@ async def test_the_sync_queues_one_check_per_user(client, auth_headers, fake, as
     assert not any(c[0] == "get_activity" for c in fake.calls)  # nor asked Strava
 
 
+async def test_a_sync_that_cant_queue_its_check_still_succeeds(
+    client, auth_headers, fake, async_queue, monkeypatch
+):
+    """Its work is stored, marks included: the next sync queues the check."""
+    await _link_and_sync(client, auth_headers, fake)
+    _drop(fake, 2)
+
+    def redis_down(*args, **kwargs):
+        raise ConnectionError("Redis is down")
+
+    real = jobs.queue_unlisted_check
+    monkeypatch.setattr(jobs, "queue_unlisted_check", redis_down)
+    assert jobs.sync_strava_activities(_user_id(), full=True)["unlisted"] == 1
+    assert _marked() == {2}
+    monkeypatch.setattr(jobs, "queue_unlisted_check", real)
+    jobs.sync_strava_activities(_user_id(), full=True)
+    assert any(j.func == jobs.check_unlisted_activities for j in async_queue.get_jobs())
+
+
+async def test_the_unlisted_gauge_counts_what_waits_for_a_check(
+    client, auth_headers, fake, async_queue
+):
+    from app.core.db import get_async_session
+    from app.services.activities import activity_counts
+
+    await _link_and_sync(client, auth_headers, fake)
+    _drop(fake, 2, 30)
+    jobs.sync_strava_activities(_user_id(), full=True)
+    async for session in get_async_session():
+        assert (await activity_counts(session))["unlisted"] == 2
+    jobs.check_unlisted_activities(_user_id())
+    async for session in get_async_session():
+        assert (await activity_counts(session))["unlisted"] == 0
+
+
 async def test_a_check_keeps_one_strava_skipped_while_paging(client, auth_headers, fake, queue):
     """Strava's list missed one it still has (its pages shifted while the sync paged through,
     after a deletion): asked about, it's kept, and no longer marked."""

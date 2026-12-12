@@ -135,6 +135,12 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   `terminator_details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
 - `terminator_strava_nightly_syncs_enabled`: 1 while the nightly full syncs run
   (`STRAVA_NIGHTLY_SYNCS` on and the Strava webhook off), else 0.
+- `terminator_activities_unlisted`: stored activities a sync didn't list, waiting for a deletion
+  check to ask Strava about them (only with `STRAVA_FORGET_UNLISTED`; see
+  [Without the webhook](strava-webhook.md#without-the-webhook)), counted at each scrape through
+  a partial index, so cheap however many activities there are. A check normally settles them
+  within minutes; some that stay mean Strava keeps failing on them (each later sync's check asks
+  again, one Strava call each), which `TerminatorUnlistedNotChecked` alerts on after a day.
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
 - `terminator_activities` (stored Strava activities) and
@@ -222,7 +228,7 @@ scrape_configs:
   too few for `rate()` to be dependable.
 - Scraping more often shows nothing new. The counters move only when something happens (a
   sync, a login), and nothing an alert watches changes within seconds.
-- Each scrape costs the app work: five Postgres queries, two of them counts over every stored
+- Each scrape costs the app work: six Postgres queries, two of them counts over every stored
   activity (`terminator_activities`, `terminator_activities_missing_details`), which grow with
   the table, and a few Redis reads. Every 10 seconds is three times the work of every 30 for the
   same picture. Checking the API key is cheap (one hash and a lookup).

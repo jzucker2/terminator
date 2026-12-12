@@ -518,6 +518,7 @@ async def test_worker_counters_and_details_state_are_served(
     assert 'terminator_details_trickle_per_night{component="api"} 0.0' in body
     assert 'terminator_activities{component="api"} 0.0' in body
     assert 'terminator_activities_missing_details{component="api"} 0.0' in body
+    assert 'terminator_activities_unlisted{component="api"} 0.0' in body
 
     counters.add(redis, counters.CONDITIONS_LOOKUPS, 3, kind="weather", result="stored")
     followups.pause_details(redis)

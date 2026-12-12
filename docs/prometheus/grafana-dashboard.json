@@ -611,6 +611,15 @@
             "type": "prometheus",
             "uid": "${datasource}"
           }
+        },
+        {
+          "refId": "D",
+          "expr": "terminator_activities_unlisted{job=~\"$job\"}",
+          "legendFormat": "waiting for a deletion check",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
         }
       ],
       "fieldConfig": {

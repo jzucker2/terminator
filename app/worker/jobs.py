@@ -73,7 +73,11 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
     outcome = "aborted" if "aborted" in result else "done"
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
     if result.get("unlisted"):
-        queue_unlisted_check(get_queue(), user_id)
+        try:
+            queue_unlisted_check(get_queue(), user_id)
+        except Exception:
+            # The sync's work is done and the marks are stored: the next sync queues the check.
+            log.exception("strava.unlisted_check_not_queued", user_id=user_id)
     return result
 
 

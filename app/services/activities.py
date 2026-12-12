@@ -155,11 +155,23 @@ async def count_missing_details(session: AsyncSession, user_id: uuid.UUID | None
 
 
 async def activity_counts(session: AsyncSession) -> dict[str, int]:
-    """For the activities gauge: every stored activity, and how many of them backfills and
-    the trickle would still fetch full details for. Two counts over strava_activities, so
-    they grow with it (see docs/metrics.md)."""
+    """For the activities gauges: every stored activity, how many of them backfills and the
+    trickle would still fetch full details for (two counts over strava_activities, so they grow
+    with it; see docs/metrics.md), and how many wait for a deletion check (`unlisted_at`)."""
     stored = (await session.exec(select(func.count()).select_from(StravaActivity))).one()
-    return {"stored": stored, "missing_details": await count_missing_details(session, None)}
+    # Uses a partial index (ix_strava_activities_unlisted), so it's cheap at any table size.
+    unlisted = (
+        await session.exec(
+            select(func.count())
+            .select_from(StravaActivity)
+            .where(col(StravaActivity.unlisted_at).is_not(None))
+        )
+    ).one()
+    return {
+        "stored": stored,
+        "missing_details": await count_missing_details(session, None),
+        "unlisted": unlisted,
+    }
 
 
 async def count_activities(
