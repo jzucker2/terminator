@@ -19,8 +19,11 @@ REGION=""
 NAME=""
 # --public-url's default from local.env (public_url uses it).
 LOCAL_PUBLIC_URL=""
-# Defaults for --project, --region, --name and --public-url, so they needn't be typed every
-# time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL) in scripts/gcp/local.env, which git
+# deploy.sh's --max-instances default from local.env.
+LOCAL_MAX_INSTANCES=""
+# Defaults for --project, --region, --name, --public-url and --max-instances, so they needn't
+# be typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, MAX_INSTANCES) in
+# scripts/gcp/local.env, which git
 # ignores. Arguments win over it. It's read, never sourced: nothing in it runs.
 # TERMINATOR_GCP_ENV names another file.
 LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
@@ -33,7 +36,7 @@ die() {
 }
 
 # PROJECT, REGION and NAME from local.env, for whichever the arguments didn't give, and
-# LOCAL_PUBLIC_URL.
+# LOCAL_PUBLIC_URL and LOCAL_MAX_INSTANCES.
 read_local_env() {
   [[ -f $LOCAL_ENV ]] || return 0
   local line key value n=0 used=""
@@ -55,7 +58,12 @@ read_local_env() {
       REGION) [[ -n $REGION ]] || { REGION=$value; used="${used:+$used, }region"; } ;;
       NAME) [[ -n $NAME ]] || { NAME=$value; used="${used:+$used, }name"; } ;;
       PUBLIC_URL) LOCAL_PUBLIC_URL=$value ;;
-      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL" ;;
+      MAX_INSTANCES)
+        [[ $value =~ ^[1-9][0-9]*$ ]] ||
+          die "$LOCAL_ENV line $n: MAX_INSTANCES must be a whole number, 1 or more"
+        LOCAL_MAX_INSTANCES=$value
+        ;;
+      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL, MAX_INSTANCES" ;;
     esac
   done <"$LOCAL_ENV"
   # Said every time, so a default never acts on a project unnoticed.

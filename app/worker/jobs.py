@@ -91,18 +91,11 @@ def nightly_sync_key(day: str) -> str:
     return f"strava:nightly-sync:{day}"
 
 
-def nightly_syncs_enabled() -> bool:
-    """Whether the nightly syncs run: turned on, and the Strava webhook off (/metrics's
-    strava_nightly_syncs_enabled says the same)."""
-    settings = get_settings()
-    return settings.strava_nightly_syncs and not settings.strava_webhook_enabled
-
-
 def maybe_start_nightly_syncs(queue: Queue, now: datetime | None = None) -> bool:
     """From worker maintenance: queue today's nightly syncs, if STRAVA_NIGHTLY_SYNCS is on,
     the Strava webhook is off, it's past NIGHTLY_SYNC_HOUR, and they haven't been queued yet
     today. Returns whether it queued them. Cheap when there's nothing to do (one Redis read)."""
-    if not nightly_syncs_enabled():
+    if not get_settings().nightly_syncs_run:
         return False
     local = (now or server_time.now()).astimezone(get_settings().timezone)
     if local.hour < NIGHTLY_SYNC_HOUR:

@@ -22,8 +22,9 @@ Usage: $0 --project PROJECT --region REGION --version VERSION [options]
                             default: PUBLIC_URL= in local.env)
   --min-instances N         API instances kept running (default: as it is; 0 for a new
                             service, so it sleeps when idle. strava-webhook.sh sets 1)
-  --max-instances N         API instances at most (default: as it is; 2 for a new service.
-                            1 if Prometheus scrapes it; later deploys keep it)
+  --max-instances N         API instances at most (default: MAX_INSTANCES= in local.env, else
+                            as it is; 2 for a new service. 1 if Prometheus scrapes it; later
+                            deploys keep it)
   --worker-cpu CPU          the worker's vCPUs (default: 1)
   --worker-memory SIZE      the worker's memory (default: 1Gi)
 EOF
@@ -88,6 +89,11 @@ DATA=(--set-cloudsql-instances="$CONNECTION" --service-account="$SA")
 MIN=()
 [[ -z $MIN_INSTANCES ]] || MIN=(--min-instances="$MIN_INSTANCES")
 # Likewise, so --max-instances 1 (one instance, for Prometheus) lasts; a new service gets 2.
+# MAX_INSTANCES= in local.env is the default for --max-instances (set on every deploy).
+if [[ -z $MAX_INSTANCES && -n $LOCAL_MAX_INSTANCES ]]; then
+  MAX_INSTANCES=$LOCAL_MAX_INSTANCES
+  echo "Using max instances $MAX_INSTANCES from $LOCAL_ENV." >&2
+fi
 MAX=()
 if [[ -n $MAX_INSTANCES ]]; then
   MAX=(--max-instances="$MAX_INSTANCES")

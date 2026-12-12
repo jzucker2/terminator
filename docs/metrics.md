@@ -91,7 +91,7 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   - `terminator_strava_syncs_total{kind, result}`: sync job runs, `kind` `full` or `incremental`,
     `result` `done`, `aborted` (the account was relinked or unlinked meanwhile), `revoked`
     (Strava confirmed our access was taken back, so the account was unlinked and what came from
-    Strava deleted) or `error` (raised; retried).
+    Strava deleted; only with `STRAVA_UNLINK_IF_REVOKED`) or `error` (raised; retried).
   - `terminator_strava_nightly_syncs_started_total`: nightly full syncs of every account queued
     (one a night, only while `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off; see
     [Without the webhook](strava-webhook.md#without-the-webhook)).
@@ -100,8 +100,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     `result` `handled` or `error`.
   - `terminator_activities_new_total`: new activities stored, from syncs and Strava webhook events.
   - `terminator_activities_removed_total{by}`: stored activities deleted because Strava no longer
-    has them (deleted there, or made private), by what found it: `full_sync`,
-    `incremental_sync` or `webhook`.
+    has them (deleted there, or made private), by what found it: `full_sync` or
+    `incremental_sync` (only with `STRAVA_FORGET_UNLISTED`), or `webhook`.
   - `terminator_counters_unreadable`: fields of the Redis hash holding these counts (`metrics:counters`)
     that couldn't be read at this scrape. It should always be 0. Only this app writes there, so
     anything else means the hash was damaged (edited by hand, or a bug): the bad field is

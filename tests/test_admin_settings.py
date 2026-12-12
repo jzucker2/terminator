@@ -4,6 +4,7 @@ and never a secret's value."""
 import html
 from zoneinfo import ZoneInfo
 
+import pytest
 from pydantic import SecretStr
 
 from app.core.config import Settings, get_settings
@@ -21,7 +22,8 @@ SHOWN = {
     "metrics_enabled", "strava_client_id", "strava_redirect_uri", "strava_scopes",
     "strava_post_connect_redirect", "nws_user_agent", "followup_max_age_days",
     "strava_details_per_day", "webhooks_allow_private", "strava_webhook_enabled",
-    "strava_nightly_syncs", "strava_webhook_subscription_id",
+    "strava_nightly_syncs", "strava_webhook_subscription_id", "strava_forget_unlisted",
+    "strava_unlink_if_revoked",
 }  # fmt: skip
 
 
@@ -119,3 +121,31 @@ async def test_switches_show_who_changed_them(client):
     switches = switches.split("</section>")[0]
     row = switches.split("<code>webhooks_enabled</code>")[1].split("</tr>")[0]
     assert "Changed" in row and "<code>false</code>" in row and "runner@example.com" in row
+
+
+@pytest.mark.parametrize(
+    ("webhook", "nightly", "forget", "unlink", "expected"),
+    [
+        # The webhook on: nightly syncs turned on are skipped, and that's said.
+        (True, True, False, False, ["Meets Strava's API Policy", "aren't needed and are skipped"]),
+        (False, True, True, True, ["Meets Strava's API Policy", "<strong>Run</strong> every"]),
+        (False, False, True, True, ["Doesn't meet", "<strong>Don't run:</strong> off"]),
+        (False, True, False, False, ["Doesn't meet", "Kept here until the user unlinks"]),
+    ],
+)
+async def test_the_strava_card_says_whether_the_nightly_syncs_run(
+    client, monkeypatch, webhook, nightly, forget, unlink, expected
+):
+    await signup(client)
+    make_superuser()
+    for name, value in (
+        ("strava_webhook_enabled", webhook),
+        ("strava_nightly_syncs", nightly),
+        ("strava_forget_unlisted", forget),
+        ("strava_unlink_if_revoked", unlink),
+    ):
+        monkeypatch.setattr(get_settings(), name, value)
+    page = (await client.get("/admin/settings")).text
+    card = page[page.index('id="strava-policy"') : page.index('id="switches"')]
+    for text in expected:
+        assert html.escape(text, quote=False) in card or text in card, text

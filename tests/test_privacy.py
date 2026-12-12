@@ -61,14 +61,24 @@ async def test_injuries_are_named_as_kept_and_never_sent(client):
 
 
 @pytest.mark.parametrize(
-    ("webhook", "nightly", "daily"),
-    [(True, False, True), (False, True, True), (False, False, False)],
+    ("webhook", "nightly", "forget", "unlink", "deletes", "revokes"),
+    [
+        (True, False, False, False, "within a day", "does the same, within a day"),
+        (False, True, True, True, "within a day", "does the same, within a day"),
+        (False, False, True, True, "next time your activities sync", "at the next sync"),
+        (False, True, False, False, "stay here until you unlink", "doesn't delete anything"),
+        (False, False, False, False, "stay here until you unlink", "doesn't delete anything"),
+    ],
 )
-async def test_strava_deletions_within_a_day_only_when_something_checks_daily(
-    client, monkeypatch, webhook, nightly, daily
+async def test_strava_deletions_and_revokes_as_the_settings_have_them(
+    client, monkeypatch, webhook, nightly, forget, unlink, deletes, revokes
 ):
-    monkeypatch.setattr(get_settings(), "strava_webhook_enabled", webhook)
-    monkeypatch.setattr(get_settings(), "strava_nightly_syncs", nightly)
+    for name, value in (
+        ("strava_webhook_enabled", webhook),
+        ("strava_nightly_syncs", nightly),
+        ("strava_forget_unlisted", forget),
+        ("strava_unlink_if_revoked", unlink),
+    ):
+        monkeypatch.setattr(get_settings(), name, value)
     page = (await client.get("/privacy")).text
-    assert ("within a day" in page) is daily
-    assert ("the next time your activities sync from Strava" in page) is not daily
+    assert deletes in page and revokes in page

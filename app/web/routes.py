@@ -604,13 +604,14 @@ async def offline_page(request: Request) -> Response:
 async def privacy_page(request: Request, user: OptionalUser) -> Response:
     """The privacy policy: what this server keeps and sends, and how to have it deleted. Public,
     so anyone can read it before signing up."""
+    policy = config_view.strava_policy(get_settings())
     return render(
         request,
         "privacy.html",
         user,
         contact=get_settings().privacy_contact,
-        # Within a day only while the Strava webhook or the nightly syncs tell us.
-        strava_daily=get_settings().strava_webhook_enabled or get_settings().strava_nightly_syncs,
+        strava_deletes=policy.deletes,
+        strava_revokes=policy.revokes,
         weather=conditions.weather_configured(),
         air_quality=conditions.air_quality_configured(),
     )
@@ -2418,6 +2419,8 @@ async def admin_settings(request: Request, session: SessionDep, user: WebSuperus
         user,
         sections=config_view.setting_rows(get_settings()),
         switches=await config_view.switch_rows(session),
+        strava_policy=config_view.strava_policy(get_settings()),
+        timezone=get_settings().timezone.key,
     )
 
 

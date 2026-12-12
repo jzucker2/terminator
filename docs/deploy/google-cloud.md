@@ -62,12 +62,17 @@ PROJECT=my-project
 REGION=us-central1
 # NAME=terminator
 # PUBLIC_URL=https://terminator.example.com
+# MAX_INSTANCES=1
 ```
 
 Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
 a script that uses a value from it says so first (`Using project, region from ...`). The file
-is read, never run: it takes `PROJECT`, `REGION`, `NAME` and `PUBLIC_URL` lines, comments on
-lines of their own and blank lines, and anything else stops the script. `teardown.sh` still asks you to confirm the project by name.
+is read, never run: it takes `PROJECT`, `REGION`, `NAME`, `PUBLIC_URL` and `MAX_INSTANCES`
+lines, comments on
+lines of their own and blank lines, and anything else stops the script. `teardown.sh` still
+asks you to confirm the project by name. `MAX_INSTANCES` is `deploy.sh`'s default for
+`--max-instances`, set on every deploy: `1` if Prometheus scrapes the app (see
+[Scraping? Run one API instance](#scraping-run-one-api-instance)).
 The examples below give `--project` and `--region` in full.
 
 ## 1. Set up, once
@@ -129,8 +134,8 @@ as the job ends. Then log in, and invite others from the Admin page.
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
 old version keeps running. Read the release notes before skipping several versions.
-`--min-instances` and `--max-instances` stay as they were unless you give them (before
-0.34.0, every deploy set `--max-instances` back to 2).
+`--min-instances` and `--max-instances` stay as they were unless you give them, or
+`MAX_INSTANCES` in `local.env` (before 0.34.0, every deploy set `--max-instances` back to 2).
 
 From scripts older than 0.31.0, run `setup.sh` once more before deploying: it moves
 Memorystore's CA certificate into `REDIS_URL` (the worker pool can't mount it as a file), and
@@ -279,13 +284,21 @@ the service's host as the target (no port), and keep `job_name: terminator`, whi
 [suggested alerts and dashboard](../prometheus/index.md) expect. Cloud Run needs nothing else
 for it: Prometheus pulls, as it does from the compose stack.
 
-**Scraping? Run one API instance.** Once:
+### Scraping? Run one API instance
+
+Put it in [`local.env`](#saving-the-project-and-region), so every deploy sets it, the first
+one included:
+
+```sh
+MAX_INSTANCES=1
+```
+
+Or give it once (later deploys keep it; `--max-instances 2` goes back):
 
 ```sh
 scripts/gcp/deploy.sh ... --version <the release it runs> --max-instances 1
 ```
 
-Later deploys keep it, so that's the only time you need it (`--max-instances 2` goes back).
 Why: each scrape reaches whichever instance Cloud Run picks, and some numbers are counted inside each
 instance: the HTTP metrics (`http_requests_total`, request durations), the login and sign-up
 counters, and `process_*` and `python_*`. With two instances running, those jump between the

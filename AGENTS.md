@@ -128,6 +128,16 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 
 ## Conventions
 
+- **Ask before anything big that runs on its own.** Work that the app would start by itself and
+  that is expensive (a scheduled job paging through a third party for every user, such as the
+  nightly full syncs, or anything else spending a shared quota), or that rewrites or deletes
+  users' stored data without them asking (such as syncs deleting what Strava no longer lists),
+  is a planning question: ask the user before building it, saying what it costs or deletes.
+  Once agreed, it goes behind a setting in the environment, off by default (in `Settings` and
+  both env examples), with docs saying what it does, what it costs or deletes, and why someone
+  would turn it on (the `STRAVA_NIGHTLY_SYNCS`, `STRAVA_FORGET_UNLISTED` and
+  `STRAVA_UNLINK_IF_REVOKED` settings are examples). That holds even when a policy seems to
+  require it: say so in the docs, and leave turning it on to whoever runs the server.
 - **Models**: table models use `table=True`; API schemas are separate SQLModel classes
   (`UserCreate`, `UserPublic`, ...). Never return a table model that holds secrets.
   Import every new table in `app/models/__init__.py` or Alembic will not see it.
@@ -196,9 +206,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   everyone with users in turn (`missing_details(in_turn=True)`). Each run claims its share of
   `details_per_night` first (`trickle_tally_key`, INCRBY) and gives back what it didn't queue,
   so retries and overlapping runs stay within it.
-  The nightly syncs (`jobs.maybe_start_nightly_syncs`, only while `STRAVA_NIGHTLY_SYNCS` is on and the Strava
-  webhook off)
-  start the same way: a full sync of every linked account, under each user's sync claim.
+  The nightly syncs (`jobs.maybe_start_nightly_syncs`, only while `STRAVA_NIGHTLY_SYNCS` is on
+  and the Strava webhook off) start the same way: a full sync of every linked account, under each user's sync claim.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
@@ -258,8 +267,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Deleted on Strava**: every row from Strava records when Strava last showed it to us
   (`seen_at`, set by `upsert_activity`). A sync that has listed everything it covers deletes
   what it didn't see (`forget_unlisted`: a full sync, anything; an incremental one, what started
-  in its window), and a sync refused as if revoked asks Strava and unlinks if it's confirmed
-  (`forget_if_revoked`). Anything new that lists activities from Strava completely can do the
+  in its window, after asking Strava about each, since a start moved out of the window isn't
+  listed either) only while `STRAVA_FORGET_UNLISTED` is on, and a sync refused as if revoked asks
+  Strava and unlinks if it's confirmed (`forget_if_revoked`) only while
+  `STRAVA_UNLINK_IF_REVOKED` is on; both are off by default. Anything new that lists activities from Strava completely can do the
   same; anything that stores one must go through `upsert_activity`, or it would look unseen.
 - **Garmin attribution**: data recorded on a Garmin device carries "Garmin [device model]"
   (`models.strava.garmin_attribution`, from `device_name`) wherever it's shown or sent: beside

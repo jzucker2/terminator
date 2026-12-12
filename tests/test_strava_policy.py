@@ -28,6 +28,19 @@ from tests.test_strava import _link
 NY = ZoneInfo("America/New_York")
 
 
+@pytest.fixture(autouse=True)
+def policy_on(monkeypatch) -> None:
+    """Both are off by default; these tests are about what they do when on."""
+    monkeypatch.setattr(get_settings(), "strava_forget_unlisted", True)
+    monkeypatch.setattr(get_settings(), "strava_unlink_if_revoked", True)
+
+
+def test_deleting_and_unlinking_are_off_by_default():
+    fields = type(get_settings()).model_fields
+    assert fields["strava_forget_unlisted"].default is False
+    assert fields["strava_unlink_if_revoked"].default is False
+
+
 @pytest.fixture
 def async_queue(app, queue) -> Queue:
     """Replaces the inline test queue, so queued jobs wait to be looked at."""
@@ -61,8 +74,9 @@ def _user_id() -> str:
 
 
 def _drop(fake: FakeStrava, *ids: int) -> None:
-    """Delete these on "Strava": it stops listing them."""
+    """Delete these on "Strava": it stops listing them, and they're not found."""
     fake.activities = [a for a in fake.activities if a["id"] not in ids]
+    fake.missing.update(ids)
 
 
 # --- Deleted on Strava ---------------------------------------------------------------------
@@ -79,6 +93,17 @@ async def test_a_full_sync_deletes_what_strava_no_longer_lists(client, auth_head
     assert count(redis, counters.ACTIVITIES_REMOVED, by="full_sync") == 2
 
 
+async def test_with_forgetting_off_syncs_delete_nothing(
+    client, auth_headers, fake, queue, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "strava_forget_unlisted", False)
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2, 30)
+    assert jobs.sync_strava_activities(_user_id(), full=True)["removed"] == 0
+    assert _stored() == {1, 2, 30}
+    assert count(queue.connection, counters.ACTIVITIES_REMOVED, by="full_sync") == 0
+
+
 async def test_an_incremental_sync_deletes_only_within_its_window(
     client, auth_headers, fake, queue
 ):
@@ -90,6 +115,36 @@ async def test_an_incremental_sync_deletes_only_within_its_window(
     assert result["removed"] == 1
     assert _stored() == {1, 30}
     assert count(queue.connection, counters.ACTIVITIES_REMOVED, by="incremental_sync") == 1
+    assert ("get_activity", 2) in fake.calls  # asked Strava before deleting
+
+
+async def test_an_incremental_sync_keeps_one_moved_out_of_its_window(client, auth_headers, fake):
+    """Its start was moved on Strava to before the window, so the window doesn't list it,
+    though Strava still has it: asked about, it's kept, with its new start."""
+    await _link(client, auth_headers, fake)
+    moved = make_activity(2, days_ago=20)
+    fake.activities = [moved if a["id"] == 2 else a for a in fake.activities]
+    assert jobs.sync_strava_activities(_user_id())["removed"] == 0
+    assert _stored() == {1, 2, 30}
+    with sync_session() as s:
+        row = s.exec(select(StravaActivity).where(StravaActivity.strava_id == 2)).one()
+    assert row.start_date < datetime.now(UTC) - timedelta(days=19)
+
+
+async def test_an_incremental_sync_keeps_one_it_couldnt_ask_about(client, auth_headers, fake):
+    await _link(client, auth_headers, fake)
+    _drop(fake, 2)
+    fake.missing.discard(2)
+    real = fake.get_activity
+
+    def failing(activity_id, include_all_efforts=False):
+        if activity_id == 2:
+            raise exc.Fault("500 Server Error")
+        return real(activity_id, include_all_efforts)
+
+    fake.get_activity = failing
+    assert jobs.sync_strava_activities(_user_id())["removed"] == 0
+    assert _stored() == {1, 2, 30}  # not sure, so it stays; the next sync asks again
 
 
 async def test_a_sync_that_fails_partway_deletes_nothing(client, auth_headers, fake):
@@ -154,6 +209,20 @@ async def test_a_sync_that_finds_access_revoked_unlinks_and_deletes(
     assert ("get_athlete", None) in fake.calls  # checked with Strava first
     redis = queue.connection
     assert count(redis, counters.STRAVA_SYNCS, kind="incremental", result="revoked") == 1
+
+
+async def test_with_unlinking_off_a_revoked_sync_just_fails(
+    client, auth_headers, fake, queue, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "strava_unlink_if_revoked", False)
+    await _link(client, auth_headers, fake)
+    fake.revoked = True
+    with pytest.raises(exc.AccessUnauthorized):
+        jobs.sync_strava_activities(_user_id())
+    assert _stored() == {1, 2, 30}
+    assert ("get_athlete", None) not in fake.calls  # didn't even ask Strava
+    with sync_session() as s:
+        assert s.exec(select(StravaAccount)).first() is not None
 
 
 async def test_a_refusal_strava_doesnt_confirm_keeps_everything(client, auth_headers, fake, queue):

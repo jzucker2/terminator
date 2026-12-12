@@ -1158,6 +1158,26 @@ def test_public_url_from_local_env(cloud: Cloud) -> None:
     assert "https://other.example.com/api/v1/strava/callback" in flag(service, "--update-env-vars")
 
 
+def test_max_instances_from_local_env(cloud: Cloud) -> None:
+    """MAX_INSTANCES= (1 for Prometheus) is the default for --max-instances, set every deploy,
+    the first one included; --max-instances wins over it."""
+    set_up(cloud)
+    cloud.local_env.write_text("MAX_INSTANCES=1\n")
+
+    def service_of(*args: str) -> tuple[Call, str]:
+        done = cloud.run("deploy.sh", "--version", "0.25.0", *args)
+        call = next(c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"])
+        return call, done.stderr
+
+    service, stderr = service_of()
+    assert flag(service, "--max-instances") == "1"  # a new service, but the file says 1
+    assert "Using max instances 1 from" in stderr
+    service, stderr = service_of()
+    assert flag(service, "--max-instances") == "1"  # every deploy
+    service, stderr = service_of("--max-instances", "3")
+    assert flag(service, "--max-instances") == "3" and "Using max instances" not in stderr
+
+
 def test_a_bad_public_url_in_local_env_doesnt_stop_turning_the_webhook_off(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -1182,6 +1202,8 @@ def test_a_bad_public_url_in_local_env_stops_deploy(cloud: Cloud) -> None:
         ("PROJECT=p\nREGION=r\nTOKEN_ENCRYPTION_KEY=x\n", "line 3: TOKEN_ENCRYPTION_KEY isn't"),
         ("PROJECT=p  # mine\n", "line 1: no spaces"),
         ("project=p\n", "line 1: expected KEY=value"),
+        ("PROJECT=p\nREGION=r\nMAX_INSTANCES=0\n", "line 3: MAX_INSTANCES must be a whole"),
+        ("PROJECT=p\nREGION=r\nMAX_INSTANCES=two\n", "line 3: MAX_INSTANCES must be a whole"),
     ],
 )
 def test_a_bad_local_env_stops_it(cloud: Cloud, content: str, message: str) -> None:

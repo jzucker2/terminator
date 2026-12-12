@@ -147,6 +147,15 @@ class Settings(BaseSettings):
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None
+    # Every sync deletes the activities Strava no longer lists among those it covered (deleted
+    # on Strava): a full sync, any; an incremental one, those in its window. With anything tied
+    # to them (local names, weather). Off by default. Without the webhook, Strava's API Policy
+    # needs it (with STRAVA_NIGHTLY_SYNCS).
+    strava_forget_unlisted: bool = False
+    # When Strava refuses a sync as if our access was revoked, ask Strava, and if it confirms,
+    # unlink the account and delete what came from Strava, as Unlink does. Off by default.
+    # Without the webhook, Strava's API Policy needs it.
+    strava_unlink_if_revoked: bool = False
     # While the webhook is off: a full sync of every linked account each night (after 2am in
     # TIMEZONE), which is how activities deleted on Strava, and access revoked from Strava's
     # side, are noticed in the time Strava's API Policy allows. Off by default: each one costs
@@ -157,6 +166,12 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_token_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def nightly_syncs_run(self) -> bool:
+        """Whether the nightly full syncs run: turned on, and the Strava webhook off (with it on
+        they're not needed, so STRAVA_NIGHTLY_SYNCS is ignored)."""
+        return self.strava_nightly_syncs and not self.strava_webhook_enabled
 
     @model_validator(mode="after")
     def _webhook_needs_token(self) -> "Settings":

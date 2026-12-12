@@ -371,8 +371,7 @@ def metrics_router(metrics: Metrics) -> APIRouter:
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
         metrics.trickle_per_night.labels(API).set(await server_settings.adetails_per_night(session))
-        settings = get_settings()  # as jobs.nightly_syncs_enabled
-        nightly = settings.strava_nightly_syncs and not settings.strava_webhook_enabled
+        nightly = get_settings().nightly_syncs_run
         metrics.strava_nightly_syncs_enabled.labels(API).set(int(nightly))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
         # Without Redis the other metrics still matter, so the jobs gauge just goes missing

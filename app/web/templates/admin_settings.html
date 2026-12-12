@@ -9,6 +9,27 @@
   <p class="muted">How this server is set up: each setting's value, its default, and where the value came from: the <strong>default</strong>, an <strong>environment</strong> variable, or the <strong>.env file</strong>. On Google Cloud, Secret Manager's settings arrive as environment variables too. They're changed where the server runs, not here; the server reads them when it starts. Secrets, and the database and Redis addresses (which hold passwords), show only whether they're set. What each does: <a href="{{ docs_url('reference/settings') }}" target="_blank" rel="noopener">the Settings reference</a>.</p>
 </section>
 
+<section class="card" id="strava-policy">
+  {% set p = strava_policy %}
+  <h2>Strava deletions and revokes <a class="docs-link" href="{{ docs_url('strava-webhook', 'without-the-webhook') }}" target="_blank" rel="noopener" title="More about this in the docs (opens in a new tab)">Docs</a></h2>
+  <p class="flash {{ 'ok' if p.met else 'error' }}">{% if p.met %}<strong>Meets Strava's API Policy:</strong> activities deleted on Strava, and access taken back on Strava's side, are noticed within a day{% if p.webhook %} (the Strava webhook tells us){% else %} (the nightly syncs find them){% endif %}.{% else %}<strong>Doesn't meet Strava's API Policy</strong> (activities deleted on Strava gone within 48 hours, access taken back within 30 days): {% if p.forget_unlisted and p.unlink_if_revoked %}turn on <code>STRAVA_NIGHTLY_SYNCS</code>, or the Strava webhook.{% else %}turn on the Strava webhook, or <code>STRAVA_FORGET_UNLISTED</code>, <code>STRAVA_UNLINK_IF_REVOKED</code> and <code>STRAVA_NIGHTLY_SYNCS</code>.{% endif %}{% endif %}</p>
+  <dl class="pairs">
+    <dt>Strava webhook</dt>
+    <dd>{% if p.webhook %}On: Strava's events delete activities and unlink revoked accounts as they happen{% else %}Off{% endif %}</dd>
+    <dt>Nightly full syncs <code>STRAVA_NIGHTLY_SYNCS</code></dt>
+    <dd>{% if p.nightly_run %}<strong>Run</strong> every night after 2am ({{ timezone }}): a full sync of every linked account, which costs Strava quota{% elif p.nightly_setting %}<strong>Don't run:</strong> turned on, but the Strava webhook is on, so they aren't needed and are skipped{% else %}<strong>Don't run:</strong> off{% endif %}</dd>
+    <dt>Syncs delete what Strava no longer lists <code>STRAVA_FORGET_UNLISTED</code></dt>
+    <dd>{{ "On" if p.forget_unlisted else "Off" }}</dd>
+    <dt>A refused sync unlinks a revoked account <code>STRAVA_UNLINK_IF_REVOKED</code></dt>
+    <dd>{{ "On" if p.unlink_if_revoked else "Off" }}</dd>
+    <dt>Deleted on Strava</dt>
+    <dd>{% if p.deletes == "day" %}Deleted here within a day{% elif p.deletes == "sync" %}Deleted here at the user's next sync (only what it covers){% else %}Kept here until the user unlinks Strava{% endif %}</dd>
+    <dt>Access taken back on Strava's side</dt>
+    <dd>{% if p.revokes == "day" %}Unlinked here within a day{% elif p.revokes == "sync" %}Unlinked here at the user's next sync{% else %}Kept here until the user unlinks Strava{% endif %}</dd>
+  </dl>
+  <p class="muted">These are settings in the server's environment, read when the API and the worker start. The privacy page says the same.</p>
+</section>
+
 <section class="card" id="switches">
   <h2>Switches</h2>
   <p class="muted">Server-wide switches superusers change at any time, on <a href="/admin">Users and invites</a>; stored in the database, not the environment.</p>
