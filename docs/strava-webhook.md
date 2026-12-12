@@ -2,7 +2,9 @@
 
 Polling with `/strava/sync` works without it. With it, Strava pushes an event when an activity
 is created, edited or deleted, or when a user revokes access, and the app picks the change up
-within seconds.
+within seconds. Without it, the app notices both at the next sync, and within a day if you turn
+on the nightly syncs (`STRAVA_NIGHTLY_SYNCS`), which Strava's API Policy needs: see
+[Without the webhook](#without-the-webhook).
 
 Strava must reach the app from the internet, over HTTPS, and get an answer within 2 seconds.
 Events are queued and handled by the worker, so the endpoint answers fast.
@@ -48,6 +50,56 @@ Strava expects a `200` within two seconds and tries an event up to three times i
 answers at once and queues the work (job kind `strava_webhook`, with retries of its own: see
 [Jobs](jobs.md)). Each event is counted in `terminator_strava_events_total` by
 `object_type`, `aspect` and `result` ([Metrics](metrics.md)).
+
+## Without the webhook
+
+Strava's [API Policy](https://www.strava.com/legal/api) asks apps to delete an activity within
+48 hours of its deletion on Strava, and what came from Strava within 30 days of an athlete
+taking back their access. With the webhook, events do both. Without it:
+
+- **Every sync deletes what Strava no longer lists**, once it has listed everything it covers:
+  a full sync, any of the athlete's activities; an incremental one, those that started within
+  its window (since 7 days before the last sync). Each activity remembers when Strava last
+  showed it to us (`seen_at`); what the sync didn't see goes. An activity made "Only You" on
+  Strava goes too if the app can't see private ones (without `activity:read_all`). A sync that
+  fails partway deletes nothing, and a full sync that resumes counts what its first attempt
+  listed. Deleted activities are counted in `terminator_activities_removed_total`, by what
+  found them ([Metrics](metrics.md)).
+- **A nightly full sync of every linked account**, if you turn it on (`STRAVA_NIGHTLY_SYNCS=true`;
+  off by default, and ignored while the webhook is on): after 2am in the server's `TIMEZONE`,
+  the worker queues `nightly_syncs`, which queues a full sync per account (deactivated users'
+  too), one at a time like any sync ([Jobs](jobs.md)). So an activity deleted on Strava,
+  however old, is gone here by the next morning.
+- **A sync refused by Strava checks for a revoke**: if listing or refreshing the token fails as
+  a revoked grant would, the app asks Strava (`GET /athlete`), and if Strava confirms it, unlinks
+  the athlete and deletes everything synced from Strava, as the webhook's event does. Otherwise
+  the sync fails and is retried. The nightly syncs make sure it's noticed within a day.
+
+````{important}
+**Without the webhook, Strava's API Policy needs the nightly syncs.** Syncs alone delete only
+what they cover: an incremental sync looks back a week, and a user who never syncs again keeps
+whatever they deleted on Strava. Only a nightly full sync (or the webhook) meets the 48 hours
+and 30 days. Turn them on in the server's environment and restart the worker:
+
+```bash
+STRAVA_NIGHTLY_SYNCS=true
+```
+
+**They cost Strava quota.** Every night, each linked account's full sync pages through all of
+its activities: one request per 200 activities, plus one per piece of gear, from the read quota
+every user shares (by default 100 requests per 15 minutes and 1,000 a day; see Strava's
+[rate limits](https://developers.strava.com/docs/rate-limits/)). A few users with a few
+thousand activities each is a few hundred requests a night; many users, or long histories, can
+use up the day's quota and hold back syncs and full details until Strava's day resets. If
+that's a problem, the webhook does the same job with no polling at all.
+````
+
+The privacy page says deletions and revokes on Strava reach the app "within a day" only while
+the webhook or the nightly syncs are on, and "at the next sync" otherwise.
+
+`terminator_strava_nightly_syncs_enabled` is 1 while they run ([Metrics](metrics.md)), and the
+suggested alert `TerminatorNightlySyncsNotStarting` ([Prometheus](prometheus/index.md)) fires if
+they've been on for a day but never started.
 
 ## Its address
 

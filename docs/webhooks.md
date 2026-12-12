@@ -42,6 +42,10 @@ Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
   can ignore one it has already handled.
 - `created_at` is when that attempt was sent (new on each retry, like `t` below).
 - What's sent is read when it's sent, so it's the activity as stored then.
+- `activity.attribution` is "Garmin [device model]" (such as `"Garmin Forerunner 265"`) when the
+  activity was recorded on a Garmin device, `null` otherwise. Garmin's API brand guidelines ask
+  that it stays with the data wherever it goes: if you show or pass on the activity, show or pass
+  on its `attribution` too ([Garmin attribution](web-gui.md#garmin-attribution)).
 
 ## Checking the signature
 

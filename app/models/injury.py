@@ -135,6 +135,7 @@ class CourseActivity(SQLModel):
     name: str | None  # as shown here: a local rename if there is one
     sport_type: str | None
     start_date: dt.datetime | None
+    attribution: str | None = None  # "Garmin [device model]", as on activities
 
 
 class CourseDay(SQLModel):

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ activity.local_name or activity.name or "Activity" }}{% endblock %}
 {% block content %}
+{% from "_garmin.html" import garmin_tag %}
 <p><a href="/activities">← Activities</a></p>
 <div class="title-row">
   <h1>{{ preset_icon(activity.preset_name or activity.local_name or activity.name) }}{{ activity.local_name or activity.name or "Untitled" }}</h1>
@@ -9,6 +10,7 @@
   <a class="button secondary" href="/activities/{{ activity.id }}/edit"
      hx-get="/activities/{{ activity.id }}/edit" hx-target="#modal">Edit</a>
 </div>
+{% if garmin_attribution(activity.device_name) %}<p class="title-attribution">{{ garmin_tag(activity.device_name) }}</p>{% endif %}
 {% if activity.preset_name %}<p class="muted"><span class="tag preset-tag">Preset</span> Renamed with your name preset {{ preset_icon(activity.preset_name) }}“{{ activity.preset_name }}”.</p>
 {% elif is_generic_name(activity.local_name or activity.name) %}<p class="muted"><span class="tag">Not renamed</span> Still the name Strava gave it.</p>{% endif %}
 {% if activity.local_name %}<p class="muted">Renamed here only. On Strava it's “{{ activity.name or "Untitled" }}”.</p>{% endif %}

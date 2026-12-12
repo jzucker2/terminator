@@ -196,6 +196,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   everyone with users in turn (`missing_details(in_turn=True)`). Each run claims its share of
   `details_per_night` first (`trickle_tally_key`, INCRBY) and gives back what it didn't queue,
   so retries and overlapping runs stay within it.
+  The nightly syncs (`jobs.maybe_start_nightly_syncs`, only while `STRAVA_NIGHTLY_SYNCS` is on and the Strava
+  webhook off)
+  start the same way: a full sync of every linked account, under each user's sync claim.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
@@ -252,6 +255,18 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `other`. The hook runs inside every Strava call, renames and edits in the API included:
   keep it to one Redis round trip (a pipeline) on its own client with short timeouts
   (`REDIS_TIMEOUT_S`), never raising.
+- **Deleted on Strava**: every row from Strava records when Strava last showed it to us
+  (`seen_at`, set by `upsert_activity`). A sync that has listed everything it covers deletes
+  what it didn't see (`forget_unlisted`: a full sync, anything; an incremental one, what started
+  in its window), and a sync refused as if revoked asks Strava and unlinks if it's confirmed
+  (`forget_if_revoked`). Anything new that lists activities from Strava completely can do the
+  same; anything that stores one must go through `upsert_activity`, or it would look unseen.
+- **Garmin attribution**: data recorded on a Garmin device carries "Garmin [device model]"
+  (`models.strava.garmin_attribution`, from `device_name`) wherever it's shown or sent: beside
+  an activity's title and its name in lists (`templates/_garmin.html`'s `garmin_tag`), on totals
+  and charts built from it (`garmin_note`, from `activities.garmin_devices`), and in the API and
+  webhooks (`ActivityPublic.attribution`). A new view of activities, or of figures built from
+  them, adds it, above the fold and never in a tooltip.
 - **Deleting Strava data**: Strava's API Policy requires deleting a user's Strava data, and
   anything derived from it, when they unlink, revoke from Strava's side, or delete their
   account. All three go through `strava.unlink_and_forget` (deleting the account is

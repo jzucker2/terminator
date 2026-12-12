@@ -73,6 +73,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
 | worker | `TerminatorDetailsOutOfSlots` | Backfills or the trickle used up `STRAVA_DETAILS_PER_DAY` for the days ahead |
 | worker | `TerminatorTrickleNotStarting` | The nightly trickle has been on for over a day but hasn't started in it |
+| worker | `TerminatorNightlySyncsNotStarting` | The nightly syncs (`STRAVA_NIGHTLY_SYNCS`, with the Strava webhook off) have been on for over a day, but haven't started in it (they delete what was deleted on Strava) |
 | worker | `TerminatorWebhookPaused` | A user's webhook was paused after repeated failed deliveries |
 | infra | `TerminatorRedisUnavailable` | The API answers but can't read Redis, so jobs can't run |
 | infra | `TerminatorCountersUnreadable` | A field of the counts in Redis is damaged and being skipped |

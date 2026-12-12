@@ -89,12 +89,19 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.
   - `terminator_details_trickle_started_total`: nightly trickles queued (one a night while it's on).
   - `terminator_strava_syncs_total{kind, result}`: sync job runs, `kind` `full` or `incremental`,
-    `result` `done`, `aborted` (the account was relinked or unlinked meanwhile) or `error`
-    (raised; retried).
+    `result` `done`, `aborted` (the account was relinked or unlinked meanwhile), `revoked`
+    (Strava confirmed our access was taken back, so the account was unlinked and what came from
+    Strava deleted) or `error` (raised; retried).
+  - `terminator_strava_nightly_syncs_started_total`: nightly full syncs of every account queued
+    (one a night, only while `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off; see
+    [Without the webhook](strava-webhook.md#without-the-webhook)).
   - `terminator_strava_events_total{object_type, aspect, result}`: Strava webhook events processed
     (`activity` `create`/`update`/`delete`, `athlete` `update`; anything else is `other`),
     `result` `handled` or `error`.
   - `terminator_activities_new_total`: new activities stored, from syncs and Strava webhook events.
+  - `terminator_activities_removed_total{by}`: stored activities deleted because Strava no longer
+    has them (deleted there, or made private), by what found it: `full_sync`,
+    `incremental_sync` or `webhook`.
   - `terminator_counters_unreadable`: fields of the Redis hash holding these counts (`metrics:counters`)
     that couldn't be read at this scrape. It should always be 0. Only this app writes there, so
     anything else means the hash was damaged (edited by hand, or a bug): the bad field is
@@ -126,6 +133,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   wait out a Strava rate limit), `terminator_details_slots_used` of `terminator_details_slots_per_day` (start times
   given out for today, UTC, of `STRAVA_DETAILS_PER_DAY`), and `terminator_details_trickle_claimed` of
   `terminator_details_trickle_per_night` (tonight's trickle, of the server setting; 0 = off).
+- `terminator_strava_nightly_syncs_enabled`: 1 while the nightly full syncs run
+  (`STRAVA_NIGHTLY_SYNCS` on and the Strava webhook off), else 0.
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
 - `terminator_activities` (stored Strava activities) and
@@ -170,6 +179,12 @@ terminator_details_trickle_per_night > 0
   and on() terminator_details_trickle_per_night offset 26h > 0
   and on() terminator_details_trickle_started_total
   and on() increase(terminator_details_trickle_started_total[26h]) == 0
+# Likewise the nightly syncs, while they've been on all day
+terminator_strava_nightly_syncs_enabled == 1
+  and on() min_over_time(terminator_strava_nightly_syncs_enabled[26h]) == 1
+  and on() terminator_strava_nightly_syncs_enabled offset 26h == 1
+  and on() terminator_strava_nightly_syncs_started_total
+  and on() increase(terminator_strava_nightly_syncs_started_total[26h]) == 0
 ```
 
 The requests are instrumented by

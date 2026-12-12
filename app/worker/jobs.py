@@ -4,16 +4,22 @@ Jobs take only primitive arguments so payloads stay small and stable.
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 import structlog
-from rq import RateLimit, Retry
+from redis import Redis
+from rq import Queue, RateLimit, Retry
+from sqlmodel import select
 
 from app.core import counters
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
+from app.models import StravaAccount
 from app.services import strava
 from app.worker import followups
+from app.worker.queue import enqueue, enqueue_once, get_queue
 
 log = structlog.get_logger(__name__)
 
@@ -37,6 +43,9 @@ WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
 def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
+    """A user's Strava sync (strava.sync_activities). If it fails because Strava refuses our
+    access, and Strava confirms the grant was revoked, the account is unlinked and what came
+    from Strava deleted (strava.forget_if_revoked), and the sync isn't retried."""
     redis = followups.counter_redis()
     kind = "full" if full else "incremental"
     try:
@@ -45,15 +54,99 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
             # as sync_activities decides it, so aborted and failed ones are labelled right.
             account = strava.get_account(session, uuid.UUID(user_id))
             kind = "full" if strava.is_full_sync(account, full) else "incremental"
-            result = strava.sync_activities(
-                session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
-            )
+            try:
+                result = strava.sync_activities(
+                    session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
+                )
+            except Exception as error:
+                session.rollback()
+                if not strava.grant_revoked(error) or not strava.forget_if_revoked(
+                    session, uuid.UUID(user_id)
+                ):
+                    raise
+                log.info("strava.sync_found_revoked", user_id=user_id)
+                counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result="revoked")
+                return {"unlinked": "Strava access was revoked; what came from it is deleted"}
     except Exception:
         counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result="error")
         raise
     outcome = "aborted" if "aborted" in result else "done"
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
+    if result.get("removed"):
+        counters.add(redis, counters.ACTIVITIES_REMOVED, result["removed"], by=f"{kind}_sync")
     return result
+
+
+# Without the Strava webhook, nothing tells us about activities deleted on Strava (its API
+# Policy: delete them within 48 hours) or a grant revoked from Strava's side (within 30 days).
+# So while it's off and STRAVA_NIGHTLY_SYNCS is on (off by default: it costs Strava quota),
+# the first worker maintenance run after NIGHTLY_SYNC_HOUR in the server's
+# TIMEZONE queues one `nightly_syncs` job a day (a Redis key per local date, as for the details
+# trickle), which queues a full sync of every linked account: each deletes what Strava no
+# longer lists, and finds a revoked grant.
+NIGHTLY_SYNC_HOUR = 2
+
+
+def nightly_sync_key(day: str) -> str:
+    return f"strava:nightly-sync:{day}"
+
+
+def nightly_syncs_enabled() -> bool:
+    """Whether the nightly syncs run: turned on, and the Strava webhook off (/metrics's
+    strava_nightly_syncs_enabled says the same)."""
+    settings = get_settings()
+    return settings.strava_nightly_syncs and not settings.strava_webhook_enabled
+
+
+def maybe_start_nightly_syncs(queue: Queue, now: datetime | None = None) -> bool:
+    """From worker maintenance: queue today's nightly syncs, if STRAVA_NIGHTLY_SYNCS is on,
+    the Strava webhook is off, it's past NIGHTLY_SYNC_HOUR, and they haven't been queued yet
+    today. Returns whether it queued them. Cheap when there's nothing to do (one Redis read)."""
+    if not nightly_syncs_enabled():
+        return False
+    local = (now or server_time.now()).astimezone(get_settings().timezone)
+    if local.hour < NIGHTLY_SYNC_HOUR:
+        return False
+    day = local.date().isoformat()
+    key = nightly_sync_key(day)
+    redis: Redis = queue.connection
+    if redis.exists(key):
+        return False
+    if not redis.set(key, "1", nx=True, ex=3 * 86400):  # another worker just did
+        return False
+    try:
+        enqueue(queue, nightly_syncs, day, retry=SYNC_RETRY)
+    except Exception:
+        redis.delete(key)  # not queued: the next maintenance run tries again
+        raise
+    counters.add(redis, counters.NIGHTLY_SYNCS_STARTED)
+    log.info("strava.nightly_syncs_started", day=day)
+    return True
+
+
+def nightly_syncs(day: str | None = None) -> dict[str, int]:
+    """Queue a full sync of every linked account (deactivated users' too: what Strava deleted
+    must go from theirs as well), each under its user's sync claim and the syncs' rate limit,
+    like a sync from the Integrations page. A user whose sync is already queued or running is
+    left to it. Safe to run again: the claims keep it to one sync each."""
+    with sync_session() as session:
+        users = list(session.exec(select(StravaAccount.user_id)).all())
+    queue = get_queue()
+    queued = 0
+    for user_id in users:
+        got = enqueue_once(
+            queue,
+            strava_sync_key(user_id),
+            sync_strava_activities,
+            str(user_id),
+            True,
+            user_id=user_id,
+            rate_limit=strava_sync_limit(),
+            retry=SYNC_RETRY,
+        )
+        queued += got.created
+    log.info("strava.nightly_syncs_queued", day=day, queued=queued, accounts=len(users))
+    return {"queued": queued, "already_running": len(users) - queued}
 
 
 def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -72,7 +165,8 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
                     session, owner_id, object_id, on_new=followups.new_activities
                 )
             elif object_type == "activity" and aspect == "delete":
-                strava.delete_activity(session, owner_id, object_id)
+                if strava.delete_activity(session, owner_id, object_id):
+                    counters.add(redis, counters.ACTIVITIES_REMOVED, by="webhook")
             elif (
                 object_type == "athlete"
                 and (event.get("updates") or {}).get("authorized") == "false"
@@ -92,6 +186,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
     f"{func.__module__}.{func.__qualname__}": kind
     for func, kind in (
         (sync_strava_activities, ("strava", "strava_sync")),
+        (nightly_syncs, ("strava", "strava_nightly_syncs")),
         (handle_strava_event, ("strava", "strava_webhook")),
         (followups.fetch_weather, ("nws", "weather")),
         (followups.fetch_air_quality, ("airnow", "air_quality")),

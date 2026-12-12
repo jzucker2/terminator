@@ -68,6 +68,7 @@ class FakeStrava:
         self.gear_error: Exception | None = None  # get_gear raises this, if set
         self.detail_extra: dict[str, Any] = {}  # extra fields for get_activity
         self.update_error: Exception | None = None  # update_activity raises this, if set
+        self.list_error: Exception | None = None  # get_activities raises this, if set
 
     def __call__(self, access_token: str | None = None) -> "FakeStrava":
         self.access_token = access_token
@@ -104,6 +105,10 @@ class FakeStrava:
         self.calls.append(
             ("get_activities", {"after": after, "before": before, "token": self.access_token})
         )
+        if self.revoked:
+            raise exc.AccessUnauthorized("Unauthorized")
+        if self.list_error is not None:
+            raise self.list_error
 
         def start(a: dict[str, Any]) -> datetime:
             return datetime.fromisoformat(a["start_date"])

@@ -15,6 +15,7 @@ from typing import Any, get_args
 import requests
 import structlog
 from pydantic import ValidationError
+from sqlalchemy import or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, delete, func, select, update
 from stravalib import Client, exc
@@ -248,9 +249,12 @@ def upsert_activity(
     A summary (from a sync) is merged into the stored payload (`raw`), so what full details
     added (description, laps, splits, ...) stays; full details replace it.
 
+    Either way it's marked seen now (`seen_at`, see `forget_unlisted`).
+
     Returns the row's id if it's new (inserted), or None if it was already here."""
     detailed = isinstance(activity, DetailedActivity)
     values = activity_values(account, activity) | detail_values(activity)
+    values["seen_at"] = datetime.now(UTC)
     new_id = uuid.uuid4()
     stmt = insert(StravaActivity).values(id=new_id, **values)
     update_cols: dict[str, Any] = {k: stmt.excluded[k] for k in values if k != "strava_id"}
@@ -337,6 +341,36 @@ def write_if_still_linked(
                 row.backfill_started_at = row.backfill_started_at or backfill_from
         session.add(row)
     return new
+
+
+def forget_unlisted(
+    session: Session,
+    account: StravaAccount,
+    link: tuple[Any, Any],
+    seen_before: datetime,
+    started_after: datetime | None = None,
+) -> int:
+    """After a sync listed everything it covers (all of the athlete's activities, or for an
+    incremental sync those that started after `started_after`), delete our copies of what it
+    didn't list: deleted on Strava, or made private there with no permission to see private
+    ones. Strava's API Policy asks for deletions within 48 hours; without the webhook, this
+    (and the nightly full sync, see jobs.maybe_start_nightly_syncs) is how they're noticed.
+
+    Everything the sync listed was marked seen (`upsert_activity`) after `seen_before`, which
+    is when the sync began (for a resumed full sync, when the first attempt began, so what the
+    earlier attempts listed counts). Returns how many were deleted; raises LinkChangedError
+    like the sync's writes."""
+    with still_linked(session, account, link) as row:
+        unseen = delete(StravaActivity).where(
+            col(StravaActivity.user_id) == row.user_id,
+            or_(col(StravaActivity.seen_at).is_(None), col(StravaActivity.seen_at) < seen_before),
+        )
+        if started_after is not None:
+            unseen = unseen.where(col(StravaActivity.start_date) > started_after)
+        removed = session.exec(unseen).rowcount
+    if removed:
+        log.info("strava.unlisted_forgotten", user_id=str(account.user_id), count=removed)
+    return int(removed or 0)
 
 
 # --- Gear -----------------------------------------------------------------------------
@@ -561,6 +595,10 @@ def sync_activities(
     When it finishes, `last_synced_at` is when the *first* attempt began, so anything uploaded
     meanwhile is still within the next incremental sync's window.
 
+    When it has listed everything it covers, it deletes what Strava didn't list
+    (`forget_unlisted`): for a full sync, any activity; for an incremental one, those that
+    started within its window.
+
     If the account is relinked or unlinked mid-sync, the sync stops and writes nothing
     more, rather than writing the old link's data back.
     """
@@ -594,7 +632,7 @@ def sync_activities(
         account.backfill_before = account.backfill_started_at = None
         session.add(account)
     session.commit()  # hold no locks or snapshot while paging through Strava
-    count = gear_count = new_count = 0
+    count = gear_count = new_count = removed = 0
     batch: list[SummaryActivity] = []
 
     def written(new: list[uuid.UUID]) -> None:
@@ -620,6 +658,10 @@ def sync_activities(
             )
         )
         count += len(batch)
+        # Everything it covers was listed: forget what wasn't (deleted on Strava).
+        removed = forget_unlisted(
+            session, account, link, began if is_full else started_at, None if is_full else after
+        )
         to_fetch = gear_to_fetch(session, user_id)
         session.commit()  # hold nothing open across the Strava calls
         # The profile lists gear no synced activity uses too (new shoes, old bikes).
@@ -639,6 +681,7 @@ def sync_activities(
         user_id=str(user_id),
         count=count,
         new=new_count,
+        removed=removed,
         gear=gear_count,
         full=is_full,
         resumed_before=before.isoformat() if before else None,
@@ -646,6 +689,7 @@ def sync_activities(
     return {
         "synced": count,
         "new": new_count,
+        "removed": removed,
         "gear": gear_count,
         "full": is_full,
         "after": after.isoformat() if after else None,
@@ -751,6 +795,18 @@ def delete_activity(session: Session, athlete_id: int, activity_id: int) -> bool
         return True
     log.warning("strava.webhook_delete_not_confirmed", activity_id=activity_id)
     return False
+
+
+@calls_strava_as("sync")
+def forget_if_revoked(session: Session, user_id: uuid.UUID) -> bool:
+    """After a sync failed with what looks like a revoked grant (`grant_revoked`), check with
+    Strava, as for the webhook's deauthorization event, and if it's confirmed, unlink and delete
+    what we hold from Strava (`unlink_if_revoked`). Without the webhook, this is how a revoke
+    from Strava's side is noticed (the policy allows 30 days). Returns whether it unlinked."""
+    account = get_account(session, user_id)
+    if account is None:
+        return False
+    return unlink_if_revoked(session, account.athlete_id)
 
 
 @calls_strava_as("event")

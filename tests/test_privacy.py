@@ -1,5 +1,7 @@
 """The privacy page (/privacy): public, and it says what this server keeps and sends."""
 
+import pytest
+
 from app.core.config import get_settings
 from tests.test_web import signup
 
@@ -56,3 +58,17 @@ async def test_injuries_are_named_as_kept_and_never_sent(client):
     page = (await client.get("/privacy")).text
     assert "<strong>Injuries</strong> you record" in page
     assert "never sent anywhere (not even to your webhooks)" in page
+
+
+@pytest.mark.parametrize(
+    ("webhook", "nightly", "daily"),
+    [(True, False, True), (False, True, True), (False, False, False)],
+)
+async def test_strava_deletions_within_a_day_only_when_something_checks_daily(
+    client, monkeypatch, webhook, nightly, daily
+):
+    monkeypatch.setattr(get_settings(), "strava_webhook_enabled", webhook)
+    monkeypatch.setattr(get_settings(), "strava_nightly_syncs", nightly)
+    page = (await client.get("/privacy")).text
+    assert ("within a day" in page) is daily
+    assert ("the next time your activities sync from Strava" in page) is not daily

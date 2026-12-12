@@ -21,7 +21,7 @@ SHOWN = {
     "metrics_enabled", "strava_client_id", "strava_redirect_uri", "strava_scopes",
     "strava_post_connect_redirect", "nws_user_agent", "followup_max_age_days",
     "strava_details_per_day", "webhooks_allow_private", "strava_webhook_enabled",
-    "strava_webhook_subscription_id",
+    "strava_nightly_syncs", "strava_webhook_subscription_id",
 }  # fmt: skip
 
 

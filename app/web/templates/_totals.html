@@ -3,6 +3,8 @@
 {%- set split_name = "preset" if split == "preset" else "sport" %}
 {%- set only = [preset, sport_label(sport) if sport else None] | select | join(", ") %}
 {% if chart or stacked %}
+{% from "_garmin.html" import garmin_note %}
+{{ garmin_note(totals.garmin_devices) }}
 <p class="muted">{{ metric_label }} per {{ period }}{% if only %}, {{ only }} only{% endif %}{% if stacked %}, by {{ split_name }}{% endif %}{% if period != "year" and span == "default" %}, recent{% endif %}. Periods are in {{ totals.timezone }}.{% if split == "preset" or preset %} Only activities renamed with a preset or named like one count.{% endif %}</p>
 {% if stacked %}
 <div class="scroll chart-box">

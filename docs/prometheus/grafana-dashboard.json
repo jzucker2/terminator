@@ -572,7 +572,7 @@
     {
       "type": "timeseries",
       "title": "Strava syncs",
-      "description": "Sync job runs by kind and result, in each interval.",
+      "description": "Sync job runs by kind and result (revoked: Strava confirmed our access was revoked, so the account was unlinked), activities deleted because Strava no longer has them (by what found it), and nightly full syncs queued (only while STRAVA_NIGHTLY_SYNCS is on and the Strava webhook off), in each interval.",
       "id": 14,
       "datasource": {
         "type": "prometheus",
@@ -589,6 +589,24 @@
           "refId": "A",
           "expr": "sum by (kind, result) (increase(terminator_strava_syncs_total{job=~\"$job\"}[$__rate_interval]))",
           "legendFormat": "{{kind}} {{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (by) (increase(terminator_activities_removed_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "removed by {{by}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(terminator_strava_nightly_syncs_started_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "nightly syncs started",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

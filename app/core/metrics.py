@@ -295,6 +295,14 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        self.strava_nightly_syncs_enabled = Gauge(
+            "strava_nightly_syncs_enabled",
+            "1 while the nightly full syncs run (STRAVA_NIGHTLY_SYNCS on and the Strava webhook "
+            "off), else 0",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
         self.redis = RedisCollector()
         self.registry.register(self.redis)
         # The jobs series the last scrape set, so the next can drop any that went away.
@@ -363,6 +371,9 @@ def metrics_router(metrics: Metrics) -> APIRouter:
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)
         metrics.trickle_per_night.labels(API).set(await server_settings.adetails_per_night(session))
+        settings = get_settings()  # as jobs.nightly_syncs_enabled
+        nightly = settings.strava_nightly_syncs and not settings.strava_webhook_enabled
+        metrics.strava_nightly_syncs_enabled.labels(API).set(int(nightly))
         # Every registered kind is reported (at 0 too), so alerts work before the first job.
         # Without Redis the other metrics still matter, so the jobs gauge just goes missing
         # (rather than showing stale counts) and the scrape succeeds.

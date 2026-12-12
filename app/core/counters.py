@@ -87,7 +87,8 @@ TRICKLE_STARTED = Counter(
 STRAVA_SYNCS = Counter(
     "strava_syncs",
     "Strava sync job runs, by kind (full, incremental) and result (done, aborted: the link "
-    "changed meanwhile, error: raised and retried); retries count again",
+    "changed meanwhile, revoked: Strava confirmed our access was revoked, so the account was "
+    "unlinked and its Strava data deleted, error: raised and retried); retries count again",
     ("kind", "result"),
 )
 STRAVA_EVENTS = Counter(
@@ -97,6 +98,18 @@ STRAVA_EVENTS = Counter(
 )
 ACTIVITIES_NEW = Counter(
     "activities_new", "New activities stored, from syncs and Strava webhook events", ()
+)
+ACTIVITIES_REMOVED = Counter(
+    "activities_removed",
+    "Stored activities deleted because Strava no longer has them (deleted, or made private "
+    "there), by what found it (full_sync, incremental_sync, webhook)",
+    ("by",),
+)
+NIGHTLY_SYNCS_STARTED = Counter(
+    "strava_nightly_syncs_started",
+    "Nightly full syncs of every linked account queued (one a night, only while "
+    "STRAVA_NIGHTLY_SYNCS is on and the Strava webhook off)",
+    (),
 )
 STRAVA_RESPONSES = Counter(
     "strava_responses",
@@ -121,6 +134,8 @@ COUNTERS = (
     STRAVA_SYNCS,
     STRAVA_EVENTS,
     ACTIVITIES_NEW,
+    ACTIVITIES_REMOVED,
+    NIGHTLY_SYNCS_STARTED,
     STRAVA_RESPONSES,
     STRAVA_RATE_LIMITED,
 )
@@ -194,7 +209,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         [
             {"kind": k, "result": r}
             for k in ("full", "incremental")
-            for r in ("done", "aborted", "error")
+            for r in ("done", "aborted", "revoked", "error")
         ]
     ),
     STRAVA_EVENTS.name: _worker(
@@ -206,6 +221,10 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         ]
     ),
     ACTIVITIES_NEW.name: _worker([{}]),
+    ACTIVITIES_REMOVED.name: _worker(
+        [{"by": "full_sync"}, {"by": "incremental_sync"}, {"by": "webhook"}]
+    ),
+    NIGHTLY_SYNCS_STARTED.name: _worker([{}]),
     STRAVA_RESPONSES.name: [],
     STRAVA_RATE_LIMITED.name: [
         {"component": component, "caller": caller}

@@ -59,6 +59,7 @@ from app.models.strava import (
     GearKind,
     GearUpdate,
     Period,
+    garmin_attribution,
     is_generic_name,
 )
 from app.models.user import (
@@ -379,6 +380,7 @@ templates.env.globals.update(
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,
     injury_where=_injury_where,
+    garmin_attribution=garmin_attribution,
     initials=_initials,
     is_generic_name=is_generic_name,
     workout_types=WORKOUT_TYPES,
@@ -540,6 +542,9 @@ async def home(
         "next_week": end.isoformat() if start < this_week else None,
         "sports": sports,
         "total": total,
+        "garmin_devices": await activities.garmin_devices(
+            session, user.id, activities.conditions(user.id, filters)
+        ),
         # For _activity_rows.html: one page, and Rename returns to this week.
         "result": listed,
         "page": 1,
@@ -604,6 +609,8 @@ async def privacy_page(request: Request, user: OptionalUser) -> Response:
         "privacy.html",
         user,
         contact=get_settings().privacy_contact,
+        # Within a day only while the Strava webhook or the nightly syncs tell us.
+        strava_daily=get_settings().strava_webhook_enabled or get_settings().strava_nightly_syncs,
         weather=conditions.weather_configured(),
         air_quality=conditions.air_quality_configured(),
     )
@@ -2335,6 +2342,12 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "strava_sync": (
         "Strava syncs",
         "Pull activities and gear from Strava, one per user at a time.",
+    ),
+    "strava_nightly_syncs": (
+        "Nightly syncs",
+        "If turned on (STRAVA_NIGHTLY_SYNCS) while the Strava webhook is off, each night from "
+        "2am, queues a full sync of every linked account, which deletes what was deleted on "
+        "Strava.",
     ),
     "strava_webhook": ("Strava webhook events", "One activity created, changed or deleted."),
     "weather": (

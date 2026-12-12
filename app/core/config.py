@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     strava_webhook_verify_token: SecretStr | None = None
     # Printed by `make strava-subscribe`. When set, events for other subscriptions are refused.
     strava_webhook_subscription_id: int | None = None
+    # While the webhook is off: a full sync of every linked account each night (after 2am in
+    # TIMEZONE), which is how activities deleted on Strava, and access revoked from Strava's
+    # side, are noticed in the time Strava's API Policy allows. Off by default: each one costs
+    # Strava requests from the quota every user shares. Ignored while the webhook is on.
+    strava_nightly_syncs: bool = False
 
     @field_validator("strava_webhook_verify_token", mode="before")
     @classmethod

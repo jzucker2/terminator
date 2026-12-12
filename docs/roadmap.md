@@ -172,21 +172,18 @@ Bigger features, roughly in order:
 - [x] **A privacy policy** (0.29.0): `/privacy` on every server, public and linked from the
   footer and sign-up, written from what the app keeps and sends, with `PRIVACY_CONTACT` for how
   users reach whoever runs it. See [Privacy](privacy.md).
-- [ ] **The rest of Strava's API Policy**: read for the deletion above, it asks more than the
-  app does today:
-  - Activities deleted on Strava must go within 48 hours (section 6.3): the webhook does that,
-    but without it nothing does (syncs only add and update). Likewise a revoke from Strava's
-    side is noticed only with the webhook (7.4: delete within 30 days). A sync could notice
-    both: activities missing from what it pages through, and a refused token.
-  - Garmin's attribution (4.4), in the form Garmin's
-    [API brand guidelines](https://developer.garmin.com/brand-guidelines/api-brand-guidelines/)
-    require: data from a Garmin device needs "Garmin [device model]" beside its title, above
-    the fold, on every view that shows it (lists per entry or in a header), on charts and
-    totals built from it, and in data sent on (outbound webhooks). Today the activity page
-    lists the device among its stats ("Garmin Forerunner 265", from Strava's `device_name`),
-    and lists show it only in the optional Device column; neither is the attribution Garmin
-    asks for. `device_name` is set from full details, and from summaries only when they have
-    it, so activities without full details may not know their device.
+- [x] **The rest of Strava's API Policy** (0.35.0):
+  - Activities deleted on Strava go within 48 hours (section 6.3), and a revoke from Strava's
+    side within 30 days (7.4), without the webhook too: every sync deletes what Strava no longer
+    lists in what it covered, a sync refused by Strava checks for a revoke, and while the
+    webhook is off a full sync of every account can run each night (`STRAVA_NIGHTLY_SYNCS`,
+    off by default because of its cost in Strava quota). See
+    [Without the webhook](strava-webhook.md#without-the-webhook).
+  - Garmin's attribution (4.4), as Garmin's API brand guidelines ask: "Garmin [device model]"
+    under an activity's title and name in lists, on totals built from Garmin devices' data, and
+    in the API and outbound webhooks. See [Garmin attribution](web-gui.md#garmin-attribution).
+    Still open: activities without full details don't know their device, so they show none
+    until a backfill or the nightly trickle fetches them.
 - [x] **Scanning the image for vulnerabilities** (0.30.0): `make image-scan` (Trivy, from its
   image pinned by digest) in CI on every change, and weekly on the latest release's image
   (`.github/workflows/image-scan.yml`), failing on fixable high and critical vulnerabilities.
