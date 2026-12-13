@@ -874,6 +874,14 @@ async def test_profile_menu(client):
     menu = page.split('<details class="profile">')[1].split("</details>")[0]
     for href in ('href="/integrations"', 'href="/settings"', 'action="/logout"'):
         assert href not in nav and href in menu
+    # In this order, and not in the bar.
+    order = ["/integrations", "/rotation", "/gear", "/injuries", "/settings"]
+    assert [menu.index(f'href="{h}"') for h in order] == sorted(
+        menu.index(f'href="{h}"') for h in order
+    )
+    for href in order:
+        assert f'href="{href}"' not in nav
+    assert 'class="avatar current"' in (await client.get("/gear")).text
     assert 'href="/admin"' not in menu
     assert '<span aria-hidden="true">R</span>' in menu  # the email's first letter, no name
     assert "runner@example.com" in menu
