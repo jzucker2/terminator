@@ -127,6 +127,8 @@ class BarChart:
     bars: list[Bar]
     max_label: str  # value at the top of the scale
     baseline: float  # y of the x axis
+    goal_y: float | None = None  # y of the goal line, if there's a goal
+    goal_label: str = ""
 
 
 CHART_HEIGHT = 220.0
@@ -140,11 +142,13 @@ def bar_chart(
     period: str,
     fmt: Callable[[float], str],
     bar_width: float = 18.0,
+    goal: float | None = None,
 ) -> BarChart | None:
-    """Bars for (period start, value) points, oldest first."""
+    """Bars for (period start, value) points, oldest first (`period` "day" for days), with a
+    line at `goal` if given (the scale reaches it)."""
     if not points:
         return None
-    top = max(v for _, v in points) or 1.0
+    top = max(max(v for _, v in points), goal or 0.0) or 1.0
     gap = bar_width * 0.25
     width = max(MIN_WIDTH, len(points) * (bar_width + gap) + gap)
     baseline = CHART_HEIGHT - LABEL_SPACE
@@ -165,7 +169,13 @@ def bar_chart(
             )
         )
     return BarChart(
-        width=width, height=CHART_HEIGHT, bars=bars, max_label=fmt(top), baseline=baseline
+        width=width,
+        height=CHART_HEIGHT,
+        bars=bars,
+        max_label=fmt(top),
+        baseline=baseline,
+        goal_y=baseline - (goal / top) * (baseline - 8) if goal else None,
+        goal_label=f"Goal {fmt(goal)}" if goal else "",
     )
 
 

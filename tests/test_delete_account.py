@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import (
     ApiKey,
+    AppleHealthDaily,
     AppleHealthMeasurement,
     Device,
     Injury,
@@ -54,6 +55,7 @@ def _counts() -> dict[str, int]:
         "injuries": Injury,
         "injury_check_ins": InjuryCheckIn,
         "measurements": AppleHealthMeasurement,
+        "daily_totals": AppleHealthDaily,
     }
     with sync_session() as s:
         return {name: len(s.exec(select(table)).all()) for name, table in tables.items()}
@@ -71,6 +73,7 @@ EMPTY = dict.fromkeys(
         "injuries",
         "injury_check_ins",
         "measurements",
+        "daily_totals",
     ),
     0,
 )
@@ -109,6 +112,7 @@ async def _user_with_everything(client) -> None:
                 sample_id="sample-1",
             )
         )
+        s.add(AppleHealthDaily(user_id=user.id, kind="steps", day=date(2026, 12, 2), value=9000))
         s.commit()
     assert _counts() == {
         "users": 1,
@@ -121,6 +125,7 @@ async def _user_with_everything(client) -> None:
         "injuries": 1,
         "injury_check_ins": 1,
         "measurements": 1,
+        "daily_totals": 1,
     }
 
 

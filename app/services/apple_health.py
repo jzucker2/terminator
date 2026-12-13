@@ -1,9 +1,13 @@
-"""Body measurements from Apple Health (shared by the API and the GUI).
+"""Body measurements and daily totals from Apple Health (shared by the API and the GUI).
 
 Apple Health has no web API, so something on the iPhone sends its samples: the phone app
 with its login, or a Shortcut (or an export app) with an `apple_health` API key, to
 `POST /apple-health/samples`. A sample sent again replaces itself (by its id), so sending
 overlapping batches is safe. Measurements can be added by hand too.
+
+Daily totals (steps, distance, flights, active energy, and running steps, which the phone
+works out from its running workouts) come in the same upload, a value per kind and day; one
+sent again replaces that day's. Walking steps are worked out here: steps less running steps.
 
 Health data: kept only for its user, deleted with the account (the table cascades from users),
 never sent on, and in metrics only as counts of samples received.
@@ -12,7 +16,7 @@ never sent on, and in metrics only as counts of samples received.
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import distinct_on, insert
@@ -20,11 +24,21 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
+from app.core.config import get_settings
 from app.models.apple_health import (
+    DAILY_KINDS,
+    EARLIEST_DAY,
     KINDS,
     STORED_UNIT,
     UNITS,
+    AppleHealthDaily,
     AppleHealthMeasurement,
+    DailyIn,
+    DailyKind,
+    DailyKindPublic,
+    DailyRefused,
+    DailyUploadResult,
+    DayPublic,
     HealthUpload,
     HealthUploadResult,
     KindPublic,
@@ -34,6 +48,7 @@ from app.models.apple_health import (
     SampleIn,
     SampleRefused,
     Source,
+    daily_kind_for,
     kind_for,
 )
 
@@ -222,6 +237,7 @@ async def upload(
         made = set(new_ids.values())
         returned = await session.exec(upsert.returning(col(AppleHealthMeasurement.id)))
         stored = sum(1 for row_id in returned.scalars() if row_id in made)
+    daily = await _upload_daily(session, user_id, body.daily)
     await session.commit()
     return HealthUploadResult(
         stored=stored,
@@ -229,6 +245,7 @@ async def upload(
         unchanged=len(rows) - len(changed),
         deleted=deleted,
         refused=refused,
+        daily=daily,
     )
 
 
@@ -316,3 +333,161 @@ async def series(
     if since is not None:
         query = query.where(col(AppleHealthMeasurement.measured_at) >= since)
     return [(when, value) for when, value in await session.exec(query)][::-1]
+
+
+# --- Daily totals --------------------------------------------------------------------------
+
+DAILY_LIST_MAX = 5000  # days
+
+
+def daily_kinds() -> list[DailyKindPublic]:
+    return [
+        DailyKindPublic(
+            kind=kind,
+            label=info.label,
+            healthkit=info.healthkit,
+            unit=STORED_UNIT[info.quantity],
+            units=list(UNITS[info.quantity]),
+            high=info.high,
+        )
+        for kind, info in DAILY_KINDS.items()
+    ]
+
+
+def _parse_daily(total: DailyIn) -> tuple[DailyKind, date, float]:
+    kind = daily_kind_for(total.type)
+    if kind is None:
+        raise MeasurementError(f"Unknown type {total.type!r}.")
+    info = DAILY_KINDS[kind]
+    if not math.isfinite(total.value):
+        raise MeasurementError(f"{info.label} must be a number.")
+    factors = UNITS[info.quantity]
+    name = total.unit if total.unit is not None else STORED_UNIT[info.quantity]
+    if name not in factors:
+        raise MeasurementError(
+            f"{info.label} can't be in {name!r}: use one of {', '.join(factors)}."
+        )
+    value = total.value * factors[name]
+    if not 0 <= value <= info.high:
+        raise MeasurementError(
+            f"{info.label} of {total.value:g} {name} is outside 0 to "
+            f"{info.high / factors[name]:g} {name} a day."
+        )
+    today = server_time.now().astimezone(get_settings().timezone).date()
+    if not EARLIEST_DAY <= total.date <= today + FUTURE_SLACK:
+        raise MeasurementError(f"{total.date} isn't a day it could have counted.")
+    return kind, total.date, value
+
+
+async def _upload_daily(
+    session: AsyncSession, user_id: uuid.UUID, totals: list[DailyIn]
+) -> DailyUploadResult:
+    """Store daily totals (in the upload's transaction): each replaces its kind's day."""
+    result = DailyUploadResult()
+    rows: dict[tuple[DailyKind, date], float] = {}  # a later one for the same day wins
+    for index, total in enumerate(totals):
+        try:
+            kind, day, value = _parse_daily(total)
+        except MeasurementError as error:
+            result.refused.append(DailyRefused(index=index, error=str(error)))
+            continue
+        rows[(kind, day)] = value
+    if not rows:
+        return result
+    existing = {
+        (DailyKind(r.kind), r.day): r.value
+        for r in await session.exec(
+            select(AppleHealthDaily)
+            .where(AppleHealthDaily.user_id == user_id)
+            .where(col(AppleHealthDaily.day).in_({day for _, day in rows}))
+        )
+    }
+    changed = {key: value for key, value in rows.items() if existing.get(key) != value}
+    result.unchanged = len(rows) - len(changed)
+    result.stored = sum(1 for key in changed if key not in existing)
+    result.updated = len(changed) - result.stored
+    if changed:
+        stmt = insert(AppleHealthDaily).values(
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": user_id,
+                    "kind": kind.value,
+                    "day": day,
+                    "value": value,
+                }
+                for (kind, day), value in changed.items()
+            ]
+        )
+        await session.exec(
+            stmt.on_conflict_do_update(
+                constraint="uq_apple_health_daily_day",
+                set_={"value": stmt.excluded.value, "updated_at": func.now()},
+            )
+        )
+    return result
+
+
+def _count(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
+def _day(day: date, values: dict[DailyKind, float]) -> DayPublic:
+    steps = _count(values.get(DailyKind.steps))
+    running = _count(values.get(DailyKind.running_steps))
+    return DayPublic(
+        day=day,
+        steps=steps,
+        running_steps=running,
+        walking_steps=max(0, steps - running)
+        if steps is not None and running is not None
+        else None,
+        walking_running_distance_m=values.get(DailyKind.walking_running_distance),
+        flights_climbed=_count(values.get(DailyKind.flights_climbed)),
+        active_energy_kcal=values.get(DailyKind.active_energy),
+    )
+
+
+async def days(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    since: date | None = None,
+    until: date | None = None,
+    limit: int = 366,
+) -> list[DayPublic]:
+    """The user's days with any total, newest first, from `since` to `until` (both
+    included), at most `limit` (DAILY_LIST_MAX)."""
+    query = select(col(AppleHealthDaily.day)).where(AppleHealthDaily.user_id == user_id)
+    if since is not None:
+        query = query.where(col(AppleHealthDaily.day) >= since)
+    if until is not None:
+        query = query.where(col(AppleHealthDaily.day) <= until)
+    wanted = list(
+        await session.exec(
+            query.distinct()
+            .order_by(col(AppleHealthDaily.day).desc())
+            .limit(min(limit, DAILY_LIST_MAX))
+        )
+    )
+    if not wanted:
+        return []
+    values: dict[date, dict[DailyKind, float]] = {day: {} for day in wanted}
+    for row in await session.exec(
+        select(AppleHealthDaily)
+        .where(AppleHealthDaily.user_id == user_id)
+        .where(col(AppleHealthDaily.day).in_(wanted))
+        .where(col(AppleHealthDaily.kind).in_([k.value for k in DAILY_KINDS]))
+    ):
+        values[row.day][DailyKind(row.kind)] = row.value
+    return [_day(day, values[day]) for day in wanted]
+
+
+async def delete_day(session: AsyncSession, user_id: uuid.UUID, day: date) -> int:
+    """Delete a day's totals, every kind. Returns how many there were."""
+    result = await session.exec(
+        delete(AppleHealthDaily)
+        .where(col(AppleHealthDaily.user_id) == user_id)
+        .where(col(AppleHealthDaily.day) == day)
+    )
+    await session.commit()
+    return int(result.rowcount)

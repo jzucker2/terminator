@@ -164,6 +164,9 @@
       <label class="check"><input type="radio" name="time_format" value="24h" {% if time_format == "24h" %}checked{% endif %}> 24-hour (18:30)</label>
       <label class="check"><input type="radio" name="time_format" value="12h" {% if time_format == "12h" %}checked{% endif %}> 12-hour (6:30 PM)</label>
     </fieldset>
+    <input type="hidden" name="step_goal_shown" value="1">
+    <label>Daily step goal <input type="number" name="daily_step_goal" min="0" max="100000" step="100" inputmode="numeric" class="short" value="{{ user.daily_step_goal or '' }}"></label>
+    <p class="hint muted">Drawn as a line on the steps chart (<a href="/measurements#daily">Measurements</a>), which counts the days that met it. Leave it blank for none.</p>
     <button type="submit">Save</button>
   </form>
 </section>

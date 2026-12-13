@@ -1,0 +1,271 @@
+"""Apple Health daily totals: uploads (a value per kind and day, replaced when sent again),
+units and refusals, walking steps worked out, the API's days, deleting a day, the step goal,
+the Measurements page's card, and that everything stays its owner's."""
+
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlmodel import select
+
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import AppleHealthDaily, User
+from app.models.apple_health import DAILY_KINDS, DailyKind
+from app.web import charts
+from tests.test_apple_health import _key
+from tests.test_web import csrf, other_client, signup
+
+API = "/api/v1/apple-health"
+NOW = datetime(2026, 12, 12, 15, tzinfo=UTC)
+TODAY = date(2026, 12, 12)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time(clock) -> None:
+    clock(NOW.astimezone(get_settings().timezone))
+
+
+def _total(type: str, day: str, value: float, **extra) -> dict:
+    return {"type": type, "date": day, "value": value, **extra}
+
+
+async def _upload(client, headers, daily, status: int = 200) -> dict:
+    r = await client.post(f"{API}/samples", headers=headers, json={"daily": daily})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def _rows() -> dict[tuple[str, date], float]:
+    with sync_session() as s:
+        return {(r.kind, r.day): r.value for r in s.exec(select(AppleHealthDaily))}
+
+
+async def test_totals_are_stored_converted_and_replaced(client, auth_headers):
+    body = await _upload(
+        client,
+        auth_headers,
+        [
+            _total("steps", "2026-12-11", 12840),
+            _total("HKQuantityTypeIdentifierDistanceWalkingRunning", "2026-12-11", 9.8, unit="km"),
+            _total("active_energy", "2026-12-11", 418.4, unit="kJ"),
+            _total("flights_climbed", "2026-12-11", 6),
+        ],
+    )
+    assert body["daily"] == {"stored": 4, "updated": 0, "unchanged": 0, "refused": []}
+    assert body["stored"] == 0  # no samples
+    rows = _rows()
+    assert rows[("walking_running_distance", date(2026, 12, 11))] == pytest.approx(9800)
+    assert rows[("active_energy", date(2026, 12, 11))] == pytest.approx(100)
+
+    # Later that day: the day's total replaces itself; the same value is unchanged.
+    body = await _upload(
+        client,
+        auth_headers,
+        [_total("steps", "2026-12-11", 13100), _total("flights_climbed", "2026-12-11", 6)],
+    )
+    assert body["daily"] == {"stored": 0, "updated": 1, "unchanged": 1, "refused": []}
+    assert _rows()[("steps", date(2026, 12, 11))] == 13100
+    assert len(_rows()) == 4
+
+
+async def test_bad_totals_are_refused_one_by_one(client, auth_headers):
+    body = await _upload(
+        client,
+        auth_headers,
+        [
+            _total("steps", "2026-12-10", 8000),
+            _total("HKQuantityTypeIdentifierBodyMass", "2026-12-10", 70),  # not a daily kind
+            _total("steps", "2026-12-10", -5),
+            _total("steps", "2026-12-10", 400_000),
+            _total("walking_running_distance", "2026-12-10", 3, unit="kg"),
+            _total("steps", "2026-12-14", 10),  # more than a day ahead
+            _total("steps", "1989-12-31", 10),
+        ],
+    )
+    refused = body["daily"]["refused"]
+    assert [r["index"] for r in refused] == [1, 2, 3, 4, 5, 6]
+    assert "Unknown type" in refused[0]["error"]
+    assert "can't be in 'kg'" in refused[3]["error"]
+    assert _rows() == {("steps", date(2026, 12, 10)): 8000}
+    # NaN never reaches validation's echo (it isn't JSON).
+    r = await client.post(
+        f"{API}/samples",
+        headers={**auth_headers, "Content-Type": "application/json"},
+        content=b'{"daily": [{"type": "steps", "date": "2026-12-10", "value": NaN}]}',
+    )
+    assert r.status_code == 200 and "must be a number" in r.json()["daily"]["refused"][0]["error"]
+
+
+async def test_days_work_out_walking_steps(client, auth_headers):
+    await _upload(
+        client,
+        auth_headers,
+        [
+            _total("steps", "2026-12-11", 12000),
+            _total("running_steps", "2026-12-11", 5000),
+            _total("steps", "2026-12-10", 7000),  # no running steps sent: walking unknown
+            _total("running_steps", "2026-12-09", 3000),
+            _total("steps", "2026-12-09", 2500),  # fewer than running (a late sync): 0, not less
+        ],
+    )
+    days = (await client.get(f"{API}/daily", headers=auth_headers)).json()
+    assert [(d["day"], d["steps"], d["running_steps"], d["walking_steps"]) for d in days] == [
+        ("2026-12-11", 12000, 5000, 7000),
+        ("2026-12-10", 7000, None, None),
+        ("2026-12-09", 2500, 3000, 0),
+    ]
+    assert days[0]["flights_climbed"] is None
+    r = await client.get(
+        f"{API}/daily", headers=auth_headers, params={"since": "2026-12-10", "until": "2026-12-10"}
+    )
+    assert [d["day"] for d in r.json()] == ["2026-12-10"]
+
+
+async def test_deleting_a_day(client, auth_headers):
+    await _upload(
+        client,
+        auth_headers,
+        [_total("steps", "2026-12-11", 100), _total("flights_climbed", "2026-12-11", 2)],
+    )
+    assert (await client.delete(f"{API}/daily/2026-12-11", headers=auth_headers)).status_code == 204
+    assert _rows() == {}
+    assert (await client.delete(f"{API}/daily/2026-12-11", headers=auth_headers)).status_code == 404
+
+
+async def test_an_apple_health_key_sends_totals_but_cant_read_them(client, auth_headers):
+    key = {"Authorization": f"Bearer {_key()}"}
+    body = await _upload(client, key, [_total("steps", "2026-12-11", 100)])
+    assert body["daily"]["stored"] == 1
+    assert (await client.get(f"{API}/daily", headers=key)).status_code == 401
+
+
+async def test_daily_kinds(client, auth_headers):
+    kinds = (await client.get(f"{API}/daily/kinds", headers=auth_headers)).json()
+    assert [k["kind"] for k in kinds] == [k.value for k in DAILY_KINDS]
+    running = next(k for k in kinds if k["kind"] == "running_steps")
+    assert running["healthkit"] is None and running["unit"] == "count"
+    distance = next(k for k in kinds if k["kind"] == "walking_running_distance")
+    assert distance["unit"] == "m" and "mi" in distance["units"]
+
+
+async def test_totals_stay_their_owners(app, client, auth_headers):
+    await _upload(client, auth_headers, [_total("steps", "2026-12-11", 100)])
+    async with await other_client(app) as other:
+        await signup(other, "other@example.com")
+        r = await other.post(
+            "/api/v1/auth/login",
+            data={"username": "other@example.com", "password": "hunter2hunter2"},
+        )
+        headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        assert (await other.get(f"{API}/daily", headers=headers)).json() == []
+        assert (await other.delete(f"{API}/daily/2026-12-11", headers=headers)).status_code == 404
+        r = await other.post("/measurements/daily/2026-12-11/delete", data={"csrf": csrf(other)})
+        assert r.status_code == 303
+    assert len(_rows()) == 1
+
+
+def test_every_kind_has_a_unit_and_a_ceiling():
+    for kind, info in DAILY_KINDS.items():
+        assert info.high > 0, kind
+    assert DAILY_KINDS[DailyKind.running_steps].healthkit is None
+
+
+# --- The page and the goal ----------------------------------------------------------------
+
+
+async def _page_user(client) -> dict[str, str]:
+    await signup(client)
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "runner@example.com", "password": "hunter2hunter2"}
+    )
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def test_the_card_charts_lists_and_deletes(client):
+    headers = await _page_user(client)
+    page = (await client.get("/measurements")).text
+    assert 'id="daily"' in page and "No steps in the last 30 days" in page
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-12", 11000),
+            _total("running_steps", "2026-12-12", 4000),
+            _total("steps", "2026-12-11", 6000),
+            _total("running_steps", "2026-12-11", 0),
+            _total("walking_running_distance", "2026-12-12", 8046.72),
+        ],
+    )
+    page = (await client.get("/measurements")).text
+    assert 'class="chart daily-chart"' in page
+    assert "11,000" in page and "7,000" in page  # steps, and walking worked out
+    assert '<line class="goal"' not in page  # no goal yet
+    r = await client.get("/measurements", params={"daily": "walking_steps", "daily_days": 90})
+    assert "Walking steps are your steps less your running steps" in r.text
+    assert "<title>12 Dec 2026: 7,000</title>" in r.text
+
+    # Imperial users see miles.
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.units = "imperial"
+        s.add(user)
+        s.commit()
+    page = (await client.get("/measurements")).text
+    assert "5.0 mi" in page
+
+    r = await client.post("/measurements/daily/2026-12-11/delete", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/measurements?msg=day_deleted#daily"
+    assert {day for _, day in _rows()} == {date(2026, 12, 12)}
+
+
+async def test_the_step_goal(client):
+    headers = await _page_user(client)
+    await _upload(
+        client,
+        headers,
+        [_total("steps", "2026-12-12", 11000), _total("steps", "2026-12-11", 6000)],
+    )
+    r = await client.post(
+        "/settings/preferences", data={"daily_step_goal": "10,000", "csrf": csrf(client)}
+    )
+    assert r.headers["location"] == "/settings?msg=preferences_saved#preferences"
+    page = (await client.get("/measurements")).text
+    assert '<line class="goal"' in page and "Goal 10,000" in page
+    assert "1 of 2 days" in page
+    # Other series have no goal line.
+    page = (await client.get("/measurements", params={"daily": "running_steps"})).text
+    assert '<line class="goal"' not in page
+
+    for bad in ("lots", "100001", "-1"):
+        r = await client.post(
+            "/settings/preferences", data={"daily_step_goal": bad, "csrf": csrf(client)}
+        )
+        assert r.headers["location"] == "/settings?msg=step_goal_invalid#preferences"
+    # Blank removes it, and saving other preferences without the field keeps it.
+    await client.post(
+        "/settings/preferences",
+        data={"daily_step_goal": "", "step_goal_shown": "1", "csrf": csrf(client)},
+    )
+    with sync_session() as s:
+        assert s.exec(select(User)).one().daily_step_goal is None
+
+    r = await client.patch(
+        "/api/v1/users/me/preferences", json={"daily_step_goal": 8000}, headers=headers
+    )
+    assert r.status_code < 300, r.text
+    await client.post("/settings/preferences", data={"units": "metric", "csrf": csrf(client)})
+    me = (await client.get("/api/v1/users/me", headers=headers)).json()
+    assert me["daily_step_goal"] == 8000
+    await client.patch("/api/v1/users/me/preferences", json={"daily_step_goal": 0}, headers=headers)
+    me = (await client.get("/api/v1/users/me", headers=headers)).json()
+    assert me["daily_step_goal"] is None
+
+
+def test_the_goal_line_sits_on_the_scale():
+    points = [(date(2026, 12, 11), 5000.0), (date(2026, 12, 12), 7500.0)]
+    chart = charts.bar_chart(points, "day", lambda v: f"{v:,.0f}", goal=10_000)
+    assert chart is not None
+    assert chart.max_label == "10,000"  # the scale reaches the goal
+    assert chart.goal_y == pytest.approx(8)  # at the top
+    assert chart.bars[1].y > chart.goal_y
+    assert charts.bar_chart(points, "day", str).goal_y is None

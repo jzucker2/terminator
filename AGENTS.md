@@ -88,7 +88,8 @@ app/
   services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
                         on), each one's course beside the activities
   services/apple_health.py  Body measurements from Apple Health (uploads keyed by sample id)
-                        or by hand; health data like injuries. Kinds: models/apple_health.py
+                        or by hand, and daily totals (steps, ...: a value per kind and day);
+                        health data like injuries. Kinds: models/apple_health.py
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
                         clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)
@@ -518,7 +519,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   An upload replaces samples by `(user_id, sample_id)`, refuses bad samples one by one, and is
   counted by `apple_health_events` (counts by result only, never values or kinds). Health data,
   like injuries: only for their user, never in webhooks. Step counts and other per-day totals
-  are a different shape (roadmap): don't put them in this table.
+  are a different shape: `apple_health_daily` (a value per user, `DailyKind` and day, kinds in
+  `DAILY_KINDS`, replaced on `(user_id, kind, day)`), sent in the same upload's `daily`; never
+  in the measurements table. Walking steps are worked out (steps less running steps), never
+  stored.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
   `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
   `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from
@@ -623,7 +627,7 @@ Mirror Strava: `models/<source>.py`, `services/<source>.py`, `api/routes/<source
 jobs in `worker/jobs.py`, a migration, and tests with a fake client.
 
 Each source keeps its own tables, named after it (`strava_accounts`, `strava_activities`,
-`strava_gear`, `apple_health_measurements`). There's no shared activities table. Apple Health
+`strava_gear`, `apple_health_measurements`, `apple_health_daily`). There's no shared activities table. Apple Health
 has no web API, so it has no account, sync jobs or fake client: the phone sends samples, and
 measurements have their own endpoints under `/apple-health`. `/activities`, `/count`
 and `/totals` (in `services/activities.py`) currently read only `strava_activities`, so a new

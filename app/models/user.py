@@ -118,6 +118,9 @@ class UserBase(SQLModel):
     full_name: str | None = Field(default=None, max_length=255)
 
 
+STEP_GOAL_MAX = 100_000
+
+
 class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "users"
 
@@ -169,6 +172,8 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     notify_always: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # A daily step goal, drawn on the steps chart (Measurements); None: no goal.
+    daily_step_goal: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
@@ -222,6 +227,7 @@ class UserPublic(UserBase):
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
     notify_new_activities: bool  # push notifications to the phone app for new activities
     notify_always: bool  # for every one (true) or only when something's missing (false)
+    daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
     gear_columns: list[GearColumn]  # the GUI's gear table columns, likewise
@@ -256,6 +262,8 @@ class Preferences(SQLModel):
     # only when something's missing (the default).
     notify_new_activities: bool | None = None
     notify_always: bool | None = None
+    # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
+    daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
 
 
 class TokenPair(SQLModel):

@@ -12,6 +12,7 @@ import functools
 import hashlib
 import platform
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -66,6 +67,7 @@ from app.models.strava import (
     is_generic_name,
 )
 from app.models.user import (
+    STEP_GOAL_MAX,
     ActivityColumn,
     GearColumn,
     Preferences,
@@ -180,6 +182,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "details_backfill_running": ("ok", "Full details are already being queued."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
+    "step_goal_invalid": ("error", "The step goal is a whole number of steps, up to 100,000."),
+    "day_deleted": ("ok", "That day's totals were deleted."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
@@ -1719,6 +1723,74 @@ def _shown_unit(kind: MeasurementKind, user: User) -> str:
     return charts.measurement_unit(health_model.KINDS[kind].quantity, user.units)
 
 
+# Daily totals: what the chart can show (walking steps worked out), each a DayPublic field.
+DAILY_SERIES: dict[str, tuple[str, str]] = {
+    "steps": ("Steps", "steps"),
+    "running_steps": ("Running steps", "running_steps"),
+    "walking_steps": ("Walking steps", "walking_steps"),
+    "walking_running_distance": ("Walking + running distance", "walking_running_distance_m"),
+    "flights_climbed": ("Flights climbed", "flights_climbed"),
+    "active_energy": ("Active energy", "active_energy_kcal"),
+}
+DAILY_SPANS = (30, 90, 365)
+DAILY_LIST = 100  # days listed under the chart
+
+
+def _daily_format(series: str, units: str) -> Callable[[float], str]:
+    if series == "walking_running_distance":
+        return lambda v: charts.distance(v, 1, units)
+    if series == "active_energy":
+        return lambda v: f"{v:,.0f} kcal"
+    return lambda v: f"{round(v):,}"
+
+
+async def _daily_context(session: SessionDep, user: User, series: str, span: int) -> dict[str, Any]:
+    """The daily totals card: the chosen series' bars over the last `span` days (with the
+    step goal's line on steps), a few figures, and the days, newest first."""
+    series = series if series in DAILY_SERIES else "steps"
+    span = span if span in DAILY_SPANS else 30
+    tz = get_settings().timezone
+    today = server_time.now().astimezone(tz).date()
+    first = today - timedelta(days=span - 1)
+    found = await apple_health.days(session, user.id, since=first, until=today, limit=span)
+    label, field = DAILY_SERIES[series]
+    by_day = {d.day: getattr(d, field) for d in found}
+    points = [
+        (first + timedelta(days=i), float(by_day.get(first + timedelta(days=i)) or 0))
+        for i in range(span)
+    ]
+    fmt = _daily_format(series, user.units)
+    goal = user.daily_step_goal if series == "steps" else None
+    counted = [v for v in by_day.values() if v is not None]
+    chart = (
+        charts.bar_chart(
+            points, "day", fmt, bar_width=max(2.0, min(18.0, 760 / (span * 1.25))), goal=goal
+        )
+        if counted
+        else None
+    )
+    week_start = 6 if user.week_start == WeekStart.sunday else 0
+    week_first = charts.period_start(today, "week", week_start)
+    return {
+        "daily_series": DAILY_SERIES,
+        "daily": series,
+        "daily_label": label,
+        "daily_span": span,
+        "daily_spans": DAILY_SPANS,
+        "daily_chart": chart,
+        "daily_days": found[:DAILY_LIST],
+        "daily_list_max": DAILY_LIST,
+        "daily_stats": {
+            "week": fmt(sum(v or 0 for d, v in by_day.items() if d >= week_first)),
+            "average": fmt(sum(counted) / len(counted)) if counted else None,
+            "best": fmt(max(counted)) if counted else None,
+            "counted": len(counted),
+            "met": sum(1 for v in counted if goal and v >= goal) if goal else None,
+        },
+        "step_goal": user.daily_step_goal,
+    }
+
+
 async def _measurements_page(
     request: Request,
     session: SessionDep,
@@ -1727,6 +1799,8 @@ async def _measurements_page(
     days: int = 365,
     error: str | None = None,
     form: dict[str, str] | None = None,
+    daily: str = "steps",
+    daily_days: int = 30,
 ) -> Response:
     """The latest of each kind, the chosen `kind`'s chart and list over the last `days`, and
     a form to add one (`form`: as given on an error)."""
@@ -1765,6 +1839,7 @@ async def _measurements_page(
         timezone=str(get_settings().timezone),
         measurement_error=error,
         form=form or {},
+        **await _daily_context(session, user, daily, daily_days),
     )
 
 
@@ -1775,10 +1850,22 @@ async def measurements_page(
     user: WebUser,
     kind: MeasurementKind | None = None,
     days: int = 365,
+    daily: str = "steps",
+    daily_days: int = 30,
 ) -> Response:
     """`kind` picks the chart (the first kind with measurements if left out); `days` how far
-    back it goes (30, 90, 365, or 0 for everything)."""
-    return await _measurements_page(request, session, user, kind, days)
+    back it goes (30, 90, 365, or 0 for everything). `daily` picks the daily totals' chart
+    (steps, running_steps, walking_steps, ...), `daily_days` its span (30, 90 or 365)."""
+    return await _measurements_page(
+        request, session, user, kind, days, daily=daily, daily_days=daily_days
+    )
+
+
+@router.post("/measurements/daily/{day}/delete", dependencies=[CSRFChecked])
+async def delete_daily(session: SessionDep, user: WebUser, day: date) -> Response:
+    """Delete a day's totals (they come back if Apple Health sends them again)."""
+    await apple_health.delete_day(session, user.id, day)
+    return redirect("/measurements", "day_deleted", _anchor="daily")
 
 
 @router.post("/measurements", dependencies=[CSRFChecked])
@@ -2211,8 +2298,26 @@ async def save_preferences(
     week_start: Annotated[WeekStart | None, Form()] = None,
     units: Annotated[Units | None, Form()] = None,
     time_format: Annotated[TimeFormat | None, Form()] = None,
+    daily_step_goal: Annotated[str | None, Form()] = None,
+    step_goal_shown: Annotated[str | None, Form()] = None,
 ) -> Response:
-    prefs = Preferences(week_start=week_start, units=units, time_format=time_format)
+    """Display preferences, and the daily step goal (blank: none; left out: unchanged).
+
+    FastAPI reads a blank field as left out, so the form says it showed the goal
+    (`step_goal_shown`), and a blank one there removes it."""
+    goal: int | None = None
+    if daily_step_goal is None and step_goal_shown:
+        goal = 0
+    elif daily_step_goal is not None:
+        try:
+            goal = int(daily_step_goal.strip().replace(",", "") or 0)
+        except ValueError:
+            return redirect("/settings", "step_goal_invalid", _anchor="preferences")
+        if not 0 <= goal <= STEP_GOAL_MAX:
+            return redirect("/settings", "step_goal_invalid", _anchor="preferences")
+    prefs = Preferences(
+        week_start=week_start, units=units, time_format=time_format, daily_step_goal=goal
+    )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 

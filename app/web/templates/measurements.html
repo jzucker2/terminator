@@ -6,7 +6,7 @@
 {%- macro came_from(m) %}{% if m.source.value == "manual" %}Added here by hand{% elif m.source_name %}{{ m.source_name }}<span class="muted">, via Apple Health</span>{% else %}Apple Health{% endif %}{% endmacro %}
 {%- macro value(field, current) %}{{ form[field] if field in form else (current if current is not none else "") }}{% endmacro %}
 <h1>Measurements <a class="docs-link" href="{{ docs_url('apple-health') }}" target="_blank" rel="noopener" title="More about Measurements in the docs (opens in a new tab)">Docs</a></h1>
-<p class="muted">Body measurements, sent from Apple Health (set it up on <a href="/integrations#apple-health">Integrations</a>) or added by hand. Kept only for you: they're never sent anywhere, and they're deleted with your account (see <a href="/privacy">Privacy</a>).</p>
+<p class="muted">Body measurements and daily totals (steps, distance, flights, active energy), sent from Apple Health (set it up on <a href="/integrations#apple-health">Integrations</a>), and measurements added by hand. Kept only for you: they're never sent anywhere, and they're deleted with your account (see <a href="/privacy">Privacy</a>).</p>
 
 <section class="card">
   <h2>Latest</h2>
@@ -30,6 +30,74 @@
     </tbody>
   </table>
   </div>
+</section>
+
+<section class="card" id="daily">
+  <h2>Daily totals</h2>
+  {#- A day's totals from Apple Health (Health's own, without the overlap between phone and
+      watch); walking steps are steps less running steps. #}
+  <nav class="spans" aria-label="What to chart">
+    {% for key, named in daily_series.items() %}
+    <a href="/measurements?daily={{ key }}&amp;daily_days={{ daily_span }}#daily" {% if key == daily %}aria-current="true"{% endif %}>{{ named[0] }}</a>
+    {% endfor %}
+  </nav>
+  <nav class="spans" aria-label="How far back">
+    {% for d in daily_spans %}
+    <a href="/measurements?daily={{ daily }}&amp;daily_days={{ d }}#daily" {% if d == daily_span %}aria-current="true"{% endif %}>Last {{ d }} days</a>
+    {% endfor %}
+  </nav>
+  {% if daily_chart %}
+  <div class="scroll chart-box">
+    <svg class="chart daily-chart" width="{{ daily_chart.width }}" height="{{ daily_chart.height }}" viewBox="0 0 {{ daily_chart.width }} {{ daily_chart.height }}" role="img" aria-label="{{ daily_label }} each day, the last {{ daily_span }} days">
+      <line class="grid" x1="0" x2="{{ daily_chart.width }}" y1="8" y2="8"/>
+      <text class="axis max" x="4" y="20">{{ daily_chart.max_label }}</text>
+      <line class="base" x1="0" x2="{{ daily_chart.width }}" y1="{{ daily_chart.baseline }}" y2="{{ daily_chart.baseline }}"/>
+      {% for b in daily_chart.bars %}
+      <rect x="{{ "%.1f" | format(b.x) }}" y="{{ "%.1f" | format(b.y) }}" width="{{ "%.1f" | format(b.width) }}" height="{{ "%.1f" | format(b.height) }}"><title>{{ b.title }}</title></rect>
+      {% if b.show_label %}<text class="axis" x="{{ "%.1f" | format(b.x + b.width / 2) }}" y="{{ daily_chart.baseline + 16 }}" text-anchor="middle">{{ b.label }}</text>{% endif %}
+      {% endfor %}
+      {% if daily_chart.goal_y is not none %}
+      <line class="goal" x1="0" x2="{{ daily_chart.width }}" y1="{{ "%.1f" | format(daily_chart.goal_y) }}" y2="{{ "%.1f" | format(daily_chart.goal_y) }}"/>
+      <text class="axis" x="{{ daily_chart.width - 4 }}" y="{{ "%.1f" | format(daily_chart.goal_y - 6) }}" text-anchor="end">{{ daily_chart.goal_label }}</text>
+      {% endif %}
+    </svg>
+  </div>
+  <dl class="stats">
+    <div><dt>This week</dt><dd>{{ daily_stats.week }}</dd></div>
+    <div><dt>Daily average</dt><dd>{{ daily_stats.average }}</dd></div>
+    <div><dt>Best day</dt><dd>{{ daily_stats.best }}</dd></div>
+    {% if daily_stats.met is not none %}<div><dt>Goal met</dt><dd>{{ daily_stats.met }} of {{ daily_stats.counted }} days</dd></div>{% endif %}
+  </dl>
+  <p class="hint muted">Averages count only days with a total. {% if daily == "steps" %}{% if step_goal %}Your goal is {{ "{:,}".format(step_goal) }} steps a day{% else %}No step goal yet{% endif %}: set it in <a href="/settings#preferences">Settings</a>.{% endif %}{% if daily == "walking_steps" %}Walking steps are your steps less your running steps, on days the phone sent both.{% endif %}</p>
+  {% else %}
+  <p class="muted">No {{ daily_label | lower }} in the last {{ daily_span }} days. Apple Health sends daily totals with its measurements (see <a href="{{ docs_url('apple-health', 'daily-totals') }}" target="_blank" rel="noopener">Daily totals</a> in the docs).</p>
+  {% endif %}
+  {% if daily_days %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Day</th><th class="num">Steps</th><th class="num">Running</th><th class="num">Walking</th><th class="num">Distance</th><th class="num">Flights</th><th class="num">Active energy</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+    {% for d in daily_days %}
+    <tr>
+      <td class="nowrap">{{ d.day.strftime("%a %-d %b %Y") }}</td>
+      <td class="num">{{ "{:,}".format(d.steps) if d.steps is not none else "–" }}</td>
+      <td class="num">{{ "{:,}".format(d.running_steps) if d.running_steps is not none else "–" }}</td>
+      <td class="num">{{ "{:,}".format(d.walking_steps) if d.walking_steps is not none else "–" }}</td>
+      <td class="num nowrap">{{ d.walking_running_distance_m | distance(1) if d.walking_running_distance_m is not none else "–" }}</td>
+      <td class="num">{{ d.flights_climbed if d.flights_climbed is not none else "–" }}</td>
+      <td class="num nowrap">{{ "{:,.0f} kcal".format(d.active_energy_kcal) if d.active_energy_kcal is not none else "–" }}</td>
+      <td>
+        <form method="post" action="/measurements/daily/{{ d.day.isoformat() }}/delete">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small danger" aria-label="Delete this day's totals" data-confirm="Delete this day's totals?" data-confirm-detail="They come back if Apple Health sends them again." data-confirm-button="Delete">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
 </section>
 
 <section class="card" id="chart">

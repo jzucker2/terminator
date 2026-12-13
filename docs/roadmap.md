@@ -7,12 +7,12 @@ Bigger features, roughly in order:
   `apple_health` key from Integrations) or added by hand, on the Measurements page with a chart
   per kind. Kinds live in one registry (`app/models/apple_health.py` `KINDS`), so adding one
   needs no migration. See [Apple Health](apple-health.md).
-- [ ] **Apple Health step counts**: a day's total per day rather than every sample (Health
-  records steps in many small samples, from the phone and the watch at once, and Health's own
-  total removes the overlap, so the phone should send daily totals, from
-  `HKStatisticsCollectionQuery`), in a table of their own (`apple_health_daily`, a user, a
-  date and a value per kind), a chart on Measurements or a page of their own, and perhaps
-  beside the week's activities on Home.
+- [x] **Apple Health daily totals** (0.38.0): steps, running steps (from the phone's running
+  workouts) and walking steps (worked out: steps less running steps), walking and running
+  distance, flights climbed and active energy, one value per kind and day as Health counts it,
+  in `apple_health_daily`; a chart and list on Measurements, with a daily step goal. See
+  [Daily totals](apple-health.md#daily-totals).
+- [ ] **Steps on Home**: today's and this week's steps beside the week's activities.
 - [ ] **Apple Health from the phone app**: once the iOS app exists, it reads HealthKit with an
   anchored query and sends new samples and deletions with its login, in the background.
 - [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a

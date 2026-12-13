@@ -33,7 +33,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `GET /users/me` | Current user |
-| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
@@ -55,6 +55,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins, and each one's course beside your activities (see [Injuries](injuries.md)) |
 | `POST /apple-health/samples` | Send samples from Apple Health, with your login or an API key with the `apple_health` scope; a sample sent again replaces itself (see [Apple Health](apple-health.md)) |
 | `GET /apple-health/kinds`, `GET/POST /apple-health/measurements`, `DELETE /apple-health/measurements/{id}` | The kinds of measurement kept, with their units; your measurements, newest first, adding one by hand, deleting one |
+| `GET /apple-health/daily/kinds`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` | The daily totals kept (steps, running steps, distance, flights, active energy); your days, newest first, with walking steps worked out; deleting a day (see [Daily totals](apple-health.md#daily-totals)) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |

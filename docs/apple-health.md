@@ -3,9 +3,10 @@
 Body measurements from Apple Health, kept beside your activities: weight, waist, body fat,
 lean body mass, BMI and height. The **Measurements** page shows the latest of each, a chart
 and list of one over time, and a form to add one by hand (a waist measured with a tape, say).
+It also shows [daily totals](#daily-totals): steps (running and walking apart), walking and
+running distance, flights climbed and active energy.
 
-Only measurements, for now: step counts and workouts aren't kept (see the
-[roadmap](roadmap.md)).
+Workouts from Apple Health aren't kept (see the [roadmap](roadmap.md)).
 
 ## What's kept
 
@@ -91,10 +92,69 @@ The answer counts what happened:
 {"stored": 1, "updated": 0, "unchanged": 1, "deleted": 1, "refused": []}
 ```
 
-A sample that can't be stored (an unknown type, so step counts for now; a unit the kind
-doesn't take; a value outside its range) is listed in `refused`, with its place in `samples`
+A sample that can't be stored (an unknown type; a unit the kind doesn't take; a value
+outside its range) is listed in `refused`, with its place in `samples`
 and why, and the rest are stored. The whole upload is refused (`422`) only if it would take
 you past 100,000 measurements.
+
+## Daily totals
+
+Steps and the like are counted all day in many small samples, by the phone and the watch at
+once, so their samples overlap. Health's own total for a day removes the overlap, so these are
+kept as a total per day, not as samples:
+
+| Kind | HealthKit type | Stored in | Sent in |
+| --- | --- | --- | --- |
+| `steps` | `HKQuantityTypeIdentifierStepCount` | count | count |
+| `running_steps` | none: the phone works it out (below) | count | count |
+| `walking_running_distance` | `HKQuantityTypeIdentifierDistanceWalkingRunning` | m | m, km, mi, ft, ... |
+| `flights_climbed` | `HKQuantityTypeIdentifierFlightsClimbed` | count | count |
+| `active_energy` | `HKQuantityTypeIdentifierActiveEnergyBurned` | kcal | kcal, Cal, kJ |
+
+They come in the same upload as samples, as `daily`, one entry per kind and day:
+
+```json
+{
+  "daily": [
+    {"type": "steps", "date": "2026-12-11", "value": 12840},
+    {"type": "running_steps", "date": "2026-12-11", "value": 5210},
+    {"type": "HKQuantityTypeIdentifierDistanceWalkingRunning", "date": "2026-12-11",
+     "value": 9.8, "unit": "km"},
+    {"type": "flights_climbed", "date": "2026-12-11", "value": 6},
+    {"type": "active_energy", "date": "2026-12-11", "value": 812, "unit": "kcal"}
+  ]
+}
+```
+
+- **`date`** is the day in the phone's calendar, without a time.
+- **`value`** is the whole day's total: `HKStatisticsCollectionQuery` with `.cumulativeSum`
+  and a one-day interval gives it per day, overlap removed. A day sent again replaces that
+  day's total of its kind, so send today's as often as you like, and the last few days each
+  time to catch late syncs from the watch.
+- **Running steps** aren't a HealthKit type. The phone works them out: for each running
+  workout that day (`HKWorkout` with `.running`), the steps between its start and end, as a
+  statistics query with that workout's predicate gives them, added up. Send `0` for a day
+  without a run, so walking steps can be worked out for it.
+- **Walking steps** are worked out here: steps less running steps, on days with both. They
+  aren't sent or stored.
+- Totals can't be negative, and each kind has a most a day may have (300,000 steps, say); a
+  day before 1990 or more than a day ahead is refused. `GET /apple-health/daily/kinds` lists
+  them with their units.
+
+The answer's `daily` counts them as `stored`, `updated` and `unchanged`, and lists what was
+refused (its place in `daily` and why).
+
+On **Measurements**, the Daily totals card charts one of them (steps, running steps, walking
+steps, distance, flights or active energy) for the last 30, 90 or 365 days, with this week's
+total, the daily average and the best day, and lists the days with every total. A daily step
+goal, set in Settings › Preferences, is drawn on the steps chart, which counts the days that
+met it. Totals can't be added by hand. A wrong day can be deleted, every kind at once (it
+comes back if Apple Health sends it again).
+
+Over the API, `GET /apple-health/daily` lists your days, newest first (`since`, `until`,
+`limit`), each with `steps`, `running_steps`, `walking_steps`, `walking_running_distance_m`,
+`flights_climbed` and `active_energy_kcal` (null for what wasn't sent), and
+`DELETE /apple-health/daily/{day}` deletes one.
 
 ## By hand
 
