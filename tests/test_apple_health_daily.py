@@ -493,3 +493,23 @@ async def test_home_and_measurements_count_today_and_this_week_alike(
     assert "apple-health/#today-and-this-week" in note and "title=" in note
     assert _figure(home, "Today") == "800"
     assert "<title>13 Dec 2026: 800</title>" in measurements  # the chart ends on Today
+
+
+async def test_a_phone_behind_the_server_keeps_the_servers_today(client, clock):
+    """The server can't tell a phone is behind it (docs: "Today and this week"): just after the
+    server's midnight, a phone still on the server's yesterday has its steps there, and "Today"
+    stays the server's day, with nothing yet, on both pages alike."""
+    clock(datetime(2026, 12, 13, 0, 30, tzinfo=get_settings().timezone))  # Sun 13, 00:30
+    headers = await _page_user(client)
+    await _upload(
+        client,
+        headers,
+        [_total("steps", "2026-12-07", 2000), _total("steps", "2026-12-12", 4000)],
+    )
+    home = (await client.get("/")).text
+    measurements = (await client.get("/measurements")).text
+    assert _note(home) == _note(measurements)
+    assert "Today: your phone's day (Sun 13 Dec)" in _note(home)
+    assert "<dt>Today</dt>" not in home  # no steps yet on the server's Sunday
+    # Monday weeks: Mon 7 to Sun 13, holding the phone's Saturday.
+    assert _figure(home, "This week") == _figure(measurements, "This week") == "6,000"

@@ -168,11 +168,16 @@ until you turn it off; the API's `show_steps_on_home` preference) hides it.
 Home and Measurements count "Today" and "This week" the same way, and both cards say so in a
 line under their figures ("Today: your phone's day ... This week: the server's, from ..."):
 
-- **Today is your phone's day.** A day's totals are dated by the phone's calendar, which is
-  yours, not by the server's `TIMEZONE`. Where you're ahead of the server (in Asia, say, with
-  the server on UTC), your phone starts a day before the server does, and an upload can hold
-  tomorrow by the server's clock. Then that day is "Today": Measurements' chart ends on it and
-  Home's card shows its steps, as soon as they're sent.
+- **Today is your phone's day, as near as the server can tell.** A day's totals are dated by
+  the phone's calendar, which is yours, not by the server's `TIMEZONE`. Where you're ahead of
+  the server (in Asia, say, with the server on UTC), your phone starts a day before the server
+  does, and an upload can hold tomorrow by the server's clock. Then that day is "Today":
+  Measurements' chart ends on it and Home's card shows its steps, as soon as they're sent.
+  Where you're behind the server (in the Americas with the server on UTC, in your evening),
+  the server can't tell: an upload holds the server's yesterday, which is normal there every
+  morning too. So "Today" stays the server's day, which your phone hasn't started: Home's
+  Today is empty, and your phone's today shows as yesterday, until midnight on your phone. Set
+  `TIMEZONE` to yours ([settings](reference/settings.md)) and the two agree.
 - **This week is the server's week**: the week holding the server's today (in `TIMEZONE`),
   starting on your week's first day (Settings › Preferences). It's the same week as Home's
   activities and totals, so the steps beside them always cover the same days.
@@ -180,7 +185,9 @@ line under their figures ("Today: your phone's day ... This week: the server's, 
 The two differ only for a few hours a week, where your phone is ahead of the server: when your
 phone has started a new week and the server hasn't, "Today" is the first day of your next
 week, after "This week" ends, and isn't counted in it. Its steps show as Today (and on
-Measurements' chart) all the same.
+Measurements' chart) all the same. Where your phone is behind, the server's week starts a few
+hours before yours does, and your last day of the week (by your phone) isn't counted in it
+then, just as Home's activities from those hours fall in the server's new week.
 
 This is fixed for now; making it a choice (your phone's weeks, or a time zone of your own) is
 [on the roadmap](roadmap.md#apple-health). The rule is `apple_health.StepDays`, which both

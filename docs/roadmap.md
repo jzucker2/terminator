@@ -15,7 +15,9 @@ priority; **Done** is newest release first, each with the release it shipped in.
   phone's weeks instead, or a time zone of the user's own for every calendar question (Home's
   weeks, Totals, daily totals). It needs the choice on Settings and in the preferences API,
   `apple_health.StepDays` to follow it, the note under each card to say which is in use, and
-  tests for each choice (the parity test, extended).
+  tests for each choice (the parity test, extended). A time zone of the user's own would also
+  fix a phone behind the server (the Americas, with the server on UTC), whose evening "Today"
+  is the server's day, one the phone hasn't started, since the server can't tell it's behind.
 - [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a
   decision on how `/activities`, `/count` and `/totals` combine sources (see AGENTS.md).
 
