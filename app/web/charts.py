@@ -417,9 +417,9 @@ class LineChart:
     path: str  # SVG path data through the dots, oldest first
     dots: list[Dot]
     top: float  # y of the highest value's grid line
-    baseline: float  # y of the lowest value's grid line
-    max_label: str
-    min_label: str
+    baseline: float  # y of the lowest value's grid line (the same as top when all are equal)
+    max_label: str  # the highest value recorded
+    min_label: str  # the lowest
     start_label: str  # under the left end
     end_label: str  # under the right end
 
@@ -434,11 +434,11 @@ def line_chart(
     if not points:
         return None
     width, height, pad = MIN_WIDTH, CHART_HEIGHT, 12.0
-    top, baseline = 28.0, height - LABEL_SPACE
-    low, high = min(v for _, v in points), max(v for _, v in points)
-    span = (high - low) or abs(high) * 0.1 or 1.0
-    if high == low:
-        low, high = low - span / 2, high + span / 2
+    top, bottom = 28.0, height - LABEL_SPACE
+    lowest, highest = min(v for _, v in points), max(v for _, v in points)
+    # All equal: a flat line across the middle (the scale is widened only to draw it).
+    span = (highest - lowest) or abs(highest) * 0.1 or 1.0
+    low, high = (lowest, highest) if highest > lowest else (lowest - span, highest + span)
     start, end = points[0][0], points[-1][0]
     seconds = (end - start).total_seconds()
 
@@ -448,7 +448,7 @@ def line_chart(
         return pad + (t - start).total_seconds() / seconds * (width - 2 * pad)
 
     def y(v: float) -> float:
-        return baseline - (v - low) / (high - low) * (baseline - top)
+        return bottom - (v - low) / (high - low) * (bottom - top)
 
     dots = [Dot(x(t), y(v), f"{when(t)}: {fmt(v)}") for t, v in points]
     path = "M" + " L".join(f"{d.x:.1f},{d.y:.1f}" for d in dots)
@@ -457,10 +457,10 @@ def line_chart(
         height=height,
         path=path,
         dots=dots,
-        top=top,
-        baseline=baseline,
-        max_label=fmt(high),
-        min_label=fmt(low),
+        top=y(highest),
+        baseline=y(lowest),
+        max_label=fmt(highest),
+        min_label=fmt(lowest),
         start_label=when(start),
         end_label=when(end),
     )

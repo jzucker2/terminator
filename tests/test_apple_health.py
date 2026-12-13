@@ -290,7 +290,7 @@ async def test_measurements_page_adds_charts_and_deletes(client):
     page = (await client.get("/measurements?kind=weight")).text
     assert "163.5 lb" in page and "165.0 lb" in page
     assert 'class="line"' in page and page.count('class="dot"') == 2
-    assert "Added by hand" in page
+    assert "Added here by hand" in page
 
     r = await client.post(
         "/measurements",
@@ -363,3 +363,57 @@ async def test_health_keys_are_capped(client):
         "/integrations/apple-health/keys", data={"name": "one more", "csrf": csrf(client)}
     )
     assert r.status_code == 400 and f"You have {OWN_MAX} keys" in r.text
+
+
+def test_charts_label_the_values_recorded_even_when_flat():
+    from app.web import charts
+
+    def chart(*values: float) -> charts.LineChart:
+        points = [(NOW - timedelta(days=len(values) - i), v) for i, v in enumerate(values)]
+        made = charts.line_chart(points, lambda v: f"{v:g}", lambda t: t.date().isoformat())
+        assert made is not None
+        return made
+
+    rising = chart(70, 72, 71)
+    assert (rising.max_label, rising.min_label) == ("72", "70")
+    assert rising.top < rising.baseline
+    assert [d.y for d in rising.dots][1] == rising.top
+    # One value, or all equal: that value, one grid line, the line across the middle.
+    for flat in (chart(70), chart(70, 70)):
+        assert (flat.max_label, flat.min_label) == ("70", "70")
+        assert flat.top == flat.baseline == flat.dots[0].y
+        assert charts.CHART_HEIGHT * 0.3 < flat.top < charts.CHART_HEIGHT * 0.7
+
+
+async def test_the_form_says_which_time_zone_it_reads(client):
+    await signup(client)
+    page = (await client.get("/measurements")).text
+    assert f"time zone, {get_settings().timezone}" in page
+
+
+async def test_deleted_ids_are_capped_like_sample_ids(client, auth_headers):
+    await _upload(client, auth_headers, deleted=["x" * 101], status=422)
+    await _upload(client, auth_headers, deleted=["x" * 100])
+
+
+async def test_the_page_says_where_each_measurement_came_from(client):
+    await signup(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        for i, name in enumerate(("RENPHO", None)):
+            s.add(
+                AppleHealthMeasurement(
+                    user_id=user.id, kind="weight", value=70 + i, source="health",
+                    measured_at=NOW - timedelta(days=i + 1), sample_id=f"s{i}", source_name=name,
+                )
+            )  # fmt: skip
+        s.commit()
+    await client.post(
+        "/measurements",
+        data={"kind": "weight", "value": "72", "measured_at": "", "csrf": csrf(client)},
+    )
+    page = (await client.get("/measurements?kind=weight")).text
+    rows = page.split('id="chart"')[1]
+    assert 'RENPHO<span class="muted">, via Apple Health</span>' in rows
+    assert "<td>Apple Health</td>" in rows
+    assert "Added here by hand" in rows

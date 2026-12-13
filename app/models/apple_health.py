@@ -12,7 +12,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Annotated
 
+from pydantic import StringConstraints
 from sqlalchemy import Column, DateTime, ForeignKey, Index, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
@@ -148,7 +150,9 @@ MAX_SAMPLES = 1000  # per upload
 class HealthUpload(SQLModel):
     samples: list[SampleIn] = Field(default_factory=list, max_length=MAX_SAMPLES)
     # Ids of samples deleted in Apple Health since the last upload: deleted here too.
-    deleted: list[str] = Field(default_factory=list, max_length=MAX_SAMPLES)
+    deleted: list[Annotated[str, StringConstraints(max_length=SAMPLE_ID_MAX)]] = Field(
+        default_factory=list, max_length=MAX_SAMPLES
+    )
 
 
 class SampleRefused(SQLModel):

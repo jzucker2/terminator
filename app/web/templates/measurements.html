@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Measurements{% endblock %}
 {% block content %}
+{#- Where a measurement came from: the app or device that recorded it, via Apple Health
+    ("RENPHO, via Apple Health"), Apple Health alone when it didn't say, or this form. #}
+{%- macro came_from(m) %}{% if m.source.value == "manual" %}Added here by hand{% elif m.source_name %}{{ m.source_name }}<span class="muted">, via Apple Health</span>{% else %}Apple Health{% endif %}{% endmacro %}
 {%- macro value(field, current) %}{{ form[field] if field in form else (current if current is not none else "") }}{% endmacro %}
 <h1>Measurements <a class="docs-link" href="{{ docs_url('apple-health') }}" target="_blank" rel="noopener" title="More about Measurements in the docs (opens in a new tab)">Docs</a></h1>
 <p class="muted">Body measurements, sent from Apple Health (set it up on <a href="/integrations#apple-health">Integrations</a>) or added by hand. Kept only for you: they're never sent anywhere, and they're deleted with your account (see <a href="/privacy">Privacy</a>).</p>
@@ -18,7 +21,7 @@
       {% if m %}
       <td>{{ m.value | measurement(k.value) }}</td>
       <td class="nowrap">{{ m.measured_at | local }}</td>
-      <td>{% if m.source.value == "manual" %}Added by hand{% else %}Apple Health{% if m.source_name %} <span class="muted">({{ m.source_name }})</span>{% endif %}{% endif %}</td>
+      <td>{{ came_from(m) }}</td>
       {% else %}
       <td colspan="3" class="muted">none yet</td>
       {% endif %}
@@ -39,10 +42,13 @@
   {% if chart %}
   <div class="scroll chart-box">
     <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ kinds[kind].label }} over time">
-      <line class="grid" x1="0" x2="{{ chart.width }}" y1="{{ chart.top }}" y2="{{ chart.top }}"/>
-      <text class="axis" x="4" y="{{ chart.top - 6 }}">{{ chart.max_label }}</text>
-      <line class="grid" x1="0" x2="{{ chart.width }}" y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"/>
-      <text class="axis" x="4" y="{{ chart.baseline - 6 }}">{{ chart.min_label }}</text>
+      {#- Grid lines at the highest and lowest values recorded (one when they're equal). #}
+      <line class="grid" x1="0" x2="{{ chart.width }}" y1="{{ "%.1f" | format(chart.top) }}" y2="{{ "%.1f" | format(chart.top) }}"/>
+      <text class="axis" x="4" y="{{ "%.1f" | format(chart.top - 6) }}">{{ chart.max_label }}</text>
+      {% if chart.baseline != chart.top %}
+      <line class="grid" x1="0" x2="{{ chart.width }}" y1="{{ "%.1f" | format(chart.baseline) }}" y2="{{ "%.1f" | format(chart.baseline) }}"/>
+      <text class="axis" x="4" y="{{ "%.1f" | format(chart.baseline - 6) }}">{{ chart.min_label }}</text>
+      {% endif %}
       {% if chart.dots | length > 1 %}<path class="line" d="{{ chart.path }}"/>{% endif %}
       {% for d in chart.dots %}
       <g class="point"><title>{{ d.title }}</title><circle class="hit" cx="{{ "%.1f" | format(d.x) }}" cy="{{ "%.1f" | format(d.y) }}" r="9"/><circle class="dot" cx="{{ "%.1f" | format(d.x) }}" cy="{{ "%.1f" | format(d.y) }}" r="4"/></g>
@@ -61,7 +67,7 @@
     <tr>
       <td class="nowrap">{{ m.measured_at | local }}</td>
       <td>{{ m.value | measurement(m.kind.value) }}</td>
-      <td>{% if m.source.value == "manual" %}Added by hand{% else %}Apple Health{% if m.source_name %} <span class="muted">({{ m.source_name }})</span>{% endif %}{% endif %}</td>
+      <td>{{ came_from(m) }}</td>
       <td>
         <form method="post" action="/measurements/{{ m.id }}/delete">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
@@ -94,7 +100,7 @@
       <label>Value <input type="text" name="value" inputmode="decimal" value="{{ value('value', none) }}" required class="short"></label>
       <label>When <input type="datetime-local" name="measured_at" value="{{ value('measured_at', none) }}"></label>
     </div>
-    <p class="hint muted">In the unit shown beside each measurement (your units are set in <a href="/settings">Settings</a>). Leave "When" blank for now.</p>
+    <p class="hint muted">In the unit shown beside each measurement (your units are set in <a href="/settings">Settings</a>). "When" is in this server's time zone, {{ timezone }}, like every time shown here; leave it blank for now.</p>
     <button type="submit">Add measurement</button>
   </form>
 </section>

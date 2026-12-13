@@ -1756,6 +1756,8 @@ async def _measurements_page(
         ),
         list_max=MEASUREMENT_LIST,
         shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},
+        # The form's time is read in it, as every time in the GUI is shown in it.
+        timezone=str(get_settings().timezone),
         measurement_error=error,
         form=form or {},
     )

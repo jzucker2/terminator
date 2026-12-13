@@ -9,8 +9,11 @@ Only measurements, for now: step counts and workouts aren't kept (see the
 
 ## What's kept
 
-Each measurement is a kind, a value, when it was measured and where it came from (Apple
-Health, with the app or device that recorded it, or added by hand). Values are stored in SI
+Each measurement is a kind, a value, when it was measured and where it came from. The
+Measurements page shows that beside each one: the app or device that recorded it, through
+Apple Health ("RENPHO, via Apple Health"), just "Apple Health" when the upload didn't say
+which, or "Added here by hand" for ones typed into the form. The API has the same as `source`
+(`health` or `manual`) and `source_name`. Values are stored in SI
 units, and shown in yours (Settings: metric or imperial):
 
 | Kind | HealthKit type | Stored in | Sent in | Shown in |
@@ -70,6 +73,9 @@ and an automation can run it every day.
 - **`unit`** is one of the kind's units in the table; left out, the stored unit (kg, m,
   fraction). HealthKit's percent unit gives 0 to 1: send those as `fraction`, and 0 to 100 as
   `%`.
+- **`source_name`** is the app or device that recorded it (a scale's app, such as RENPHO or
+  Withings; "Ada's iPhone" for one typed into Health): HealthKit's `sourceRevision.source.name`,
+  or the sample's Source in a Shortcut. Send it, so the page can say where each came from.
 - **`date`** is when it was measured. Without an offset, it's read in the server's
   `TIMEZONE`. Not more than a day ahead.
 - **`id`** is the sample's UUID in Apple Health. A sample sent again with the same id replaces
@@ -93,7 +99,9 @@ you past 100,000 measurements.
 ## By hand
 
 The **Measurements** page's form adds one: pick the kind, type the value in your units (the
-unit is beside each kind), and leave the time blank for now. Over the API it's
+unit is beside each kind), and leave the time blank for now. A time you type is in the
+server's `TIMEZONE` (the form names it), like every time the GUI shows, whatever your
+browser's time zone. Over the API it's
 `POST /apple-health/measurements` with `kind`, `value`, `unit` and `measured_at`. Delete a
 wrong one from the list under the chart (or `DELETE /apple-health/measurements/{id}`). One
 from Apple Health comes back if it's sent again: delete it in the Health app too.
