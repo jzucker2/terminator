@@ -33,6 +33,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `GET /users/me` | Current user |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
+| `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
@@ -58,6 +60,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs/{id}` | Status of your job |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
+| `GET/PATCH /admin/push` `{"enabled": false}` | Superusers: push notifications for everyone (on by default), and whether APNs is set up (see [Push notifications](push-notifications.md)) |
 | `POST /admin/details/backfill` `{"count": 100}` | Superusers: full details for the newest `count` activities without them, whoever they belong to |
 | `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](full-details.md)) |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |

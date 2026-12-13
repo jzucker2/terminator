@@ -15,9 +15,16 @@ from app.models import ServerSetting
 WEATHER = "weather_enabled"  # NWS lookups for everyone (users still opt in)
 AIR_QUALITY = "air_quality_enabled"  # AirNow lookups for everyone (likewise)
 WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users add their own)
+PUSH = "push_enabled"  # push notifications to the phone app for everyone (users opt in)
 # Activities a night to get full details for, for everyone (0: off). See followups.trickle.
 DETAILS_PER_NIGHT = "details_per_night"
-DEFAULTS: dict[str, Any] = {WEATHER: True, AIR_QUALITY: True, WEBHOOKS: True, DETAILS_PER_NIGHT: 0}
+DEFAULTS: dict[str, Any] = {
+    WEATHER: True,
+    AIR_QUALITY: True,
+    WEBHOOKS: True,
+    PUSH: True,
+    DETAILS_PER_NIGHT: 0,
+}
 # What each does, for Admin > Settings (a test checks every key has one). They're changed on
 # Admin > Users and invites.
 DESCRIPTIONS: dict[str, str] = {
@@ -25,6 +32,8 @@ DESCRIPTIONS: dict[str, str] = {
     AIR_QUALITY: "Air quality lookups (AirNow) for everyone; users still turn them on for "
     "themselves.",
     WEBHOOKS: "Outbound webhook deliveries for everyone.",
+    PUSH: "Push notifications to the phone app for everyone; users still turn them on for "
+    "themselves.",
     DETAILS_PER_NIGHT: "Activities a night to get full details for, for everyone (0: off).",
 }
 

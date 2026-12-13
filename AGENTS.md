@@ -8,7 +8,7 @@ A FastAPI service that links users' Strava accounts (OAuth via
 [stravalib](https://github.com/stravalib/stravalib)) and syncs their activities into
 Postgres using background jobs on a Redis queue (RQ), with a JSON API and a server-rendered
 web GUI. Strava is the first data source; Apple Health (body measurements, sent from the
-iPhone) the second, as a sibling module.
+iPhone) the second, as a sibling module. New activities can notify the phone app (APNs).
 
 ## Commands
 
@@ -98,6 +98,10 @@ app/
   services/server_settings.py  Runtime switches superusers change (server_settings table)
   services/config_view.py  Admin > Settings: each setting's value, default and source (never a
                         secret's), and the switches
+  services/apns.py      Apple's push service (httpx over HTTP/2, sync; jobs and apns-check):
+                        one alert to one device, the provider token kept in Redis
+  services/push.py      Push notifications: which new activities get one, what it offers
+                        (shoes, presets, a name), sending to each device; the switch
   services/webhooks.py  Users' outbound webhooks: add/list/remove (async), signed delivery
                         (sync; jobs only), and the private-address check
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
@@ -229,6 +233,19 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   webhook and activity by `followups.queue_webhook`, after the activity's lookups (`after=`,
   RQ dependencies with failures allowed); the payload is built when it's sent, so it has
   whatever weather and air quality were stored by then.
+- **Push notifications** (`services/push.py`, `services/apns.py`): a follow-up job per new
+  activity (`push-<activity id>`, `PUSH_LIMIT`, `PUSH_RETRY`) for users who turned on
+  `notify_new_activities`, checked again when it runs (APNs set up, the `push_enabled` switch,
+  the user's choices, `missing` unless `notify_always`). Every request goes through
+  `apns.send`; never log a device token or the URL (it holds the token), and never pass on
+  httpx's errors. The provider token lives in Redis, encrypted (the worker forks per job, and
+  Apple refuses one renewed more often than every 20 minutes). A device token Apple doesn't know
+  is dropped (`unregistered`); a refused key (`auth_failed`) isn't retried. The payload
+  (`terminator`, `PAYLOAD_VERSION`) is the iOS app's contract, specified in
+  docs/push-notifications.md: bump the version for a change that could break the app, and keep
+  the page in step. Actions call the usual edit endpoints; there are no notification-only
+  ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
+  call Apple.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place

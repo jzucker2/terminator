@@ -18,6 +18,9 @@ Each recent activity (any sport, indoors too) without full details yet gets a `f
 job (one Strava call: calories, the description, ...). One from a Strava webhook event was
 fetched in full already, so it gets none.
 
+Each recent run, workout or yoga session gets a `send_push` job if its owner turned on
+notifications (services/push.py), which decides when it runs whether there's anything to send.
+
 Each recent activity also gets a `send_webhook` job for each webhook its owner set
 (services/webhooks.py). It waits for that activity's details and lookups (RQ dependencies,
 failures allowed), so the POST includes them, or goes without them if one fails or is skipped.
@@ -47,7 +50,7 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import StravaActivity, User
-from app.services import conditions, server_settings, strava, webhooks
+from app.services import apns, conditions, push, server_settings, strava, webhooks
 from app.worker.queue import Enqueued, active_ids, enqueue, enqueue_unless_active, get_queue
 
 log = structlog.get_logger(__name__)
@@ -62,6 +65,10 @@ RETRY = Retry(max=3, interval=[60, 600, 3600])
 # rest for long; a failed one (no answer, or not 2xx) tries again over about 7 hours.
 WEBHOOK_LIMIT = RateLimit("webhooks", 4)
 WEBHOOK_RETRY = Retry(max=4, interval=[60, 600, 3600, 6 * 3600])
+# Push notifications (APNs): a few at once across all users; when APNs can't be reached, try
+# again over about an hour (the notification expires after a day anyway).
+PUSH_LIMIT = RateLimit("apns", 4)
+PUSH_RETRY = Retry(max=3, interval=[60, 300, 1800])
 # Full details: one Strava call each, one at a time across all users. Strava's limits reset
 # every 15 minutes (and daily), so a job that finds them used up tries again after 15 minutes,
 # then 30, then an hour; webhooks waiting for it go without details after that.
@@ -105,6 +112,9 @@ def _counted(kind: str, run: Callable[[], str]) -> str:
         raise
     except webhooks.DeliveryError:  # sent, and the receiver failed it
         counters.add_followup(redis, kind, "failed")
+        raise
+    except apns.ApnsUnavailableError:  # APNs couldn't take it now: retried
+        counters.add_followup(redis, kind, "unavailable")
         raise
     except Exception:
         counters.add_followup(redis, kind, "error")
@@ -518,6 +528,66 @@ def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str
     return _counted("webhook", run)
 
 
+def send_push(activity_id: str) -> str:
+    """A new activity's notification to its owner's phones (push.notify_new_activity)."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        with sync_session() as session:
+            return push.notify_new_activity(session, redis, uuid.UUID(activity_id))
+
+    return _counted("push", run)
+
+
+def send_test_push(user_id: str, device_id: str) -> str:
+    """A test notification to one of the user's devices (push.send_test)."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        with sync_session() as session:
+            return push.send_test(session, redis, uuid.UUID(user_id), uuid.UUID(device_id))
+
+    return _counted("push_test", run)
+
+
+def push_job_id(activity_id: uuid.UUID) -> str:
+    return f"push-{activity_id}"
+
+
+def queue_push(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """Queue a new activity's notification (one id per activity, skipped while one is
+    pending). Returns whether it was queued."""
+    job = enqueue_unless_active(
+        queue,
+        push_job_id(activity_id),
+        send_push,
+        str(activity_id),
+        user_id=user_id,
+        rate_limit=PUSH_LIMIT,
+        retry=PUSH_RETRY,
+    )
+    return job is not None
+
+
+def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> Enqueued:
+    """Queue a test notification to a device, unless one for it is still pending."""
+    job_id = f"push-test-{device_id}"
+    created = (
+        enqueue_unless_active(
+            queue,
+            job_id,
+            send_test_push,
+            str(user_id),
+            str(device_id),
+            user_id=user_id,
+            rate_limit=PUSH_LIMIT,
+        )
+        is not None
+    )
+    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    return Enqueued(job.id, job.get_status().value, created=created)
+
+
 def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
     log.info("activities.new", user_id=str(user_id), count=len(activity_ids))
     if not activity_ids:
@@ -528,6 +598,7 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         if user is None:
             return
         hooks = webhooks.ids_for(session, user_id) if webhooks.enabled(session) else []
+        notify = user.notify_new_activities and user.is_active and push.enabled(session)
         weather = air = False
         if conditions.weather_configured() or conditions.air_quality_configured():
             on = conditions.switches(session)
@@ -540,6 +611,8 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         outdoors = {a.id for a in rows if conditions.outdoors_and_recent(a, now)}
         # Not for a deactivated user: Strava's limits are shared.
         no_details = {a.id for a in rows if strava.needs_details(a) and user.is_active}
+        # Of a sport that gets one; the job decides whether anything's missing.
+        notified = {a.id for a in rows if notify and push.category_for(a.sport_type)}
     if not recent:
         return
     queue = get_queue()
@@ -555,12 +628,16 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
             )
             pending += lookups
             looked_up += 1
+        if activity_id in notified:
+            queue_push(queue, activity_id, user_id)
         for hook in hooks:
             queue_webhook(queue, hook, user_id, activity_id, after=pending)
     if no_details:
         log.info("strava.details_queued", user_id=str(user_id), count=len(no_details))
     if looked_up:
         log.info("conditions.queued", user_id=str(user_id), count=looked_up)
+    if notified:
+        log.info("push.queued", user_id=str(user_id), count=len(notified))
     if hooks and recent:
         log.info(
             "webhooks.queued", user_id=str(user_id), activities=len(recent), webhooks=len(hooks)

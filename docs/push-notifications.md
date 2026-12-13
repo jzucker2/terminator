@@ -1,0 +1,196 @@
+# Push notifications
+
+When a new run, workout or yoga session arrives, the phone app can get a notification with
+actions on it. For a run you can pick its shoes or rename it. For a workout you pick one of your
+name presets. For yoga you rename it. They go through Apple's push service (APNs) to the
+[phone app devices](accounts.md#phone-app-devices) of users who turn them on.
+
+The server side is done; the iOS app isn't written yet. [For the phone app](#for-the-phone-app)
+is the spec it's built against.
+
+## Setting it up
+
+A server sends nothing until it has an APNs key, from an Apple developer account:
+
+1. On [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/authkeys/list),
+   go to Keys, add one with **Apple Push Notifications service (APNs)** on, and download its
+   `.p8` file. Apple lets you download it only once. Note the key id shown beside it.
+2. Your team id is in [Membership details](https://developer.apple.com/account#MembershipDetailsCard).
+3. Set these four, then restart the API and the worker:
+
+   | Setting | What it is |
+   | --- | --- |
+   | `APNS_KEY` | The `.p8` file's contents. In an env file put it on one line, with each line break written as `\n` (`awk 'BEGIN { ORS = "\\n" } 1' AuthKey_ABC123DEFG.p8` prints it so) |
+   | `APNS_KEY_ID` | The key's id (10 characters) |
+   | `APNS_TEAM_ID` | Your team id (10 characters) |
+   | `APNS_TOPIC` | The app's bundle id, such as `com.example.terminator` |
+
+   On Google Cloud, `APNS_KEY` is a secret, and the other three are plain settings (see
+   [Google Cloud](deploy/google-cloud.md)). `settings.sh` reads one line, so flatten the file
+   the same way:
+
+   ```console
+   $ { awk 'BEGIN { ORS = "\\n" } 1' AuthKey_ABC123DEFG.p8; echo; } | \
+       scripts/gcp/settings.sh --project my-project --region us-central1 --secret APNS_KEY
+   $ scripts/gcp/settings.sh --project my-project --region us-central1 \
+       APNS_KEY_ID=ABC123DEFG APNS_TEAM_ID=TEAM123456 APNS_TOPIC=com.example.terminator
+   ```
+4. Check that Apple accepts them, without a phone:
+
+   ```console
+   $ make apns-check              # production (App Store and TestFlight builds)
+   $ make apns-check sandbox=1    # development builds from Xcode
+   $ docker compose exec api python -m app.cli apns-check   # on a server
+   ```
+
+   This sends to a made-up device token. Apple answers `BadDeviceToken` once it has accepted the
+   key, and `InvalidProviderToken` if it hasn't. Nothing reaches any phone. See
+   [Commands](reference/commands.md).
+
+Superusers can turn notifications off for everyone on Admin › Users and invites (or with
+`PATCH /admin/push {"enabled": false}`), for example while something misbehaves. That stops
+the ones already queued too, and they aren't sent later.
+
+## Turning them on
+
+Each user turns them on for themselves, in Settings › Notifications or with
+`PATCH /users/me/preferences`. They're off by default.
+
+| Preference | What it does |
+| --- | --- |
+| `notify_new_activities` | Notifications for new runs, workouts and yoga sessions |
+| `notify_always` | `false` (the default): only when something is missing (below). `true`: for every one |
+
+They go to every device of theirs that has a push token, and only for activities that started
+within `FOLLOWUP_MAX_AGE_DAYS`. A full sync's history, or a first link, never sends a flood of
+them.
+
+## What each sport gets
+
+| Sport types | Offers | Counts as missing |
+| --- | --- | --- |
+| Run, TrailRun, VirtualRun | Its shoes (your active running gear, the default first) and a new name | No shoes; your default shoes (Strava's primary, which Strava puts on by itself, or the default you set here); or still named as Strava names new ones ("Morning Run") |
+| Workout, WeightTraining | Your [name presets](web-gui.md) for that sport type; picking one renames it to the preset | Not named with a preset |
+| Yoga | A new name | Still named as Strava names new ones |
+
+Other sports get none. Picking shoes edits the activity on Strava, so it needs the
+`activity:write` permission. Without it a run offers only a new name, and the rename happens
+here only. A workout whose sport type has no presets gets no notification. Strava's names are
+recognised in English only ("Morning", "Lunch", "Afternoon", "Evening", "Night", then the
+sport).
+
+Runs and workouts never get each other's actions: runs don't get presets.
+
+## For the phone app
+
+### Registering
+
+Log in with `POST /auth/device-login`, and send the APNs device token as `push_token` (hex),
+with `push_sandbox: true` for development builds. Send it again with `PATCH /devices/current`
+on each launch, because the token can change. If Apple says it doesn't know a token, the server
+drops it, and that device gets nothing until the app sends a token again. See
+[Phone app devices](accounts.md#phone-app-devices).
+
+`POST /devices/current/test-push` sends a test notification (category `terminator.test`) to
+the phone that asks. It answers `202` with a job; `GET /jobs/{job_id}` then gives the result:
+`sent`, or what Apple said. It answers `409` without a push token, and `503` while the server
+can't send notifications.
+
+### The payload
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Morning Run",
+      "subtitle": "Garmin Forerunner 265",
+      "body": "Pick the shoes or rename it."
+    },
+    "category": "terminator.run",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 1,
+    "event": "activity.created",
+    "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
+    "sport_type": "Run",
+    "missing": ["shoes", "name"],
+    "rename_on_strava": true,
+    "shoes": [
+      {"id": "g12345", "name": "Pegasus 41", "current": true},
+      {"id": "g67890", "name": "Vaporfly 3", "current": false}
+    ],
+    "rename": true
+  }
+}
+```
+
+- `aps.category` is `terminator.run`, `terminator.workout`, `terminator.yoga` or
+  `terminator.test`.
+- `subtitle` is there only for activities recorded on a Garmin device: Garmin requires that
+  attribution wherever its data is shown.
+- `terminator.v` is the payload's version. It goes up only for changes that could break the
+  app. New keys may appear at any time; ignore the ones you don't know.
+- `missing` lists what's missing (`shoes`, `name`, `preset`). It's empty when the user asked
+  for every activity and nothing was.
+- Only what's offered is there:
+  - `shoes`: at most 6, the current one marked;
+  - `rename: true`;
+  - `presets`: at most 8 names, in the user's order.
+- The whole payload stays under Apple's 4 KB limit: if long names would take it over, the last
+  presets or shoes are left out.
+- Each activity's notification has the activity's id as its collapse id, so a resend replaces
+  the earlier one rather than adding another. It expires after a day if the phone can't be
+  reached.
+
+### Actions
+
+The shoes and presets are different for each user and each notification, so fixed categories
+can't list them. Build the actions from the payload in a **Notification Content Extension**
+(`UNNotificationExtensionCategory` set to the three categories), by setting
+`extensionContext.notificationActions` when it receives the notification. Suggested
+identifiers:
+
+| Action | Identifier | What to call |
+| --- | --- | --- |
+| A shoe | `shoes:<id>` | `PATCH /activities/{activity_id}` `{"gear_id": "<id>"}` |
+| Rename (`UNTextInputNotificationAction`) | `rename` | `POST /activities/{activity_id}/rename` `{"name": "<typed>", "strava": <rename_on_strava>}` |
+| A preset | `preset:<index>` | `POST /activities/{activity_id}/rename` `{"name": "<preset>", "preset": true, "strava": <rename_on_strava>}` |
+
+Handle the response in `userNotificationCenter(_:didReceive:)` without opening the app
+(actions without `.foreground`). Use the login stored in the keychain, refreshing it with
+`/auth/refresh` if it has expired, and finish within the background time iOS allows. These are
+the same endpoints as the GUI's edits ([API](api.md)), so a refusal (`403` without write
+permission, `422`) changes nothing. Show it on the next launch, not as another notification.
+
+## When something fails
+
+Each notification is a job (`push-<activity id>`), queued when a sync or a Strava webhook
+event stores the activity. When it runs it checks everything again: the switch, the user's
+choices, what's missing. At most 4 run at once across all users.
+
+| What happens | Result | What then |
+| --- | --- | --- |
+| Apple took it on at least one device | `sent` | Done |
+| Apple doesn't know the token (the app was deleted, or the token belongs to another build) | `unregistered` | The token is dropped from that device |
+| Apple refused the key | `auth_failed` | Not retried: fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
+| Apple refused the payload | `refused` | Not retried; logged with Apple's reason |
+| APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. A device that already had it gets it again, replacing it |
+| Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
+
+The provider token Apple signs requests with is made from the key and kept in Redis,
+encrypted, for 45 minutes. Apple wants it renewed between every 20 and 60 minutes.
+[Jobs](jobs.md) says what happens to queued notifications when the worker or Redis restarts.
+
+## Privacy
+
+To reach the phone, a notification carries the activity's name and sport type, and your shoes'
+or presets' names, through Apple's push service. Nothing else about the activity is in it (no
+location, no times, no numbers). It goes only to your own devices, and only once you turn
+notifications on. The [privacy page](privacy.md) says so.
+
+## Metrics
+
+`terminator_push_notifications_total{result}` counts each run, with the results above plus
+`error`. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).

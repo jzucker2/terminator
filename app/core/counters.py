@@ -69,6 +69,13 @@ WEBHOOK_DELIVERIES = Counter(
     "with an error); retries count again",
     ("result",),
 )
+PUSH_NOTIFICATIONS = Counter(
+    "push_notifications",
+    "Push notification job runs (new activities, and tests from the app), by result "
+    "(auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, retried); "
+    "retries count again",
+    ("result",),
+)
 DETAILS_QUEUED = Counter(
     "details_queued",
     "Full details jobs queued by backfills and the nightly trickle, by which (backfill, trickle)",
@@ -128,6 +135,7 @@ COUNTERS = (
     DETAILS_FETCHES,
     CONDITIONS_LOOKUPS,
     WEBHOOK_DELIVERIES,
+    PUSH_NOTIFICATIONS,
     DETAILS_QUEUED,
     DETAILS_NO_SLOT,
     TRICKLE_STARTED,
@@ -174,13 +182,35 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
     "weather": ("stored", "none", "skipped", "error"),
     "air_quality": ("stored", "none", "skipped", "error"),
     "webhook": ("sent", "failed", "gone", "inactive", "off", "paused", "error"),
+    "push": (
+        "sent",
+        "nothing_missing",
+        "not_eligible",
+        "no_device",
+        "off",
+        "inactive",
+        "gone",
+        "unregistered",
+        "refused",
+        "auth_failed",
+        "unavailable",
+        "error",
+    ),
 }
+# A test notification can end in fewer ways, all of them push's.
+FOLLOWUP_RESULTS["push_test"] = tuple(
+    r
+    for r in FOLLOWUP_RESULTS["push"]
+    if r not in ("nothing_missing", "not_eligible", "inactive", "gone")
+)
 # Each follow-up kind's counter, and its labels besides `result`.
 FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "details": (DETAILS_FETCHES, {}),
     "weather": (CONDITIONS_LOOKUPS, {"kind": "weather"}),
     "air_quality": (CONDITIONS_LOOKUPS, {"kind": "air_quality"}),
     "webhook": (WEBHOOK_DELIVERIES, {}),
+    "push": (PUSH_NOTIFICATIONS, {}),
+    "push_test": (PUSH_NOTIFICATIONS, {}),
 }
 
 
@@ -194,13 +224,16 @@ def _worker(label_sets: list[dict[str, str]]) -> list[dict[str, str]]:
 KNOWN: dict[str, list[dict[str, str]]] = {
     counter.name: _worker(
         [
-            {**labels, "result": r}
-            for kind, (c, labels) in FOLLOWUP_COUNTERS.items()
-            if c is counter
-            for r in FOLLOWUP_RESULTS[kind]
+            dict(labels)
+            for labels in dict.fromkeys(  # each once (push and push_test share theirs)
+                tuple(sorted({**labels, "result": r}.items()))
+                for kind, (c, labels) in FOLLOWUP_COUNTERS.items()
+                if c is counter
+                for r in FOLLOWUP_RESULTS[kind]
+            )
         ]
     )
-    for counter in (DETAILS_FETCHES, CONDITIONS_LOOKUPS, WEBHOOK_DELIVERIES)
+    for counter in (DETAILS_FETCHES, CONDITIONS_LOOKUPS, WEBHOOK_DELIVERIES, PUSH_NOTIFICATIONS)
 } | {
     DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),

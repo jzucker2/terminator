@@ -22,10 +22,12 @@ from app.models.server_setting import (
     ConditionsSwitches,
     ConditionsSwitchesUpdate,
     DetailsTrickle,
+    PushState,
+    PushSwitch,
     WebhooksSwitch,
 )
 from app.models.user import AdminUser, AdminUserUpdate
-from app.services import conditions, server_settings, users, webhooks
+from app.services import apns, conditions, push, server_settings, users, webhooks
 from app.services import jobs as job_service
 from app.worker import followups
 from app.worker.jobs import JOB_KINDS
@@ -148,6 +150,22 @@ async def set_webhooks_switch(
     misbehaves. Off, new activities queue none and deliveries already queued (tests too) are
     skipped when they run; they aren't sent later. Users keep their webhooks."""
     return WebhooksSwitch(enabled=await webhooks.set_enabled(session, admin.id, body.enabled))
+
+
+@router.get("/push")
+async def get_push_switch(session: SessionDep, admin: SuperUser) -> PushState:
+    """Whether push notifications to the phone app are on for everyone (the default), and
+    whether APNs is set up at all."""
+    return PushState(enabled=await push.aswitch(session), configured=apns.configured())
+
+
+@router.patch("/push")
+async def set_push_switch(body: PushSwitch, session: SessionDep, admin: SuperUser) -> PushState:
+    """Turn push notifications off (or back on) for everyone. Off, new activities queue none
+    and those already queued (tests too) are skipped when they run; they aren't sent later.
+    Users keep their choices."""
+    on = await push.set_switch(session, admin.id, body.enabled)
+    return PushState(enabled=on, configured=apns.configured())
 
 
 @router.get("/jobs")

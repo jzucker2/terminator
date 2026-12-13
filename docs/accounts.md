@@ -133,8 +133,8 @@ card points out:
 
 ## Phone app devices
 
-Groundwork for an iOS app with push notifications. Nothing sends notifications yet; this keeps
-track of where they'd go, tied to each phone's login.
+For the iOS app: each phone's login, and where its [push notifications](push-notifications.md)
+go.
 
 - The app logs in with `POST /auth/device-login`:
   `{"email": ..., "password": ..., "device": {"name": "Ada's iPhone", "platform": "ios",
@@ -154,3 +154,6 @@ track of where they'd go, tied to each phone's login.
   or someone else logging in on that phone) it moves there, and nobody gets another person's
   notifications.
 - Devices log in with the user's password, never with API keys, which stay machine-only.
+- `POST /devices/current/test-push` sends the phone a test notification (see
+  [Push notifications](push-notifications.md#registering)). A push token Apple says it doesn't
+  know is dropped, so the app sends its token again on each launch.

@@ -158,6 +158,17 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     look_up_air_quality: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # Push notifications to the phone app for new activities there's something to do about
+    # (services/push.py): a run's shoes, a workout's preset, a name. Off by default.
+    notify_new_activities: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
+    # With notify_new_activities: for every such activity (true), or only when something is
+    # missing (false, the default): a run with no shoes or the default ones, or still named as
+    # Strava names it; a workout not named with a preset; yoga still named as Strava names it.
+    notify_always: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
@@ -209,6 +220,8 @@ class UserPublic(UserBase):
     allow_gear_removal: bool  # set in the GUI's settings only
     look_up_weather: bool  # the weather (NWS) for new outdoor activities
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
+    notify_new_activities: bool  # push notifications to the phone app for new activities
+    notify_always: bool  # for every one (true) or only when something's missing (false)
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
     gear_columns: list[GearColumn]  # the GUI's gear table columns, likewise
@@ -238,6 +251,11 @@ class Preferences(SQLModel):
     # their start locations there. Each is off until turned on.
     look_up_weather: bool | None = None
     look_up_air_quality: bool | None = None
+    # Push notifications to the phone app for new runs, workouts and yoga, to pick shoes, a
+    # preset or a name (off until turned on); and whether for every one (`notify_always`) or
+    # only when something's missing (the default).
+    notify_new_activities: bool | None = None
+    notify_always: bool | None = None
 
 
 class TokenPair(SQLModel):

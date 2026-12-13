@@ -67,6 +67,17 @@
   </form>
 </section>
 
+<section class="card" id="push">
+  <h2>Push notifications</h2>
+  <form method="post" action="/admin/push" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" value="true" {% if push_on %}checked{% endif %}> Push notifications to the phone app for everyone</label>
+    {% if not push_configured %}<p class="hint muted">Not set up: nothing is sent until APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC are set.</p>{% endif %}
+    <p class="hint muted">On by default. Turning it off stops every user's notifications at once, including those already queued and tests; they aren't sent later. Users keep their choices, and Settings tells them it's off. Admin › Jobs shows the notifications.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="details-trickle">
   <h2>Full details overnight</h2>
   <form method="post" action="/admin/details-trickle" class="row">

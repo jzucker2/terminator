@@ -1,6 +1,6 @@
 [project]
 name = "terminator"
-version = "0.36.0"
+version = "0.37.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 license = "MIT"
@@ -8,7 +8,7 @@ dependencies = [
     "alembic>=1.20.1",
     "cryptography>=51.0.1",
     "fastapi[standard]>=0.165.2",
-    "httpx>=0.29.0",
+    "httpx[http2]>=0.29.0",
     "jinja2>=3.1.6",
     "prometheus-client>=0.26.0",
     "prometheus-fastapi-instrumentator>=8.1.0",

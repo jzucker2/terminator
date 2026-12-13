@@ -84,6 +84,13 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     - `terminator_webhook_deliveries_total{result}`: users' outbound webhook deliveries.
       `sent`, `failed` (the receiver answered with an error), `gone`, `inactive`, `off`,
       `paused` or `error`.
+    - `terminator_push_notifications_total{result}`: [push notifications](push-notifications.md)
+      to the phone app, for new activities and the app's tests. `sent` (to at least one
+      device), `nothing_missing`, `not_eligible` (a sport without them, or too old),
+      `no_device`, `off` (APNs not set up, turned off, or the user's off), `inactive`, `gone`,
+      `unregistered` (Apple doesn't know the device's token, which is dropped), `refused`
+      (Apple refused the payload), `auth_failed` (Apple refused the APNs key: alert on it),
+      `unavailable` (APNs couldn't be reached; retried) or `error`.
   - `terminator_details_queued_total{by}` and `terminator_details_no_slot_total{by}`: full details jobs queued by
     backfills (`by="backfill"`) and the nightly trickle (`by="trickle"`), and activities they
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.

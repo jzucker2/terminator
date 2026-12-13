@@ -14,6 +14,7 @@ from tests.test_web import csrf, make_superuser, signup
 # Settings safe to show as they are. A new setting must be a SecretStr, in
 # config_view.HIDDEN, or here: deciding which is the point of this list.
 SHOWN = {
+    "apns_key_id", "apns_team_id", "apns_topic",
     "environment", "project_name", "api_v1_prefix", "log_level", "cors_origins", "timezone",
     "jwt_algorithm", "access_token_expire_minutes", "refresh_token_expire_days", "queue_name",
     "job_result_ttl_s", "strava_sync_concurrency", "signups", "login_max_failures_per_email",

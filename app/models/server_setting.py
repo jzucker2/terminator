@@ -56,3 +56,13 @@ class WebhooksSwitch(SQLModel):
     """Outbound webhook deliveries, server-wide (GET/PATCH /admin/webhooks)."""
 
     enabled: bool  # on by default; off: nothing is queued or sent, tests included
+
+
+class PushSwitch(SQLModel):
+    """Push notifications to the phone app, server-wide (GET/PATCH /admin/push)."""
+
+    enabled: bool  # on by default; off: nothing is queued or sent, tests included
+
+
+class PushState(PushSwitch):
+    configured: bool  # whether APNs is set up (the APNS_* settings); nothing is sent until it is

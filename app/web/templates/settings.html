@@ -38,6 +38,19 @@
   {% endif %}
 </section>
 
+<section class="card" id="notifications">
+  <h2>Notifications</h2>
+  {#- Opt-in: names of activities, shoes and presets go through Apple to reach the phone. #}
+  <form method="post" action="/settings/notifications" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="notify_new_activities" value="true" {% if user.notify_new_activities %}checked{% endif %}> Notify my phone of new runs, workouts and yoga</label>
+    <label class="check"><input type="checkbox" name="notify_always" value="true" {% if user.notify_always %}checked{% endif %}> For every one, not only when something's missing</label>
+    {% if not push_configured or not push_switch %}<p class="hint muted">Unavailable for now: {% if not push_configured %}this server hasn't set up Apple's push service{% else %}an admin turned notifications off for everyone{% endif %}. Your choice is kept for when it's back.</p>{% endif %}
+    <p class="hint muted">Off by default. Goes to the phone app on each of your devices with notifications on (under Logins), from the actions on the notification: for a run, pick its shoes or rename it; for a workout, pick one of your name presets; for yoga, rename it. Unless you choose every one, you're notified only when something's missing: a run with no shoes or your default ones, or still named as Strava names it; a workout not named with a preset; yoga still named as Strava names it. Only activities from the last {{ followup_max_age_days }} days. Picking shoes needs permission to edit on Strava. The activity's name and your shoes or presets go to Apple's push service to reach your phone.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 {% if linked %}
 <section class="card" id="details">
   <h2>Full details</h2>
