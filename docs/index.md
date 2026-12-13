@@ -10,7 +10,8 @@
 A FastAPI service that links users' Strava accounts and syncs their activities into
 Postgres, with background jobs on Redis. It has a JSON API and a web GUI, and can add the
 weather, air quality and Strava's full details to each new activity, and send them on to
-users' own webhooks.
+users' own webhooks. Body measurements (weight, waist, body fat, ...) come from Apple Health,
+sent from the iPhone.
 
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
 Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), Jinja2 + htmx for
@@ -41,6 +42,7 @@ accounts
 follow-ups
 full-details
 injuries
+apple-health
 weather-and-air-quality
 webhooks
 strava-webhook

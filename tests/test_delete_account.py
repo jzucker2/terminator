@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import (
     ApiKey,
+    AppleHealthMeasurement,
     Device,
     Injury,
     InjuryCheckIn,
@@ -52,6 +53,7 @@ def _counts() -> dict[str, int]:
         "api_keys": ApiKey,
         "injuries": Injury,
         "injury_check_ins": InjuryCheckIn,
+        "measurements": AppleHealthMeasurement,
     }
     with sync_session() as s:
         return {name: len(s.exec(select(table)).all()) for name, table in tables.items()}
@@ -68,6 +70,7 @@ EMPTY = dict.fromkeys(
         "api_keys",
         "injuries",
         "injury_check_ins",
+        "measurements",
     ),
     0,
 )
@@ -75,7 +78,7 @@ EMPTY = dict.fromkeys(
 
 async def _user_with_everything(client) -> None:
     """A signed-up, Strava-linked user with a device, a webhook, an API key (a metrics key, so
-    they're a superuser: the only scope there is) and an injury with a check-in."""
+    they're a superuser), an injury with a check-in and a body measurement."""
     await signup(client)
     await link_strava(client)
     with sync_session() as s:
@@ -96,6 +99,16 @@ async def _user_with_everything(client) -> None:
         s.add(injury)
         s.flush()
         s.add(InjuryCheckIn(injury_id=injury.id, checked_on=date(2026, 12, 2), pain=3))
+        s.add(
+            AppleHealthMeasurement(
+                user_id=user.id,
+                kind="weight",
+                value=70.0,
+                measured_at=datetime(2026, 12, 2, tzinfo=UTC),
+                source="health",
+                sample_id="sample-1",
+            )
+        )
         s.commit()
     assert _counts() == {
         "users": 1,
@@ -107,6 +120,7 @@ async def _user_with_everything(client) -> None:
         "api_keys": 1,
         "injuries": 1,
         "injury_check_ins": 1,
+        "measurements": 1,
     }
 
 

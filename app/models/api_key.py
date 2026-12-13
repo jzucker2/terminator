@@ -11,9 +11,12 @@ from app.models.base import Timestamps, UUIDPrimaryKey
 
 class ApiKeyScope(StrEnum):
     """What a key may do. Keys work only where a route asks for one of their scopes; they
-    never stand in for a user's login."""
+    never stand in for a user's login, except that an `apple_health` key sends samples as its
+    owner (`POST /apple-health/samples`, and nothing else)."""
 
     metrics = "metrics"  # scrape GET /metrics
+    # send Apple Health samples (POST /apple-health/samples) as its owner; nothing else
+    apple_health = "apple_health"
 
 
 # Scopes only a superuser's key may hold. A key with one stops working if its owner stops

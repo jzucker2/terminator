@@ -133,3 +133,44 @@ async def revoke(session: AsyncSession, key_id: uuid.UUID) -> bool:
         session.add(row)
         await session.commit()
     return True
+
+
+# Keys any user may make for themselves (on Integrations, for Apple Health), as opposed to the
+# superusers' keys on Settings and in the CLI. At most OWN_MAX unrevoked ones each.
+OWN_MAX = 5
+
+
+async def list_own(session: AsyncSession, user: User, scope: ApiKeyScope) -> list[ApiKeyPublic]:
+    """The user's unrevoked keys with exactly `scope`, newest first."""
+    rows = await session.exec(
+        select(ApiKey)
+        .where(ApiKey.user_id == user.id)
+        .where(col(ApiKey.revoked_at).is_(None))
+        .where(col(ApiKey.scopes) == [scope.value])
+        .order_by(col(ApiKey.created_at).desc())
+    )
+    return [ApiKeyPublic.model_validate(row, update={"owner_email": user.email}) for row in rows]
+
+
+async def create_own(
+    session: AsyncSession, user: User, name: str, scope: ApiKeyScope
+) -> tuple[ApiKeyPublic, str]:
+    """A new key of the user's with only `scope` (never a superuser one), and the key itself,
+    shown only now. Raises ApiKeyError at OWN_MAX keys."""
+    if scope in SUPERUSER_SCOPES:
+        raise ApiKeyError(f"scope {scope.value} isn't one users make for themselves")
+    if len(await list_own(session, user, scope)) >= OWN_MAX:
+        raise ApiKeyError(f"You have {OWN_MAX} keys: revoke one first.")
+    row, key = new_api_key(user, name, [scope], None)
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return ApiKeyPublic.model_validate(row, update={"owner_email": user.email}), key
+
+
+async def revoke_own(session: AsyncSession, user: User, key_id: uuid.UUID) -> bool:
+    """Revoke one of the user's own keys. False if they have no such key."""
+    row = await session.get(ApiKey, key_id)
+    if row is None or row.user_id != user.id:
+        return False
+    return await revoke(session, key_id)

@@ -51,6 +51,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
 | `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins, and each one's course beside your activities (see [Injuries](injuries.md)) |
+| `POST /apple-health/samples` | Send samples from Apple Health, with your login or an API key with the `apple_health` scope; a sample sent again replaces itself (see [Apple Health](apple-health.md)) |
+| `GET /apple-health/kinds`, `GET/POST /apple-health/measurements`, `DELETE /apple-health/measurements/{id}` | The kinds of measurement kept, with their units; your measurements, newest first, adding one by hand, deleting one |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job |
@@ -61,7 +63,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
-| `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only) |
+| `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations) |
 
 ## Access tokens
 

@@ -372,3 +372,100 @@ def route_shape(encoded: str | None, size: float = 480.0, pad: float = 12.0) -> 
     coords = [((x - min_x) * scale + pad, (y - min_y) * scale + pad) for x, y in xy]
     path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in coords)
     return RouteShape(width=width, height=height, path=path, start=coords[0], end=coords[-1])
+
+
+# --- Body measurements (app.models.apple_health) ---------------------------------------
+
+
+def measurement_unit(quantity: str, units: str = METRIC) -> str:
+    """The unit a quantity is shown (and typed) in, for the user's `units`: one of
+    app.models.apple_health.UNITS."""
+    if quantity == "mass":
+        return "lb" if units == IMPERIAL else "kg"
+    if quantity == "length":
+        return "in" if units == IMPERIAL else "cm"
+    if quantity == "fraction":
+        return "%"
+    return "count"
+
+
+def measurement(value: float | None, quantity: str, factor: float, units: str = METRIC) -> str:
+    """A stored measurement as shown: 72.5 kg, 159.8 lb, 81.0 cm, 18.5%, 23.4. `factor`
+    turns the shown unit into the stored one (UNITS[quantity][unit])."""
+    if value is None:
+        return DASH
+    shown = value / factor
+    unit = measurement_unit(quantity, units)
+    if unit == "%":
+        return f"{shown:.1f}%"
+    if unit == "count":
+        return f"{shown:.1f}"
+    return f"{shown:,.1f} {unit}"
+
+
+# A line chart's drawing width. CSS stretches it to the card's width (svg.line-chart), from a
+# minimum that scrolls on a phone, so text stays readable at both.
+LINE_WIDTH = 800.0
+
+
+@dataclass(frozen=True)
+class Dot:
+    x: float
+    y: float
+    title: str  # tooltip
+
+
+@dataclass(frozen=True)
+class LineChart:
+    width: float
+    height: float
+    path: str  # SVG path data through the dots, oldest first
+    dots: list[Dot]
+    top: float  # y of the highest value's grid line
+    baseline: float  # y of the lowest value's grid line (the same as top when all are equal)
+    max_label: str  # the highest value recorded
+    min_label: str  # the lowest
+    start_label: str  # under the left end
+    end_label: str  # under the right end; "" when it's the same as start_label
+
+
+def line_chart(
+    points: Sequence[tuple[datetime, float]],
+    fmt: Callable[[float], str],
+    when: Callable[[datetime], str],
+) -> LineChart | None:
+    """A line through (time, value) points, oldest first, spaced by time; `fmt` formats a
+    value and `when` a time, for the labels and tooltips."""
+    if not points:
+        return None
+    width, height, pad = LINE_WIDTH, CHART_HEIGHT, 12.0
+    top, bottom = 28.0, height - LABEL_SPACE
+    lowest, highest = min(v for _, v in points), max(v for _, v in points)
+    # All equal: a flat line across the middle (the scale is widened only to draw it).
+    span = (highest - lowest) or abs(highest) * 0.1 or 1.0
+    low, high = (lowest, highest) if highest > lowest else (lowest - span, highest + span)
+    start, end = points[0][0], points[-1][0]
+    seconds = (end - start).total_seconds()
+
+    def x(t: datetime) -> float:
+        if seconds <= 0:
+            return width / 2
+        return pad + (t - start).total_seconds() / seconds * (width - 2 * pad)
+
+    def y(v: float) -> float:
+        return bottom - (v - low) / (high - low) * (bottom - top)
+
+    dots = [Dot(x(t), y(v), f"{when(t)}: {fmt(v)}") for t, v in points]
+    path = "M" + " L".join(f"{d.x:.1f},{d.y:.1f}" for d in dots)
+    return LineChart(
+        width=width,
+        height=height,
+        path=path,
+        dots=dots,
+        top=y(highest),
+        baseline=y(lowest),
+        max_label=fmt(highest),
+        min_label=fmt(lowest),
+        start_label=when(start),
+        end_label=when(end) if when(end) != when(start) else "",
+    )

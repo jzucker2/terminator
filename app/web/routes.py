@@ -25,6 +25,7 @@ from jinja2 import pass_context
 from jinja2.runtime import Context
 from markupsafe import Markup
 from pydantic import ValidationError
+from rq import Queue
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
 from sqlmodel import select
@@ -40,8 +41,10 @@ from app.core.db import sync_session
 from app.core.security import create_token, hash_password
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
+from app.models import apple_health as health_model
 from app.models import injury as injury_model
-from app.models.api_key import ApiKeyScope
+from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
+from app.models.apple_health import MeasurementCreate, MeasurementKind
 from app.models.injury import (
     CheckInCreate,
     Feeling,
@@ -77,6 +80,7 @@ from app.models.webhook import URL_MAX
 from app.services import (
     activities,
     api_keys,
+    apple_health,
     conditions,
     config_view,
     devices,
@@ -216,6 +220,9 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "injury_deleted": ("ok", "Injury deleted, with its check-ins."),
     "check_in_added": ("ok", "Check-in saved."),
     "check_in_deleted": ("ok", "Check-in deleted."),
+    "measurement_added": ("ok", "Measurement added."),
+    "measurement_deleted": ("ok", "Measurement deleted."),
+    "health_key_revoked": ("ok", "Key revoked: anything using it can't send samples any more."),
     "renamed_here": ("ok", "Renamed here only. Strava keeps its name."),
     "edit_scope": (
         "error",
@@ -298,7 +305,17 @@ def _pace_or_speed(
     return charts.pace_or_speed(sport, distance_m, moving_s, ctx.get("units", Units.metric))
 
 
+@pass_context
+def _measurement(ctx: Context, value: float | None, kind: str) -> str:
+    """A stored measurement of `kind`, in the viewer's units (72.5 kg, 159.8 lb, 18.5%)."""
+    units = ctx.get("units", Units.metric)
+    quantity = health_model.KINDS[health_model.MeasurementKind(kind)].quantity
+    factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
+    return charts.measurement(value, quantity, factor, units)
+
+
 templates.env.filters.update(
+    measurement=_measurement,
     distance=_distance,
     duration=charts.duration,
     hours=charts.hours,
@@ -1685,6 +1702,135 @@ async def gear_item_page(
     )
 
 
+# --- Measurements (Apple Health) -----------------------------------------------------
+
+# How far back a measurement's chart goes: the choices, in days (0: everything).
+MEASUREMENT_SPANS = (30, 90, 365, 0)
+MEASUREMENT_LIST = 100  # rows listed under the chart
+
+
+def _shown_unit(kind: MeasurementKind, user: User) -> str:
+    """The unit the user sees and types a kind in."""
+    return charts.measurement_unit(health_model.KINDS[kind].quantity, user.units)
+
+
+async def _measurements_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    kind: MeasurementKind | None = None,
+    days: int = 365,
+    error: str | None = None,
+    form: dict[str, str] | None = None,
+) -> Response:
+    """The latest of each kind, the chosen `kind`'s chart and list over the last `days`, and
+    a form to add one (`form`: as given on an error)."""
+    latest = await apple_health.latest(session, user.id)
+    if kind is None:
+        kind = next(iter(latest), MeasurementKind.weight)
+    days = days if days in MEASUREMENT_SPANS else 365
+    since = server_time.now() - timedelta(days=days) if days else None
+    points = await apple_health.series(session, user.id, kind, since)
+    quantity = health_model.KINDS[kind].quantity
+    units = user.units
+    factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
+    tz = get_settings().timezone
+    chart = charts.line_chart(
+        points,
+        lambda v: charts.measurement(v, quantity, factor, units),
+        lambda t: t.astimezone(tz).strftime("%-d %b %Y"),
+    )
+    return render(
+        request,
+        "measurements.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        kinds=health_model.KINDS,
+        kind=kind,
+        latest=latest,
+        chart=chart,
+        days=days,
+        spans=MEASUREMENT_SPANS,
+        rows=await apple_health.list_measurements(
+            session, user.id, kind, after=since, limit=MEASUREMENT_LIST
+        ),
+        list_max=MEASUREMENT_LIST,
+        shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},
+        # The form's time is read in it, as every time in the GUI is shown in it.
+        timezone=str(get_settings().timezone),
+        measurement_error=error,
+        form=form or {},
+    )
+
+
+@router.get("/measurements")
+async def measurements_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    kind: MeasurementKind | None = None,
+    days: int = 365,
+) -> Response:
+    """`kind` picks the chart (the first kind with measurements if left out); `days` how far
+    back it goes (30, 90, 365, or 0 for everything)."""
+    return await _measurements_page(request, session, user, kind, days)
+
+
+@router.post("/measurements", dependencies=[CSRFChecked])
+async def add_measurement(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    kind: Annotated[str, Form()] = "",
+    value: Annotated[str, Form()] = "",
+    measured_at: Annotated[str, Form()] = "",
+) -> Response:
+    """Add a measurement by hand, typed in the user's units, at `measured_at` (a local
+    yyyy-mm-ddThh:mm; now if blank)."""
+    form = {"kind": kind, "value": value, "measured_at": measured_at}
+    chosen = health_model.kind_for(kind)
+    try:
+        if chosen is None:
+            raise apple_health.MeasurementError("Pick what you measured.")
+        try:
+            number = float(value.strip().replace(",", "."))
+        except ValueError:
+            raise apple_health.MeasurementError("The value isn't a number.") from None
+        when = None
+        if measured_at.strip():
+            try:
+                when = datetime.fromisoformat(measured_at.strip())
+            except ValueError:
+                raise apple_health.MeasurementError(
+                    "The time isn't a date and time (yyyy-mm-dd hh:mm)."
+                ) from None
+        try:
+            body = MeasurementCreate(
+                kind=chosen, value=number, unit=_shown_unit(chosen, user), measured_at=when
+            )
+        except ValidationError as exc:
+            raise apple_health.MeasurementError(
+                str(exc.errors()[0].get("msg", "Invalid value.")).removeprefix("Value error, ")
+            ) from None
+        await apple_health.add(session, user.id, body)
+    except apple_health.MeasurementError as error:
+        return await _measurements_page(request, session, user, chosen, error=str(error), form=form)
+    assert chosen is not None
+    return redirect("/measurements", "measurement_added", kind=chosen.value)
+
+
+@router.post("/measurements/{measurement_id}/delete", dependencies=[CSRFChecked])
+async def delete_measurement(
+    session: SessionDep, user: WebUser, measurement_id: uuid.UUID
+) -> Response:
+    row = await apple_health.get(session, user.id, measurement_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Measurement not found")
+    kind = row.kind
+    await apple_health.delete_one(session, row)
+    return redirect("/measurements", "measurement_deleted", kind=kind)
+
+
 # --- Integrations (Strava) and sync -------------------------------------------------
 
 
@@ -1702,6 +1848,35 @@ async def old_account(request: Request) -> RedirectResponse:
     return RedirectResponse(f"/integrations{query}", status_code=status.HTTP_303_SEE_OTHER)
 
 
+async def _integrations_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    queue: Queue,
+    job: str | None = None,
+    status_code: int = status.HTTP_200_OK,
+    **extra: Any,
+) -> Response:
+    account = await _account(session, user)
+    summary = await run_in_threadpool(job_service.summarize, queue, JobFilters(user_id=user.id), 10)
+    return render(
+        request,
+        "integrations.html",
+        user,
+        status_code=status_code,
+        account=account,
+        can_write=account is not None and strava.can_write(account),
+        summary=summary,
+        titles=JOB_TITLES,
+        job=_own_job(queue, job, user) if job else None,
+        health_keys=await api_keys.list_own(session, user, ApiKeyScope.apple_health),
+        health_key_max=api_keys.OWN_MAX,
+        health_url=f"{str(request.base_url).rstrip('/')}"
+        f"{get_settings().api_v1_prefix}/apple-health/samples",
+        **extra,
+    )
+
+
 @router.get("/integrations")
 async def integrations_page(
     request: Request,
@@ -1710,18 +1885,50 @@ async def integrations_page(
     queue: QueueDep,
     job: str | None = None,
 ) -> Response:
-    account = await _account(session, user)
-    summary = await run_in_threadpool(job_service.summarize, queue, JobFilters(user_id=user.id), 10)
-    return render(
+    return await _integrations_page(request, session, user, queue, job)
+
+
+@router.post("/integrations/apple-health/keys", dependencies=[CSRFChecked])
+async def create_health_key(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    queue: QueueDep,
+    name: Annotated[str, Form()] = "",
+) -> Response:
+    """A key that can only send Apple Health samples as this user, shown once."""
+    name = name.strip()
+    error = key = None
+    if not name or len(name) > 100:
+        error = "The name must be 1 to 100 characters."
+    else:
+        try:
+            row, key = await api_keys.create_own(session, user, name, ApiKeyScope.apple_health)
+        except api_keys.ApiKeyError as exc:
+            error = str(exc)
+        else:
+            log.info("web.health_key_created", user_id=str(user.id), prefix=row.prefix)
+    # The new key is shown in this response only, never again (no redirect).
+    response = await _integrations_page(
         request,
-        "integrations.html",
+        session,
         user,
-        account=account,
-        can_write=account is not None and strava.can_write(account),
-        summary=summary,
-        titles=JOB_TITLES,
-        job=_own_job(queue, job, user) if job else None,
+        queue,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        health_key_error=error,
+        new_health_key=key,
+        new_health_key_name=name,
     )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/integrations/apple-health/keys/{key_id}/revoke", dependencies=[CSRFChecked])
+async def revoke_health_key(session: SessionDep, user: WebUser, key_id: uuid.UUID) -> Response:
+    if not await api_keys.revoke_own(session, user, key_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Key not found")
+    log.info("web.health_key_revoked", user_id=str(user.id), key_id=str(key_id))
+    return redirect("/integrations", "health_key_revoked", _anchor="apple-health")
 
 
 @router.get("/integrations/strava/connect")
@@ -1880,6 +2087,8 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
+        # Checked by default; the others (apple_health) are for users' own keys (Integrations).
+        "default_scopes": [s.value for s in SUPERUSER_SCOPES],
     }
 
 

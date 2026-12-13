@@ -32,12 +32,13 @@ target, as in the compose stack. With more than one (Cloud Run with more than on
 several replicas behind a load balancer, or several uvicorn workers), each scrape reaches one
 of them, and the numbers each counts in its own process jump between their totals:
 `http_requests_total` and the request durations, `terminator_auth_logins_total`,
-`terminator_auth_signups_total` and `terminator_auth_logouts_everywhere_total`, and `process_*` and
-`python_*`. Then these need changing before they can be trusted:
+`terminator_auth_signups_total`, `terminator_auth_logouts_everywhere_total` and
+`terminator_apple_health_samples_total`, and `process_*` and `python_*`. Then these need changing before they can be trusted:
 
 - the alerts `TerminatorServerErrors`, `TerminatorLoginRateLimited`,
   `TerminatorSignupRateLimited` and `TerminatorStravaWebhookRefused`;
-- the dashboard's panels "Requests by status", "Logins" and "Sign-ups" (API row), and the
+- the dashboard's panels "Requests by status", "Logins", "Sign-ups" and "Apple Health samples"
+  (API row), and the
   refused requests in "Strava webhook events" (Jobs row).
 
 Possible changes then: scrape each instance on its own, where the platform gives each one an
@@ -126,7 +127,8 @@ Every series of a counter or gauge is reported from the start, at 0, so an alert
 ## The Grafana dashboard
 
 [`grafana-dashboard.json`](grafana-dashboard.json) has rows for an overview (up, version,
-users, activities), the API (requests by status, the slowest routes, logins and sign-ups),
+users, activities), the API (requests by status, the slowest routes, logins, sign-ups and
+Apple Health samples received),
 jobs (by state, failures, syncs, Strava webhook events, weather and air quality lookups,
 webhook deliveries), Strava's API (answers by status, caller and endpoint, rate limits used,
 429s), full details (today's quota, the nightly trickle, what was queued or refused, details
