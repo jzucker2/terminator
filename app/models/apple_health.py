@@ -97,15 +97,7 @@ STORED_UNIT = {
 # unit (`HKUnit.percent()`) gives 0 to 1: send those as "fraction", not "%".
 UNITS: dict[Quantity, dict[str, float]] = {
     Quantity.mass: {"kg": 1.0, "g": 0.001, "lb": 0.45359237, "st": 6.35029318},
-    Quantity.length: {
-        "m": 1.0,
-        "cm": 0.01,
-        "mm": 0.001,
-        "km": 1000.0,
-        "in": 0.0254,
-        "ft": 0.3048,
-        "mi": 1609.344,
-    },
+    Quantity.length: {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254, "ft": 0.3048},
     Quantity.fraction: {"fraction": 1.0, "%": 0.01},
     Quantity.number: {"count": 1.0},
     Quantity.energy: {"kcal": 1.0, "Cal": 1.0, "kJ": 1 / 4.184},
@@ -257,6 +249,12 @@ DAILY_KINDS: dict[DailyKind, DailyInfo] = {
     ),
 }
 DAILY_BY_HEALTHKIT = {i.healthkit: k for k, i in DAILY_KINDS.items() if i.healthkit}
+# The units daily totals may be sent in: the measurements' (UNITS), plus km and mi for
+# distance, which only a day's total needs (a waist or a height in km would be a mistake).
+DAILY_UNITS: dict[Quantity, dict[str, float]] = {
+    **UNITS,
+    Quantity.length: {**UNITS[Quantity.length], "km": 1000.0, "mi": 1609.344},
+}
 EARLIEST_DAY = date(1990, 1, 1)  # days before this are refused
 
 

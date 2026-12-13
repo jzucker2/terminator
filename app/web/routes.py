@@ -1751,13 +1751,18 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
     span = span if span in DAILY_SPANS else 30
     tz = get_settings().timezone
     today = server_time.now().astimezone(tz).date()
-    first = today - timedelta(days=span - 1)
-    found = await apple_health.days(session, user.id, since=first, until=today, limit=span)
+    # Days are the phone's, which may already be tomorrow here: then the span ends there.
+    last = today + apple_health.FUTURE_SLACK
+    found = await apple_health.days(session, user.id, until=last, limit=1)
+    if not found or found[0].day < last:
+        last = today
+    first = last - timedelta(days=span - 1)
+    found = await apple_health.days(session, user.id, since=first, until=last, limit=span)
     label, field = DAILY_SERIES[series]
     by_day = {d.day: getattr(d, field) for d in found}
     points = [
-        (first + timedelta(days=i), float(by_day.get(first + timedelta(days=i)) or 0))
-        for i in range(span)
+        (day, None if (v := by_day.get(day)) is None else float(v))
+        for day in (first + timedelta(days=i) for i in range(span))
     ]
     fmt = _daily_format(series, user.units)
     goal = user.daily_step_goal if series == "steps" else None
@@ -1770,7 +1775,7 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
         else None
     )
     week_start = 6 if user.week_start == WeekStart.sunday else 0
-    week_first = charts.period_start(today, "week", week_start)
+    week_first = charts.period_start(last, "week", week_start)
     return {
         "daily_series": DAILY_SERIES,
         "daily": series,

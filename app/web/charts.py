@@ -138,24 +138,25 @@ LABEL_EVERY_PX = 70.0  # roughly how far apart the period labels under the bars 
 
 
 def bar_chart(
-    points: Sequence[tuple[date, float]],
+    points: Sequence[tuple[date, float | None]],
     period: str,
     fmt: Callable[[float], str],
     bar_width: float = 18.0,
     goal: float | None = None,
 ) -> BarChart | None:
     """Bars for (period start, value) points, oldest first (`period` "day" for days), with a
-    line at `goal` if given (the scale reaches it)."""
+    line at `goal` if given (the scale reaches it). A None value leaves its place empty
+    (nothing was recorded), unlike 0."""
     if not points:
         return None
-    top = max(max(v for _, v in points), goal or 0.0) or 1.0
+    top = max(max((v for _, v in points if v is not None), default=0.0), goal or 0.0) or 1.0
     gap = bar_width * 0.25
     width = max(MIN_WIDTH, len(points) * (bar_width + gap) + gap)
     baseline = CHART_HEIGHT - LABEL_SPACE
     every = max(1, math.ceil(LABEL_EVERY_PX / (bar_width + gap)))  # bars between labels
     bars = []
     for i, (start, value) in enumerate(points):
-        h = (value / top) * (baseline - 8)
+        h = ((value or 0.0) / top) * (baseline - 8)
         label = _period_label(start, period)
         bars.append(
             Bar(
@@ -164,7 +165,7 @@ def bar_chart(
                 width=bar_width,
                 height=h,
                 label=label,
-                title=f"{label}: {fmt(value)}",
+                title=f"{label}: {fmt(value) if value is not None else 'nothing recorded'}",
                 show_label=i % every == 0,
             )
         )

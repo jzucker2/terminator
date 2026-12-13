@@ -27,6 +27,7 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.models.apple_health import (
     DAILY_KINDS,
+    DAILY_UNITS,
     EARLIEST_DAY,
     KINDS,
     STORED_UNIT,
@@ -347,7 +348,7 @@ def daily_kinds() -> list[DailyKindPublic]:
             label=info.label,
             healthkit=info.healthkit,
             unit=STORED_UNIT[info.quantity],
-            units=list(UNITS[info.quantity]),
+            units=list(DAILY_UNITS[info.quantity]),
             high=info.high,
         )
         for kind, info in DAILY_KINDS.items()
@@ -361,7 +362,7 @@ def _parse_daily(total: DailyIn) -> tuple[DailyKind, date, float]:
     info = DAILY_KINDS[kind]
     if not math.isfinite(total.value):
         raise MeasurementError(f"{info.label} must be a number.")
-    factors = UNITS[info.quantity]
+    factors = DAILY_UNITS[info.quantity]
     name = total.unit if total.unit is not None else STORED_UNIT[info.quantity]
     if name not in factors:
         raise MeasurementError(

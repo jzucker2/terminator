@@ -232,6 +232,15 @@ async def test_the_step_goal(client):
     page = (await client.get("/measurements")).text
     assert '<line class="goal"' in page and "Goal 10,000" in page
     assert "1 of 2 days" in page
+    # A goal above every day sits at the top, its label under the line, inside the chart.
+    await client.post(
+        "/settings/preferences", data={"daily_step_goal": "20000", "csrf": csrf(client)}
+    )
+    page = (await client.get("/measurements")).text
+    assert 'y1="8.0" y2="8.0"/>' in page and 'y="24.0" text-anchor="end">Goal 20,000' in page
+    await client.post(
+        "/settings/preferences", data={"daily_step_goal": "10000", "csrf": csrf(client)}
+    )
     # Other series have no goal line.
     page = (await client.get("/measurements", params={"daily": "running_steps"})).text
     assert '<line class="goal"' not in page
@@ -269,3 +278,73 @@ def test_the_goal_line_sits_on_the_scale():
     assert chart.goal_y == pytest.approx(8)  # at the top
     assert chart.bars[1].y > chart.goal_y
     assert charts.bar_chart(points, "day", str).goal_y is None
+
+
+async def test_km_and_mi_are_for_daily_distance_only(client, auth_headers):
+    kinds = (await client.get(f"{API}/kinds", headers=auth_headers)).json()
+    for kind in kinds:
+        assert "km" not in kind["units"] and "mi" not in kind["units"], kind["kind"]
+    r = await client.post(
+        f"{API}/samples",
+        headers=auth_headers,
+        json={
+            "samples": [
+                {
+                    "id": "0b8f8e5e-6f0a-4b55-9a51-2f3d1d7b1c01",
+                    "type": "height",
+                    "value": 0.0018,
+                    "unit": "km",
+                    "date": "2026-12-11T08:00:00Z",
+                }
+            ],
+            "daily": [_total("walking_running_distance", "2026-12-11", 2, unit="mi")],
+        },
+    )
+    body = r.json()
+    assert "can't be in 'km'" in body["refused"][0]["error"]
+    assert body["daily"]["stored"] == 1
+
+
+async def test_the_card_shows_a_phone_day_ahead_of_the_server(client):
+    # 15:00 UTC on the 12th; a phone east of the date line is already on the 13th.
+    headers = await _page_user(client)
+    await _upload(
+        client,
+        headers,
+        [_total("steps", "2026-12-13", 900), _total("steps", "2026-12-12", 8000)],
+    )
+    page = (await client.get("/measurements")).text
+    assert "Sun 13 Dec 2026" in page and "Sat 12 Dec 2026" in page
+    assert "<title>13 Dec 2026: 900</title>" in page
+    assert "8,900" in page  # this week has both days
+
+
+async def test_the_goal_field_takes_any_whole_number(client):
+    await _page_user(client)
+    page = (await client.get("/settings")).text
+    assert 'name="daily_step_goal" min="0" max="100000" step="1"' in page
+
+
+async def test_a_day_without_a_total_isnt_charted_as_zero(client):
+    headers = await _page_user(client)
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-12", 9000),
+            _total("running_steps", "2026-12-12", 0),  # a real 0
+            _total("steps", "2026-12-11", 5000),  # no running steps: walking unknown
+        ],
+    )
+    r = await client.get("/measurements", params={"daily": "walking_steps"})
+    assert "<title>12 Dec 2026: 9,000</title>" in r.text
+    assert "<title>11 Dec 2026: nothing recorded</title>" in r.text
+    assert "<title>10 Dec 2026: nothing recorded</title>" in r.text  # no row at all
+    r = await client.get("/measurements", params={"daily": "running_steps"})
+    assert "<title>12 Dec 2026: 0</title>" in r.text
+    assert "<title>11 Dec 2026: nothing recorded</title>" in r.text
+
+
+def test_a_chart_of_nothing_but_gaps_still_has_a_scale():
+    chart = charts.bar_chart([(date(2026, 12, 11), None)], "day", str, goal=None)
+    assert chart is not None and chart.bars[0].height == 0

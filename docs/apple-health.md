@@ -140,6 +140,8 @@ They come in the same upload as samples, as `daily`, one entry per kind and day:
 - Totals can't be negative, and each kind has a most a day may have (300,000 steps, say); a
   day before 1990 or more than a day ahead is refused. `GET /apple-health/daily/kinds` lists
   them with their units.
+- At most 1000 entries an upload (200 days of all five kinds): send a long history in
+  several.
 
 The answer's `daily` counts them as `stored`, `updated` and `unchanged`, and lists what was
 refused (its place in `daily` and why).

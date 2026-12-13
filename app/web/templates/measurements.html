@@ -58,7 +58,7 @@
       {% endfor %}
       {% if daily_chart.goal_y is not none %}
       <line class="goal" x1="0" x2="{{ daily_chart.width }}" y1="{{ "%.1f" | format(daily_chart.goal_y) }}" y2="{{ "%.1f" | format(daily_chart.goal_y) }}"/>
-      <text class="axis" x="{{ daily_chart.width - 4 }}" y="{{ "%.1f" | format(daily_chart.goal_y - 6) }}" text-anchor="end">{{ daily_chart.goal_label }}</text>
+      <text class="axis" x="{{ daily_chart.width - 4 }}" y="{{ "%.1f" | format(daily_chart.goal_y - 6 if daily_chart.goal_y > 24 else daily_chart.goal_y + 16) }}" text-anchor="end">{{ daily_chart.goal_label }}</text>
       {% endif %}
     </svg>
   </div>
