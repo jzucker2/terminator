@@ -19,7 +19,7 @@
     <tr>
       <td><a href="/measurements?kind={{ k.value }}" {% if k == kind %}aria-current="page"{% endif %}>{{ info.label }}</a></td>
       {% if m %}
-      <td>{{ m.value | measurement(k.value) }}</td>
+      <td class="nowrap">{{ m.value | measurement(k.value) }}</td>
       <td class="nowrap">{{ m.measured_at | local }}</td>
       <td>{{ came_from(m) }}</td>
       {% else %}
@@ -41,7 +41,7 @@
   </nav>
   {% if chart %}
   <div class="scroll chart-box">
-    <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ kinds[kind].label }} over time">
+    <svg class="chart line-chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ kinds[kind].label }} over time">
       {#- Grid lines at the highest and lowest values recorded (one when they're equal). #}
       <line class="grid" x1="0" x2="{{ chart.width }}" y1="{{ "%.1f" | format(chart.top) }}" y2="{{ "%.1f" | format(chart.top) }}"/>
       <text class="axis" x="4" y="{{ "%.1f" | format(chart.top - 6) }}">{{ chart.max_label }}</text>
@@ -54,7 +54,7 @@
       <g class="point"><title>{{ d.title }}</title><circle class="hit" cx="{{ "%.1f" | format(d.x) }}" cy="{{ "%.1f" | format(d.y) }}" r="9"/><circle class="dot" cx="{{ "%.1f" | format(d.x) }}" cy="{{ "%.1f" | format(d.y) }}" r="4"/></g>
       {% endfor %}
       <text class="axis" x="4" y="{{ chart.height - 6 }}">{{ chart.start_label }}</text>
-      <text class="axis" x="{{ chart.width - 4 }}" y="{{ chart.height - 6 }}" text-anchor="end">{{ chart.end_label }}</text>
+      {% if chart.end_label %}<text class="axis" x="{{ chart.width - 4 }}" y="{{ chart.height - 6 }}" text-anchor="end">{{ chart.end_label }}</text>{% endif %}
     </svg>
   </div>
   {% endif %}
@@ -66,7 +66,7 @@
     {% for m in rows %}
     <tr>
       <td class="nowrap">{{ m.measured_at | local }}</td>
-      <td>{{ m.value | measurement(m.kind.value) }}</td>
+      <td class="nowrap">{{ m.value | measurement(m.kind.value) }}</td>
       <td>{{ came_from(m) }}</td>
       <td>
         <form method="post" action="/measurements/{{ m.id }}/delete">

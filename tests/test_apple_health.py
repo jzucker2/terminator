@@ -383,6 +383,12 @@ def test_charts_label_the_values_recorded_even_when_flat():
         assert (flat.max_label, flat.min_label) == ("70", "70")
         assert flat.top == flat.baseline == flat.dots[0].y
         assert charts.CHART_HEIGHT * 0.3 < flat.top < charts.CHART_HEIGHT * 0.7
+    # One measurement's date is shown once, not at both ends.
+    assert (chart(70).start_label, chart(70).end_label) == (
+        (NOW - timedelta(days=1)).date().isoformat(),
+        "",
+    )
+    assert rising.end_label == (NOW - timedelta(days=1)).date().isoformat()
 
 
 async def test_the_form_says_which_time_zone_it_reads(client):

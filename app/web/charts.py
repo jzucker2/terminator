@@ -403,6 +403,11 @@ def measurement(value: float | None, quantity: str, factor: float, units: str = 
     return f"{shown:,.1f} {unit}"
 
 
+# A line chart's drawing width. CSS stretches it to the card's width (svg.line-chart), from a
+# minimum that scrolls on a phone, so text stays readable at both.
+LINE_WIDTH = 800.0
+
+
 @dataclass(frozen=True)
 class Dot:
     x: float
@@ -421,7 +426,7 @@ class LineChart:
     max_label: str  # the highest value recorded
     min_label: str  # the lowest
     start_label: str  # under the left end
-    end_label: str  # under the right end
+    end_label: str  # under the right end; "" when it's the same as start_label
 
 
 def line_chart(
@@ -433,7 +438,7 @@ def line_chart(
     value and `when` a time, for the labels and tooltips."""
     if not points:
         return None
-    width, height, pad = MIN_WIDTH, CHART_HEIGHT, 12.0
+    width, height, pad = LINE_WIDTH, CHART_HEIGHT, 12.0
     top, bottom = 28.0, height - LABEL_SPACE
     lowest, highest = min(v for _, v in points), max(v for _, v in points)
     # All equal: a flat line across the middle (the scale is widened only to draw it).
@@ -462,5 +467,5 @@ def line_chart(
         max_label=fmt(highest),
         min_label=fmt(lowest),
         start_label=when(start),
-        end_label=when(end),
+        end_label=when(end) if when(end) != when(start) else "",
     )
