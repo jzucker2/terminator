@@ -4,8 +4,12 @@ Sync (httpx), for jobs only (see services/push.py), and the `apns-check` command
 request is a POST to /3/device/<device token>, signed in with a provider token: a JWT (ES256)
 made from the APNS_KEY settings. Apple wants it reused, and renewed no more often than every
 20 minutes and no less than every 60 (it answers TooManyProviderTokenUpdates or
-ExpiredProviderToken otherwise). The worker runs each job in a process of its own, so it's
-kept in Redis (encrypted, as it signs in as the app) for TOKEN_TTL_S, not in memory.
+ExpiredProviderToken otherwise). So there's one token per WINDOW_S of the clock, dated the
+window's start: the first process to need it makes it and stores it in Redis with SET NX
+(encrypted: it signs in as the app), and every other process, the command line included, uses
+that one. Tokens change only every WINDOW_S, however many jobs run at once or retry. Only if
+Redis loses it (or can't be reached) can one be made sooner; Apple then answers
+TooManyProviderTokenUpdates, the job is retried later, and the next window's token works.
 
 What Apple answers decides what happens next (`send`):
 
@@ -45,8 +49,8 @@ log = structlog.get_logger(__name__)
 PRODUCTION = "https://api.push.apple.com"
 SANDBOX = "https://api.sandbox.push.apple.com"
 TIMEOUT_S = 10.0
-TOKEN_KEY = "apns:provider-token:"  # noqa: S105 (a Redis key name), + the key id
-TOKEN_TTL_S = 45 * 60  # between Apple's 20 and 60 minutes
+TOKEN_KEY = "apns:provider-token:"  # noqa: S105 (a Redis key name), + key id and window
+WINDOW_S = 40 * 60  # between Apple's 20 and 60 minutes
 # APNs device tokens are hex (64 characters today; Apple says not to assume the length).
 DEVICE_TOKEN = re.compile(r"[0-9a-fA-F]{16,200}")
 PAYLOAD_MAX = 4096  # bytes, for alerts
@@ -106,31 +110,38 @@ def make_token(settings: Settings | None = None, now: float | None = None) -> st
         raise ValueError("APNS_KEY isn't an ES256 private key (the .p8 file's contents)") from None
 
 
-def provider_token(redis: Redis | None, *, renew: bool = False) -> str:
-    """The provider token: the one kept in Redis while it's fresh, else a new one (kept there
-    for TOKEN_TTL_S). `renew` makes a new one regardless (Apple said it expired). Without
-    Redis (the command line), always a new one."""
+def _token_key(window: int) -> str:
+    return f"{TOKEN_KEY}{get_settings().apns_key_id or ''}:{window}"
+
+
+def provider_token(redis: Redis | None, now: float | None = None) -> str:
+    """This window's provider token: the one in Redis, or a new one stored there unless another
+    process stored one first (then that one). Without Redis, a new one each time."""
     settings = get_settings()
-    key = TOKEN_KEY + (settings.apns_key_id or "")
-    if redis is not None and not renew:
-        try:
+    window = int((now if now is not None else time.time()) // WINDOW_S)
+    key = _token_key(window)
+    if redis is not None:
+        with contextlib.suppress(RedisError, InvalidToken, ValueError):
             held = redis.get(key)
             if held:
                 return decrypt(held.decode() if isinstance(held, bytes) else str(held))
-        except (RedisError, InvalidToken, ValueError):
-            pass  # make a new one
-    token = make_token(settings)
+    token = make_token(settings, now=window * WINDOW_S)
     if redis is not None:
-        with contextlib.suppress(RedisError):
-            redis.set(key, encrypt(token), ex=TOKEN_TTL_S)
+        with contextlib.suppress(RedisError, InvalidToken, ValueError):
+            if not redis.set(key, encrypt(token), ex=WINDOW_S + 60, nx=True):
+                held = redis.get(key)  # another process made this window's first
+                if held:
+                    return decrypt(held.decode() if isinstance(held, bytes) else str(held))
     return token
 
 
-def forget_token(redis: Redis | None) -> None:
+def forget_token(redis: Redis | None, now: float | None = None) -> None:
+    """Drop this window's token (Apple refused it: the settings may be fixed meanwhile)."""
     if redis is None:
         return
+    window = int((now if now is not None else time.time()) // WINDOW_S)
     with contextlib.suppress(RedisError):
-        redis.delete(TOKEN_KEY + (get_settings().apns_key_id or ""))
+        redis.delete(_token_key(window))
 
 
 def encode(payload: dict[str, Any]) -> bytes:
@@ -164,35 +175,34 @@ def send(
     }
     if collapse_id:
         headers["apns-collapse-id"] = collapse_id[:64]
-    for attempt in (1, 2):
-        try:
-            token = provider_token(redis, renew=attempt == 2)
-        except ValueError:
-            log.error("apns.bad_key")
-            return Answer(Result.auth_failed, "BadKey")
-        try:
-            response = client.post(
-                url, content=body, headers={**headers, "authorization": f"bearer {token}"}
-            )
-        except httpx.HTTPError as e:
-            log.warning("apns.unreachable", error=type(e).__name__)
-            raise ApnsUnavailableError(type(e).__name__) from None
-        status = response.status_code
-        if status == 200:
-            return Answer(Result.sent)
-        reason = _reason(response)
-        if status == 403 and reason == "ExpiredProviderToken" and attempt == 1:
-            continue  # ours was too old: once more with a new one
-        break
+    try:
+        token = provider_token(redis)
+    except ValueError:
+        log.error("apns.bad_key")
+        return Answer(Result.auth_failed, "BadKey")
+    try:
+        response = client.post(
+            url, content=body, headers={**headers, "authorization": f"bearer {token}"}
+        )
+    except httpx.HTTPError as e:
+        log.warning("apns.unreachable", error=type(e).__name__)
+        raise ApnsUnavailableError(type(e).__name__) from None
+    status = response.status_code
+    if status == 200:
+        return Answer(Result.sent)
+    reason = _reason(response)
     log.info("apns.answer", status=status, reason=reason)
     if status == 410 or reason in UNREGISTERED:
         return Answer(Result.unregistered, reason)
+    if reason == "ExpiredProviderToken":
+        # Ours are never an hour old, so the clocks disagree: try again later, never by making
+        # tokens faster than Apple allows.
+        raise ApnsUnavailableError(f"{status} {reason}")
     if status == 403:
-        forget_token(redis)  # don't keep reusing a refused one
+        forget_token(redis)  # a refused token isn't kept: the settings may be fixed meanwhile
         return Answer(Result.auth_failed, reason)
     if status == 429 or status >= 500:
-        if reason == "TooManyProviderTokenUpdates":
-            forget_token(redis)
+        # TooManyProviderTokenUpdates included: the token is kept, and works once it's due.
         raise ApnsUnavailableError(f"{status} {reason}")
     return Answer(Result.refused, reason)
 
@@ -211,8 +221,9 @@ def _reason(response: httpx.Response) -> str | None:
 CHECK_TOKEN = "0" * 64
 
 
-def check(client: httpx.Client, *, sandbox: bool) -> Answer:
-    """Whether Apple takes the APNs settings, without a phone: send to a made-up device token.
+def check(client: httpx.Client, redis: Redis | None, *, sandbox: bool) -> Answer:
+    """Whether Apple takes the APNs settings, without a phone: send to a made-up device token,
+    with the worker's token (`redis`), so a check doesn't renew it too soon.
     `unregistered` (BadDeviceToken) means the key, key id, team id and topic were accepted;
     `auth_failed` means they weren't."""
-    return send(client, None, CHECK_TOKEN, {"aps": {"alert": "check"}}, sandbox=sandbox)
+    return send(client, redis, CHECK_TOKEN, {"aps": {"alert": "check"}}, sandbox=sandbox)

@@ -3,6 +3,7 @@ run), which new activities get a notification and what it offers, the follow-up 
 notification, the switches and the settings. Nothing is sent to Apple."""
 
 import json
+import time
 import uuid
 from datetime import timedelta
 
@@ -116,7 +117,7 @@ def test_a_notification_goes_to_the_device_signed_in_with_the_key(fake_apns, pub
     assert claims["iss"] == "TEAMID1234"
 
     # The token is kept (encrypted) and reused, not made again for each notification.
-    held = redis.get(apns.TOKEN_KEY + "KEYID12345")
+    held = redis.get(apns._token_key(int(time.time() // apns.WINDOW_S)))
     assert held is not None and token.encode() not in held
     apns.send(_client(fake_apns), redis, TOKEN, {"aps": {}}, sandbox=True)
     assert fake_apns.requests[1].headers["authorization"] == f"bearer {token}"
@@ -163,11 +164,35 @@ def test_apns_unavailable_raises_so_the_job_retries(fake_apns, answer):
     assert TOKEN not in str(raised.value)  # never the URL
 
 
-def test_an_expired_token_is_renewed_once(fake_apns):
+def test_one_token_per_window_however_many_ask(fake_apns, public_key):
     redis = fakeredis.FakeRedis()
-    fake_apns.answers = [(403, "ExpiredProviderToken")]
-    assert apns.send(_client(fake_apns), redis, TOKEN, {}, sandbox=False).result == "sent"
-    assert len(fake_apns.requests) == 2
+    start = 1_800_000_000 // apns.WINDOW_S * apns.WINDOW_S
+    first = apns.provider_token(redis, now=start + 10)
+    # Later in the window, or another process that missed it: the same one, dated the start.
+    assert apns.provider_token(redis, now=start + apns.WINDOW_S - 1) == first
+    assert (
+        jwt.decode(first, public_key, algorithms=["ES256"], options={"verify_iat": False})["iat"]
+        == start
+    )
+    # Another process stored one first: that one is used, not the one just made.
+    other = apns.make_token(now=start + apns.WINDOW_S)
+    redis.set(apns._token_key(start // apns.WINDOW_S + 1), encrypt(other))
+    assert apns.provider_token(redis, now=start + apns.WINDOW_S + 5) == other
+    # Without Redis, one of its own each time.
+    assert apns.provider_token(None, now=start + 10) != first
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(403, "ExpiredProviderToken"), (429, "TooManyProviderTokenUpdates")]
+)
+def test_token_trouble_is_retried_later_with_the_same_token(fake_apns, status, reason):
+    redis = fakeredis.FakeRedis()
+    token = apns.provider_token(redis)
+    fake_apns.answers = [(status, reason)]
+    with pytest.raises(apns.ApnsUnavailableError):
+        apns.send(_client(fake_apns), redis, TOKEN, {}, sandbox=False)
+    assert len(fake_apns.requests) == 1  # no new token made on the spot
+    assert apns.provider_token(redis) == token
 
 
 def test_a_refused_key_isnt_kept(fake_apns):
@@ -188,13 +213,19 @@ def test_a_bad_key_or_token_never_reaches_apple(fake_apns, monkeypatch):
     assert fake_apns.requests == []
 
 
-def test_apns_check(fake_apns, capsys):
+def test_apns_check(fake_apns, monkeypatch):
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(cli.Redis, "from_url", lambda *a, **k: redis)
+    worker_token = apns.provider_token(redis)  # the worker's, made a moment ago
     fake_apns.answers = [(400, "BadDeviceToken")]
     assert "accepted the key" in cli.apns_check(sandbox=False)
     fake_apns.answers = [(403, "InvalidProviderToken")]
     with pytest.raises(cli.CliError, match="refused: InvalidProviderToken"):
         cli.apns_check(sandbox=True)
     assert str(fake_apns.requests[1].url).startswith(apns.SANDBOX)
+    # It used the worker's token rather than making another (Apple refuses renewals that come
+    # too soon).
+    assert fake_apns.requests[0].headers["authorization"] == f"bearer {worker_token}"
 
 
 def test_apns_check_needs_the_settings(monkeypatch):
@@ -281,6 +312,37 @@ async def test_what_a_run_is_missing(auth_headers, extra, missing):
         extra.get("gear_id") == "g2",
     ]
     assert built.payload["aps"]["category"] == "terminator.run"
+
+
+async def test_the_runs_own_shoes_are_always_offered(auth_headers):
+    _setup()
+    with sync_session() as s:
+        for i in range(8):  # more than SHOES_MAX, all sorting before "Zoom"
+            s.add(
+                StravaGear(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    strava_id=f"g9{i}",
+                    kind="shoe",
+                    name=f"A{i}",
+                    fetched_at=NOW,
+                )
+            )
+        s.add(
+            StravaGear(
+                user_id=_user_id(),
+                athlete_id=4242,
+                strava_id="g99",
+                kind="shoe",
+                name="Zoom",
+                fetched_at=NOW,
+            )
+        )
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g99")
+    shoes = _build(activity_id).payload["terminator"]["shoes"]
+    assert len(shoes) == push.SHOES_MAX
+    assert shoes[-1] == {"id": "g99", "name": "Zoom", "current": True}
 
 
 async def test_our_default_counts_as_the_default_too(auth_headers):
@@ -383,6 +445,30 @@ async def test_a_new_run_notifies_the_phone(auth_headers, fake_apns, in_worker, 
     assert body["terminator"]["missing"] == ["shoes", "name"]
     assert fake_apns.requests[0].headers["apns-collapse-id"] == str(activity_id)
     assert _count(queue, "sent") == 1
+
+
+async def test_a_notification_waits_for_the_activitys_details(auth_headers, fake_apns, monkeypatch):
+    """Full details bring the device, which Garmin's attribution needs."""
+    _setup()
+    queued: list[tuple] = []
+    monkeypatch.setattr(followups, "queue_details", lambda *a, **k: True)
+    monkeypatch.setattr(
+        followups, "queue_push", lambda q, a, u, after=None: queued.append((a, after))
+    )
+    activity_id = _new(sport_type="Run", name="Morning Run")
+    assert queued == [(activity_id, [followups.details_job_id(activity_id)])]
+
+
+async def test_test_notifications_are_retried_like_the_rest(auth_headers, queue, monkeypatch):
+    seen: dict = {}
+
+    def enqueue(q, job_id, func, *args, **kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(followups, "enqueue_unless_active", enqueue)
+    with pytest.raises(followups.NoSuchJobError):  # nothing was really queued
+        followups.queue_test_push(queue, _user_id(), uuid.uuid4())
+    assert seen["retry"] is followups.PUSH_RETRY
 
 
 async def test_nothing_is_queued_unless_the_user_turned_it_on(auth_headers, fake_apns):

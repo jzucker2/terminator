@@ -93,8 +93,8 @@ drops it, and that device gets nothing until the app sends a token again. See
 
 `POST /devices/current/test-push` sends a test notification (category `terminator.test`) to
 the phone that asks. It answers `202` with a job; `GET /jobs/{job_id}` then gives the result:
-`sent`, or what Apple said. It answers `409` without a push token, and `503` while the server
-can't send notifications.
+`sent`, or what Apple said (while APNs can't be reached it waits for a retry, as below). It
+answers `409` without a push token, and `503` while the server can't send notifications.
 
 ### The payload
 
@@ -167,8 +167,10 @@ permission, `422`) changes nothing. Show it on the next launch, not as another n
 ## When something fails
 
 Each notification is a job (`push-<activity id>`), queued when a sync or a Strava webhook
-event stores the activity. When it runs it checks everything again: the switch, the user's
-choices, what's missing. At most 4 run at once across all users.
+event stores the activity. One from a sync waits for the activity's [full details](full-details.md)
+job, however that ends, because the details name the device (Garmin's attribution). When it
+runs it checks everything again: the switch, the user's choices, what's missing. At most 4 run
+at once across all users.
 
 | What happens | Result | What then |
 | --- | --- | --- |
@@ -179,8 +181,12 @@ choices, what's missing. At most 4 run at once across all users.
 | APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. A device that already had it gets it again, replacing it |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
 
-The provider token Apple signs requests with is made from the key and kept in Redis,
-encrypted, for 45 minutes. Apple wants it renewed between every 20 and 60 minutes.
+Requests are signed in with a provider token made from the key. Apple wants it renewed no more
+often than every 20 minutes and no less than every 60, so there's one for every 40 minutes of
+the clock. The first job that needs it makes it, it's kept in Redis (encrypted), and every other
+job uses it, `apns-check` included. If Redis loses it, a new one can come too soon: Apple
+answers `TooManyProviderTokenUpdates`, the job counts as `unavailable` and is retried, and a
+later try works.
 [Jobs](jobs.md) says what happens to queued notifications when the worker or Redis restarts.
 
 ## Privacy

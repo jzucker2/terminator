@@ -238,8 +238,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `notify_new_activities`, checked again when it runs (APNs set up, the `push_enabled` switch,
   the user's choices, `missing` unless `notify_always`). Every request goes through
   `apns.send`; never log a device token or the URL (it holds the token), and never pass on
-  httpx's errors. The provider token lives in Redis, encrypted (the worker forks per job, and
-  Apple refuses one renewed more often than every 20 minutes). A device token Apple doesn't know
+  httpx's errors. The provider token is one per `WINDOW_S` (40 minutes), stored in Redis with
+  SET NX, encrypted, and used by every process (the worker forks per job, and Apple refuses
+  one renewed more often than every 20 minutes): never make one on the spot to retry. A new
+  activity's job waits for its details job (`after=`), for Garmin's attribution. A device token Apple doesn't know
   is dropped (`unregistered`); a refused key (`auth_failed`) isn't retried. The payload
   (`terminator`, `PAYLOAD_VERSION`) is the iOS app's contract, specified in
   docs/push-notifications.md: bump the version for a change that could break the app, and keep

@@ -554,9 +554,12 @@ def push_job_id(activity_id: uuid.UUID) -> str:
     return f"push-{activity_id}"
 
 
-def queue_push(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+def queue_push(
+    queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID, after: list[str] | None = None
+) -> bool:
     """Queue a new activity's notification (one id per activity, skipped while one is
-    pending). Returns whether it was queued."""
+    pending), after the jobs in `after` however they end: its details job, which brings the
+    device (for Garmin's attribution). Returns whether it was queued."""
     job = enqueue_unless_active(
         queue,
         push_job_id(activity_id),
@@ -565,6 +568,7 @@ def queue_push(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) -> bool
         user_id=user_id,
         rate_limit=PUSH_LIMIT,
         retry=PUSH_RETRY,
+        after=after,
     )
     return job is not None
 
@@ -581,6 +585,7 @@ def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> E
             str(device_id),
             user_id=user_id,
             rate_limit=PUSH_LIMIT,
+            retry=PUSH_RETRY,
         )
         is not None
     )
@@ -622,14 +627,15 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         if activity_id in no_details:
             queue_details(queue, activity_id, user_id)
             pending.append(details_job_id(activity_id))
+        if activity_id in notified:
+            # After its details (the device, for Garmin's attribution), not its lookups.
+            queue_push(queue, activity_id, user_id, after=list(pending))
         if activity_id in outdoors and (weather or air):
             _, lookups = queue_lookups(
                 queue, activity_id, user_id, weather=weather, air_quality=air
             )
             pending += lookups
             looked_up += 1
-        if activity_id in notified:
-            queue_push(queue, activity_id, user_id)
         for hook in hooks:
             queue_webhook(queue, hook, user_id, activity_id, after=pending)
     if no_details:

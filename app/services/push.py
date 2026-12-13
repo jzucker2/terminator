@@ -133,6 +133,17 @@ def _shoes(session: Session, user_id: uuid.UUID) -> list[Shoe]:
     return shoes
 
 
+def _offered(shoes: list[Shoe], current: str | None) -> list[Shoe]:
+    """At most SHOES_MAX, always with the activity's own if it's among them (in place of the
+    last), so the app can show which it has."""
+    offered = shoes[:SHOES_MAX]
+    if current and all(s.id != current for s in offered):
+        own = next((s for s in shoes if s.id == current), None)
+        if own is not None:
+            offered[-1] = own
+    return offered
+
+
 def _default_gear(session: Session, user_id: uuid.UUID, gear_id: str) -> bool:
     """Whether the activity's gear is a default: Strava's primary (which Strava puts on new
     activities by itself) or ours."""
@@ -186,7 +197,7 @@ def build(
         return "nothing_missing"
     offer: dict[str, Any] = {}
     if category is Category.run:
-        shoes = _shoes(session, user.id)[:SHOES_MAX] if can_write else []
+        shoes = _offered(_shoes(session, user.id), activity.gear_id) if can_write else []
         if shoes:
             offer["shoes"] = [
                 {"id": s.id, "name": s.name, "current": s.id == activity.gear_id} for s in shoes

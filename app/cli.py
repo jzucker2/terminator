@@ -36,6 +36,7 @@ import getpass
 import sys
 from datetime import UTC, datetime, timedelta
 
+from redis import Redis
 from sqlmodel import Session, col, delete, func, select, update
 
 from app.core.config import get_settings
@@ -205,9 +206,12 @@ def apns_check(sandbox: bool) -> str:
     if not get_settings().push_configured:
         raise CliError("set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC first")
     where = "sandbox (development builds)" if sandbox else "production"
+    # The worker's Redis, so the check uses its provider token rather than making another
+    # (Apple refuses tokens renewed too often); without it, one of its own.
+    redis = Redis.from_url(get_settings().redis_url, socket_timeout=2, socket_connect_timeout=2)
     try:
         with apns.new_client() as client:
-            answer = apns.check(client, sandbox=sandbox)
+            answer = apns.check(client, redis, sandbox=sandbox)
     except apns.ApnsUnavailableError as exc:
         raise CliError(f"couldn't reach APNs {where} ({exc}); try again") from None
     if answer.result is apns.Result.unregistered:
