@@ -39,7 +39,7 @@ import jwt
 import structlog
 from cryptography.fernet import InvalidToken
 from redis import Redis
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, WatchError
 
 from app.core.config import Settings, get_settings
 from app.core.security import decrypt, encrypt
@@ -121,18 +121,40 @@ def provider_token(redis: Redis | None, now: float | None = None) -> str:
     window = int((now if now is not None else time.time()) // WINDOW_S)
     key = _token_key(window)
     if redis is not None:
-        with contextlib.suppress(RedisError, InvalidToken, ValueError):
-            held = redis.get(key)
+        with contextlib.suppress(RedisError):
+            held = _read(redis, key)
             if held:
-                return decrypt(held.decode() if isinstance(held, bytes) else str(held))
+                return held
     token = make_token(settings, now=window * WINDOW_S)
     if redis is not None:
-        with contextlib.suppress(RedisError, InvalidToken, ValueError):
+        with contextlib.suppress(RedisError):
             if not redis.set(key, encrypt(token), ex=WINDOW_S + 60, nx=True):
-                held = redis.get(key)  # another process made this window's first
+                held = _read(redis, key)  # another process made this window's first
                 if held:
-                    return decrypt(held.decode() if isinstance(held, bytes) else str(held))
+                    return held
     return token
+
+
+def _read(redis: Redis, key: str) -> str | None:
+    """The token stored under `key`. One that can't be decrypted (stored before
+    TOKEN_ENCRYPTION_KEY changed) is deleted, so the next one made takes its place for everyone,
+    rather than each caller making its own beside it."""
+    held = redis.get(key)
+    if not held:
+        return None
+    try:
+        return decrypt(held.decode() if isinstance(held, bytes) else str(held))
+    except (InvalidToken, ValueError):
+        with redis.pipeline() as pipe:  # only if it's still that one
+            try:
+                pipe.watch(key)  # type: ignore[no-untyped-call]
+                if pipe.get(key) == held:
+                    pipe.multi()
+                    pipe.delete(key)
+                    pipe.execute()
+            except WatchError:
+                pass  # replaced meanwhile: leave the new one
+        return None
 
 
 def forget_token(redis: Redis | None, now: float | None = None) -> None:

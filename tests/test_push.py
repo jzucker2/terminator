@@ -198,8 +198,40 @@ def test_token_trouble_is_retried_later_with_the_same_token(fake_apns, status, r
 def test_a_refused_key_isnt_kept(fake_apns):
     redis = fakeredis.FakeRedis()
     fake_apns.answers = [(403, "InvalidProviderToken")]
+    token = apns.provider_token(redis)
     apns.send(_client(fake_apns), redis, TOKEN, {}, sandbox=False)
-    assert redis.get(apns.TOKEN_KEY + "KEYID12345") is None
+    assert redis.get(apns._token_key(int(time.time() // apns.WINDOW_S))) is None
+    assert apns.provider_token(redis) != token
+
+
+def test_an_unreadable_stored_token_is_replaced_for_everyone(fake_apns):
+    redis = fakeredis.FakeRedis()
+    key = apns._token_key(int(time.time() // apns.WINDOW_S))
+    redis.set(key, "not-fernet")  # say, stored before TOKEN_ENCRYPTION_KEY changed
+    first = apns.provider_token(redis)
+    assert apns.provider_token(redis) == first  # stored now: the next caller gets the same
+
+
+async def test_fitting_the_payload_keeps_the_current_shoes(auth_headers):
+    _setup()
+    with sync_session() as s:
+        for i in range(6):  # long four-byte names: the shoes alone pass 4 KB
+            s.add(
+                StravaGear(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    strava_id=f"g8{i}",
+                    kind="shoe",
+                    name=f"{i}" + "👟" * 250,
+                    fetched_at=NOW,
+                )
+            )
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g85")
+    built = _build(activity_id)
+    shoes = built.payload["terminator"]["shoes"]
+    assert len(apns.encode(built.payload)) <= apns.PAYLOAD_MAX
+    assert [s["id"] for s in shoes if s["current"]] == ["g85"]
 
 
 def test_a_bad_key_or_token_never_reaches_apple(fake_apns, monkeypatch):

@@ -239,13 +239,16 @@ def build(
 
 
 def _fit(payload: dict[str, Any]) -> None:
-    """Keep under APNs's 4 KB by dropping the last choices (long preset or shoe names)."""
+    """Keep under APNs's 4 KB by dropping the last choices (long preset or shoe names), never
+    the run's current shoes."""
     ours = payload["terminator"]
     while len(apns.encode(payload)) > apns.PAYLOAD_MAX:
-        for key in ("presets", "shoes"):
-            if len(ours.get(key, [])) > 1:
-                ours[key].pop()
-                break
+        presets_ = ours.get("presets", [])
+        others = [i for i, s in enumerate(ours.get("shoes", [])) if not s["current"]]
+        if len(presets_) > 1:
+            presets_.pop()
+        elif len(ours.get("shoes", [])) > 1 and others:
+            ours["shoes"].pop(others[-1])
         else:
             alert = payload["aps"]["alert"]
             alert["title"] = alert["title"][:100]
