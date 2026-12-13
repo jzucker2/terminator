@@ -2,6 +2,7 @@
 units and refusals, walking steps worked out, the API's days, deleting a day, the step goal,
 the Measurements page's card, and that everything stays its owner's."""
 
+import re
 from datetime import UTC, date, datetime
 
 import pytest
@@ -317,7 +318,7 @@ async def test_the_card_shows_a_phone_day_ahead_of_the_server(client):
     assert "Sun 13 Dec 2026" in page and "Sat 12 Dec 2026" in page
     assert "<title>13 Dec 2026: 900</title>" in page
     assert "8,900" in page  # this week has both days
-    assert "apple-health/#days-and-weeks" in page  # why, in the docs
+    assert "apple-health/#today-and-this-week" in page  # why, in the docs
 
 
 async def test_the_goal_field_takes_any_whole_number(client):
@@ -434,3 +435,61 @@ async def test_today_shows_when_the_phone_is_already_in_next_week(client):
     # An earlier week never shows "Today".
     r = await client.get("/", params={"week": "2026-11-29"})
     assert "steps-card" not in r.text
+
+
+# --- One rule for "Today" and "This week" ----------------------------------------------------
+
+
+def _figure(page: str, name: str) -> str:
+    found = re.search(rf"<dt>{name}</dt><dd>(.*?)</dd>", page)
+    assert found, name
+    return found.group(1)
+
+
+def _note(page: str) -> str:
+    found = re.search(r'<p class="hint muted step-days-note".*?</p>', page, re.S)
+    assert found
+    return found.group(0)
+
+
+@pytest.mark.parametrize(
+    ("week_start", "this_week", "from_day"),
+    [
+        # The server's week is Mon 7 to Sun 13: the phone's today (13) is in it.
+        ("monday", "6,800", "Mon 7 Dec"),
+        # The server's week is Sun 6 to Sat 12: the phone's today (Sun 13) is after it, so it
+        # isn't counted (the phone has started its next week; the server hasn't).
+        ("sunday", "7,000", "Sun 6 Dec"),
+    ],
+)
+async def test_home_and_measurements_count_today_and_this_week_alike(
+    client, week_start, this_week, from_day
+):
+    """apple_health.StepDays: Today is the phone's day, This week the server's week, on both
+    pages (docs: apple-health.md, "Today and this week")."""
+    headers = await _page_user(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.week_start = week_start
+        s.add(user)
+        s.commit()
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-06", 1000),
+            _total("steps", "2026-12-07", 2000),
+            _total("steps", "2026-12-12", 4000),
+            _total("steps", "2026-12-13", 800),  # the phone's today, the server's tomorrow
+        ],
+    )
+    home = (await client.get("/")).text
+    measurements = (await client.get("/measurements")).text
+    assert _figure(home, "This week") == _figure(measurements, "This week") == this_week
+    assert _note(home) == _note(measurements)
+    note = _note(home)
+    assert "Today: your phone's day (Sun 13 Dec)" in note
+    assert f"This week: the server's, from {from_day} ({get_settings().timezone})" in note
+    assert "apple-health/#today-and-this-week" in note and "title=" in note
+    assert _figure(home, "Today") == "800"
+    assert "<title>13 Dec 2026: 800</title>" in measurements  # the chart ends on Today

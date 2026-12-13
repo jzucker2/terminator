@@ -52,6 +52,7 @@ from app.models.apple_health import (
     daily_kind_for,
     kind_for,
 )
+from app.models.user import User, WeekStart
 
 MAX_PER_USER = 100_000
 # How far ahead of now a measurement may be dated (clocks differ a little).
@@ -481,6 +482,36 @@ async def days(
     ):
         values[row.day][DailyKind(row.kind)] = row.value
     return [_day(day, values[day]) for day in wanted]
+
+
+@dataclass(frozen=True)
+class StepDays:
+    """Which day is "today" and which week is "this week" for daily totals: the one rule
+    Home and Measurements both use (docs: apple-health.md, "Today and this week").
+
+    - `today` is the phone's day (`phone_today`): the server's today, or tomorrow once the
+      phone has sent totals for it.
+    - This week is the server's: the week holding the server's today (in TIMEZONE), starting
+      on the user's week start, the same week as Home's activities. So "Today" can be a day
+      past this week's end, and isn't counted in it.
+    """
+
+    today: date
+    week_start: date
+    timezone: str
+
+    @property
+    def week_end(self) -> date:
+        """The day after this week's last."""
+        return self.week_start + timedelta(days=7)
+
+
+async def step_days(session: AsyncSession, user: User) -> StepDays:
+    return StepDays(
+        today=await phone_today(session, user.id),
+        week_start=server_time.week_start(server_time.today(), WeekStart(user.week_start).weekday),
+        timezone=str(get_settings().timezone),
+    )
 
 
 async def phone_today(session: AsyncSession, user_id: uuid.UUID) -> date:

@@ -9,6 +9,13 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 - [ ] **Apple Health from the phone app**: once the iOS app exists, it reads HealthKit with an
   anchored query and sends new samples and deletions with its login, in the background.
+- [ ] **Configurable "Today" and "This week" for daily totals**: today they're fixed (Today
+  is the phone's day, This week the server's week; see
+  [Today and this week](apple-health.md#today-and-this-week)). A preference could pick the
+  phone's weeks instead, or a time zone of the user's own for every calendar question (Home's
+  weeks, Totals, daily totals). It needs the choice on Settings and in the preferences API,
+  `apple_health.StepDays` to follow it, the note under each card to say which is in use, and
+  tests for each choice (the parity test, extended).
 - [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a
   decision on how `/activities`, `/count` and `/totals` combine sources (see AGENTS.md).
 
@@ -142,7 +149,9 @@ Loose ends of features that are done.
   [Forgotten passwords](admin.md#forgotten-passwords)).
 - [x] **Steps on Home** (0.39.0): today's and the week's steps, the daily average and each
   day's (with the step goal) beside the week's activities, on weeks with any, unless the user
-  turns it off (Integrations, or `show_steps_on_home`).
+  turns it off (Integrations, or `show_steps_on_home`). Home and Measurements count "Today"
+  as the phone's day and "This week" as the server's week, the same way, and say so on the
+  card (apple-health.md, "Today and this week").
 - [x] **Apple Health daily totals** (0.38.0): steps, running steps (from the phone's running
   workouts) and walking steps (worked out: steps less running steps), walking and running
   distance, flights climbed and active energy, one value per kind and day as Health counts it,

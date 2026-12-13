@@ -539,8 +539,8 @@ async def home(
     if user is None:
         return redirect("/login")
     first_day = WeekStart(user.week_start).weekday
-    today = server_time.today()
-    this_week = charts.period_start(today, "week", first_day)
+    # The server's week, as apple_health.StepDays has it for the steps card.
+    this_week = server_time.week_start(server_time.today(), first_day)
     start = this_week
     if week:
         try:
@@ -1776,8 +1776,10 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
     step goal's line on steps), a few figures, and the days, newest first."""
     series = series if series in DAILY_SERIES else "steps"
     span = span if span in DAILY_SPANS else 30
-    # Days are the phone's, which may already be tomorrow here: then the span ends there.
-    last = await apple_health.phone_today(session, user.id)
+    # The span ends on the phone's today, which may already be the server's tomorrow; "This
+    # week" is the server's (apple_health.StepDays, shared with Home).
+    step_days = await apple_health.step_days(session, user)
+    last = step_days.today
     first = last - timedelta(days=span - 1)
     found = await apple_health.days(session, user.id, since=first, until=last, limit=span)
     label, field = DAILY_SERIES[series]
@@ -1796,8 +1798,7 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
         if counted
         else None
     )
-    week_start = 6 if user.week_start == WeekStart.sunday else 0
-    week_first = charts.period_start(last, "week", week_start)
+    in_week = [v or 0 for d, v in by_day.items() if step_days.week_start <= d < step_days.week_end]
     return {
         "daily_series": DAILY_SERIES,
         "daily": series,
@@ -1808,13 +1809,14 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
         "daily_days": found[:DAILY_LIST],
         "daily_list_max": DAILY_LIST,
         "daily_stats": {
-            "week": fmt(sum(v or 0 for d, v in by_day.items() if d >= week_first)),
+            "week": fmt(sum(in_week)),
             "average": fmt(sum(counted) / len(counted)) if counted else None,
             "best": fmt(max(counted)) if counted else None,
             "counted": len(counted),
             "met": sum(1 for v in counted if goal and v >= goal) if goal else None,
         },
         "step_goal": user.daily_step_goal,
+        "step_days": step_days,
     }
 
 
@@ -1833,7 +1835,8 @@ async def _home_steps(
     )
     by_day = {d.day: d.steps for d in found if d.steps is not None}
     total = sum(by_day.values())
-    today = await apple_health.phone_today(session, user.id)
+    step_days = await apple_health.step_days(session, user)
+    today = step_days.today
     today_steps: int | None = None
     if current and start <= today:
         if today < end:
@@ -1853,6 +1856,7 @@ async def _home_steps(
         "goal": goal,
         "met": sum(1 for v in by_day.values() if v >= goal) if goal else None,
         "counted": len(by_day),
+        "step_days": step_days,
     }
 
 

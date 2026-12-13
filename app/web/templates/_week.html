@@ -27,6 +27,7 @@
     <div><dt>Daily average</dt><dd>{{ "{:,}".format(steps.average) }}</dd></div>
     {% if steps.met is not none %}<div><dt>Goal met</dt><dd>{{ steps.met }} of {{ steps.counted }} days</dd></div>{% endif %}
   </dl>
+  {% if is_current %}{% from "_step_days.html" import step_days_note %}{{ step_days_note(steps.step_days) }}{% endif %}
   <ol class="step-days">
     {% for day, value, is_today in steps.days %}
     <li{% if is_today %} class="today"{% endif %}><span class="muted">{{ day.strftime("%a") }}</span> {% if value is not none %}{{ "{:,}".format(value) }}{% if steps.goal and value >= steps.goal %} <span class="met" aria-hidden="true">✓</span><span class="visually-hidden">goal met</span>{% endif %}{% else %}–{% endif %}</li>
