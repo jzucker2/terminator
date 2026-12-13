@@ -410,3 +410,27 @@ async def test_steps_on_home_can_be_turned_off(client):
     )
     assert r.status_code == 200 and r.json()["show_steps_on_home"] is True
     assert "steps-card" in (await client.get("/")).text
+
+
+async def test_today_shows_when_the_phone_is_already_in_next_week(client):
+    # Weeks from Sunday: Home's is Sun 6 to Sat 12 Dec (the server's), and a phone east of the
+    # date line is on Sunday 13, the next week, which Home doesn't open yet.
+    headers = await _page_user(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.week_start = "sunday"
+        s.add(user)
+        s.commit()
+    await _upload(
+        client, headers, [_total("steps", "2026-12-13", 900), _total("steps", "2026-12-12", 7000)]
+    )
+    page = (await client.get("/")).text
+    assert "<dt>Today</dt><dd>900</dd>" in page
+    assert "<dt>This week</dt><dd>7,000</dd>" in page  # the 13th isn't this week's
+    # Only today's steps so far: the card still shows them.
+    await client.delete(f"{API}/daily/2026-12-12", headers=headers)
+    page = (await client.get("/")).text
+    assert "<dt>Today</dt><dd>900</dd>" in page
+    # An earlier week never shows "Today".
+    r = await client.get("/", params={"week": "2026-11-29"})
+    assert "steps-card" not in r.text

@@ -50,7 +50,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /activities/details/backfill` `{"count": 100}` | Full details for your newest `count` (1 to 100) activities without them, as spaced-out jobs (see [Full details](full-details.md)); one per user at a time |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
-| `POST /gear/refresh`, `POST /gear/{gear_id}/refresh` | Fetch all your gear, or one item, from Strava again now (202): a gear job each, one Strava call each; gear with one pending isn't asked for twice. 409 without Strava linked |
+| `POST /gear/refresh`, `POST /gear/{gear_id}/refresh` | Fetch all your gear, or one item, from Strava again now (202): a gear job each, one Strava call each; gear with one waiting to run isn't asked for twice (one running gets another after it, since it may have asked Strava already). 409 without Strava linked |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
 | `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins, and each one's course beside your activities (see [Injuries](injuries.md)) |

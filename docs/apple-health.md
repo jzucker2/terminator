@@ -159,8 +159,8 @@ Over the API, `GET /apple-health/daily` lists your days, newest first (`since`, 
 `DELETE /apple-health/daily/{day}` deletes one.
 
 On **Home**, beside the week's activities, a Steps card shows today's steps, the week's, the
-daily average and each day's, with a mark on the days that met your goal. It shows only on
-weeks with steps, and "Show steps on Home" on Integrations (on until you turn it off; the
+daily average and each day's, with a mark on the days that met your goal. Home's weeks are the server's, so when your phone is already in the next week, "Today" still
+shows its steps on this week's card. It shows only on weeks with steps, and "Show steps on Home" on Integrations (on until you turn it off; the
 API's `show_steps_on_home` preference) hides it.
 
 ### Days and weeks

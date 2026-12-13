@@ -584,7 +584,7 @@ async def home(
         "page_url": lambda _n: week_url,
         "gear_names": await _gear_names(session, user),
         "linked": await _account(session, user) is not None,
-        "steps": await _home_steps(session, user, start, end),
+        "steps": await _home_steps(session, user, start, end, start == this_week),
     }
     if _is_htmx(request):
         return render(request, "_week.html", user, **context)
@@ -1819,11 +1819,13 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
 
 
 async def _home_steps(
-    session: SessionDep, user: User, start: date, end: date
+    session: SessionDep, user: User, start: date, end: date, current: bool
 ) -> dict[str, Any] | None:
     """Home's steps card for the week from `start` to `end` (not included): each day's
-    steps, the week's, today's (in the phone's calendar) and the step goal's days. None when
-    the user turned it off or the week has no steps."""
+    steps, the week's, today's (in the phone's calendar) and the step goal's days. On the
+    `current` week, today's always shows, even when the phone's already in the next week
+    (Home's weeks are the server's). None when the user turned it off, or there are no steps
+    to show."""
     if not user.show_steps_on_home:
         return None
     found = await apple_health.days(
@@ -1831,15 +1833,22 @@ async def _home_steps(
     )
     by_day = {d.day: d.steps for d in found if d.steps is not None}
     total = sum(by_day.values())
-    if total <= 0:
-        return None
     today = await apple_health.phone_today(session, user.id)
+    today_steps: int | None = None
+    if current and start <= today:
+        if today < end:
+            today_steps = by_day.get(today)
+        else:  # the phone's already in next week
+            ahead = await apple_health.days(session, user.id, since=today, until=today, limit=1)
+            today_steps = ahead[0].steps if ahead else None
+    if total <= 0 and not today_steps:
+        return None
     goal = user.daily_step_goal
     week = [start + timedelta(days=i) for i in range((end - start).days)]
     return {
         "total": total,
-        "today": by_day.get(today) if start <= today < end else None,
-        "average": round(total / len(by_day)),
+        "today": today_steps,
+        "average": round(total / len(by_day)) if by_day else 0,
         "days": [(day, by_day.get(day), day == today) for day in week],
         "goal": goal,
         "met": sum(1 for v in by_day.values() if v >= goal) if goal else None,

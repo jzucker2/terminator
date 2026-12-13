@@ -45,7 +45,7 @@ from redis import Redis
 from redis.exceptions import WatchError
 from rq import Queue, RateLimit, Retry, get_current_job
 from rq.exceptions import NoSuchJobError
-from rq.job import Job
+from rq.job import Job, JobStatus
 from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, select
 
@@ -55,7 +55,14 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import StravaActivity, User
 from app.services import apns, conditions, push, server_settings, strava, webhooks
-from app.worker.queue import Enqueued, active_ids, enqueue, enqueue_unless_active, get_queue
+from app.worker.queue import (
+    ACTIVE_STATUSES,
+    Enqueued,
+    active_ids,
+    enqueue,
+    enqueue_unless_active,
+    get_queue,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -204,14 +211,24 @@ def gear_job_id(user_id: uuid.UUID, gear_id: str) -> str:
 
 
 def queue_gear(user_id: uuid.UUID, gear_ids: Collection[str], queue: Queue | None = None) -> int:
-    """Queue a gear job for each of these gear ids (skipping one already pending). Returns
-    how many were queued."""
+    """Queue a gear job for each of these gear ids, unless one is waiting to run already (it
+    hasn't asked Strava yet, so it gets the newest). One that's running may have asked already,
+    so a second id (`-again`) queues another after it: at most one waiting and one running per
+    gear. Returns how many were queued."""
     queue = queue or get_queue()
     queued = 0
     for gear_id in sorted(set(gear_ids)):
+        ids = (gear_job_id(user_id, gear_id), gear_job_id(user_id, gear_id) + "-again")
+        jobs = Job.fetch_many(list(ids), connection=queue.connection, serializer=queue.serializer)
+        status = {j.id: j.get_status() for j in jobs if j is not None}
+        if any(s in ACTIVE_STATUSES and s != JobStatus.STARTED for s in status.values()):
+            continue  # one is waiting: it fetches what the newest change made
+        free = [i for i in ids if status.get(i) not in ACTIVE_STATUSES]
+        if not free:
+            continue
         job = enqueue_unless_active(
             queue,
-            gear_job_id(user_id, gear_id),
+            free[0],
             fetch_gear,
             str(user_id),
             gear_id,

@@ -209,3 +209,19 @@ async def test_refreshing_needs_strava(client, fake):
     assert r.status_code == 409
     r = await client.post("/gear/refresh", data={"csrf": csrf(client)})
     assert r.headers["location"] == "/gear?msg=not_linked"
+
+
+async def test_a_refresh_during_a_running_job_queues_one_after_it(linked, fake, async_queue):
+    from rq.job import JobStatus
+
+    user = _user_id()
+    assert followups.queue_gear(user, ["g1"], async_queue) == 1
+    first = async_queue.fetch_job(followups.gear_job_id(user, "g1"))
+    assert followups.queue_gear(user, ["g1"], async_queue) == 0  # still waiting: enough
+    first.set_status(JobStatus.STARTED)  # running: it may have asked Strava already
+    assert followups.queue_gear(user, ["g1"], async_queue) == 1
+    again = async_queue.fetch_job(followups.gear_job_id(user, "g1") + "-again")
+    # Waiting behind the running one (gear jobs run one at a time).
+    assert again is not None and again.get_status() in (JobStatus.QUEUED, JobStatus.RATE_LIMITED)
+    assert followups.queue_gear(user, ["g1"], async_queue) == 0  # one waits after it already
+    assert jobs.describe(again.func_name) == ("strava", "gear")
