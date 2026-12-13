@@ -12,11 +12,11 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through, with a Paused switch beside each workout to leave it out for a while. Optionally on Home too |
 | Injuries | Your injuries, current ones first; each one's page has check-ins (pain, how it feels, a note), its course beside that day's activities, and its details. Current ones are listed on Home too ([Injuries](injuries.md)) |
 | Integrations | Where your activities come from, a section each: for now Strava. Link it (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental or full) and watch it run, recent jobs ([Integrations](#integrations)) |
-| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality and webhooks switches, and full details overnight |
-| Settings | Name, password, log out everywhere, week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
+| Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality, webhooks and push notifications switches, and full details overnight |
+| Settings | Name, password, log out everywhere, [push notifications](push-notifications.md) to the phone app (always or only when something is missing), week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
 | Privacy | Public: what this server keeps, who sees it, what it sends elsewhere, and how to have it deleted ([Privacy](privacy.md)) |
 
-Integrations, Settings and Admin aren't in the bar along the top: they're in the menu behind
+Integrations, Rotation, Gear, Injuries, Settings and Admin aren't in the bar along the top: they're in the menu behind
 your initials at its right ([The top bar](#the-top-bar)).
 
 Pages with a section in these docs link to it with a small **Docs** button beside their title
@@ -76,11 +76,12 @@ How it works:
 
 ## The top bar
 
-The bar along the top of every page has the everyday pages: Home, Activities, Totals, Gear,
-Rotation and Injuries (on phones, in a row under the logo that scrolls sideways if it must). At its right, a round
-avatar with your initials (from your name in Settings, or your email's first letter without
-one) opens a menu with your name and email, then **Integrations**, **Settings**, **Admin**
-(superusers only, in amber) and **Log out**. The avatar has a ring while you're on one of
+The bar along the top of every page has the everyday pages: Home, Activities, Totals and
+Measurements (on phones, in a row under the logo that scrolls sideways if it must). At its
+right, a round avatar with your initials (from your name in Settings, or your email's first
+letter without one) opens a menu with your name and email, then **Integrations**,
+**Rotation**, **Gear**, **Injuries**, **Settings**, **Admin** (superusers only, in amber) and
+**Log out**. The avatar has a ring while you're on one of
 those pages. The menu works without JavaScript; with it, a click outside or Esc closes it.
 
 Your own picture in place of the initials is on the [roadmap](roadmap.md).

@@ -71,6 +71,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorDetailsFetchesFailing` | Full details jobs keep raising |
 | worker | `TerminatorConditionsLookupsFailing` | Weather or air quality lookups keep raising |
 | worker | `TerminatorWebhookDeliveriesFailing` | Webhook deliveries keep failing on terminator's side (not receivers' errors) |
+| worker | `TerminatorPushKeyRefused` | Apple refused the APNs key, so no push notification reaches anyone (`make apns-check`) |
 | worker | `TerminatorStravaRateLimited` | Strava answered 429 (one of its rate limits is used up), by caller |
 | worker | `TerminatorStravaRateLimitNear` | Over 90% of one of Strava's rate limits (15 minutes or daily) is used |
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
@@ -130,7 +131,7 @@ Every series of a counter or gauge is reported from the start, at 0, so an alert
 users, activities), the API (requests by status, the slowest routes, logins, sign-ups and
 Apple Health samples received),
 jobs (by state, failures, syncs, Strava webhook events, weather and air quality lookups,
-webhook deliveries), Strava's API (answers by status, caller and endpoint, rate limits used,
+webhook deliveries, push notifications), Strava's API (answers by status, caller and endpoint, rate limits used,
 429s), full details (today's quota, the nightly trickle, what was queued or refused, details
 jobs' results, pauses and activities still missing details), and webhooks and Redis.
 

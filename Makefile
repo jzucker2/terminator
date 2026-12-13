@@ -190,6 +190,10 @@ delete-user: ## Delete an account and everything of theirs, for good (stack up):
 	@test -n "$(email)" || (echo 'usage: make delete-user email=me@example.com yes=1' && exit 1)
 	@$(COMPOSE) exec -T api python -m app.cli delete-user "$(email)" $(if $(yes),--yes)
 
+.PHONY: apns-check
+apns-check: ## Check Apple takes the APNS_* settings, no phone needed (stack up) [sandbox=1 for development builds]
+	@$(COMPOSE) exec -T api python -m app.cli apns-check $(if $(sandbox),--sandbox)
+
 .PHONY: revoke-api-key
 revoke-api-key: ## Revoke an API key (stack up): make revoke-api-key prefix=<prefix from api-keys>
 	@test -n "$(prefix)" || (echo 'usage: make revoke-api-key prefix=<prefix>' && exit 1)

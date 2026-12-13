@@ -43,9 +43,14 @@ Bigger features, roughly in order:
 - [x] **Totals by preset** (0.14.0): the Totals page and `GET /activities/totals` split by name
   preset as well as by sport, and a `preset` filter on the activity endpoints. See
   [Totals](api.md#totals). Activities that aren't a preset are left out of preset totals.
-- [ ] **Push notifications**: send them (APNs) to the
-  [phone app devices](accounts.md#phone-app-devices), for example when a sync
-  finishes or a new activity arrives.
+- [x] **Push notifications** (0.37.0, the server side): new runs, workouts and yoga notify the
+  [phone app devices](accounts.md#phone-app-devices) of users who turn them on, through APNs,
+  with what to offer as actions (shoes, presets, a new name), always or only when something's
+  missing. See [Push notifications](push-notifications.md).
+- [ ] **The iOS app's notifications**: register for them, send the device token, and build the
+  actions in a notification content extension, as
+  [Push notifications](push-notifications.md#for-the-phone-app) describes.
+- [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [x] **Installable app (PWA)** (0.12.0): a manifest with Android (maskable) and iOS icons, and
   a service worker that shows an offline page and caches scripts and styles. See
   [Installing it as an app](web-gui.md#installing-it-as-an-app).

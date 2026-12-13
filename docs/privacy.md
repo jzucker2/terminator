@@ -17,7 +17,9 @@ The page is written from what the app does, and shows only what applies to the s
   records (request logs with addresses, login failure counts, monitoring totals);
 - who sees it: only the user, plus what superusers see in Admin and whoever runs the server;
 - what's sent elsewhere: Strava, the National Weather Service and AirNow (each only when
-  configured and only for users who turned the lookups on), and users' own webhooks;
+  configured and only for users who turned the lookups on), Apple's push service (named only
+  when APNs is set up, for users who turned notifications on: activity, shoe and preset
+  names), and users' own webhooks;
 - how long it's kept, and deleting it ([Deleting an account](accounts.md#deleting-an-account),
   [Unlinking Strava](accounts.md#unlinking-strava)), including when activities deleted on Strava,
   and access taken back on Strava's side, reach the server: within a day, soon after the next sync, or

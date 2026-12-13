@@ -137,6 +137,29 @@ class Settings(BaseSettings):
     # can't use one to reach the server's own network. Turn on only if every user is trusted.
     webhooks_allow_private: bool = False
 
+    # Push notifications
+    # Notifications to the phone app through Apple's push service (APNs), from a key made in
+    # your Apple developer account (Certificates, Identifiers & Profiles > Keys, with Apple
+    # Push Notifications service on). Nothing is sent until all four are set. This one is the
+    # key itself: the .p8 file's contents, its line breaks as they are or written as \n.
+    apns_key: SecretStr | None = None
+    # The key's id: 10 letters and digits, shown beside the key.
+    apns_key_id: str | None = None
+    # Your Apple developer team id: 10 letters and digits (Membership details).
+    apns_team_id: str | None = None
+    # The phone app's bundle id, e.g. com.example.terminator: what APNs calls the topic.
+    apns_topic: str | None = None
+
+    @field_validator("apns_key", "apns_key_id", "apns_team_id", "apns_topic", mode="before")
+    @classmethod
+    def _blank_apns_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def push_configured(self) -> bool:
+        """Whether every APNs setting is set, so notifications can be sent."""
+        return all((self.apns_key, self.apns_key_id, self.apns_team_id, self.apns_topic))
+
     # Strava webhook
     # Take Strava's push events (a webhook subscription). Off by default; polling via
     # /strava/sync works without it.

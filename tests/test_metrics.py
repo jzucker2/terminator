@@ -508,6 +508,9 @@ async def test_worker_counters_and_details_state_are_served(
     assert 'terminator_details_trickle_started_total{component="worker"} 0.0' in body
     assert 'terminator_activities_removed_total{by="webhook",component="worker"} 0.0' in body
     assert 'terminator_strava_nightly_syncs_started_total{component="worker"} 0.0' in body
+    assert 'terminator_push_notifications_total{component="worker",result="auth_failed"} 0.0' in (
+        body
+    )
     assert (
         'terminator_strava_syncs_total{component="worker",kind="full",result="revoked"} 0.0' in body
     )

@@ -80,6 +80,7 @@ from app.models.webhook import URL_MAX
 from app.services import (
     activities,
     api_keys,
+    apns,
     apple_health,
     conditions,
     config_view,
@@ -87,6 +88,7 @@ from app.services import (
     gear,
     injuries,
     presets,
+    push,
     rate_limit,
     rotation,
     server_settings,
@@ -180,6 +182,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "preferences_saved": ("ok", "Preferences saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
+    "push_saved": ("ok", "Push notifications switch saved."),
+    "notifications_saved": ("ok", "Notifications saved."),
     "trickle_saved": ("ok", "Nightly full details saved."),
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
@@ -631,6 +635,7 @@ async def privacy_page(request: Request, user: OptionalUser) -> Response:
         strava_revokes=policy.revokes,
         weather=conditions.weather_configured(),
         air_quality=conditions.air_quality_configured(),
+        push=apns.configured(),
     )
 
 
@@ -2042,6 +2047,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
     settings = get_settings()
     switches = await conditions.aswitches(session)
     webhooks_on = await webhooks.aenabled(session)
+    push_switch = await push.aswitch(session)
     return {
         "server": {
             "Environment": settings.environment,
@@ -2053,6 +2059,9 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "Weather (NWS)": _switch_state(switches.weather),
             "Air quality (AirNow)": _switch_state(switches.air_quality),
             "Webhooks": "on" if webhooks_on else "off (turned off by an admin)",
+            "Push notifications (APNs)": "off (not set up)"
+            if not apns.configured()
+            else ("on" if push_switch else "off (turned off by an admin)"),
             "Webhooks to private addresses": "allowed"
             if settings.webhooks_allow_private
             else "refused",
@@ -2084,6 +2093,8 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "webhook_pause_after": webhooks.PAUSE_AFTER,
         "webhooks_allow_private": settings.webhooks_allow_private,
         "webhooks_on": webhooks_on,
+        "push_configured": apns.configured(),
+        "push_switch": push_switch,
         "presets": presets.state(user),
         "sport_types": list((await activities.count_activities(session, user.id)).by_sport_type),
         "scopes": [s.value for s in ApiKeyScope],
@@ -2145,6 +2156,19 @@ async def save_conditions(
     prefs = Preferences(look_up_weather=look_up_weather, look_up_air_quality=look_up_air_quality)
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="conditions")
+
+
+@router.post("/settings/notifications", dependencies=[CSRFChecked])
+async def save_notifications(
+    session: SessionDep,
+    user: WebUser,
+    notify_new_activities: Annotated[bool, Form()] = False,
+    notify_always: Annotated[bool, Form()] = False,
+) -> Response:
+    """Push notifications to the phone app for new activities, and whether for every one."""
+    prefs = Preferences(notify_new_activities=notify_new_activities, notify_always=notify_always)
+    await users.set_preferences(session, user, prefs)
+    return redirect("/settings", "notifications_saved", _anchor="notifications")
 
 
 @router.post("/settings/conditions/missing", dependencies=[CSRFChecked])
@@ -2470,6 +2494,8 @@ async def _admin_page(
         invites=await users.list_invites(session),
         switches=await conditions.aswitches(session),
         webhooks_on=await webhooks.aenabled(session),
+        push_on=await push.aswitch(session),
+        push_configured=apns.configured(),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
         trickle_hour=followups.TRICKLE_HOUR,
@@ -2536,6 +2562,15 @@ async def admin_webhooks(
     return redirect("/admin", "webhooks_saved", _anchor="webhooks")
 
 
+@router.post("/admin/push", dependencies=[CSRFChecked])
+async def admin_push(
+    session: SessionDep, user: WebSuperuser, enabled: Annotated[bool, Form()] = False
+) -> Response:
+    """Turn push notifications to the phone app on or off for everyone."""
+    await push.set_switch(session, user.id, enabled)
+    return redirect("/admin", "push_saved", _anchor="push")
+
+
 @router.post("/admin/details-trickle", dependencies=[CSRFChecked])
 async def admin_details_trickle(
     session: SessionDep,
@@ -2598,6 +2633,12 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "POSTs a new activity, with its full details, weather and air quality, to a URL its "
         "owner set.",
     ),
+    "push": (
+        "Push notifications",
+        "Notifies the owner's phones of a new run, workout or yoga session, to pick its shoes, "
+        "a preset or a name (through Apple's push service).",
+    ),
+    "push_test": ("Test notifications", "A test notification to one phone, asked for by its app."),
 }
 
 

@@ -155,6 +155,20 @@ groups:
             More than 5 delivery runs raised in an hour, not counting receivers that answered
             with an error. See the worker's logs.
 
+      - alert: TerminatorPushKeyRefused
+        # Apple refused the APNs key: no notification reaches anyone until the APNS_* settings
+        # are fixed. Retrying won't help, so even one counts.
+        expr: sum(increase(terminator_push_notifications_total{result="auth_failed"}[15m])) > 0
+        labels:
+          component: worker
+          severity: critical
+        annotations:
+          summary: Apple refused terminator's APNs key
+          description: >-
+            Push notifications failed because Apple refused the key (APNS_KEY, APNS_KEY_ID,
+            APNS_TEAM_ID or APNS_TOPIC is wrong, or the key was revoked). Check them with
+            make apns-check.
+
       - alert: TerminatorStravaRateLimited
         # Strava answered 429: one of its rate limits (shared by every user) is used up. By
         # caller only: the rule's own component label would replace the series' (the caller

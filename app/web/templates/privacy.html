@@ -36,6 +36,7 @@
     <li><strong>Strava</strong>, to sync your activities, and to change one on Strava when you ask (only if you allowed editing).</li>
     {% if weather %}<li><strong>The US National Weather Service</strong> (api.weather.gov), if you turn weather on: where and when an activity started, to look up the weather there.</li>{% endif %}
     {% if air_quality %}<li><strong>AirNow</strong> (the US EPA's air quality service), if you turn air quality on: where an activity started, to look up the air quality there.</li>{% endif %}
+    {% if push %}<li><strong>Apple's push service</strong>, if you turn notifications on: to reach your phone, a new run's, workout's or yoga session's name and sport type, and the names of your shoes or name presets to pick from.</li>{% endif %}
     <li><strong>Your own webhooks</strong>, if you add any: each new activity, sent to the address you gave.</li>
   </ul>
   <p>Nothing else leaves this server.</p>

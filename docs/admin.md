@@ -69,7 +69,7 @@ activities deleted and access taken back on Strava, and whether the server meets
 Policy: see [Without the webhook](strava-webhook.md#without-the-webhook).
 
 Below them are the switches superusers change on the Admin page (weather, air quality,
-webhooks, full details overnight), stored in the database: each with its value, its default,
+webhooks, push notifications, full details overnight), stored in the database: each with its value, its default,
 and when and by whom it was last set.
 
 ## Forgotten passwords

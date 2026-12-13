@@ -36,6 +36,7 @@ import getpass
 import sys
 from datetime import UTC, datetime, timedelta
 
+from redis import Redis
 from sqlmodel import Session, col, delete, func, select, update
 
 from app.core.config import get_settings
@@ -43,7 +44,7 @@ from app.core.db import get_sync_engine, sync_session
 from app.core.security import create_token, hash_password
 from app.models import ApiKey, Device, User
 from app.models.api_key import ApiKeyScope
-from app.services import users
+from app.services import apns, users
 from app.services.api_keys import ApiKeyError, new_api_key
 
 
@@ -200,6 +201,24 @@ def delete_user(session: Session, email: str, confirmed: bool) -> str:
     return f"deleted {email} and all their data"
 
 
+def apns_check(sandbox: bool) -> str:
+    """Whether Apple takes the APNS_* settings, without a phone (`apns.check`)."""
+    if not get_settings().push_configured:
+        raise CliError("set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC first")
+    where = "sandbox (development builds)" if sandbox else "production"
+    # The worker's Redis, so the check uses its provider token rather than making another
+    # (Apple refuses tokens renewed too often); without it, one of its own.
+    redis = Redis.from_url(get_settings().redis_url, socket_timeout=2, socket_connect_timeout=2)
+    try:
+        with apns.new_client() as client:
+            answer = apns.check(client, redis, sandbox=sandbox)
+    except apns.ApnsUnavailableError as exc:
+        raise CliError(f"couldn't reach APNs {where} ({exc}); try again") from None
+    if answer.result is apns.Result.unregistered:
+        return f"APNs {where} accepted the key (it answered {answer.reason} to a made-up phone)"
+    raise CliError(f"APNs {where} refused: {answer.reason or answer.result.value}")
+
+
 def read_password() -> str:
     """From stdin when piped (`echo pw | ...`), else a prompt asked twice."""
     if not sys.stdin.isatty():
@@ -257,11 +276,23 @@ def parser() -> argparse.ArgumentParser:
     )
     p_delete.add_argument("email", help="The user's email")
     p_delete.add_argument("--yes", action="store_true", help="Required: yes, delete it")
+    p_apns = sub.add_parser(
+        "apns-check", help="Check Apple takes the APNS_* settings (no phone needed)"
+    )
+    p_apns.add_argument(
+        "--sandbox", action="store_true", help="Ask APNs's sandbox (development builds)"
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parser().parse_args(argv)
+    if args.cmd == "apns-check":  # no database needed
+        try:
+            print(apns_check(args.sandbox))
+        except CliError as exc:
+            raise SystemExit(f"error: {exc}") from None
+        return
 
     try:
         with sync_session() as session:

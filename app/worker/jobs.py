@@ -229,6 +229,8 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (followups.fetch_air_quality, ("airnow", "air_quality")),
         (followups.lookup_missing, ("conditions", "lookup_missing")),
         (followups.send_webhook, ("webhooks", "webhook")),
+        (followups.send_push, ("apns", "push")),
+        (followups.send_test_push, ("apns", "push_test")),
         (followups.fetch_details, ("strava", "details")),
         (followups.backfill_details, ("strava", "details_backfill")),
         (followups.trickle_details, ("strava", "details_trickle")),

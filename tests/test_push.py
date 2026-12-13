@@ -1,0 +1,686 @@
+"""Push notifications: the APNs client (against a fake APNs, with a key made up for each test
+run), which new activities get a notification and what it offers, the follow-up job, the test
+notification, the switches and the settings. Nothing is sent to Apple."""
+
+import json
+import time
+import uuid
+from datetime import timedelta
+
+import fakeredis
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from pydantic import SecretStr
+from sqlmodel import select
+
+from app import cli
+from app.core import counters
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.core.security import encrypt
+from app.models import Device, ServerSetting, StravaAccount, StravaActivity, StravaGear, User
+from app.services import apns, push, server_settings
+from app.worker import followups
+from tests.test_activities import _add, _user_id
+from tests.test_conditions import NOW
+from tests.test_web import csrf, make_superuser, signup
+
+API = "/api/v1"
+TOKEN = "ab" * 32  # a device token's shape (hex)
+OTHER_TOKEN = "cd" * 32
+START = NOW - timedelta(hours=1)
+
+
+def _private_key() -> tuple[str, ec.EllipticCurvePublicKey]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    return pem, key.public_key()
+
+
+class FakeApns:
+    """Answers each request with the next of `answers` (status, reason), then 200."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.answers: list[tuple[int, str | None] | Exception] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.answers:
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            status, reason = answer
+            return httpx.Response(status, json={"reason": reason} if reason else None)
+        return httpx.Response(200)
+
+    def bodies(self) -> list[dict]:
+        return [json.loads(r.content) for r in self.requests]
+
+
+@pytest.fixture
+def public_key(monkeypatch) -> ec.EllipticCurvePublicKey:
+    pem, public = _private_key()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "apns_key", SecretStr(pem))
+    monkeypatch.setattr(settings, "apns_key_id", "KEYID12345")
+    monkeypatch.setattr(settings, "apns_team_id", "TEAMID1234")
+    monkeypatch.setattr(settings, "apns_topic", "com.example.terminator")
+    return public
+
+
+@pytest.fixture
+def fake_apns(monkeypatch, public_key, queue, clock) -> FakeApns:
+    """APNs set up and faked, the clock at NOW, follow-ups on the test queue."""
+    clock(NOW)
+    fake = FakeApns()
+    real = apns.new_client
+    monkeypatch.setattr(
+        apns, "new_client", lambda: real(transport=httpx.MockTransport(fake.handle))
+    )
+    return fake
+
+
+def _client(fake: FakeApns) -> httpx.Client:
+    return httpx.Client(transport=httpx.MockTransport(fake.handle))
+
+
+# --- The APNs client ----------------------------------------------------------------------
+
+
+def test_a_notification_goes_to_the_device_signed_in_with_the_key(fake_apns, public_key):
+    redis = fakeredis.FakeRedis()
+    answer = apns.send(
+        _client(fake_apns),
+        redis,
+        TOKEN,
+        {"aps": {"alert": "hi"}},
+        sandbox=False,
+        collapse_id="x",
+    )
+    assert answer.result is apns.Result.sent
+    (request,) = fake_apns.requests
+    assert str(request.url) == f"{apns.PRODUCTION}/3/device/{TOKEN}"
+    assert request.headers["apns-topic"] == "com.example.terminator"
+    assert request.headers["apns-push-type"] == "alert"
+    assert request.headers["apns-collapse-id"] == "x"
+    token = request.headers["authorization"].removeprefix("bearer ")
+    assert jwt.get_unverified_header(token) == {"alg": "ES256", "kid": "KEYID12345", "typ": "JWT"}
+    claims = jwt.decode(token, public_key, algorithms=["ES256"])
+    assert claims["iss"] == "TEAMID1234"
+
+    # The token is kept (encrypted) and reused, not made again for each notification.
+    held = redis.get(apns._token_key(int(time.time() // apns.WINDOW_S)))
+    assert held is not None and token.encode() not in held
+    apns.send(_client(fake_apns), redis, TOKEN, {"aps": {}}, sandbox=True)
+    assert fake_apns.requests[1].headers["authorization"] == f"bearer {token}"
+    assert str(fake_apns.requests[1].url).startswith(apns.SANDBOX)
+
+
+def test_the_client_speaks_http2():
+    with apns.new_client() as client:
+        assert client._transport._pool._http2 is True  # type: ignore[attr-defined]
+
+
+def test_a_key_written_with_escaped_line_breaks_works(fake_apns, monkeypatch):
+    settings = get_settings()
+    pem = settings.apns_key.get_secret_value()
+    monkeypatch.setattr(settings, "apns_key", SecretStr(pem.replace("\n", "\\n")))
+    assert apns.send(_client(fake_apns), None, TOKEN, {}, sandbox=False).result == "sent"
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "result"),
+    [
+        (410, "Unregistered", apns.Result.unregistered),
+        (400, "BadDeviceToken", apns.Result.unregistered),
+        (400, "DeviceTokenNotForTopic", apns.Result.unregistered),
+        (403, "InvalidProviderToken", apns.Result.auth_failed),
+        (400, "PayloadEmpty", apns.Result.refused),
+        (413, "PayloadTooLarge", apns.Result.refused),
+    ],
+)
+def test_what_apple_answers(fake_apns, status, reason, result):
+    fake_apns.answers = [(status, reason)]
+    answer = apns.send(_client(fake_apns), None, TOKEN, {}, sandbox=False)
+    assert (answer.result, answer.reason) == (result, reason)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(429, "TooManyRequests"), (503, "ServiceUnavailable"), httpx.ConnectError("no route")],
+)
+def test_apns_unavailable_raises_so_the_job_retries(fake_apns, answer):
+    fake_apns.answers = [answer]
+    with pytest.raises(apns.ApnsUnavailableError) as raised:
+        apns.send(_client(fake_apns), None, TOKEN, {}, sandbox=False)
+    assert TOKEN not in str(raised.value)  # never the URL
+
+
+def test_one_token_per_window_however_many_ask(fake_apns, public_key):
+    redis = fakeredis.FakeRedis()
+    start = 1_800_000_000 // apns.WINDOW_S * apns.WINDOW_S
+    first = apns.provider_token(redis, now=start + 10)
+    # Later in the window, or another process that missed it: the same one, dated the start.
+    assert apns.provider_token(redis, now=start + apns.WINDOW_S - 1) == first
+    assert (
+        jwt.decode(first, public_key, algorithms=["ES256"], options={"verify_iat": False})["iat"]
+        == start
+    )
+    # Another process stored one first: that one is used, not the one just made.
+    other = apns.make_token(now=start + apns.WINDOW_S)
+    redis.set(apns._token_key(start // apns.WINDOW_S + 1), encrypt(other))
+    assert apns.provider_token(redis, now=start + apns.WINDOW_S + 5) == other
+    # Without Redis, one of its own each time.
+    assert apns.provider_token(None, now=start + 10) != first
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(403, "ExpiredProviderToken"), (429, "TooManyProviderTokenUpdates")]
+)
+def test_token_trouble_is_retried_later_with_the_same_token(fake_apns, status, reason):
+    redis = fakeredis.FakeRedis()
+    token = apns.provider_token(redis)
+    fake_apns.answers = [(status, reason)]
+    with pytest.raises(apns.ApnsUnavailableError):
+        apns.send(_client(fake_apns), redis, TOKEN, {}, sandbox=False)
+    assert len(fake_apns.requests) == 1  # no new token made on the spot
+    assert apns.provider_token(redis) == token
+
+
+def test_a_refused_key_isnt_kept(fake_apns):
+    redis = fakeredis.FakeRedis()
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    token = apns.provider_token(redis)
+    apns.send(_client(fake_apns), redis, TOKEN, {}, sandbox=False)
+    assert redis.get(apns._token_key(int(time.time() // apns.WINDOW_S))) is None
+    assert apns.provider_token(redis) != token
+
+
+def test_an_unreadable_stored_token_is_replaced_for_everyone(fake_apns):
+    redis = fakeredis.FakeRedis()
+    key = apns._token_key(int(time.time() // apns.WINDOW_S))
+    redis.set(key, "not-fernet")  # say, stored before TOKEN_ENCRYPTION_KEY changed
+    first = apns.provider_token(redis)
+    assert apns.provider_token(redis) == first  # stored now: the next caller gets the same
+
+
+async def test_fitting_the_payload_keeps_the_current_shoes(auth_headers):
+    _setup()
+    with sync_session() as s:
+        for i in range(6):  # long four-byte names: the shoes alone pass 4 KB
+            s.add(
+                StravaGear(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    strava_id=f"g8{i}",
+                    kind="shoe",
+                    name=f"{i}" + "👟" * 250,
+                    fetched_at=NOW,
+                )
+            )
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g85")
+    built = _build(activity_id)
+    shoes = built.payload["terminator"]["shoes"]
+    assert len(apns.encode(built.payload)) <= apns.PAYLOAD_MAX
+    assert [s["id"] for s in shoes if s["current"]] == ["g85"]
+
+
+def test_a_bad_key_or_token_never_reaches_apple(fake_apns, monkeypatch):
+    assert apns.send(_client(fake_apns), None, "not/a/token", {}, sandbox=False).result == (
+        apns.Result.unregistered
+    )
+    monkeypatch.setattr(get_settings(), "apns_key", SecretStr("not a key"))
+    assert apns.send(_client(fake_apns), None, TOKEN, {}, sandbox=False).result == (
+        apns.Result.auth_failed
+    )
+    assert fake_apns.requests == []
+
+
+def test_apns_check(fake_apns, monkeypatch):
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(cli.Redis, "from_url", lambda *a, **k: redis)
+    worker_token = apns.provider_token(redis)  # the worker's, made a moment ago
+    fake_apns.answers = [(400, "BadDeviceToken")]
+    assert "accepted the key" in cli.apns_check(sandbox=False)
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    with pytest.raises(cli.CliError, match="refused: InvalidProviderToken"):
+        cli.apns_check(sandbox=True)
+    assert str(fake_apns.requests[1].url).startswith(apns.SANDBOX)
+    # It used the worker's token rather than making another (Apple refuses renewals that come
+    # too soon).
+    assert fake_apns.requests[0].headers["authorization"] == f"bearer {worker_token}"
+
+
+def test_apns_check_needs_the_settings(monkeypatch):
+    monkeypatch.setattr(get_settings(), "apns_key", None)
+    with pytest.raises(cli.CliError, match="set APNS_KEY"):
+        cli.apns_check(sandbox=False)
+
+
+# --- Which activities, and what they offer --------------------------------------------------
+
+
+def _setup(write: bool = True, always: bool = False, opted_in: bool = True) -> uuid.UUID:
+    user_id = _user_id()
+    with sync_session() as s:
+        user = s.get(User, user_id)
+        user.notify_new_activities, user.notify_always = opted_in, always
+        s.add(user)
+        s.add(
+            StravaAccount(
+                user_id=user_id,
+                athlete_id=4242,
+                scope="read,activity:read_all" + (",activity:write" if write else ""),
+                access_token_enc=encrypt("a"),
+                refresh_token_enc=encrypt("r"),
+                expires_at=NOW + timedelta(hours=6),
+            )
+        )
+        for gear_id, name, primary in (
+            ("g1", "Pegasus", True),
+            ("g2", "Vaporfly", False),
+            ("b1", "Bike", False),
+        ):
+            s.add(
+                StravaGear(
+                    user_id=user_id,
+                    athlete_id=4242,
+                    strava_id=gear_id,
+                    kind="shoe" if gear_id[0] == "g" else "bike",
+                    name=name,
+                    primary=primary,
+                    fetched_at=NOW,
+                )
+            )
+        s.add(
+            Device(
+                user_id=user_id, name="Phone", platform="ios", push_token=TOKEN, last_seen_at=NOW
+            )
+        )
+        s.commit()
+    return user_id
+
+
+def _build(activity_id: uuid.UUID, can_write: bool = True):
+    with sync_session() as s:
+        activity = s.get(StravaActivity, activity_id)
+        user = s.get(User, activity.user_id)
+        return push.build(s, user, activity, can_write=can_write)
+
+
+@pytest.mark.parametrize(
+    ("extra", "missing"),
+    [
+        ({"name": "Morning Run"}, ["shoes", "name"]),  # no shoes, Strava's name
+        ({"name": "Tempo", "gear_id": "g1"}, ["shoes"]),  # Strava's primary
+        ({"name": "Tempo", "gear_id": "g2"}, []),
+        ({"name": "Lunch Run", "gear_id": "g2"}, ["name"]),
+        ({"name": "Tempo", "gear_id": "g2", "local_name": "Afternoon Run"}, ["name"]),
+    ],
+)
+async def test_what_a_run_is_missing(auth_headers, extra, missing):
+    _setup()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", **extra)
+    built = _build(activity_id)
+    if not missing:
+        assert built == "nothing_missing"
+        return
+    assert built.category is push.Category.run and built.missing == missing
+    ours = built.payload["terminator"]
+    assert ours["rename"] is True and ours["rename_on_strava"] is True
+    # Active running gear only (no bike), the default first.
+    assert [s["id"] for s in ours["shoes"]] == ["g1", "g2"]
+    assert [s["current"] for s in ours["shoes"]] == [
+        extra.get("gear_id") == "g1",
+        extra.get("gear_id") == "g2",
+    ]
+    assert built.payload["aps"]["category"] == "terminator.run"
+
+
+async def test_the_runs_own_shoes_are_always_offered(auth_headers):
+    _setup()
+    with sync_session() as s:
+        for i in range(8):  # more than SHOES_MAX, all sorting before "Zoom"
+            s.add(
+                StravaGear(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    strava_id=f"g9{i}",
+                    kind="shoe",
+                    name=f"A{i}",
+                    fetched_at=NOW,
+                )
+            )
+        s.add(
+            StravaGear(
+                user_id=_user_id(),
+                athlete_id=4242,
+                strava_id="g99",
+                kind="shoe",
+                name="Zoom",
+                fetched_at=NOW,
+            )
+        )
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g99")
+    shoes = _build(activity_id).payload["terminator"]["shoes"]
+    assert len(shoes) == push.SHOES_MAX
+    assert shoes[-1] == {"id": "g99", "name": "Zoom", "current": True}
+
+
+async def test_our_default_counts_as_the_default_too(auth_headers):
+    _setup()
+    with sync_session() as s:
+        g2 = s.exec(select(StravaGear).where(StravaGear.strava_id == "g2")).one()
+        g2.local_default = True
+        s.add(g2)
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, sport_type="TrailRun", name="Hills", gear_id="g2")
+    assert _build(activity_id).missing == ["shoes"]
+    assert [s["id"] for s in _build(activity_id).payload["terminator"]["shoes"]] == ["g2", "g1"]
+
+
+async def test_always_notifies_even_when_nothing_is_missing(auth_headers):
+    _setup(always=True)
+    activity_id = _add(_user_id(), 1, START, sport_type="VirtualRun", name="Zwift", gear_id="g2")
+    built = _build(activity_id)
+    assert built.missing == [] and built.payload["aps"]["alert"]["title"] == "Zwift"
+
+
+async def test_without_write_permission_a_run_offers_only_a_name_here(auth_headers):
+    _setup()
+    activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    ours = _build(activity_id, can_write=False).payload["terminator"]
+    assert "shoes" not in ours and ours["rename"] is True and ours["rename_on_strava"] is False
+
+
+async def test_a_workout_offers_its_presets(auth_headers):
+    _setup()
+    user_id = _user_id()
+    built = _build(_add(user_id, 1, START, sport_type="Workout", name="Evening Workout"))
+    assert built.category is push.Category.workout and built.missing == ["preset"]
+    assert built.payload["terminator"]["presets"][0] == "Planks & Abs"
+    assert "rename" not in built.payload["terminator"]
+    assert built.payload["aps"]["alert"]["body"] == "Which workout was it?"
+    # Named with a preset (linked, or just the same name): nothing's missing.
+    assert _build(_add(user_id, 2, START, sport_type="Workout", name="leg  day")) == (
+        "nothing_missing"
+    )
+    named = _add(user_id, 3, START, sport_type="Workout", name="X", preset_name="Leg Day")
+    assert _build(named) == "nothing_missing"
+    # A sport type without presets has nothing to pick.
+    assert _build(_add(user_id, 4, START, sport_type="WeightTraining", name="Lift")) == (
+        "not_eligible"
+    )
+
+
+async def test_yoga_offers_a_name_and_other_sports_get_nothing(auth_headers):
+    _setup()
+    user_id = _user_id()
+    built = _build(_add(user_id, 1, START, sport_type="Yoga", name="Morning Yoga"))
+    assert built.category is push.Category.yoga and built.missing == ["name"]
+    assert _build(_add(user_id, 2, START, sport_type="Yoga", name="Flow")) == "nothing_missing"
+    assert _build(_add(user_id, 3, START, sport_type="Ride", name="Morning Ride")) == (
+        "not_eligible"
+    )
+
+
+async def test_garmin_attribution_is_on_the_notification(auth_headers):
+    _setup()
+    activity_id = _add(
+        _user_id(),
+        1,
+        START,
+        sport_type="Run",
+        name="Morning Run",
+        device_name="Garmin Forerunner 265",
+    )
+    assert _build(activity_id).payload["aps"]["alert"]["subtitle"] == "Garmin Forerunner 265"
+
+
+async def test_long_presets_are_dropped_to_fit_apples_limit(auth_headers):
+    _setup()
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        # 250 four-byte characters each: about 8 KB of presets.
+        user.name_presets = {"Workout": [f"{i} " + "🏋" * 250 for i in range(8)]}
+        s.add(user)
+        s.commit()
+    built = _build(_add(_user_id(), 1, START, sport_type="Workout", name="Night Workout"))
+    assert len(apns.encode(built.payload)) <= apns.PAYLOAD_MAX
+    assert 1 <= len(built.payload["terminator"]["presets"]) < 8
+
+
+# --- The follow-up job ----------------------------------------------------------------------
+
+
+def _new(**extra) -> uuid.UUID:
+    activity_id = _add(_user_id(), extra.pop("strava_id", 1), START, **extra)
+    followups.new_activities(_user_id(), [activity_id])
+    return activity_id
+
+
+async def test_a_new_run_notifies_the_phone(auth_headers, fake_apns, in_worker, queue):
+    _setup()
+    activity_id = _new(sport_type="Run", name="Morning Run")
+    (body,) = fake_apns.bodies()
+    assert body["terminator"]["activity_id"] == str(activity_id)
+    assert body["terminator"]["missing"] == ["shoes", "name"]
+    assert fake_apns.requests[0].headers["apns-collapse-id"] == str(activity_id)
+    assert _count(queue, "sent") == 1
+
+
+async def test_a_notification_waits_for_the_activitys_details(auth_headers, fake_apns, monkeypatch):
+    """Full details bring the device, which Garmin's attribution needs."""
+    _setup()
+    queued: list[tuple] = []
+    monkeypatch.setattr(followups, "queue_details", lambda *a, **k: True)
+    monkeypatch.setattr(
+        followups, "queue_push", lambda q, a, u, after=None: queued.append((a, after))
+    )
+    activity_id = _new(sport_type="Run", name="Morning Run")
+    assert queued == [(activity_id, [followups.details_job_id(activity_id)])]
+
+
+async def test_test_notifications_are_retried_like_the_rest(auth_headers, queue, monkeypatch):
+    seen: dict = {}
+
+    def enqueue(q, job_id, func, *args, **kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(followups, "enqueue_unless_active", enqueue)
+    with pytest.raises(followups.NoSuchJobError):  # nothing was really queued
+        followups.queue_test_push(queue, _user_id(), uuid.uuid4())
+    assert seen["retry"] is followups.PUSH_RETRY
+
+
+async def test_nothing_is_queued_unless_the_user_turned_it_on(auth_headers, fake_apns):
+    _setup(opted_in=False)
+    _new(sport_type="Run", name="Morning Run")
+    assert fake_apns.requests == []
+
+
+async def test_nothing_is_sent_with_the_switch_off(auth_headers, fake_apns):
+    _setup()
+    with sync_session() as s:
+        s.merge(ServerSetting(key=server_settings.PUSH, value=False))
+        s.commit()
+    _new(sport_type="Run", name="Morning Run")
+    assert fake_apns.requests == []
+    # A job queued before the switch went off is skipped when it runs.
+    assert followups.send_push(str(_add(_user_id(), 2, START, name="Lunch Run"))) == "off"
+
+
+async def test_nothing_is_sent_without_apns(auth_headers, fake_apns, monkeypatch):
+    _setup()
+    monkeypatch.setattr(get_settings(), "apns_topic", None)
+    _new(sport_type="Run", name="Morning Run")
+    assert followups.send_push(str(_add(_user_id(), 2, START, name="Lunch Run"))) == "off"
+    assert fake_apns.requests == []
+
+
+async def test_old_activities_and_other_sports_arent_notified(auth_headers, fake_apns):
+    _setup()
+    old = _add(_user_id(), 1, NOW - timedelta(days=30), sport_type="Run", name="Morning Run")
+    followups.new_activities(_user_id(), [old])
+    _new(strava_id=2, sport_type="Ride", name="Morning Ride")
+    assert fake_apns.requests == []
+
+
+async def test_a_token_apple_doesnt_know_is_dropped(auth_headers, fake_apns, in_worker, queue):
+    _setup()
+    fake_apns.answers = [(410, "Unregistered")]
+    _new(sport_type="Run", name="Morning Run")
+    with sync_session() as s:
+        assert s.exec(select(Device)).one().push_token is None
+    assert _count(queue, "unregistered") == 1
+
+
+async def test_every_device_gets_one_and_a_failure_is_retried(auth_headers, fake_apns, queue):
+    _setup()
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=_user_id(),
+                name="iPad",
+                platform="ios",
+                push_token=OTHER_TOKEN,
+                push_sandbox=True,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+    activity_id = _add(_user_id(), 1, START, name="Morning Run")
+    fake_apns.answers = [(200, None), (503, "ServiceUnavailable")]
+    with pytest.raises(apns.ApnsUnavailableError):
+        followups.send_push(str(activity_id))
+    assert len(fake_apns.requests) == 2
+    assert {str(r.url).split("/")[2] for r in fake_apns.requests} == {
+        "api.push.apple.com",
+        "api.sandbox.push.apple.com",
+    }
+    assert _count(queue, "unavailable") == 1
+    assert followups.send_push(str(activity_id)) == "sent"
+
+
+async def test_results_are_counted(auth_headers, fake_apns, queue, in_worker):
+    _setup()
+    _new(sport_type="Run", name="Morning Run")
+    assert followups.send_push(str(_add(_user_id(), 2, START, name="Tempo", gear_id="g2"))) == (
+        "nothing_missing"
+    )
+    assert followups.send_push(str(uuid.uuid4())) == "gone"
+    assert (_count(queue, "sent"), _count(queue, "nothing_missing"), _count(queue, "gone")) == (
+        1,
+        1,
+        1,
+    )
+
+
+def _count(queue, result: str) -> int:
+    """Counted by any process (tests count as the API unless they use `in_worker`)."""
+    return sum(
+        sample.value
+        for sample in counters.read(queue.connection).samples
+        if sample.counter is counters.PUSH_NOTIFICATIONS and sample.labels["result"] == result
+    )
+
+
+def test_every_result_starts_at_zero():
+    values = counters.read(fakeredis.FakeRedis())
+    results = {
+        s.labels["result"] for s in values.samples if s.counter is counters.PUSH_NOTIFICATIONS
+    }
+    assert results == set(counters.FOLLOWUP_RESULTS["push"])
+    assert set(counters.FOLLOWUP_RESULTS["push_test"]) <= results
+
+
+# --- The API and GUI -----------------------------------------------------------------------
+
+
+async def _device_headers(client) -> dict[str, str]:
+    body = {
+        "email": "runner@example.com",
+        "password": "hunter2hunter2",
+        "device": {"name": "Phone", "platform": "ios", "push_token": TOKEN},
+    }
+    r = await client.post(f"{API}/auth/device-login", json=body)
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def test_preferences_through_the_api(client, auth_headers):
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert (me["notify_new_activities"], me["notify_always"]) == (False, False)
+    r = await client.patch(
+        f"{API}/users/me/preferences",
+        json={"notify_new_activities": True, "notify_always": True},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert (me["notify_new_activities"], me["notify_always"]) == (True, True)
+
+
+async def test_a_test_notification_from_the_app(client, auth_headers, fake_apns, queue):
+    headers = await _device_headers(client)
+    r = await client.post(f"{API}/devices/current/test-push", headers=headers)
+    assert r.status_code == 202, r.text
+    (body,) = fake_apns.bodies()
+    assert body["aps"]["category"] == "terminator.test"
+    job = (await client.get(f"{API}/jobs/{r.json()['job_id']}", headers=headers)).json()
+    assert job["result"] == "sent"
+
+    # Not a device's login, or no push token: 409.
+    r = await client.post(f"{API}/devices/current/test-push", headers=auth_headers)
+    assert r.status_code == 409
+    await client.patch(f"{API}/devices/current", json={"push_token": None}, headers=headers)
+    assert (await client.post(f"{API}/devices/current/test-push", headers=headers)).status_code == (
+        409
+    )
+
+
+async def test_a_test_notification_needs_apns(client, auth_headers, queue):
+    headers = await _device_headers(client)
+    r = await client.post(f"{API}/devices/current/test-push", headers=headers)
+    assert r.status_code == 503
+
+
+async def test_the_admin_switch(client, auth_headers, public_key):
+    make_superuser()
+    r = await client.get(f"{API}/admin/push", headers=auth_headers)
+    assert r.json() == {"enabled": True, "configured": True}
+    r = await client.patch(f"{API}/admin/push", json={"enabled": False}, headers=auth_headers)
+    assert r.json() == {"enabled": False, "configured": True}
+    with sync_session() as s:
+        assert push.enabled(s) is False
+
+
+async def test_the_settings_and_admin_pages(client, queue):
+    await signup(client)
+    page = (await client.get("/settings")).text
+    assert 'id="notifications"' in page and "hasn't set up Apple" in page
+    r = await client.post(
+        "/settings/notifications",
+        data={"notify_new_activities": "true", "csrf": csrf(client)},
+    )
+    assert r.headers["location"] == "/settings?msg=notifications_saved#notifications"
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        assert (user.notify_new_activities, user.notify_always) == (True, False)
+
+    make_superuser()
+    assert 'id="push"' in (await client.get("/admin")).text
+    r = await client.post("/admin/push", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=push_saved#push"
+    with sync_session() as s:
+        assert server_settings.read(s, server_settings.PUSH) == {server_settings.PUSH: False}
