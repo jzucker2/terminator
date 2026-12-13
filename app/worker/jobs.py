@@ -198,7 +198,11 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
         with sync_session() as session:
             if object_type == "activity" and aspect in ("create", "update"):
                 strava.sync_one_activity(
-                    session, owner_id, object_id, on_new=followups.new_activities
+                    session,
+                    owner_id,
+                    object_id,
+                    on_new=followups.new_activities,
+                    on_gear=followups.queue_gear,
                 )
             elif object_type == "activity" and aspect == "delete":
                 if strava.delete_activity(session, owner_id, object_id):
@@ -232,6 +236,7 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (followups.send_push, ("apns", "push")),
         (followups.send_test_push, ("apns", "push_test")),
         (followups.fetch_details, ("strava", "details")),
+        (followups.fetch_gear, ("strava", "gear")),
         (followups.backfill_details, ("strava", "details_backfill")),
         (followups.trickle_details, ("strava", "details_trickle")),
     )

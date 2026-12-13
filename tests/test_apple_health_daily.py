@@ -349,3 +349,64 @@ async def test_a_day_without_a_total_isnt_charted_as_zero(client):
 def test_a_chart_of_nothing_but_gaps_still_has_a_scale():
     chart = charts.bar_chart([(date(2026, 12, 11), None)], "day", str, goal=None)
     assert chart is not None and chart.bars[0].height == 0
+
+
+# --- Steps on Home -------------------------------------------------------------------------
+
+
+async def test_home_shows_the_weeks_steps(client):
+    # Saturday 12 Dec 2026; the week (from Monday) is 7 to 13 Dec.
+    headers = await _page_user(client)
+    page = (await client.get("/")).text
+    assert "steps-card" not in page  # nothing sent yet
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-12", 11000),
+            _total("steps", "2026-12-08", 5000),
+            _total("steps", "2026-12-06", 99999),  # the week before: not this week's
+        ],
+    )
+    await client.post(
+        "/settings/preferences", data={"daily_step_goal": "10000", "csrf": csrf(client)}
+    )
+    page = (await client.get("/")).text
+    assert "steps-card" in page
+    assert "<dt>Today</dt><dd>11,000</dd>" in page
+    assert "<dt>This week</dt><dd>16,000</dd>" in page
+    assert "<dt>Daily average</dt><dd>8,000</dd>" in page
+    assert "1 of 2 days" in page
+    assert '<li class="today"><span class="muted">Sat</span> 11,000' in page
+    assert "goal met" in page
+
+    # The week before (htmx paging too): its own steps, and no "Today".
+    r = await client.get("/", params={"week": "2026-12-01"}, headers={"HX-Request": "true"})
+    assert "<dt>That week</dt><dd>99,999</dd>" in r.text and "<dt>Today</dt>" not in r.text
+    # A week with none: no card.
+    r = await client.get("/", params={"week": "2026-11-01"})
+    assert "steps-card" not in r.text
+
+
+async def test_a_week_of_zero_steps_has_no_card(client):
+    headers = await _page_user(client)
+    await _upload(client, headers, [_total("steps", "2026-12-12", 0)])
+    assert "steps-card" not in (await client.get("/")).text
+
+
+async def test_steps_on_home_can_be_turned_off(client):
+    headers = await _page_user(client)
+    await _upload(client, headers, [_total("steps", "2026-12-12", 4000)])
+    page = (await client.get("/integrations")).text
+    assert 'name="show_steps_on_home" value="true" checked' in page
+    assert "daily totals (steps" in page  # the card says what Apple Health sends now
+    r = await client.post("/integrations/apple-health/home", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/integrations?msg=steps_home_saved#apple-health"
+    assert "steps-card" not in (await client.get("/")).text
+    me = (await client.get("/api/v1/users/me", headers=headers)).json()
+    assert me["show_steps_on_home"] is False
+    r = await client.patch(
+        "/api/v1/users/me/preferences", json={"show_steps_on_home": True}, headers=headers
+    )
+    assert r.status_code == 200 and r.json()["show_steps_on_home"] is True
+    assert "steps-card" in (await client.get("/")).text

@@ -143,10 +143,14 @@ async def test_trailing_slash_redirects_are_labelled_by_template(metrics_app, mc
 
 
 def _known_handlers(app: FastAPI) -> set[str]:
-    """Every route template the app serves, plus "none"."""
+    """Every route template the app serves, plus "none". Each with a trailing slash too: since
+    prometheus-fastapi-instrumentator 8.1.1, a request redirected to drop one (FastAPI's
+    `redirect_slashes`) is labelled with its route's template and the slash, never the raw
+    path."""
     paths = {UNMATCHED, "/metrics", "/health/live", "/health/ready", "/version", "/docs"}
     paths |= {f"/api/v1{p}" if not p.startswith("/api/v1") else p for p in app.openapi()["paths"]}
-    return paths | {"/api/v1/openapi.json", "/docs/oauth2-redirect", "/redoc"}
+    paths |= {"/api/v1/openapi.json", "/docs/oauth2-redirect", "/redoc"}
+    return paths | {f"{p}/" for p in paths if p != UNMATCHED}
 
 
 async def test_handler_labels_are_always_templates(metrics_app, mclient):
@@ -504,6 +508,7 @@ async def test_worker_counters_and_details_state_are_served(
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     # Every known series from the start, at 0, so alerts work before anything happens.
     assert 'terminator_details_fetches_total{component="worker",result="rate_limited"} 0.0' in body
+    assert 'terminator_gear_fetches_total{component="worker",result="error"} 0.0' in body
     assert 'terminator_details_queued_total{by="trickle",component="worker"} 0.0' in body
     assert 'terminator_details_trickle_started_total{component="worker"} 0.0' in body
     assert 'terminator_activities_removed_total{by="webhook",component="worker"} 0.0' in body

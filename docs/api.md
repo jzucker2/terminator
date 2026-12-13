@@ -33,7 +33,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `GET /users/me` | Current user |
-| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
@@ -50,6 +50,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /activities/details/backfill` `{"count": 100}` | Full details for your newest `count` (1 to 100) activities without them, as spaced-out jobs (see [Full details](full-details.md)); one per user at a time |
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
+| `POST /gear/refresh`, `POST /gear/{gear_id}/refresh` | Fetch all your gear, or one item, from Strava again now (202): a gear job each, one Strava call each; gear with one pending isn't asked for twice. 409 without Strava linked |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
 | `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins, and each one's course beside your activities (see [Injuries](injuries.md)) |
@@ -239,7 +240,10 @@ from there:
 
 - `distance_m` is Strava's own total for the gear. It includes distance added by hand in
   Strava, so it can differ from `activity_distance_m`, the sum of your synced activities
-  that use the gear. The `activity_*` and `*_used_at` fields are computed from your activities.
+  that use the gear. Syncs update it; so does a Strava webhook event for an activity, and an
+  edit here that moves an activity to other gear (both pairs), each by a gear job a moment
+  later (see [Jobs](jobs.md)), and `POST /gear/refresh` (or "Refresh from Strava" on the Gear
+  pages, "Refresh gear" on Integrations) asks for it at once. The `activity_*` and `*_used_at` fields are computed from your activities.
 - The list is most recently used first; gear never used on a synced activity comes last.
   `kind` filters it to `shoe`, `bike` or `other`; `active`, `running` and `default` (true or
   false) filter on the fields below.

@@ -5,10 +5,10 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 
 | Page | What's there |
 | --- | --- |
-| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too). Above them, your workout rotation (if you choose) and your current injuries |
+| Home | The page you land on: this week's totals per sport type and its activities; ← and → page through earlier weeks. Weeks start on Monday, or Sunday if you choose it in Settings (Totals and `GET /activities/totals` follow it too). Above them, your workout rotation (if you choose) and your current injuries; and the week's steps from [Apple Health](apple-health.md#daily-totals) (today's, the week's, the daily average and each day, with your step goal), on weeks with any, unless you turn that off on Integrations |
 | Activities | Your synced activities, filtered by sport, gear, dates and whether they've been renamed, with a Rename button on each row and the columns you pick ("Columns": heart rate, power, calories, gear, device, kudos and more; the home page's list follows it); each one with its stats (calories, temperature and perceived exertion too, once its full details are fetched: new activities get them by themselves, older ones from "Get full details from Strava" or a backfill in Settings), route shape, a link to Strava, Rename and Edit |
 | Totals | Distance, moving time, elevation or count per week, month or year, as a bar chart and a table. For all sports, each bar is split by sport (the five you do most get their own colour, and a sport keeps its colour whatever you're looking at; the rest are "Other"), with a legend and a per-sport table; pick one sport for plain bars. Or split by name preset (each preset its colour, in your presets' order, with its icon; only activities renamed with a preset or named like one count), or pick one preset |
-| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
+| Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. "Refresh from Strava" (on the list, and on each item's page) fetches it again now, rather than at the next sync, as "Refresh gear" on Integrations does. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through, with a Paused switch beside each workout to leave it out for a while. Optionally on Home too |
 | Injuries | Your injuries, current ones first; each one's page has check-ins (pain, how it feels, a note), its course beside that day's activities, and its details. Current ones are listed on Home too ([Injuries](injuries.md)) |
 | Integrations | Where your activities come from, a section each: for now Strava. Link it (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental or full) and watch it run, recent jobs ([Integrations](#integrations)) |
@@ -48,7 +48,8 @@ How it works:
   what you changed is sent, and the description gets the same `Updated by terminator` line as a
   rename. It needs the same `activity:write` permission; if Strava refuses, nothing changes here.
   The API: `PATCH /api/v1/activities/{id}` with any of `sport_type`, `gear_id`, `description`,
-  `commute` and `trainer`.
+  `commute` and `trainer`. Moving an activity to other gear fetches both from Strava again a
+  moment later (a gear job each), so their distances on Gear are Strava's new ones.
   **Removing gear is off by default**, so no edit takes an activity's shoes or bike off by
   accident: turn on "Allow removing gear from activities" under Settings › Strava edits (only in
   the GUI, never the API). Then the edit dialog offers "Remove gear", and the API takes

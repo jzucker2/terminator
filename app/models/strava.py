@@ -317,6 +317,13 @@ class GearBulkResult(SQLModel):
     updated: int  # how many of the ids were yours (the rest are skipped)
 
 
+class GearRefresh(SQLModel):
+    """Gear jobs asked for: one per bike or pair of shoes, each fetching it from Strava."""
+
+    queued: int  # new jobs
+    already_queued: int  # gear with a job pending already (left as it is)
+
+
 class ActivityPublic(ActivityBase):
     id: uuid.UUID
 

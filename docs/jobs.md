@@ -78,7 +78,7 @@ once (each needs a free worker), at the cost of more Strava requests at the same
 
 **Retries.** Syncs and webhook events are retried after 1 minute, 15 minutes and 1 hour when
 they fail or are interrupted (weather and air quality after 1 minute, 10 minutes and 1 hour;
-full details after 15 minutes, 30 minutes and 1 hour).
+full details and gear after 15 minutes, 30 minutes and 1 hour).
 Running one again is safe: writes are upserts, and full syncs resume (see
 [Syncing](api.md#syncing)). A sync waiting for its retry shows as `scheduled` and still counts as
 the user's one sync, so asking again returns it; the account page says it will try again. A
@@ -117,7 +117,9 @@ Three services do the work, and each keeps a different part of it:
 - **Worker** (`worker`, `python -m app.worker`): **runs** jobs, one at a time per worker
   process: Strava syncs (a backfill pages through years of activities), webhook events, and
   the follow-ups for new activities (full details, weather, air quality, outbound webhooks,
-  push notifications),
+  push notifications), gear jobs (one bike or pair of shoes fetched from Strava after a
+  webhook event, after an edit moved an activity to other gear (both pairs' distances
+  change), or asked for with "Refresh gear" or `POST /gear/refresh`),
   which it queues itself from inside a sync, and full details backfills, and starts the
   nightly full details trickle, and the nightly syncs (if `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off), from
   its maintenance. It also runs RQ's
@@ -146,6 +148,7 @@ code never runs against an old schema.
 | Strava fails during a sync (5xx, network, rate limit) | The job fails and is retried as above; a full sync resumes. A rate limit fails it at once: stravalib's own limiter, which would sleep in the worker until Strava's 15-minute window or day is over, is turned off. |
 | Strava fails during a deletion check (with `STRAVA_FORGET_UNLISTED`) | The check saves what it learned every 20 activities. A rate limit or a refused token fails it after saving, and it's retried like a sync, carrying on with what's still marked; one run at a time per user (its own claim). An error about one activity leaves just that one marked; the check carries on with the rest, then fails so its retries ask about those again. If they run out, it's a failed job (Admin › Jobs can retry it), and the next sync that marks anything queues a new check. The sync that queued it has already finished and isn't affected. |
 | Strava rate-limits a details job | It fails and is retried after 15 minutes, 30, then an hour, and for 15 minutes other details jobs fail without asking Strava (and are retried the same way), so a backfill doesn't spend requests on refusals. Out of retries it's failed; **Retry failed** (spaced out like a backfill) or another backfill gets it later. |
+| Strava rate-limits or fails a gear job | Gear jobs run one at a time and pause with details jobs: a rate limit pauses both for 15 minutes, and either kind waits out the pause without asking Strava. A failed one is retried after 15 minutes, 30, then an hour; out of retries it's failed (**Retry failed** runs it again), and syncs catch up: the next one fetches the gear an activity moved to (its activities changed since), and a full sync fetches all gear. |
 | APNs fails while sending a push notification (5xx, 429, no answer) | The job sends to each of the user's devices, then fails if any couldn't be reached, and is retried after 1, 5 and 30 minutes; a device that had it already gets it again, replacing it (same collapse id). Apple refusing the key, the payload or a device's token isn't retried (an unknown token is dropped). Its provider token (one per 40 minutes) is kept in Redis; if Redis loses it, the next job makes a new one, which Apple may refuse as too soon after the last, so that job is retried like an outage. See [Push notifications](push-notifications.md#when-something-fails). |
 | No worker running when backfill jobs were due | They wait in Redis, and the scheduler queues them all once a worker is back, so they run one after another (one at a time, not spaced out). |
 | No worker running at 2am (the nightly syncs, if `STRAVA_NIGHTLY_SYNCS` is on and the Strava webhook off) | As for the trickle below: the first maintenance run once a worker is back queues that day's `nightly_syncs` job, any time until midnight, and a day with no worker at all is skipped (deletions on Strava then wait for the next night: still within Strava's 48 hours if the worker is back the next day). If queueing it fails, the next maintenance run tries again; the job itself is retried like a sync. It queues a full sync per linked account through each user's sync claim and the syncs' rate limit, so running it twice queues nothing more, and a user whose sync is already queued or running is left to it. With `STRAVA_FORGET_UNLISTED` on, each full sync that lists everything marks what Strava didn't list, and queues a deletion check, which deletes only what Strava confirms is gone (a sync that fails partway marks nothing; its retry resumes). |

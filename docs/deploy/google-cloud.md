@@ -130,6 +130,13 @@ It asks for a password, and creates your account as a superuser in a one-off job
 (`terminator-admin`). The password reaches the job through a temporary secret, deleted as soon
 as the job ends. Then log in, and invite others from the Admin page.
 
+A user who forgot their password gets a new one the same way, with `set-password.sh` (see
+[Forgotten passwords](../admin.md#forgotten-passwords)):
+
+```sh
+scripts/gcp/set-password.sh --project my-project --region us-central1 --email ada@example.com
+```
+
 ## Upgrading
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the

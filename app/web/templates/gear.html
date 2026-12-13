@@ -7,6 +7,11 @@
 {% if total == 0 %}
 <p class="card">No gear yet. Every bike and pair of shoes on your Strava profile is fetched when your activities sync.</p>
 {% else %}
+<form method="post" action="/gear/refresh" class="row">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <button type="submit" class="secondary-btn">Refresh from Strava</button>
+  <span class="hint muted">Fetches every bike and pair of shoes again (Strava's distances), now rather than at the next sync.</span>
+</form>
 <p class="muted">The <span class="tag default-tag">Default</span> bike and shoes are Strava's, unless you choose a
   <span class="tag default-tag local">Local default</span> with "Make default": it applies only in this app (the edit dialog lists it first),
   because Strava doesn't let apps change your default there.</p>

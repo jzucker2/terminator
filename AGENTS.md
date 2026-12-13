@@ -126,7 +126,7 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
-scripts/gcp/            Its scripts: setup, deploy, superuser, settings, strava-webhook,
+scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, settings, strava-webhook,
                         teardown (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
@@ -586,6 +586,13 @@ Markdown, and published to GitHub Pages for each release (`.github/workflows/doc
 by `release.yml`). README.md is a short start that links to it; documentation goes in the
 pages, not the README.
 
+- **The roadmap** (`docs/roadmap.md`) has two sections. **Planned** holds what's still to do, as
+  `- [ ]` items under a `###` heading for their area (Apple Health, Notifications, ...), roughly
+  in order of priority; loose ends of finished work go under "Smaller follow-ups", never as
+  "still open" inside a done item. **Done** holds what shipped, as `- [x]` items naming the
+  release they shipped in (`(0.39.0)`), newest release first. When a change finishes a planned
+  item, move it to the top of Done with its release, in the same change; new ideas go into
+  Planned under their area (a new area gets a heading). `tests/test_docs.py` checks the layout.
 - Change the page about what you changed, in the same change: a feature's page
   (`docs/webhooks.md`, `docs/full-details.md`, ...), `docs/jobs.md` for jobs,
   `docs/metrics.md` for metrics. A new page goes in a toctree in `docs/index.md`.

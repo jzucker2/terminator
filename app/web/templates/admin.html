@@ -95,7 +95,7 @@
   {% if new_code %}
   <div class="flash ok">
     <p>New invite{% if new_note %} for <strong>{{ new_note }}</strong>{% endif %}. Send this code now: it won't be shown again.</p>
-    <input class="key" type="text" value="{{ new_code }}" readonly>
+    {% from "_copy_key.html" import copy_key %}{{ copy_key(new_code, "new-invite-code", "Invite code") }}
   </div>
   {% endif %}
   {% if signups != "invite" %}<p class="muted">Invites only matter when SIGNUPS=invite.</p>{% endif %}

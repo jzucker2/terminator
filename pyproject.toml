@@ -1,24 +1,24 @@
 [project]
 name = "terminator"
-version = "0.38.0"
+version = "0.39.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 license = "MIT"
 dependencies = [
     "alembic>=1.20.1",
     "cryptography>=51.0.1",
-    "fastapi[standard]>=0.165.2",
+    "fastapi[standard]>=0.167.0",
     "httpx[http2]>=0.29.0",
     "jinja2>=3.1.6",
     "prometheus-client>=0.26.0",
-    "prometheus-fastapi-instrumentator>=8.1.0",
-    "psycopg[binary]>=3.3.9",
+    "prometheus-fastapi-instrumentator>=8.1.1",
+    "psycopg[binary]>=3.3.10",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
     "python-multipart>=0.0.34",
     "redis>=8.2.0",
-    "rq>=3",
+    "rq>=3.1.0",
     "sqlalchemy[asyncio]>=2.1.10",
     "sqlmodel>=0.0.50",
     "stravalib>=2.6.0",
@@ -35,7 +35,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.4",
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
     "sphinx>=9.2.0",
     "testcontainers[postgres,redis]>=4.15.0",
 ]

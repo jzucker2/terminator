@@ -69,6 +69,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |
 | worker | `TerminatorSyncsFailing` / `TerminatorStravaEventsFailing` | Syncs or Strava webhook events keep raising |
 | worker | `TerminatorDetailsFetchesFailing` | Full details jobs keep raising |
+| worker | `TerminatorGearFetchesFailing` | Gear jobs keep raising |
 | worker | `TerminatorConditionsLookupsFailing` | Weather or air quality lookups keep raising |
 | worker | `TerminatorWebhookDeliveriesFailing` | Webhook deliveries keep failing on terminator's side (not receivers' errors) |
 | worker | `TerminatorPushKeyRefused` | Apple refused the APNs key, so no push notification reaches anyone (`make apns-check`) |

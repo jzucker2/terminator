@@ -26,13 +26,17 @@ Each recent activity also gets a `send_webhook` job for each webhook its owner s
 failures allowed), so the POST includes them, or goes without them if one fails or is skipped.
 One waiting for a retry holds its webhooks back until it succeeds or gives up.
 
+`queue_gear` queues a `fetch_gear` job per gear (one Strava call) after a Strava webhook event
+brings an activity whose gear needs fetching, and after an edit moves an activity between gear
+(both pairs' distances change on Strava).
+
 `backfill_details` queues details jobs for older activities ("the last N"), spaced out so they
 leave most of Strava's rate limit to syncs.
 """
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -167,6 +171,56 @@ def fetch_details(activity_id: str, only_missing: bool = True) -> str:
                 raise
 
     return _counted("details", run)
+
+
+# Gear jobs (one per user and gear, fetching it from Strava): after a Strava webhook event,
+# and after an edit moves an activity between gear. Each is one Strava call from the shared
+# read quota, one at a time, and they wait while details jobs are paused (a rate limit).
+GEAR_LIMIT = RateLimit("strava-gear", 1)
+GEAR_RETRY = Retry(max=3, interval=[15 * 60, 30 * 60, 60 * 60])
+
+
+def fetch_gear(user_id: str, gear_id: str) -> str:
+    """Fetch and store one of the user's gear (strava.fetch_one_gear). Raises, so RQ retries
+    it, when Strava's rate limit is used up or Strava can't be asked."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        if redis.exists(DETAILS_PAUSE_KEY):
+            raise DetailsPausedError("Strava's rate limit was used up a moment ago")
+        with sync_session() as session:
+            try:
+                return strava.fetch_one_gear(session, uuid.UUID(user_id), gear_id)
+            except strava.DetailsRateLimitedError:
+                pause_details(redis)
+                log.warning("strava.gear_rate_limited")
+                raise
+
+    return _counted("gear", run)
+
+
+def gear_job_id(user_id: uuid.UUID, gear_id: str) -> str:
+    return f"gear-{user_id}-{gear_id}"
+
+
+def queue_gear(user_id: uuid.UUID, gear_ids: Collection[str], queue: Queue | None = None) -> int:
+    """Queue a gear job for each of these gear ids (skipping one already pending). Returns
+    how many were queued."""
+    queue = queue or get_queue()
+    queued = 0
+    for gear_id in sorted(set(gear_ids)):
+        job = enqueue_unless_active(
+            queue,
+            gear_job_id(user_id, gear_id),
+            fetch_gear,
+            str(user_id),
+            gear_id,
+            user_id=user_id,
+            rate_limit=GEAR_LIMIT,
+            retry=GEAR_RETRY,
+        )
+        queued += job is not None
+    return queued
 
 
 def details_job_id(activity_id: uuid.UUID) -> str:

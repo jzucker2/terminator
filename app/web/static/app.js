@@ -1,6 +1,6 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
 // modals, the "Are you sure?" step, banners that go away, "select all" checkboxes, closing the
-// profile menu by clicking outside it, and the offline page.
+// profile menu by clicking outside it, the offline page, and Copy buttons beside new keys.
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -96,6 +96,36 @@ for (const all of document.querySelectorAll("input.select-all")) {
   });
   table.querySelector("tbody").addEventListener("change", sync);
   sync(); // the browser may restore row checks on Back
+}
+
+// A Copy button (data-copy: the id of the read-only box beside it, _copy_key.html) copies a
+// key shown only once, and says so. It's hidden until now: without JavaScript there's nothing
+// for it to do, and the box selects as usual. If the clipboard is refused (an http address,
+// say), the key is selected instead, ready for the usual copy shortcut.
+for (const button of document.querySelectorAll("button[data-copy]")) {
+  const box = document.getElementById(button.dataset.copy);
+  if (!box) continue;
+  const status = button.parentElement.querySelector("[role=status]");
+  const label = button.textContent;
+  let timer;
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(box.value);
+      copied = true;
+    } catch {
+      box.focus();
+      box.select();
+    }
+    button.textContent = copied ? "Copied" : "Selected";
+    if (status) status.textContent = copied ? "Copied to the clipboard." : "Selected: copy it now.";
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      button.textContent = label;
+      if (status) status.textContent = "";
+    }, 2000);
+  });
 }
 
 // The service worker (/sw.js, from templates/sw.js): it shows an offline page when a page can't

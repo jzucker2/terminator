@@ -131,6 +131,17 @@ groups:
             More than 5 runs raised in an hour (they're retried). Strava's rate limits are
             counted apart (TerminatorStravaRateLimited); see the worker's logs.
 
+      - alert: TerminatorGearFetchesFailing
+        expr: sum(increase(terminator_gear_fetches_total{result="error"}[1h])) > 5
+        labels:
+          component: worker
+          severity: warning
+        annotations:
+          summary: Gear jobs are failing
+          description: >-
+            More than 5 runs raised in an hour (they're retried). Strava's rate limits are
+            counted apart (TerminatorStravaRateLimited); see the worker's logs.
+
       - alert: TerminatorConditionsLookupsFailing
         expr: sum by (kind) (increase(terminator_conditions_lookups_total{result="error"}[1h])) > 5
         labels:

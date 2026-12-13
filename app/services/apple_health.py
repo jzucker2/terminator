@@ -483,6 +483,19 @@ async def days(
     return [_day(day, values[day]) for day in wanted]
 
 
+async def phone_today(session: AsyncSession, user_id: uuid.UUID) -> date:
+    """Today on the user's phone, as near as the server can tell: the server's today (in
+    TIMEZONE), or tomorrow if the phone has sent totals for it already (it's ahead)."""
+    today = server_time.now().astimezone(get_settings().timezone).date()
+    tomorrow = today + FUTURE_SLACK
+    ahead = await session.exec(
+        select(col(AppleHealthDaily.day))
+        .where(AppleHealthDaily.user_id == user_id, AppleHealthDaily.day == tomorrow)
+        .limit(1)
+    )
+    return tomorrow if ahead.first() is not None else today
+
+
 async def delete_day(session: AsyncSession, user_id: uuid.UUID, day: date) -> int:
     """Delete a day's totals, every kind. Returns how many there were."""
     result = await session.exec(

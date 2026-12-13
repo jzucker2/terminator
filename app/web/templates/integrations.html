@@ -2,7 +2,7 @@
 {% block title %}Integrations{% endblock %}
 {% block content %}
 <h1>Integrations <a class="docs-link" href="{{ docs_url('web-gui', 'integrations') }}" target="_blank" rel="noopener" title="More about integrations in the docs (opens in a new tab)">Docs</a></h1>
-<p class="muted">Where your data comes from: activities from Strava, body measurements from Apple Health. Each one has its section here.</p>
+<p class="muted">Where your data comes from: activities from Strava, body measurements and daily totals (steps and more) from Apple Health. Each one has its section here.</p>
 <section class="card" id="strava">
   <h2>Strava</h2>
   {% if account %}
@@ -15,6 +15,11 @@
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit">Sync now</button>
     <label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities)</label>
+  </form>
+  <form method="post" action="/integrations/strava/gear" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="secondary-btn">Refresh gear</button>
+    <span class="hint muted">Fetches your bikes and shoes from Strava again (their distances), without a sync: one Strava call each.</span>
   </form>
   {% if not can_write %}
   <p class="muted">To rename activities on Strava from here, allow editing. Strava asks you to approve it.</p>
@@ -33,14 +38,20 @@
 
 <section class="card" id="apple-health">
   <h2>Apple Health</h2>
-  <p>Body measurements (weight, waist, body fat and a few more) from Apple Health, shown on <a href="/measurements">Measurements</a>. Apple Health can't be reached from the web, so something on your iPhone sends them: a Shortcut, or an app that exports Health data, with a key from here. <a href="{{ docs_url('apple-health', 'sending-from-your-iphone') }}" target="_blank" rel="noopener">How to set it up</a>.</p>
+  <p>Body measurements (weight, waist, body fat and a few more) and daily totals (steps, running and walking steps, distance, flights climbed, active energy) from Apple Health, shown on <a href="/measurements">Measurements</a>. Apple Health can't be reached from the web, so something on your iPhone sends them: a Shortcut, or an app that exports Health data, with a key from here. <a href="{{ docs_url('apple-health', 'sending-from-your-iphone') }}" target="_blank" rel="noopener">How to set it up</a>.</p>
+  <form method="post" action="/integrations/apple-health/home" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="show_steps_on_home" value="true" {% if user.show_steps_on_home %}checked{% endif %}> Show steps on Home</label>
+    <button type="submit" class="secondary-btn">Save</button>
+  </form>
+  <p class="hint muted">The week's steps, beside its activities, on weeks with any.</p>
   <dl class="stats">
     <div><dt>Send to</dt><dd><code>{{ health_url }}</code></dd></div>
   </dl>
   {% if new_health_key %}
   <div class="flash ok">
     <p>New key <strong>{{ new_health_key_name }}</strong>. Copy it now: it won't be shown again.</p>
-    <input class="key" type="text" value="{{ new_health_key }}" readonly>
+    {% from "_copy_key.html" import copy_key %}{{ copy_key(new_health_key, "new-health-key", "New Apple Health key") }}
   </div>
   {% endif %}
   {% if health_key_error %}<p class="flash error">{{ health_key_error }}</p>{% endif %}

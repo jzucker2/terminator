@@ -106,7 +106,8 @@ added=$(gq secrets list --filter="labels.$SETTINGS_LABEL" --format="value(name.b
 for name in $added; do
   delete_secret "$name"
 done
-delete_secret "$NAME-new-user-password"
+delete_secret "$NAME-new-user-password"  # superuser.sh's, if one was left
+delete_secret "$NAME-set-password"  # set-password.sh's
 delete_secret "$RESTART_MARKER"
 if exists artifacts repositories describe "$REPO" --location="$REGION"; then
   g artifacts repositories delete "$REPO" --location="$REGION" --quiet

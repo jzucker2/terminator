@@ -699,6 +699,8 @@ def _stop_fetching(error: Exception) -> bool:
 # Told the ids of new activities (and their user) after each batch of them is committed:
 # the place follow-up work for new activities starts from (see app/worker/followups.py).
 OnNew = Callable[[uuid.UUID, list[uuid.UUID]], None]
+# Told a user's gear ids that need fetching after a webhook event (a gear job each).
+OnGear = Callable[[uuid.UUID, Collection[str]], object]
 
 
 def is_full_sync(account: StravaAccount | None, full: bool) -> bool:
@@ -871,9 +873,14 @@ def revoke_and_unlink(session: Session, user_id: uuid.UUID) -> bool:
 
 @calls_strava_as("event")
 def sync_one_activity(
-    session: Session, athlete_id: int, activity_id: int, on_new: OnNew | None = None
+    session: Session,
+    athlete_id: int,
+    activity_id: int,
+    on_new: OnNew | None = None,
+    on_gear: OnGear | None = None,
 ) -> bool:
-    """Store one activity from Strava (a webhook event). `on_new` hears about it if it's new."""
+    """Store one activity from Strava (a webhook event). `on_new` hears about it if it's new;
+    `on_gear` gets its gear if that needs fetching (a gear job does it, not this one)."""
     account = get_account_by_athlete(session, athlete_id)
     if account is None:
         return False
@@ -895,10 +902,11 @@ def sync_one_activity(
         new = write_if_still_linked(session, account, link, [activity])
         if new and on_new is not None:
             on_new(account.user_id, new)
-        if activity.gear_id:  # only this activity's gear; syncs retry anything else
+        if activity.gear_id and on_gear is not None:  # only this activity's; syncs do the rest
             to_fetch = gear_to_fetch(session, account.user_id, only=[activity.gear_id])
             session.commit()
-            sync_gear(session, client, account, link, to_fetch)
+            if to_fetch:
+                on_gear(account.user_id, to_fetch)
     except LinkChangedError:
         return False
     return True
@@ -1042,19 +1050,22 @@ class ActivityChanges:
     trainer: bool | None = None
 
 
-def edit_activity_now(user_id: uuid.UUID, strava_id: int, changes: ActivityChanges) -> None:
+def edit_activity_now(user_id: uuid.UUID, strava_id: int, changes: ActivityChanges) -> set[str]:
     """`edit_activity` with its own session, for routes (run it in a threadpool)."""
     with sync_session() as session:
-        edit_activity(session, user_id, strava_id, changes)
+        return edit_activity(session, user_id, strava_id, changes)
 
 
 @calls_strava_as("edit")
 def edit_activity(
     session: Session, user_id: uuid.UUID, strava_id: int, changes: ActivityChanges
-) -> None:
+) -> set[str]:
     """Change an activity's sport type, gear, description or commute and trainer flags on
     Strava, then store what Strava returns. Like a rename it adds our note to the description.
-    Only fields that differ from Strava's are sent. Nothing changes here if Strava refuses."""
+    Only fields that differ from Strava's are sent. Nothing changes here if Strava refuses.
+    Returns the gear whose Strava distance the edit changed (the activity's old and new gear,
+    when it moved), for the caller to queue gear jobs for."""
+    moved: set[str] = set()
 
     def fields(current: Any) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -1062,6 +1073,7 @@ def edit_activity(
             out["sport_type"] = changes.sport_type
         if changes.gear_id is not None and changes.gear_id != (current.gear_id or NO_GEAR):
             out["gear_id"] = changes.gear_id
+            moved.update(g for g in (current.gear_id, changes.gear_id) if g and g != NO_GEAR)
         for flag in ("commute", "trainer"):
             value = getattr(changes, flag)
             if value is not None and value != bool(getattr(current, flag)):
@@ -1071,6 +1083,7 @@ def edit_activity(
         return out
 
     _write(session, user_id, strava_id, fields)
+    return moved
 
 
 def _fetch_detail(session: Session, account: StravaAccount, strava_id: int) -> DetailedActivity:
@@ -1173,6 +1186,45 @@ def fetch_details(session: Session, activity_id: uuid.UUID, *, only_missing: boo
     except LinkChangedError:
         return "not_linked"
     return "fetched"
+
+
+@calls_strava_as("gear")
+def fetch_one_gear(session: Session, user_id: uuid.UUID, gear_id: str) -> str:
+    """Fetch one of the user's gear from Strava and store it, for a gear job (its distance
+    changes whenever an activity is added to it or moved off it). Returns what happened:
+    "fetched", "gone" (Strava has no such gear: recorded, as a sync does), "inactive" (the
+    user was deactivated), "not_linked" or "revoked" (Strava refuses our tokens). Raises
+    DetailsRateLimitedError when Strava's rate limit is used up (the job tries again later),
+    and Strava's other errors as they are (retried too)."""
+    owner = session.get(User, user_id)
+    if owner is None or not owner.is_active:
+        return "inactive"  # deactivated: Strava's shared limits aren't spent on them
+    account = get_account(session, user_id)
+    if account is None:
+        return "not_linked"
+    link = (account.user_id, account.athlete_id)
+    raw: dict[str, Any] | None
+    try:
+        client = authed_client(session, account)
+        session.commit()  # hold nothing open across the Strava call
+        raw = fetch_gear_json(client, gear_id)
+    except exc.ObjectNotFound:
+        raw = None
+    except Exception as error:
+        if grant_revoked(error):
+            return "revoked"
+        if _stop_fetching(error):
+            raise DetailsRateLimitedError from None
+        raise
+    try:
+        with still_linked(session, account, link) as row:
+            if raw is None:
+                mark_gear_deleted(session, row, gear_id)
+            else:
+                upsert_gear(session, row, raw)
+    except LinkChangedError:
+        return "not_linked"
+    return "gone" if raw is None else "fetched"
 
 
 def missing_details_query(user_id: uuid.UUID | None) -> Any:

@@ -56,7 +56,9 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   `/api/v1/activities/{activity_id}`, never the real id, so the number of time series stays
   bounded. Requests that match no route share `handler="none"`, and methods other than the
   standard ones share `method="other"`. A trailing-slash redirect (`/x/` answered with `307`
-  to `/x`) is labelled with the template it redirects to. `status` is the exact code (`200`, `401`). Scrapes of
+  to `/x`) is labelled with the template it redirects to and the slash
+  (`/api/v1/activities/{activity_id}/`; since 0.39.0, which updated
+  prometheus-fastapi-instrumentator to 8.1.1; the template without the slash before). `status` is the exact code (`200`, `401`). Scrapes of
   `/metrics` itself aren't counted. With the [Strava webhook](strava-webhook.md) on, its
   refusals (`handler="/api/v1/strava/webhook/{token}"`, `GET` and `POST`, `403` and `404`)
   start at 0, so an alert on them sees the first.
@@ -78,6 +80,11 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `had_details`, `gone` (Strava no longer has it), `inactive`, `not_linked`, `revoked`,
       `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused` (waited
       out such a pause) or `error`.
+    - `terminator_gear_fetches_total{result}`: gear jobs (one bike or pair of shoes fetched
+      from Strava after a Strava webhook event, or after an edit moved an activity between
+      gear; since 0.39.0). `fetched`, `gone` (Strava no longer has it), `inactive`,
+      `not_linked`, `revoked`, `rate_limited` (Strava refused: details and gear jobs pause for
+      15 minutes), `paused` (waited out such a pause) or `error`.
     - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`) and air
       quality (`kind="air_quality"`) lookups. `stored`, `none` (nothing found), `skipped` or
       `error`.

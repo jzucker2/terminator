@@ -78,7 +78,7 @@
   {% if new_webhook_secret %}
   <div class="flash ok">
     <p>Webhook added. Its secret, for checking signatures: copy it now, it won't be shown again.</p>
-    <input class="key" type="text" value="{{ new_webhook_secret }}" readonly>
+    {% from "_copy_key.html" import copy_key %}{{ copy_key(new_webhook_secret, "new-webhook-secret", "Webhook secret") }}
   </div>
   {% endif %}
   {% if webhook_error %}<p class="flash error">{{ webhook_error }}</p>{% endif %}
@@ -260,7 +260,7 @@
   {% if new_key %}
   <div class="flash ok">
     <p>New key <strong>{{ new_key_name }}</strong>. Copy it now: it won't be shown again.</p>
-    <input class="key" type="text" value="{{ new_key }}" readonly>
+    {% from "_copy_key.html" import copy_key %}{{ copy_key(new_key, "new-api-key", "New API key") }}
   </div>
   {% endif %}
   {% if key_error %}<p class="flash error">{{ key_error }}</p>{% endif %}
