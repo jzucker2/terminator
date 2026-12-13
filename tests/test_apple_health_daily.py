@@ -317,6 +317,7 @@ async def test_the_card_shows_a_phone_day_ahead_of_the_server(client):
     assert "Sun 13 Dec 2026" in page and "Sat 12 Dec 2026" in page
     assert "<title>13 Dec 2026: 900</title>" in page
     assert "8,900" in page  # this week has both days
+    assert "apple-health/#days-and-weeks" in page  # why, in the docs
 
 
 async def test_the_goal_field_takes_any_whole_number(client):

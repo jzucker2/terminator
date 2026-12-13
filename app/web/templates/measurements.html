@@ -68,7 +68,7 @@
     <div><dt>Best day</dt><dd>{{ daily_stats.best }}</dd></div>
     {% if daily_stats.met is not none %}<div><dt>Goal met</dt><dd>{{ daily_stats.met }} of {{ daily_stats.counted }} days</dd></div>{% endif %}
   </dl>
-  <p class="hint muted">Averages count only days with a total. {% if daily == "steps" %}{% if step_goal %}Your goal is {{ "{:,}".format(step_goal) }} steps a day{% else %}No step goal yet{% endif %}: set it in <a href="/settings#preferences">Settings</a>.{% endif %}{% if daily == "walking_steps" %}Walking steps are your steps less your running steps, on days the phone sent both.{% endif %}</p>
+  <p class="hint muted">Averages count only days with a total, and days and weeks follow your phone's calendar (see <a href="{{ docs_url('apple-health', 'days-and-weeks') }}" target="_blank" rel="noopener">Days and weeks</a> in the docs). {% if daily == "steps" %}{% if step_goal %}Your goal is {{ "{:,}".format(step_goal) }} steps a day{% else %}No step goal yet{% endif %}: set it in <a href="/settings#preferences">Settings</a>.{% endif %}{% if daily == "walking_steps" %}Walking steps are your steps less your running steps, on days the phone sent both.{% endif %}</p>
   {% else %}
   <p class="muted">No {{ daily_label | lower }} in the last {{ daily_span }} days. Apple Health sends daily totals with its measurements (see <a href="{{ docs_url('apple-health', 'daily-totals') }}" target="_blank" rel="noopener">Daily totals</a> in the docs).</p>
   {% endif %}

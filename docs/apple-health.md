@@ -158,6 +158,18 @@ Over the API, `GET /apple-health/daily` lists your days, newest first (`since`, 
 `flights_climbed` and `active_energy_kcal` (null for what wasn't sent), and
 `DELETE /apple-health/daily/{day}` deletes one.
 
+### Days and weeks
+
+A day's totals are dated by the phone's calendar, which is yours, not by the server's
+`TIMEZONE`. Where you're ahead of the server (in Asia, say, with the server on UTC), your phone
+starts a day before the server does, and an upload can hold tomorrow by the server's clock. The
+card then ends on that day, so today's steps show as soon as they're sent.
+
+"This week" follows the same calendar: it starts on your week's first day (Settings ›
+Preferences) as your phone counts days. So when your phone is already on a new week, "This
+week" holds only that day so far, even though the server is still in the last one; the days
+before stay on the chart and in the list.
+
 ## By hand
 
 The **Measurements** page's form adds one: pick the kind, type the value in your units (the
