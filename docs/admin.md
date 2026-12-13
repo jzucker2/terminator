@@ -103,7 +103,8 @@ make delete-user email=ada@example.com yes=1   # in development
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only
-where their scope is accepted; they never stand in for a user's login. There are two scopes:
+where their scope is accepted; they never stand in for a user's login, except that an
+`apple_health` key sends samples as its owner (below). There are two scopes:
 
 - `metrics` (scrape `GET /metrics`): only a superuser can own a key with it. These are the
   keys this section is about.
