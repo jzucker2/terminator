@@ -149,8 +149,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   A check normally settles them within minutes, and retries any it couldn't ask about within
   the hour; some that stay mean Strava keeps failing on them (each later sync's check asks
   again, one Strava call each), which `TerminatorUnlistedNotChecked` alerts on after a day.
-- `terminator_apple_health_samples_total{result}`: Apple Health samples received
-  (`POST /apple-health/samples`), by what happened to each: `stored` (new), `updated` (sent
+- `terminator_apple_health_samples_total{result}`: Apple Health samples and daily totals
+  received (`POST /apple-health/samples`), by what happened to each: `stored` (new), `updated` (sent
   before, changed), `unchanged` (sent before, the same), `deleted` (in an upload's `deleted`)
   or `refused` (an unknown type, a wrong unit, out of range, or the whole upload past the
   limit). Counted by the API as uploads arrive, every result from 0. Counts only: never a

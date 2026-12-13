@@ -137,6 +137,8 @@ async def set_preferences(session: AsyncSession, user: User, prefs: Preferences)
     columns = {"activity_columns", "gear_columns"}
     for field, value in prefs.model_dump(exclude_none=True, exclude=columns).items():
         setattr(user, field, value)
+    if prefs.daily_step_goal == 0:
+        user.daily_step_goal = None  # 0 removes it
     for field in columns:
         picked = getattr(prefs, field)
         if picked is not None:

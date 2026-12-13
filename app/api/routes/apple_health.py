@@ -1,8 +1,8 @@
-"""Body measurements from Apple Health, or added by hand: health data kept only for you (see
-/privacy)."""
+"""Body measurements from Apple Health, or added by hand, and daily totals (steps, ...) from
+Apple Health: health data kept only for you (see /privacy)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -13,6 +13,8 @@ from app.core.time import with_server_tz
 from app.models import User
 from app.models.api_key import ApiKeyScope
 from app.models.apple_health import (
+    DailyKindPublic,
+    DayPublic,
     HealthUpload,
     HealthUploadResult,
     KindPublic,
@@ -47,22 +49,26 @@ async def upload_samples(
     scope (Integrations). Each sample: its `id` (the HKSample's UUID), its `type` (a kind, or
     its HealthKit identifier), `value`, `unit` (one of the kind's; its stored unit if left
     out), `date` and `source_name`. A sample sent again (by `id`) replaces itself, so batches
-    may overlap. `deleted` lists ids deleted in Apple Health, applied first. At most 1000 of
-    each. A sample that can't be stored is listed in `refused` and the rest are stored; 422,
-    storing nothing, if it would pass the limit of measurements."""
+    may overlap. `deleted` lists ids deleted in Apple Health, applied first. `daily` holds daily
+    totals: each its `type` (a daily kind, or its HealthKit identifier), `date` (the phone's
+    day), `value` and `unit`, replacing that day's total of its kind (see GET /daily/kinds).
+    At most 1000 of each. A sample or total that can't be stored is listed in `refused` (or
+    `daily.refused`) and the rest are stored; 422, storing nothing, if it would pass the limit
+    of measurements."""
     try:
         result = await apple_health.upload(session, user.id, body)
     except apple_health.MeasurementError as error:
-        apple_health_events.samples(request, {"refused": len(body.samples)})
+        apple_health_events.samples(request, {"refused": len(body.samples) + len(body.daily)})
         raise _refused(error) from None
+    daily = result.daily
     apple_health_events.samples(
         request,
         {
-            "stored": result.stored,
-            "updated": result.updated,
-            "unchanged": result.unchanged,
+            "stored": result.stored + daily.stored,
+            "updated": result.updated + daily.updated,
+            "unchanged": result.unchanged + daily.unchanged,
             "deleted": result.deleted,
-            "refused": len(result.refused),
+            "refused": len(result.refused) + len(daily.refused),
         },
     )
     return result
@@ -108,3 +114,32 @@ async def delete_measurement(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Measurement not found")
     await apple_health.delete_one(session, row)
+
+
+@router.get("/daily/kinds")
+async def list_daily_kinds(user: CurrentUser) -> list[DailyKindPublic]:
+    """The daily totals kept: each one's HealthKit type (null for running steps, which the
+    phone works out from its running workouts), the unit it's stored in, the units it may be
+    sent in, and the most a day may have."""
+    return apple_health.daily_kinds()
+
+
+@router.get("/daily")
+async def list_days(
+    session: SessionDep,
+    user: CurrentUser,
+    since: date | None = None,
+    until: date | None = None,
+    limit: Annotated[int, Query(ge=1, le=apple_health.DAILY_LIST_MAX)] = 366,
+) -> list[DayPublic]:
+    """Your days with daily totals, newest first, from `since` to `until` (both included), if
+    given. `walking_steps` is steps less running steps, when both were sent; anything not sent
+    is null."""
+    return await apple_health.days(session, user.id, since, until, limit)
+
+
+@router.delete("/daily/{day}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_day(day: date, session: SessionDep, user: CurrentUser) -> None:
+    """Delete a day's totals, every kind. They come back if Apple Health sends them again."""
+    if not await apple_health.delete_day(session, user.id, day):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No totals for that day")
