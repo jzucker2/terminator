@@ -414,6 +414,8 @@ def notify_new_activity(
             devices=len(devices),
             result=result,
         )
+        if result == apns.Result.auth_failed:
+            break  # Apple refused the key: the next would be refused too (and remake the token)
     if unavailable is not None:
         raise unavailable
     return _overall(results)

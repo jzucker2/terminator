@@ -617,6 +617,14 @@ async def test_every_device_gets_one_and_a_failure_is_retried(auth_headers, fake
     assert followups.send_push(str(activity_id)) == "sent"
 
 
+async def test_a_refused_key_stops_a_runs_second_notification(auth_headers, fake_apns, queue):
+    _setup()
+    activity_id = _add(_user_id(), 1, START, name="Morning Run")  # both missing: two to send
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 1  # the rename wasn't tried with a refused key
+
+
 async def test_results_are_counted(auth_headers, fake_apns, queue, in_worker):
     _setup()
     _new(sport_type="Run", name="Morning Run")
