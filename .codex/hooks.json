@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel)\"/.claude/hooks/protect-master.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

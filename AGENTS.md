@@ -46,7 +46,8 @@ from `make check` itself, never from filtered output:
 GitHub's branch protection enforces it; locally, git hooks in `.githooks` refuse a commit on
 `master` or `main` (`pre-commit`) and a push to them (`pre-push`), so you find out before
 GitHub refuses. `make install` turns them on (`git config core.hooksPath .githooks`), and so
-does a Claude Code `SessionStart` hook (`.claude/hooks/protect-master.sh`). If one refuses,
+does a `SessionStart` hook for Claude Code (`.claude/settings.json`) and Codex (`.codex/hooks.json`),
+both running `.claude/hooks/protect-master.sh`. If one refuses,
 make a branch (`git switch -c <name>`) and commit there; don't skip the hooks.
 
 The pre-commit hook also scans staged changes for secrets (`.githooks/check-secrets`: gitleaks,

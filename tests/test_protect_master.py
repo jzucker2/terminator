@@ -1,10 +1,12 @@
 """Keeping commits and pushes off master and main locally: the git hooks in .githooks (run in a
-scratch repo with a local "remote"), and the Claude Code hook that turns them on in a clone
-(.claude/hooks/protect-master.sh). GitHub's branch protection on master is the real gate."""
+scratch repo with a local "remote"), and the Claude Code and Codex hooks that turn them on in a
+clone (both .claude/hooks/protect-master.sh). GitHub's branch protection on master is the real
+gate."""
 
 # It runs git and our own hook script throughout, with fixed arguments: nothing untrusted.
 # ruff: noqa: S603, S607
 
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +40,39 @@ def test_the_claude_code_hook_turns_the_git_hooks_on(tmp_path):
         check=True,
     )
     assert path.stdout.strip() == ".githooks"
+
+
+def _session_start_command(config: Path) -> str:
+    [entry] = json.loads(config.read_text())["hooks"]["SessionStart"]
+    [hook] = entry["hooks"]
+    return str(hook["command"])
+
+
+def test_the_codex_hook_runs_the_same_script_from_anywhere_in_a_clone(tmp_path):
+    """.codex/hooks.json finds the shared script from the clone's root (no absolute path, no
+    copy of it), and the script works without Claude Code's CLAUDE_PROJECT_DIR."""
+    command = _session_start_command(ROOT / ".codex" / "hooks.json")
+    repo = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".claude" / "hooks").mkdir(parents=True)
+    shutil.copy(CLAUDE_HOOK, repo / ".claude" / "hooks" / "protect-master.sh")
+    (repo / "app").mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    subprocess.run(["sh", "-c", command], cwd=repo / "app", env=env, check=True)
+    path = subprocess.run(
+        ["git", "-C", str(repo), "config", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert path.stdout.strip() == ".githooks"
+
+
+@pytest.mark.parametrize("config", [".claude/settings.json", ".codex/hooks.json"])
+def test_session_hooks_name_no_machines_paths(config):
+    command = _session_start_command(ROOT / config)
+    assert command.endswith("/.claude/hooks/protect-master.sh")
+    assert "/Users/" not in command and "/home/" not in command
 
 
 @pytest.fixture
