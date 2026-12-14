@@ -412,6 +412,11 @@ moves, so the same deploy could run different code.
 scripts/gcp/deploy.sh --env-file scripts/gcp/dev.env --tag sha-1a2b3c4
 ```
 
+Only commits from 0.40.0 on can run as a development deployment: older images don't know
+`ENVIRONMENT=development`, so their migration job fails on its settings and `deploy.sh` stops
+before anything else changes. A branch started before 0.40.0 needs master merged into it (or
+rebasing onto it) first.
+
 `deploy.sh` warns when `--tag` deploys as production. A commit's migrations run like a
 release's, and stay: an older commit's migration job then fails (its code doesn't know the
 newer revision) and `deploy.sh` stops before anything else changes. After trying a branch with

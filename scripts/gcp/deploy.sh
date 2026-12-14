@@ -26,7 +26,8 @@ Usage: $0 --project PROJECT --region REGION (--version VERSION | --tag TAG) [opt
   --version VERSION         the release to run, e.g. 0.25.0
   --tag sha-COMMIT          instead of --version: a commit's image, e.g. sha-1a2b3c4 (master's,
                             or a branch's once the Docker workflow has run on it), for a
-                            development deployment
+                            development deployment: commits from 0.40.0 on (older images
+                            don't know ENVIRONMENT=development)
   --environment ENV         production, or development: the app says it's a development server
                             on every page, and asks search engines not to index it (default:
                             ENVIRONMENT= in the env file, else production). Set every deploy
@@ -186,7 +187,7 @@ The first time:
 - In https://www.strava.com/settings/api, set "Authorization Callback Domain" to
   ${PUBLIC_URL#https://}
 - Create your account: scripts/gcp/superuser.sh --project $PROJECT --region $REGION \\
-    --name $NAME --email you@example.com
+    --name $NAME$ENV_FILE_ARG --email you@example.com
 EOF
 if [[ $ENVIRONMENT == development ]]; then
   cat <<EOF

@@ -92,8 +92,8 @@ if [[ -n $OFF ]]; then
 
 The webhook is off. With auto scaling, to let the API sleep when idle again (cheaper):
 
-  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME \\
-    --version <the release it runs> --min-instances 0
+  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME$ENV_FILE_ARG \\
+    $(runs_hint) --min-instances 0
 EOF
   exit 0
 fi

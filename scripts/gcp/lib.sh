@@ -35,6 +35,9 @@ LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/l
 valid_environment() {
   [[ $1 == production || $1 == development ]]
 }
+# " --env-file FILE" if one was given (common_args sets it), for the commands a script prints
+# next: they must read the same file, not production's local.env.
+ENV_FILE_ARG=""
 # The rest of the arguments, for the script to read (common_args fills it).
 ARGS=()
 
@@ -101,7 +104,12 @@ common_args() {
       --project) PROJECT=${2:?--project needs a value}; shift 2 ;;
       --region) REGION=${2:?--region needs a value}; shift 2 ;;
       --name) NAME=${2:?--name needs a value}; shift 2 ;;
-      --env-file) LOCAL_ENV=${2:?--env-file needs a file}; named=1; shift 2 ;;
+      --env-file)
+        LOCAL_ENV=${2:?--env-file needs a file}
+        named=1
+        ENV_FILE_ARG=" --env-file $(printf '%q' "$LOCAL_ENV")"
+        shift 2
+        ;;
       -h | --help) usage; exit 0 ;;
       *) ARGS+=("$1"); shift ;;
     esac
@@ -144,6 +152,16 @@ common_args() {
   # The label on secrets settings.sh --secret adds (AIRNOW_API_KEY, say), which teardown.sh
   # deletes by it: they aren't in SECRET_SETTINGS.
   SETTINGS_LABEL="settings_for=$NAME"
+}
+
+# What deploy.sh runs, for a command a script prints: a commit's image for a development
+# deployment (ENVIRONMENT=development in the env file), else a release.
+runs_hint() {
+  if [[ $LOCAL_ENVIRONMENT == development ]]; then
+    echo "--tag sha-<commit, from 0.40.0 on>"
+  else
+    echo "--version <release, e.g. 0.25.0>"
+  fi
 }
 
 # A setting's secret: SECRET_KEY -> terminator-secret-key.

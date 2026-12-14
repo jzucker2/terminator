@@ -202,8 +202,8 @@ fi
 
 cat <<EOF
 
-Done. Next, deploy a release (it creates the Cloud Run service, worker pool and migration job):
+Done. Next, deploy (it creates the Cloud Run service, worker pool and migration job):
 
-  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME \\
-    --version <a release, e.g. 0.25.0>
+  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME$ENV_FILE_ARG \\
+    $(runs_hint)
 EOF

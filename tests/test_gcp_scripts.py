@@ -1349,7 +1349,8 @@ def test_deploy_runs_a_commits_image_as_a_development_server(cloud: Cloud) -> No
 
 
 def test_a_release_deploys_as_production(cloud: Cloud) -> None:
-    set_up(cloud)
+    done = cloud.run("setup.sh", "--strava-client-id", "12345", stdin=STRAVA_SECRET + "\n")
+    assert "--version <release, e.g. 0.25.0>" in done.stdout and "--env-file" not in done.stdout
     deploy(cloud)
     assert "ENVIRONMENT=production" in flag(_service(cloud), "--update-env-vars")
     assert "Strava API application" not in cloud.run("deploy.sh", "--version", "0.25.0").stdout
@@ -1386,16 +1387,23 @@ def test_env_file_names_another_deployments_defaults(cloud: Cloud) -> None:
     ENVIRONMENT= as deploy.sh's default for --environment."""
     cloud.local_env.write_text("PROJECT=my-proj\nREGION=us-central1\n")  # production's
     dev = cloud.tmp / "dev.env"
-    dev.write_text("PROJECT=my-proj\nREGION=us-central1\nNAME=terminator-dev\n")
-    cloud.run("setup.sh", "--env-file", str(dev), "--strava-client-id", "67890",
-              base=False, stdin=STRAVA_SECRET + "\n")  # fmt: skip
+    dev.write_text(
+        "PROJECT=my-proj\nREGION=us-central1\nNAME=terminator-dev\nENVIRONMENT=development\n"
+    )
+    done = cloud.run("setup.sh", "--env-file", str(dev), "--strava-client-id", "67890",
+                     base=False, stdin=STRAVA_SECRET + "\n")  # fmt: skip
     assert "terminator-dev-secret-key" in cloud.secrets()
-    dev.write_text(dev.read_text() + "ENVIRONMENT=development\n")
+    # What it says to run next reads the same file (never production's local.env), and runs a
+    # commit's image.
+    assert f"--name terminator-dev --env-file {dev}" in done.stdout
+    assert "--tag sha-<commit, from 0.40.0 on>" in done.stdout and "--version" not in done.stdout
     done = cloud.run("deploy.sh", "--env-file", str(dev), "--tag", "sha-1a2b3c4", base=False)
     service = _service(cloud)
     assert service["argv"][4] == "terminator-dev"
     assert "ENVIRONMENT=development" in flag(service, "--update-env-vars")
     assert "Using environment development from" in done.stderr
+    hint = "superuser.sh --project my-proj --region us-central1 \\\n    --name terminator-dev"
+    assert f"{hint} --env-file {dev}" in done.stdout
     # --environment wins over the file.
     cloud.run("deploy.sh", "--env-file", str(dev), "--tag", "sha-1a2b3c4",
               "--environment", "production", base=False)  # fmt: skip
