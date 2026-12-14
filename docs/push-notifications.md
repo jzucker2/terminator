@@ -222,7 +222,7 @@ at once across all users.
 | --- | --- | --- |
 | Apple took it (either of a run's two) on at least one device | `sent` | Done |
 | Apple doesn't know the token (the app was deleted, or the token belongs to another build) | `unregistered` | The token is dropped from that device |
-| Apple refused the key | `auth_failed` | Not retried, and a run's second isn't sent: fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
+| Apple refused the key (for either of a run's two) | `auth_failed` | Not retried, and a run's second isn't sent: fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
 | Apple refused the payload | `refused` | Not retried; logged with Apple's reason |
 | APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. Each of a run's two is tried before that, and the retry sends both again: a device that already had one gets it again, replacing it |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |

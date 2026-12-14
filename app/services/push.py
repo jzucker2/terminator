@@ -422,8 +422,9 @@ def notify_new_activity(
 
 
 def _overall(results: list[str]) -> str:
-    """One result for the job: `sent` if any notification went, else as `deliver` ranks them."""
-    for result in ("sent", "auth_failed", "refused", "unregistered"):
+    """One result for the job: `auth_failed` if Apple refused the key for any (an operator must
+    fix it, and the alert counts on it), else `sent` if any went, else as `deliver` ranks them."""
+    for result in ("auth_failed", "sent", "refused", "unregistered"):
         if result in results:
             return result
     return results[0] if results else "no_device"

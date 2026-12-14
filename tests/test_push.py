@@ -623,6 +623,11 @@ async def test_a_refused_key_stops_a_runs_second_notification(auth_headers, fake
     fake_apns.answers = [(403, "InvalidProviderToken")]
     assert followups.send_push(str(activity_id)) == "auth_failed"
     assert len(fake_apns.requests) == 1  # the rename wasn't tried with a refused key
+    # Refused on the second, after the first went: still counted as a refused key.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(200, None), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 2
 
 
 async def test_results_are_counted(auth_headers, fake_apns, queue, in_worker):
