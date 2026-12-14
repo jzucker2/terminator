@@ -16,9 +16,12 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Only sets the log format. local: coloured, human-readable lines. production: one JSON
-    # object per line, for log collectors. test: for the test suite.
-    environment: Literal["local", "test", "production"] = "local"
+    # The log format, and whether this is a development server. local: coloured,
+    # human-readable lines. production: one JSON object per line, for log collectors.
+    # development: as production, for a server running unreleased changes beside it: the web
+    # GUI says so on every page, and every response asks search engines not to index it
+    # (X-Robots-Tag). test: for the test suite.
+    environment: Literal["local", "test", "development", "production"] = "local"
     # The app's name, in the API docs' title and the web GUI.
     project_name: str = "terminator"
     # Where the JSON API is mounted. Clients and the Strava callback URL rely on /api/v1.

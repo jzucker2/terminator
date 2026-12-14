@@ -206,6 +206,25 @@
   </table>
   </div>
   {% endif %}
+  <h3 id="pair">Log in the phone app with a QR code</h3>
+  {% if pairing %}
+  <div class="pairing">
+    {{ pairing_qr }}
+    <div>
+      <p>Scan this with the phone app (or the iPhone's camera, which opens it). It logs the app in as you, at <code>{{ pairing_server }}</code>.</p>
+      <p>It works <strong>once</strong>, for <strong>{{ pairing_minutes }} minutes</strong>. Don't share it: whoever scans it first is logged in as you. Or type the code in the app:</p>
+      <p class="pairing-code"><code>{{ pairing.code }}</code></p>
+    </div>
+  </div>
+  {% else %}
+  <p class="muted">Instead of typing your address, email and password on the phone: show a QR code here, and scan it with the phone app. It asks for your password first, and works once, for a few minutes. <a href="{{ docs_url('accounts', 'logging-in-with-a-qr-code') }}" target="_blank" rel="noopener">How it works</a></p>
+  {% if pair_error %}<p class="flash error">{{ pair_error }}</p>{% endif %}
+  <form method="post" action="/settings/devices/pair#pair" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>Password <input type="password" name="password" autocomplete="current-password" required maxlength="128"></label>
+    <button type="submit" class="secondary-btn">Show QR code</button>
+  </form>
+  {% endif %}
 </section>
 
 <section class="card" id="password">

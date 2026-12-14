@@ -16,9 +16,9 @@ from app.core.security import (
     verify_password,
 )
 from app.models import User
-from app.models.device import DeviceLogin, DeviceTokens
+from app.models.device import DeviceLogin, DevicePair, DeviceTokens
 from app.models.user import RefreshRequest, TokenPair, UserPublic, UserRegister
-from app.services import devices, rate_limit, users
+from app.services import devices, pairing, rate_limit, users
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -117,6 +117,36 @@ async def device_login(
     yet) and returns tokens tied to it: they stop working when the device is removed (from
     the app, Settings, or log out everywhere). Same limits and errors as `/auth/login`."""
     user = await check_login(request, session, redis, body.email, body.password, "device")
+    device = await devices.register(session, user, body.device)
+    return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
+
+
+@router.post("/device-pair", status_code=status.HTTP_201_CREATED)
+async def device_pair(
+    body: DevicePair, request: Request, session: SessionDep, redis: RedisDep
+) -> DeviceTokens:
+    """Log in from the phone app with a QR code's pairing code instead of a password (see
+    "Logging in with a QR code" in the docs): the same device and tokens as
+    `/auth/device-login`. A code works once, within 5 minutes of being made, while its user's
+    logins are those of then. 401 for a wrong, used or expired code, 403 for an inactive
+    user, 429 after too many failures from your address (counted with failed logins)."""
+    limits = rate_limit.pairing_limits(client_ip(request))
+    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
+        auth_events.login(request, "pairing", "rate_limited")
+        raise too_many(wait, "failed logins")
+    claim = await run_in_threadpool(pairing.redeem, redis, body.code)
+    user = await session.get(User, claim.user_id) if claim else None
+    if claim is None or user is None or user.session_epoch != claim.session_epoch:
+        auth_events.login(request, "pairing", "failure")
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "That code is wrong, used or expired: show a new one on Settings.",
+        )
+    await run_in_threadpool(rate_limit.refund, redis, limits)
+    if not user.is_active:
+        auth_events.login(request, "pairing", "inactive")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Inactive user")
+    auth_events.login(request, "pairing", "success")
     device = await devices.register(session, user, body.device)
     return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
 

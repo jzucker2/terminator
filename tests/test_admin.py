@@ -377,9 +377,17 @@ async def test_auth_metrics(_migrated_db, queue):
         await _register(c, "a@example.com")
         await _login(c, "a@example.com")
         await _login(c, "a@example.com", "wrong-password")
+        pair = {"code": "AAAA-AAAA-AAAA", "device": {"name": "Phone", "platform": "ios"}}
+        await c.post("/api/v1/auth/device-pair", json=pair)  # a wrong QR code
         body = (await c.get("/metrics", headers={"Authorization": f"Bearer {key}"})).text
     assert 'terminator_auth_logins_total{component="api",result="success",via="api"} 1.0' in body
     assert 'terminator_auth_logins_total{component="api",result="failure",via="api"} 1.0' in body
+    assert (
+        'terminator_auth_logins_total{component="api",result="failure",via="pairing"} 1.0' in body
+    )
+    assert (
+        'terminator_auth_logins_total{component="api",result="success",via="pairing"} 0.0' in body
+    )
     assert (
         'terminator_auth_logins_total{component="api",result="rate_limited",via="web"} 0.0' in body
     )

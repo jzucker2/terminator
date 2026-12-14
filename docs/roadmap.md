@@ -77,47 +77,10 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 ### Running a server
 
-- [ ] **A development deployment on Google Cloud**, beside production, to try unreleased
-  changes on the real platform before a release. What it needs, and what to decide:
-  - **Where.** Its own project is the cleanest (separate billing, IAM and quotas, and
-    `teardown.sh` can't touch production). The same project works too: every resource the
-    scripts make is named from `--name` (`--name terminator-dev`: its service, worker pool,
-    jobs, Cloud SQL instance, Redis, secrets, service account and registry), but
-    `scripts/gcp/local.env` holds one project, region and name, so a second deployment wants
-    a second file (a `--env-file` option) or arguments every time.
-  - **Which image.** `deploy.sh` takes only releases (`--version 0.39.0`). A development
-    deployment wants master (`latest`, or `sha-<short>`, which the Docker workflow already
-    pushes) or a branch, which CI builds but doesn't push today: a `--tag` option, and
-    maybe pushing images for branches on request.
-  - **Its address.** By default it gets its own `run.app` address, which is simplest: cookies
-    are per host (they have no `Domain`), so a login there never mixes with production's.
-    A custom domain (`dev.example.com`) works the same way. A sub-path of production's host
-    (`example.com/dev/`) needs [serving under a sub-path](#running-a-server) first, and its cookies would
-    then need their own names or `Path` (`terminator_session` on the same host collides).
-  - **Strava.** A Strava API application has one "Authorization Callback Domain" and one
-    webhook subscription, so a deployment at another host needs its own application (its
-    own client id and secret, and its own rate limits, which keeps development from spending
-    production's shared quota). A new application is limited to one athlete until Strava
-    reviews it, which is plenty for development. Without its own application, the webhook
-    stays off there (`strava-webhook.sh` would move production's subscription).
-  - **Data.** Its own database and Redis, never a copy of production's: production holds
-    real people's Strava data, health data and tokens, which a development server mustn't.
-    Test with your own account, or made-up data (a seed command could help).
-  - **Secrets.** Its own `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` (`setup.sh` makes them), so
-    a token from one is worthless on the other.
-  - **Push notifications.** The same APNs key works for both (APNs picks the sandbox per
-    device, `push_sandbox`), and development builds of the app register sandbox devices
-    there; `APNS_TOPIC` changes only if the development app has its own bundle id.
-  - **Automatic work and third parties.** Leave the expensive switches off
-    (`STRAVA_NIGHTLY_SYNCS`, the overnight details trickle, `STRAVA_FORGET_UNLISTED`), and
-    use its own AirNow key if any (a key's quota is shared by everything using it).
-  - **Who can see it.** Sign-ups invite-only (`deploy.sh` starts it so) or closed, and the
-    app could say it's a development server: a banner and `X-Robots-Tag: noindex` when
-    `ENVIRONMENT` says so (it has no such value today: `local`, `test` or `production`).
-  - **Cost.** Cloud SQL and Memorystore bill all the time, used or not, unlike Cloud Run at
-    0 instances: `teardown.sh --keep-database` between uses, or smaller tiers.
-  - **Metrics.** A Prometheus scrape job of its own, so its alerts stay apart (the Grafana
-    dashboard already picks `job`).
+- [ ] **Made-up data for a development server**: a command that fills an account with
+  plausible activities, gear, measurements and daily totals (no Strava), so a
+  [development deployment](deploy/google-cloud.md#a-development-deployment) or a fresh local
+  stack has something to show without linking a real account.
 - [ ] **Serving under a sub-path** (`example.com/terminator/` rather than a hostname of its
   own). Today every link, redirect and form in the GUI is an absolute path (about 230 of
   them), as are the service worker's scope, the manifest and the cookies' path. It would need
@@ -140,6 +103,19 @@ Loose ends of features that are done.
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
 
 ## Done
+
+- [x] **Logging the phone app in with a QR code** (0.40.0): Settings › Logins shows a QR code,
+  after the password again, holding `terminator://pair?v=1&server=...&code=...`; the app sends
+  the code to `POST /auth/device-pair` for device tokens. A code works once, for 5 minutes, is
+  kept only as a hash, and ends with "log out everywhere" or a new password
+  ([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)).
+- [x] **A development deployment on Google Cloud** (0.40.0): a second deployment beside
+  production, from the same scripts: `--env-file` for its own defaults (`scripts/gcp/dev.env`;
+  git ignores every `*.env` there), `deploy.sh --tag sha-<commit>` for master's or a branch's
+  image, and `ENVIRONMENT=development`, which puts a "Development server" banner and `[dev]` on
+  every page and `X-Robots-Tag: noindex` on every response. The guide covers its project,
+  address, its own Strava application, data, secrets, push, cost and metrics
+  ([A development deployment](deploy/google-cloud.md#a-development-deployment)).
 
 - [x] **Gear jobs** (0.39.0): one bike or pair of shoes fetched from Strava in a job of its
   own (one call, one at a time, pausing with details jobs on a rate limit), after a Strava

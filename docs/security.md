@@ -9,6 +9,10 @@
   server, consider `SIGNUPS=invite` or `closed`.
 - Logging out ends the session in that browser. If a login may have leaked (a lost phone, a
   shared computer), use "Log out everywhere", or a superuser can do it for any account.
+- A QR code that logs the phone app in ([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code))
+  is shown only after the password again, works once, for 5 minutes, and is kept only as a
+  hash. Whoever scans it first is logged in as you: don't share it or leave it on screen.
+  Wrong codes count with the address's failed logins.
 - API keys are stored only as SHA-256 hashes and shown once. `/metrics` accepts only an API
   key with the `metrics` scope, never a login token. Revoke a key that may have leaked with
   `make revoke-api-key`. Users' own Apple Health keys (`apple_health` scope) can only send

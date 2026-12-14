@@ -57,6 +57,13 @@ class DeviceLogin(SQLModel):
     device: DeviceInfo
 
 
+class DevicePair(SQLModel):
+    """Logging in with a QR code's pairing code (docs: accounts.md), in place of a password."""
+
+    code: str = Field(max_length=32)  # XXXX-XXXX-XXXX; case, spaces and dashes don't matter
+    device: DeviceInfo
+
+
 class DeviceTokens(TokenPair):
     """Login tokens tied to the device made for them."""
 

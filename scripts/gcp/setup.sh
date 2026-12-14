@@ -19,6 +19,7 @@ usage() {
 Usage: $0 --project PROJECT --region REGION [options]
 
   --name NAME              prefix of every resource (default: terminator)
+  --env-file FILE          defaults from FILE instead of scripts/gcp/local.env
   --sql-tier TIER          Cloud SQL machine (default: db-g1-small; db-f1-micro is cheaper,
                            with fewer connections)
   --redis-size GB          Memorystore size (default: 1)
@@ -201,8 +202,8 @@ fi
 
 cat <<EOF
 
-Done. Next, deploy a release (it creates the Cloud Run service, worker pool and migration job):
+Done. Next, deploy (it creates the Cloud Run service, worker pool and migration job):
 
-  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME \\
-    --version <a release, e.g. 0.25.0>
+  scripts/gcp/deploy.sh --project $PROJECT --region $REGION --name $NAME$ENV_FILE_ARG \\
+    $(runs_hint)
 EOF

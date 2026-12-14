@@ -67,12 +67,16 @@ REGION=us-central1
 
 Then `scripts/gcp/deploy.sh --version 0.25.0` is enough. Arguments still win over the file, and
 a script that uses a value from it says so first (`Using project, region from ...`). The file
-is read, never run: it takes `PROJECT`, `REGION`, `NAME`, `PUBLIC_URL` and `SCALING`
-lines, comments on
+is read, never run: it takes `PROJECT`, `REGION`, `NAME`, `PUBLIC_URL`, `SCALING` and
+`ENVIRONMENT` lines, comments on
 lines of their own and blank lines, and anything else stops the script. `teardown.sh` still
 asks you to confirm the project by name. `SCALING` is `deploy.sh`'s default for
 `--scaling`, set on every deploy: `1` if Prometheus scrapes the app (see
-[Scaling and billing](#scaling-and-billing)).
+[Scaling and billing](#scaling-and-billing)). `ENVIRONMENT` is `deploy.sh`'s default for
+`--environment` (`production`, or `development`: see
+[A development deployment](#a-development-deployment)). Every script takes `--env-file FILE`
+to read another file instead, such as a development deployment's `scripts/gcp/dev.env` (git
+ignores every `*.env` there); a file named that way must exist.
 The examples below give `--project` and `--region` in full.
 
 ## 1. Set up, once
@@ -370,6 +374,96 @@ per request is small (a scrape every 30 seconds is under 90,000 a month). The
 [scrape config](../metrics.md) suggests every 30 seconds. The scripts leave billing as Cloud Run's default; the console's Billing setting
 changes it, and Cloud Run's recommender suggests a switch if instance-based would cost you less.
 (The worker pool is billed as always on: it runs all the time.)
+
+## A development deployment
+
+A second deployment, beside production, tries unreleased changes on the real platform before a
+release. It's the same scripts with a name and settings of its own, and three things production
+doesn't use: `--env-file`, `deploy.sh --tag` and `--environment development`.
+
+**Where.** A project of its own is the cleanest: separate billing, permissions and quotas, and
+nothing a script does there can reach production. The same project works too, under another
+`--name` (`terminator-dev`): every resource is named from it, and `teardown.sh` deletes only
+names it made, so tearing one down leaves the other alone. Either way, keep its defaults in a
+file of its own:
+
+```sh
+# scripts/gcp/dev.env (git ignores it)
+PROJECT=my-dev-project
+REGION=us-central1
+NAME=terminator-dev
+ENVIRONMENT=development
+```
+
+Then set it up as in [1. Set up, once](#1-set-up-once), with `--env-file scripts/gcp/dev.env`
+on every script:
+
+```sh
+scripts/gcp/setup.sh --env-file scripts/gcp/dev.env --strava-client-id 67890 --sql-tier db-f1-micro
+```
+
+**Which image.** `--version` takes only releases. `--tag` takes a commit's image instead,
+`sha-<first 7 characters of the commit>`: the Docker workflow pushes one for every commit to
+master, and for a branch when you start it on the branch (GitHub's Actions tab, "Docker image",
+"Run workflow"; or `gh workflow run docker.yml --ref my-branch`). Only commit tags: `latest`
+moves, so the same deploy could run different code.
+
+```sh
+scripts/gcp/deploy.sh --env-file scripts/gcp/dev.env --tag sha-1a2b3c4
+```
+
+Only commits from 0.40.0 on can run as a development deployment: older images don't know
+`ENVIRONMENT=development`, so their migration job fails on its settings and `deploy.sh` stops
+before anything else changes. A branch started before 0.40.0 needs master merged into it (or
+rebasing onto it) first.
+
+`deploy.sh` warns when `--tag` deploys as production. A commit's migrations run like a
+release's, and stay: an older commit's migration job then fails (its code doesn't know the
+newer revision) and `deploy.sh` stops before anything else changes. After trying a branch with
+migrations that won't be merged as they are, set the database up again (`teardown.sh`, then
+`setup.sh`).
+
+**It says what it is.** With `ENVIRONMENT=development` (`--environment development`, or the
+file's `ENVIRONMENT=`), every page has a "Development server" banner and `[dev]` in its title,
+and every response carries `X-Robots-Tag: noindex, nofollow`, so search engines leave it out.
+Logs are JSON, as in production. `deploy.sh` sets it on every deploy, like the other settings it
+owns.
+
+**Its address.** Its own `run.app` address by default, or a domain of its own
+(`dev.example.com`, [as above](#a-domain-of-your-own)). Logins never mix with production's:
+cookies belong to one host. A sub-path of production's address (`example.com/dev/`) isn't
+possible yet ([roadmap](../roadmap.md#running-a-server)).
+
+**Strava: an application of its own.** A Strava API application has one callback domain and one
+webhook subscription, so a development deployment needs its own application (its client ID
+for `setup.sh`, its secret when asked), never production's: it would take production's
+callback domain and webhook. That also gives it its own rate limits, so testing never spends
+production's. A new application is limited to one athlete until Strava reviews it, which is
+plenty for trying things. Leave its [webhook](#the-strava-webhook) off unless you're testing
+it (it keeps an API instance running, which costs more).
+
+**Data.** Its own database and Redis, never a copy of production's: production's holds other
+people's Strava data, health data and tokens. Test with your own account (`superuser.sh
+--env-file scripts/gcp/dev.env`), and invite others only to try something.
+
+**Settings.** `setup.sh` makes its own `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY`, so nothing
+signed or encrypted by one works on the other. Leave the expensive switches off, as they are
+by default: `STRAVA_NIGHTLY_SYNCS`, `STRAVA_FORGET_UNLISTED`, and the overnight details trickle
+(Admin › Settings). Weather and air quality: AirNow's key is shared by everything using it, so
+give it its own key, or none. Push notifications: the same APNs key works for both (Apple picks
+the sandbox for each device, so development builds of the phone app register there);
+`APNS_TOPIC` changes only if the development app has its own bundle ID.
+
+**Who can see it.** Sign-ups start invite-only (`SIGNUPS=invite`, set by the first deploy);
+`settings.sh --env-file scripts/gcp/dev.env SIGNUPS=closed` closes them.
+
+**Cost.** As much as production (see [What it costs](#what-it-costs)), mostly Cloud SQL and
+Memorystore, which bill whether it's used or not. Between uses, `teardown.sh --keep-database`
+keeps only the database (about $12 a month at `db-f1-micro`), and `setup.sh` then `deploy.sh`
+bring it back; or tear it all down.
+
+**Metrics.** Give it a Prometheus scrape job of its own (`job="terminator-dev"`), so its alerts
+stay apart from production's: the [Grafana dashboard](../prometheus/index.md) picks the `job`.
 
 ## Tearing it down
 

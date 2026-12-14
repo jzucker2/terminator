@@ -153,7 +153,55 @@ go.
 - A push token belongs to one app install, so if it turns up on another device (a reinstall,
   or someone else logging in on that phone) it moves there, and nobody gets another person's
   notifications.
-- Devices log in with the user's password, never with API keys, which stay machine-only.
+- Devices log in with the user's password, or a QR code's pairing code (below), never with
+  API keys, which stay machine-only.
 - `POST /devices/current/test-push` sends the phone a test notification (see
   [Push notifications](push-notifications.md#registering)). A push token Apple says it doesn't
   know is dropped, so the app sends its token again on each launch.
+
+### Logging in with a QR code
+
+Instead of typing the server's address, an email and a password on the phone, show a QR code in
+the browser and scan it with the app: **Settings › Logins › Log in the phone app with a QR
+code**. It asks for your password first (wrong ones count against the login limits, like a
+failed login), then shows the QR code and the same code as text, to type in if the camera won't
+do. The code:
+
+- works **once**, for **5 minutes**, and only for you: whoever uses it first is logged in as you,
+  so don't share it or leave it on screen;
+- stops working when you log out everywhere or change your password, and when you show a new
+  one (one at a time);
+- is kept only as a hash, in Redis, until it's used or runs out; the page showing it isn't
+  cached.
+
+The QR code sends the phone to the address you opened Settings at, so open it at one the phone
+can reach too: on a development stack, the computer's address on your network
+(`http://192.168.1.20:8847`), not `localhost`, which on the phone is the phone itself.
+
+**For the app** (this is its contract with the server). The QR code holds a link:
+
+```text
+terminator://pair?v=1&server=https%3A%2F%2Fterminator.example.com&code=K7Q2-M9XD-4TPA
+```
+
+- `v`: the link's version, `1`. A change that could break the app gets a new one; the app
+  should refuse a version it doesn't know, asking for an update.
+- `server`: the address the browser reached the server at (behind a proxy, the address it
+  forwards), with no trailing slash. The API is under it at `/api/v1`.
+- `code`: 12 characters from Crockford's base32 (digits and letters without I, L, O and U), in
+  three groups. Case, spaces and dashes don't matter.
+
+The iPhone's camera opens a `terminator://` link in the app, which registers the scheme. The
+app then sends the code with its device, as for `/auth/device-login`, to
+`POST {server}/api/v1/auth/device-pair`:
+
+```json
+{"code": "K7Q2-M9XD-4TPA",
+ "device": {"name": "Ada's iPhone", "platform": "ios", "app_version": "1.0"}}
+```
+
+It gets the same answer as `/auth/device-login` (`201`: access and refresh tokens and a
+`device_id`), and from then on works as any device does. A wrong, used or expired code is
+`401`, an inactive account `403`, and too many wrong codes from one address `429` (they count
+with that address's failed logins, with `Retry-After`). Logins this way are counted in
+`terminator_auth_logins_total{via="pairing"}` ([metrics](metrics.md)).
