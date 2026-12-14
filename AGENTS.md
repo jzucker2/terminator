@@ -126,8 +126,8 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
-scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, settings, strava-webhook,
-                        teardown (lib.sh shared)
+scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, settings,
+                        strava-webhook, teardown (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample

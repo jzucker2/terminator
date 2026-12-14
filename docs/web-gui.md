@@ -11,7 +11,7 @@ works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-up
 | Gear | Bikes and shoes with Strava's distance and their synced activities; active gear only unless you filter, with columns you pick, and checkboxes to mark several not active (or running) at once. Each item's page sets it active or not and running or not. "Refresh from Strava" (on the list, and on each item's page) fetches it again now, rather than at the next sync, as "Refresh gear" on Integrations does. Make any of them your local default (this app only; Strava keeps its own) from its row or its page; the default of each kind is highlighted |
 | Rotation | Your workout rotation: what you did yesterday, what's on today (and what of it is done) and what's next tomorrow, and the days you rotate through, with a Paused switch beside each workout to leave it out for a while. Optionally on Home too |
 | Injuries | Your injuries, current ones first; each one's page has check-ins (pain, how it feels, a note), its course beside that day's activities, and its details. Current ones are listed on Home too ([Injuries](injuries.md)) |
-| Integrations | Where your activities come from, a section each: for now Strava. Link it (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental or full) and watch it run, recent jobs ([Integrations](#integrations)) |
+| Integrations | Where your data comes from, a section each: Strava and Apple Health. Link Strava (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental or full) and watch it run, refresh your gear; make keys for Apple Health and choose whether Home shows your steps; recent jobs ([Integrations](#integrations)) |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality, webhooks and push notifications switches, and full details overnight |
 | Settings | Name, password, log out everywhere, [push notifications](push-notifications.md) to the phone app (always or only when something is missing), week start, units (metric or imperial) and clock (24-hour or 12-hour), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
 | Privacy | Public: what this server keeps, who sees it, what it sends elsewhere, and how to have it deleted ([Privacy](privacy.md)) |
@@ -90,15 +90,16 @@ Your own picture in place of the initials is on the [roadmap](roadmap.md).
 ## Integrations
 
 Integrations is where your data comes from, a section for each source: Strava for
-activities, Apple Health for body measurements. In Apple Health's section you make keys for
-a Shortcut (or an app that exports Health data) to send measurements with, and revoke them
-(see [Apple Health](apple-health.md)); the measurements are on the **Measurements** page. In
-Strava's
-section you link your account (you're sent to Strava to approve access, then back), allow
-editing activities, start a sync (recent activities, or a full one of everything) and watch
-it run, or unlink it, which revokes our access at Strava and deletes everything synced from
-it ([Unlinking Strava](accounts.md#unlinking-strava)). Below it, your recent jobs: syncs,
-full details and the rest, with how each ended.
+activities, Apple Health for body measurements and daily totals (steps and more). In Apple
+Health's section you make keys for a Shortcut (or an app that exports Health data) to send
+them with, and revoke them (see [Apple Health](apple-health.md)); they're on the
+**Measurements** page. "Show steps on Home" (on until you turn it off) puts the week's steps
+beside Home's activities. In Strava's section you link your account (you're sent to Strava to
+approve access, then back), allow editing activities, start a sync (recent activities, or a
+full one of everything) and watch it run, "Refresh gear" (fetches your bikes and shoes again,
+one gear job each, without a sync), or unlink it, which revokes our access at Strava and
+deletes everything synced from it ([Unlinking Strava](accounts.md#unlinking-strava)). Below
+it, your recent jobs: syncs, full details, gear and the rest, with how each ended.
 
 This page was called Account until 0.34.0; `/account` still leads here.
 

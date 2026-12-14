@@ -243,7 +243,8 @@ from there:
   that use the gear. Syncs update it; so does a Strava webhook event for an activity, and an
   edit here that moves an activity to other gear (both pairs), each by a gear job a moment
   later (see [Jobs](jobs.md)), and `POST /gear/refresh` (or "Refresh from Strava" on the Gear
-  pages, "Refresh gear" on Integrations) asks for it at once. The `activity_*` and `*_used_at` fields are computed from your activities.
+  pages, "Refresh gear" on Integrations) asks for it at once. The `activity_*` and
+  `*_used_at` fields are computed from your activities.
 - The list is most recently used first; gear never used on a synced activity comes last.
   `kind` filters it to `shoe`, `bike` or `other`; `active`, `running` and `default` (true or
   false) filter on the fields below.
