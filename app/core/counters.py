@@ -59,8 +59,8 @@ DETAILS_FETCHES = Counter(
 )
 GEAR_FETCHES = Counter(
     "gear_fetches",
-    "Gear job runs (one gear fetched from Strava after a webhook event or an edit that moved an "
-    "activity between gear), by result; retries count again",
+    "Gear job runs (one gear fetched from Strava after a webhook event, an edit that moved an "
+    "activity between gear, or a refresh asked for), by result; retries count again",
     ("result",),
 )
 CONDITIONS_LOOKUPS = Counter(

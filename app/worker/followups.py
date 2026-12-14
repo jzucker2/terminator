@@ -27,8 +27,9 @@ failures allowed), so the POST includes them, or goes without them if one fails 
 One waiting for a retry holds its webhooks back until it succeeds or gives up.
 
 `queue_gear` queues a `fetch_gear` job per gear (one Strava call) after a Strava webhook event
-brings an activity whose gear needs fetching, and after an edit moves an activity between gear
-(both pairs' distances change on Strava).
+brings an activity whose gear needs fetching, after an edit moves an activity between gear
+(both pairs' distances change on Strava), and when a user asks for a refresh
+(`gear.queue_refresh`: the Gear and Integrations pages' buttons, `POST /gear/refresh`).
 
 `backfill_details` queues details jobs for older activities ("the last N"), spaced out so they
 leave most of Strava's rate limit to syncs.
@@ -181,8 +182,9 @@ def fetch_details(activity_id: str, only_missing: bool = True) -> str:
 
 
 # Gear jobs (one per user and gear, fetching it from Strava): after a Strava webhook event,
-# and after an edit moves an activity between gear. Each is one Strava call from the shared
-# read quota, one at a time, and they wait while details jobs are paused (a rate limit).
+# after an edit moves an activity between gear, and when a user asks (gear.queue_refresh).
+# Each is one Strava call from the shared read quota, one at a time, and they wait while
+# details jobs are paused (a rate limit).
 GEAR_LIMIT = RateLimit("strava-gear", 1)
 GEAR_RETRY = Retry(max=3, interval=[15 * 60, 30 * 60, 60 * 60])
 

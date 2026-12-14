@@ -2825,8 +2825,8 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "gear": (
         "Gear",
         "Gets one bike or pair of shoes from Strava (its distance), after a Strava webhook "
-        "event or an edit that moved an activity to other gear. One Strava call each, one at a "
-        "time.",
+        "event, an edit that moved an activity to other gear, or Refresh gear. One Strava call "
+        "each, one at a time.",
     ),
     "details_backfill": (
         "Full details for the last N",

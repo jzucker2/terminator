@@ -81,8 +81,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused` (waited
       out such a pause) or `error`.
     - `terminator_gear_fetches_total{result}`: gear jobs (one bike or pair of shoes fetched
-      from Strava after a Strava webhook event, or after an edit moved an activity between
-      gear; since 0.39.0). `fetched`, `gone` (Strava no longer has it), `inactive`,
+      from Strava after a Strava webhook event, after an edit moved an activity between
+      gear, or when asked for with "Refresh gear" or `POST /gear/refresh`; since 0.39.0). `fetched`, `gone` (Strava no longer has it), `inactive`,
       `not_linked`, `revoked`, `rate_limited` (Strava refused: details and gear jobs pause for
       15 minutes), `paused` (waited out such a pause) or `error`.
     - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`) and air
