@@ -1314,10 +1314,106 @@ def test_teardown_still_asks_for_the_project(cloud: Cloud) -> None:
 
 
 def test_local_env_is_ignored_by_git() -> None:
+    """local.env, and any other deployment's file there (--env-file scripts/gcp/dev.env)."""
     ignored = subprocess.run(
-        ["git", "check-ignore", "-q", "scripts/gcp/local.env"],  # noqa: S607
+        ["git", "check-ignore", "scripts/gcp/local.env", "scripts/gcp/dev.env"],  # noqa: S607
         cwd=ROOT,
         check=False,
+        capture_output=True,
+        text=True,
     )
-    assert ignored.returncode == 0
+    assert ignored.stdout.split() == ["scripts/gcp/local.env", "scripts/gcp/dev.env"]
     assert (SCRIPTS / "local.env.example").exists()
+
+
+# --- A development deployment (docs/deploy/google-cloud.md) --------------------------------
+
+
+def _service(cloud: Cloud) -> Call:
+    (service,) = [c for c in cloud.calls() if c["argv"][2:4] == ["run", "deploy"]]
+    return service
+
+
+def test_deploy_runs_a_commits_image_as_a_development_server(cloud: Cloud) -> None:
+    set_up(cloud)
+    done = cloud.run("deploy.sh", "--tag", "sha-1a2b3c4", "--environment", "development")
+    image = "us-central1-docker.pkg.dev/my-proj/terminator-ghcr/jzucker2/terminator:sha-1a2b3c4"
+    for c in cloud.where("deploy"):  # the migrations job, the service and the worker pool
+        assert flag(c, "--image") == image
+        assert "ENVIRONMENT=development" in flag(
+            c, "--set-env-vars" if "jobs" in c["argv"] else "--update-env-vars"
+        )
+    assert "Deployed sha-1a2b3c4 (development)" in done.stdout
+    assert "its own Strava API application" in done.stdout
+    assert "warning" not in done.stderr
+
+
+def test_a_release_deploys_as_production(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    assert "ENVIRONMENT=production" in flag(_service(cloud), "--update-env-vars")
+    assert "Strava API application" not in cloud.run("deploy.sh", "--version", "0.25.0").stdout
+
+
+def test_deploying_a_commit_as_production_warns(cloud: Cloud) -> None:
+    set_up(cloud)
+    done = cloud.run("deploy.sh", "--tag", "sha-1a2b3c4")
+    assert "warning: sha-1a2b3c4 isn't a release" in done.stderr
+    assert "ENVIRONMENT=production" in flag(_service(cloud), "--update-env-vars")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--tag", "latest"], "--tag must be a commit's image"),
+        (["--tag", "sha-XYZ1234"], "--tag must be a commit's image"),
+        (["--tag", "sha-123"], "--tag must be a commit's image"),
+        (["--tag", "sha-1a2b3c4", "--version", "0.25.0"], "--version or --tag, not both"),
+        (["--version", "0.25.0", "--environment", "staging"], "--environment must be"),
+    ],
+)
+def test_deploy_refuses_bad_tags_and_environments(
+    cloud: Cloud, args: list[str], message: str
+) -> None:
+    set_up(cloud)
+    done = cloud.run("deploy.sh", *args, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert cloud.where("deploy") == []
+
+
+def test_env_file_names_another_deployments_defaults(cloud: Cloud) -> None:
+    """--env-file reads a file of its own (scripts/gcp/dev.env), in place of local.env, with
+    ENVIRONMENT= as deploy.sh's default for --environment."""
+    cloud.local_env.write_text("PROJECT=my-proj\nREGION=us-central1\n")  # production's
+    dev = cloud.tmp / "dev.env"
+    dev.write_text("PROJECT=my-proj\nREGION=us-central1\nNAME=terminator-dev\n")
+    cloud.run("setup.sh", "--env-file", str(dev), "--strava-client-id", "67890",
+              base=False, stdin=STRAVA_SECRET + "\n")  # fmt: skip
+    assert "terminator-dev-secret-key" in cloud.secrets()
+    dev.write_text(dev.read_text() + "ENVIRONMENT=development\n")
+    done = cloud.run("deploy.sh", "--env-file", str(dev), "--tag", "sha-1a2b3c4", base=False)
+    service = _service(cloud)
+    assert service["argv"][4] == "terminator-dev"
+    assert "ENVIRONMENT=development" in flag(service, "--update-env-vars")
+    assert "Using environment development from" in done.stderr
+    # --environment wins over the file.
+    cloud.run("deploy.sh", "--env-file", str(dev), "--tag", "sha-1a2b3c4",
+              "--environment", "production", base=False)  # fmt: skip
+    assert "ENVIRONMENT=production" in flag(_service(cloud), "--update-env-vars")
+
+
+def test_a_missing_env_file_stops_it(cloud: Cloud) -> None:
+    """A file asked for by name must be there: else the defaults would be another deployment's."""
+    cloud.local_env.write_text("PROJECT=my-proj\nREGION=us-central1\n")
+    done = cloud.run(
+        "settings.sh", "--env-file", str(cloud.tmp / "dev.env"), "A=b", base=False, check=False
+    )
+    assert done.returncode != 0 and "no file" in done.stderr
+    assert cloud.calls() == []
+
+
+def test_a_bad_environment_in_an_env_file_stops_it(cloud: Cloud) -> None:
+    cloud.local_env.write_text("PROJECT=p\nREGION=r\nENVIRONMENT=staging\n")
+    done = cloud.run("settings.sh", "A=b", base=False, check=False)
+    assert done.returncode != 0
+    assert "line 3: ENVIRONMENT must be production or development" in done.stderr

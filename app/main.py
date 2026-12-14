@@ -1,11 +1,33 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import build_api_router
 from app.api.routes import health
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.version import get_version
+
+
+class NoIndex:
+    """Asks search engines not to index or follow anything (X-Robots-Tag on every response):
+    a development server's pages mustn't be found in place of the real one's."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_marked(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Robots-Tag"] = "noindex, nofollow"
+            await send(message)
+
+        await self.app(scope, receive, send_marked)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,6 +47,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
+    if settings.environment == "development":
+        app.add_middleware(NoIndex)
     if settings.metrics_enabled:
         # Imported here so nothing else (worker, migrations, CLI) loads prometheus_client.
         from app.core.metrics import Metrics, metrics_router

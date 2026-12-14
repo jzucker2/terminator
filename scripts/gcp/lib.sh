@@ -8,7 +8,8 @@
 #
 # Every script takes --project, --region and --name (default terminator, the prefix of every
 # resource it makes), or reads them from local.env (see local.env.example), as deploy.sh and
-# strava-webhook.sh do --public-url. They never change gcloud's own configuration, and never put
+# strava-webhook.sh do --public-url; --env-file reads another file instead (a development
+# deployment's, say: scripts/gcp/dev.env). They never change gcloud's own configuration, and never put
 # a secret on a command line (where it would show in `ps` and gcloud's logs): secrets go on
 # stdin.
 
@@ -21,12 +22,19 @@ NAME=""
 LOCAL_PUBLIC_URL=""
 # deploy.sh's --scaling default from local.env.
 LOCAL_SCALING=""
-# Defaults for --project, --region, --name, --public-url and --scaling, so they needn't be
-# typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, SCALING) in
-# scripts/gcp/local.env, which git ignores. Arguments win over it. It's read, never sourced:
-# nothing in it runs.
-# TERMINATOR_GCP_ENV names another file.
+# deploy.sh's --environment default from local.env.
+LOCAL_ENVIRONMENT=""
+# Defaults for --project, --region, --name, --public-url, --scaling and --environment, so they
+# needn't be typed every time: KEY=value lines (PROJECT, REGION, NAME, PUBLIC_URL, SCALING,
+# ENVIRONMENT) in scripts/gcp/local.env, which git ignores (as it does every *.env there).
+# Arguments win over it. It's read, never sourced: nothing in it runs.
+# --env-file names another file, which must exist (TERMINATOR_GCP_ENV too, but needn't).
 LOCAL_ENV=${TERMINATOR_GCP_ENV:-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local.env"}
+# deploy.sh's --environment: production, or development for a deployment of unreleased
+# changes beside it (the app says so on every page; see docs/deploy/google-cloud.md).
+valid_environment() {
+  [[ $1 == production || $1 == development ]]
+}
 # The rest of the arguments, for the script to read (common_args fills it).
 ARGS=()
 
@@ -69,25 +77,38 @@ read_local_env() {
           die "$LOCAL_ENV line $n: SCALING must be auto or a whole number, 1 or more"
         LOCAL_SCALING=$value
         ;;
-      *) die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL, SCALING" ;;
+      ENVIRONMENT)
+        valid_environment "$value" ||
+          die "$LOCAL_ENV line $n: ENVIRONMENT must be production or development"
+        LOCAL_ENVIRONMENT=$value
+        ;;
+      *)
+        die "$LOCAL_ENV line $n: $key isn't one of PROJECT, REGION, NAME, PUBLIC_URL, SCALING," \
+          "ENVIRONMENT"
+        ;;
     esac
   done <"$LOCAL_ENV"
   # Said every time, so a default never acts on a project unnoticed.
   [[ -z $used ]] || echo "Using $used from $LOCAL_ENV: project $PROJECT, region $REGION." >&2
 }
 
-# Reads --project, --region, --name and --help; anything else is left in ARGS. Missing ones
-# come from local.env, if it has them.
+# Reads --project, --region, --name, --env-file and --help; anything else is left in ARGS.
+# Missing ones come from local.env (or --env-file's file), if it has them.
 common_args() {
+  local named=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --project) PROJECT=${2:?--project needs a value}; shift 2 ;;
       --region) REGION=${2:?--region needs a value}; shift 2 ;;
       --name) NAME=${2:?--name needs a value}; shift 2 ;;
+      --env-file) LOCAL_ENV=${2:?--env-file needs a file}; named=1; shift 2 ;;
       -h | --help) usage; exit 0 ;;
       *) ARGS+=("$1"); shift ;;
     esac
   done
+  # A file asked for by name must be there: without it, the defaults would quietly be another
+  # deployment's, or none.
+  [[ -z $named || -f $LOCAL_ENV ]] || die "no file $LOCAL_ENV (--env-file)"
   read_local_env
   NAME=${NAME:-terminator}
   [[ -n $PROJECT ]] || die "--project is required, or PROJECT= in $LOCAL_ENV (usage: $0 --help)"

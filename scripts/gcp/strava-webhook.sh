@@ -20,6 +20,7 @@ usage() {
 Usage: $0 --project PROJECT --region REGION [options]
 
   --name NAME        prefix of every resource (default: terminator)
+  --env-file FILE    defaults from FILE instead of scripts/gcp/local.env
   --public-url URL   the address people use, if not the run.app one (as given to
                      deploy.sh; default: PUBLIC_URL= in local.env)
   --off              unsubscribe, and turn the webhook off (with auto scaling, the API then

@@ -20,7 +20,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
   cat <<EOF
-Usage: $0 --project PROJECT --region REGION [--name NAME] [KEY=VALUE ...] [options]
+Usage: $0 --project PROJECT --region REGION [--name NAME] [--env-file FILE] [KEY=VALUE ...] [options]
 
   KEY=VALUE            set a setting (on the API and worker together)
   --remove KEY         remove a setting

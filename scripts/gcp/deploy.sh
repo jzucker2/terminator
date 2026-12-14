@@ -5,6 +5,11 @@
 #
 #   scripts/gcp/deploy.sh --project my-project --region us-central1 --version 0.25.0
 #
+# A development deployment runs a commit's image instead (master's, or a branch's: the Docker
+# workflow pushes sha-<commit> for each), marked as such:
+#
+#   scripts/gcp/deploy.sh --env-file scripts/gcp/dev.env --tag sha-1a2b3c4 --environment development
+#
 # Settings you add yourself (settings.sh) are kept: it only sets the ones it owns.
 # Guide: https://jzucker2.github.io/terminator/deploy/google-cloud/
 
@@ -14,10 +19,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
   cat <<EOF
-Usage: $0 --project PROJECT --region REGION --version VERSION [options]
+Usage: $0 --project PROJECT --region REGION (--version VERSION | --tag TAG) [options]
 
   --name NAME               prefix of every resource (default: terminator)
+  --env-file FILE           defaults from FILE instead of scripts/gcp/local.env
   --version VERSION         the release to run, e.g. 0.25.0
+  --tag sha-COMMIT          instead of --version: a commit's image, e.g. sha-1a2b3c4 (master's,
+                            or a branch's once the Docker workflow has run on it), for a
+                            development deployment
+  --environment ENV         production, or development: the app says it's a development server
+                            on every page, and asks search engines not to index it (default:
+                            ENVIRONMENT= in the env file, else production). Set every deploy
   --public-url URL          the address people use, if not the run.app one (a custom domain;
                             default: PUBLIC_URL= in local.env)
   --scaling auto|N          the API's instances: N, always (Cloud Run's manual scaling; 1 if
@@ -35,6 +47,8 @@ EOF
 }
 
 VERSION=""
+TAG=""
+ENVIRONMENT=""
 PUBLIC_URL=""
 MIN_INSTANCES=""
 MAX_INSTANCES=""
@@ -46,6 +60,8 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION=${2:?}; shift 2 ;;
+    --tag) TAG=${2:?}; shift 2 ;;
+    --environment) ENVIRONMENT=${2:?}; shift 2 ;;
     --public-url) PUBLIC_URL=${2:?}; shift 2 ;;
     --min-instances) MIN_INSTANCES=${2:?}; shift 2 ;;
     --max-instances) MAX_INSTANCES=${2:?}; shift 2 ;;
@@ -55,7 +71,25 @@ while [[ $# -gt 0 ]]; do
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
-[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must be a release, like 0.25.0"
+if [[ -n $TAG ]]; then
+  [[ -z $VERSION ]] || die "--version or --tag, not both"
+  # Only a commit's tag: it names one image for good, where latest moves (and a registry
+  # proxying ghcr.io may keep an older latest for a while).
+  [[ $TAG =~ ^sha-[0-9a-f]{7,40}$ ]] || die "--tag must be a commit's image, like sha-1a2b3c4"
+else
+  [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must be a release, like 0.25.0"
+fi
+if [[ -z $ENVIRONMENT && -n $LOCAL_ENVIRONMENT ]]; then
+  ENVIRONMENT=$LOCAL_ENVIRONMENT
+  echo "Using environment $ENVIRONMENT from $LOCAL_ENV." >&2
+fi
+ENVIRONMENT=${ENVIRONMENT:-production}
+valid_environment "$ENVIRONMENT" || die "--environment must be production or development"
+# What's deployed, for the messages: the release, or the commit's tag.
+RUNS=${TAG:-$VERSION}
+[[ -z $TAG || $ENVIRONMENT == development ]] ||
+  echo "warning: $TAG isn't a release, and this deploys it as production" \
+    "(--environment development for a development deployment)" >&2
 for count in "$MIN_INSTANCES" "$MAX_INSTANCES"; do
   [[ -z $count || $count =~ ^[0-9]+$ ]] || die "--min-instances and --max-instances are numbers"
 done
@@ -69,7 +103,7 @@ fi
 [[ $SCALING == auto || -z $SCALING ]] || [[ -z $MIN_INSTANCES && -z $MAX_INSTANCES ]] ||
   die "--min-instances and --max-instances are for --scaling auto, not a fixed number"
 
-IMAGE=$(image "$VERSION")
+IMAGE=$(image "$RUNS")
 CONNECTION=$(gq sql instances describe "$SQL" --format="value(connectionName)") ||
   die "no Cloud SQL instance $SQL: run setup.sh first"
 for setting in "${SECRET_SETTINGS[@]}"; do
@@ -89,7 +123,7 @@ PUBLIC_URL=$(public_url)
 
 # The settings this script owns, set on every deploy. Cloud Run's front end is the only way in,
 # and connects from a link-local address: trust its X-Forwarded-For and -Proto.
-ENV="ENVIRONMENT=production,SECURE_COOKIES=true,FORWARDED_ALLOW_IPS=169.254.0.0/16"
+ENV="ENVIRONMENT=$ENVIRONMENT,SECURE_COOKIES=true,FORWARDED_ALLOW_IPS=169.254.0.0/16"
 ENV+=",STRAVA_REDIRECT_URI=$PUBLIC_URL/api/v1/strava/callback"
 # A run.app address is public from the start: sign-ups by invite, unless you change it later.
 [[ -n $NEW_SERVICE ]] && ENV+=",SIGNUPS=invite"
@@ -117,7 +151,7 @@ if [[ -n $NEW_SERVICE && -z $MAX_INSTANCES && ( -z $SCALING || $SCALING == auto 
 fi
 VPC=(--network=default --subnet=default --vpc-egress=private-ranges-only)
 
-echo "== Migrations: job $MIGRATE_JOB ($VERSION)"
+echo "== Migrations: job $MIGRATE_JOB ($RUNS)"
 # Before the new version serves anything, as `migrate` does in the compose stack. Its settings
 # are set whole each time: alembic needs only these.
 g run jobs deploy "$MIGRATE_JOB" --region="$REGION" --image="$IMAGE" "${DATA[@]}" \
@@ -146,7 +180,7 @@ g run worker-pools deploy "$WORKER" --region="$REGION" --image="$IMAGE" "${DATA[
 
 cat <<EOF
 
-Deployed $VERSION: $PUBLIC_URL
+Deployed $RUNS ($ENVIRONMENT): $PUBLIC_URL
 
 The first time:
 - In https://www.strava.com/settings/api, set "Authorization Callback Domain" to
@@ -154,3 +188,11 @@ The first time:
 - Create your account: scripts/gcp/superuser.sh --project $PROJECT --region $REGION \\
     --name $NAME --email you@example.com
 EOF
+if [[ $ENVIRONMENT == development ]]; then
+  cat <<EOF
+
+A development deployment: give it its own Strava API application (setup.sh's
+--strava-client-id), never production's, whose callback domain and webhook it would take.
+See "A development deployment" in docs/deploy/google-cloud.md.
+EOF
+fi

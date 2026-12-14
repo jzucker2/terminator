@@ -29,3 +29,5 @@ docs/_extra/
 .image-scan/
 # the Google Cloud scripts' defaults (scripts/gcp/local.env.example)
 scripts/gcp/local.env
+# and any other deployment's (--env-file scripts/gcp/dev.env)
+scripts/gcp/*.env

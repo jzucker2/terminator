@@ -210,6 +210,8 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .scroll { overflow-x: auto; }
 
 .flash { padding: 0.6rem 0.9rem; border-radius: 8px; margin: 0 0 1rem; }
+/* A development server (ENVIRONMENT=development), above everything on every page. */
+.dev-banner { margin: 0; padding: 0.4rem 1rem; text-align: center; font-size: 0.9rem; background: var(--admin-bg); color: var(--text); border-bottom: 2px solid var(--admin); }
 .flash.ok { background: var(--ok-bg); color: var(--ok-text); }
 .flash.error { background: var(--error-bg); color: var(--error-text); }
 .flash ul { margin: 0; padding-left: 1.2rem; }

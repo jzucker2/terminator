@@ -19,6 +19,7 @@ usage() {
 Usage: $0 --project PROJECT --region REGION [options]
 
   --name NAME              prefix of every resource (default: terminator)
+  --env-file FILE          defaults from FILE instead of scripts/gcp/local.env
   --sql-tier TIER          Cloud SQL machine (default: db-g1-small; db-f1-micro is cheaper,
                            with fewer connections)
   --redis-size GB          Memorystore size (default: 1)

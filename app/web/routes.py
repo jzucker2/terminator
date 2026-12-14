@@ -481,6 +481,8 @@ def render(
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
+            # A development server (ENVIRONMENT=development): base.html says so on every page.
+            "development": settings.environment == "development",
             "signups": settings.signups,
             "version": get_version(),
             **context,

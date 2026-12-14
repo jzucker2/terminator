@@ -16,7 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
   cat <<EOF
-Usage: $0 --project PROJECT --region REGION --email EMAIL [--name NAME]
+Usage: $0 --project PROJECT --region REGION --email EMAIL [--name NAME] [--env-file FILE]
 EOF
 }
 

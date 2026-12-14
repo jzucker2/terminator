@@ -472,7 +472,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `tests/fake_gcloud.py`, so the first-run tests check `exists` matches it. Read a secret's value strictly
   too (`secret_value`, `secret_differs`). They never change gcloud's configuration, and take the
   project and region as arguments or from the gitignored `scripts/gcp/local.env` (read, never
-  sourced; arguments win). Test changes in `tests/test_gcp_scripts.py`, against
+  sourced; arguments win), or another deployment's file named with `--env-file` (a development
+  one's: `deploy.sh --tag`, `ENVIRONMENT=development`). Test changes in `tests/test_gcp_scripts.py`, against
   `tests/fake_gcloud.py` (extend the fake for new commands; never call Google Cloud), and with
   gcloud installed run `GCLOUD_HELP_CHECK=1 uv run pytest tests/test_gcp_scripts.py`, which
   checks every command and flag against gcloud's own help. A new setting that's a secret the app
