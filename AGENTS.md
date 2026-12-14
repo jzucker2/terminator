@@ -240,13 +240,16 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Push notifications** (`services/push.py`, `services/apns.py`): a follow-up job per new
   activity (`push-<activity id>`, `PUSH_LIMIT`, `PUSH_RETRY`) for users who turned on
   `notify_new_activities`, checked again when it runs (APNs set up, the `push_enabled` switch,
-  the user's choices, `missing` unless `notify_always`). Every request goes through
+  the user's choices, `missing` unless `notify_always`). One kind of action per notification
+  (a text field swallows buttons beside it): a run gets two, shoes and rename, each with its
+  own category and collapse id (`<activity id>:shoes`). Every request goes through
   `apns.send`; never log a device token or the URL (it holds the token), and never pass on
   httpx's errors. The provider token is one per `WINDOW_S` (40 minutes), stored in Redis with
   SET NX, encrypted, and used by every process (the worker forks per job, and Apple refuses
   one renewed more often than every 20 minutes): never make one on the spot to retry. A new
   activity's job waits for its details job (`after=`), for Garmin's attribution. A device token Apple doesn't know
-  is dropped (`unregistered`); a refused key (`auth_failed`) isn't retried. The payload
+  is dropped (`unregistered`); a refused key (`auth_failed`) isn't retried, and stops the job
+  sending anything more (the next send would make a new provider token on the spot). The payload
   (`terminator`, `PAYLOAD_VERSION`) is the iOS app's contract, specified in
   docs/push-notifications.md: bump the version for a change that could break the app, and keep
   the page in step. Actions call the usual edit endpoints; there are no notification-only

@@ -1,8 +1,8 @@
 # Push notifications
 
 When a new run, workout or yoga session arrives, the phone app can get a notification with
-actions on it. For a run you can pick its shoes or rename it. For a workout you pick one of your
-name presets. For yoga you rename it. They go through Apple's push service (APNs) to the
+actions on it. A run gets two: one to pick its shoes, and one to rename it. For a workout you
+pick one of your name presets. For yoga you rename it. They go through Apple's push service (APNs) to the
 [phone app devices](accounts.md#phone-app-devices) of users who turn them on.
 
 The server side is done; the iOS app isn't written yet. [For the phone app](#for-the-phone-app)
@@ -67,17 +67,22 @@ them.
 
 ## What each sport gets
 
-| Sport types | Offers | Counts as missing |
-| --- | --- | --- |
-| Run, TrailRun, VirtualRun | Its shoes (your active running gear, the default first) and a new name | No shoes; your default shoes (Strava's primary, which Strava puts on by itself, or the default you set here); or still named as Strava names new ones ("Morning Run") |
-| Workout, WeightTraining | Your [name presets](web-gui.md) for that sport type; picking one renames it to the preset | Not named with a preset |
-| Yoga | A new name | Still named as Strava names new ones |
+| Sport types | Notification | Offers | Sent when |
+| --- | --- | --- | --- |
+| Run, TrailRun, VirtualRun | Shoes (`terminator.run.shoes`) | Its shoes (your active running gear, the default first) | It has no shoes, or your default ones (Strava's primary, which Strava puts on by itself, or the default you set here) |
+| Run, TrailRun, VirtualRun | Name (`terminator.run.rename`) | A new name | It's still named as Strava names new ones ("Morning Run") |
+| Workout, WeightTraining | `terminator.workout` | Your [name presets](web-gui.md) for that sport type; picking one renames it to the preset | It isn't named with a preset |
+| Yoga | `terminator.yoga` | A new name | It's still named as Strava names new ones |
+
+With `notify_always`, each is sent whether something is missing or not, so a run gets both
+(the shoes one only when there are shoes to offer: see below). A run's shoes and name come in two notifications because iOS shows one kind of action
+well on a notification: a text field for the name would swallow the list of shoes beside it.
 
 Other sports get none. Picking shoes edits the activity on Strava, so it needs the
-`activity:write` permission. Without it a run offers only a new name, and the rename happens
-here only. A workout whose sport type has no presets gets no notification. Strava's names are
-recognised in English only ("Morning", "Lunch", "Afternoon", "Evening", "Night", then the
-sport).
+`activity:write` permission. Without it a run gets no shoes notification, and a rename from
+its name notification happens here only. A workout whose sport type has no presets gets no
+notification. Strava's names are recognised in English only ("Morning", "Lunch", "Afternoon",
+"Evening", "Night", then the sport).
 
 Runs and workouts never get each other's actions: runs don't get presets.
 
@@ -98,20 +103,22 @@ answers `409` without a push token, and `503` while the server can't send notifi
 
 ### The payload
 
+A new run with no shoes and Strava's name gets these two, the shoes first. The shoes:
+
 ```json
 {
   "aps": {
     "alert": {
       "title": "Morning Run",
       "subtitle": "Garmin Forerunner 265",
-      "body": "Pick the shoes or rename it."
+      "body": "Which shoes did you wear?"
     },
-    "category": "terminator.run",
+    "category": "terminator.run.shoes",
     "sound": "default",
     "thread-id": "terminator.activities"
   },
   "terminator": {
-    "v": 1,
+    "v": 2,
     "event": "activity.created",
     "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
     "sport_type": "Run",
@@ -120,43 +127,81 @@ answers `409` without a push token, and `503` while the server can't send notifi
     "shoes": [
       {"id": "g12345", "name": "Pegasus 41", "current": true},
       {"id": "g67890", "name": "Vaporfly 3", "current": false}
-    ],
+    ]
+  }
+}
+```
+
+And the name:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Morning Run",
+      "subtitle": "Garmin Forerunner 265",
+      "body": "Give it a name?"
+    },
+    "category": "terminator.run.rename",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "activity.created",
+    "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
+    "sport_type": "Run",
+    "missing": ["shoes", "name"],
+    "rename_on_strava": true,
     "rename": true
   }
 }
 ```
 
-- `aps.category` is `terminator.run`, `terminator.workout`, `terminator.yoga` or
-  `terminator.test`.
+- `aps.category` is `terminator.run.shoes`, `terminator.run.rename`, `terminator.workout`,
+  `terminator.yoga` or `terminator.test`. Each has one kind of action.
 - `subtitle` is there only for activities recorded on a Garmin device: Garmin requires that
   attribution wherever its data is shown.
 - `terminator.v` is the payload's version. It goes up only for changes that could break the
-  app. New keys may appear at any time; ignore the ones you don't know.
-- `missing` lists what's missing (`shoes`, `name`, `preset`). It's empty when the user asked
-  for every activity and nothing was.
-- Only what's offered is there:
-  - `shoes`: at most 6, the current one marked;
-  - `rename: true`;
-  - `presets`: at most 8 names, in the user's order.
+  app. New keys may appear at any time; ignore the ones you don't know. Version 2 (0.43.0)
+  split a run's single `terminator.run` notification, which had both the shoes and the rename,
+  into `terminator.run.shoes` and `terminator.run.rename`.
+- `missing` lists everything missing from the activity (`shoes`, `name`, `preset`), not only
+  what this notification offers. It's empty when the user asked for every activity and nothing
+  was.
+- Only what this notification offers is there:
+  - `shoes` (`terminator.run.shoes`): at most 6, the current one marked;
+  - `rename: true` (`terminator.run.rename`, `terminator.yoga`);
+  - `presets` (`terminator.workout`): at most 8 names, in the user's order.
 - The whole payload stays under Apple's 4 KB limit: if long names would take it over, the last
   presets or shoes are left out.
-- Each activity's notification has the activity's id as its collapse id, so a resend replaces
-  the earlier one rather than adding another. It expires after a day if the phone can't be
+- Each notification has a collapse id, so a resend replaces the earlier one rather than adding
+  another: the activity's id for a workout or yoga, and the activity's id followed by `:shoes`
+  or `:rename` for a run's two, so neither replaces the other. Both of a run's share the
+  `thread-id`, so they're grouped together. Each expires after a day if the phone can't be
   reached.
 
 ### Actions
 
 The shoes and presets are different for each user and each notification, so fixed categories
 can't list them. Build the actions from the payload in a **Notification Content Extension**
-(`UNNotificationExtensionCategory` set to the three categories), by setting
-`extensionContext.notificationActions` when it receives the notification. Suggested
-identifiers:
+(`UNNotificationExtensionCategory` set to `terminator.run.shoes` and `terminator.workout`), by
+setting `extensionContext.notificationActions` when it receives the notification. The rename
+is the same every time, so `terminator.run.rename` and `terminator.yoga` can be ordinary
+categories registered at launch, each with the one text input action. Suggested identifiers:
 
-| Action | Identifier | What to call |
-| --- | --- | --- |
-| A shoe | `shoes:<id>` | `PATCH /activities/{activity_id}` `{"gear_id": "<id>"}` |
-| Rename (`UNTextInputNotificationAction`) | `rename` | `POST /activities/{activity_id}/rename` `{"name": "<typed>", "strava": <rename_on_strava>}` |
-| A preset | `preset:<index>` | `POST /activities/{activity_id}/rename` `{"name": "<preset>", "preset": true, "strava": <rename_on_strava>}` |
+| Category | Action | Identifier | What to call |
+| --- | --- | --- | --- |
+| `terminator.run.shoes` | A shoe | `shoes:<id>` | `PATCH /activities/{activity_id}` `{"gear_id": "<id>"}` |
+| `terminator.run.rename`, `terminator.yoga` | Rename (`UNTextInputNotificationAction`) | `rename` | `POST /activities/{activity_id}/rename` `{"name": "<typed>", "strava": <rename_on_strava>}` |
+| `terminator.workout` | A preset | `preset:<index>` | `POST /activities/{activity_id}/rename` `{"name": "<preset>", "preset": true, "strava": <rename_on_strava>}` |
+
+Never put a text input action and a list of buttons on the same notification: that's why a
+run's come in two. After one of a run's is acted on, the other stays until it's acted on or
+dismissed; remove it yourself if you want to
+(`removeDeliveredNotifications(withIdentifiers:)`), for example when the run gets its name
+some other way. A delivered notification's request identifier is its collapse id, so a run's
+other one is `<activity_id>:shoes` or `<activity_id>:rename`.
 
 Handle the response in `userNotificationCenter(_:didReceive:)` without opening the app
 (actions without `.foreground`). Use the login stored in the keychain, refreshing it with
@@ -166,7 +211,8 @@ permission, `422`) changes nothing. Show it on the next launch, not as another n
 
 ## When something fails
 
-Each notification is a job (`push-<activity id>`), queued when a sync or a Strava webhook
+Each activity's notifications are one job (`push-<activity id>`), which sends a run's two
+together, queued when a sync or a Strava webhook
 event stores the activity. One from a sync waits for the activity's [full details](full-details.md)
 job, however that ends, because the details name the device (Garmin's attribution). When it
 runs it checks everything again: the switch, the user's choices, what's missing. At most 4 run
@@ -174,11 +220,11 @@ at once across all users.
 
 | What happens | Result | What then |
 | --- | --- | --- |
-| Apple took it on at least one device | `sent` | Done |
+| Apple took it (either of a run's two) on at least one device | `sent` | Done |
 | Apple doesn't know the token (the app was deleted, or the token belongs to another build) | `unregistered` | The token is dropped from that device |
-| Apple refused the key | `auth_failed` | Not retried: fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
+| Apple refused the key (for any device, either of a run's two) | `auth_failed` | Not retried, even if a device couldn't be reached, and nothing more is sent in that job (other devices, a run's second): sending on would make a new provider token on the spot, which Apple limits. Fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
 | Apple refused the payload | `refused` | Not retried; logged with Apple's reason |
-| APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. A device that already had it gets it again, replacing it |
+| APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. Each of a run's two is tried before that, and the retry sends both again: a device that already had one gets it again, replacing it |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
 
 Requests are signed in with a provider token made from the key. Apple wants it renewed no more

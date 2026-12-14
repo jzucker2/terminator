@@ -213,7 +213,7 @@ def test_an_unreadable_stored_token_is_replaced_for_everyone(fake_apns):
 
 
 async def test_fitting_the_payload_keeps_the_current_shoes(auth_headers):
-    _setup()
+    _setup(always=True)  # its shoes aren't missing
     with sync_session() as s:
         for i in range(6):  # long four-byte names: the shoes alone pass 4 KB
             s.add(
@@ -228,7 +228,7 @@ async def test_fitting_the_payload_keeps_the_current_shoes(auth_headers):
             )
         s.commit()
     activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g85")
-    built = _build(activity_id)
+    built = _one(activity_id, push.Category.run_shoes)
     shoes = built.payload["terminator"]["shoes"]
     assert len(apns.encode(built.payload)) <= apns.PAYLOAD_MAX
     assert [s["id"] for s in shoes if s["current"]] == ["g85"]
@@ -317,37 +317,61 @@ def _build(activity_id: uuid.UUID, can_write: bool = True):
         return push.build(s, user, activity, can_write=can_write)
 
 
+def _one(activity_id: uuid.UUID, category: push.Category, can_write: bool = True):
+    """The activity's notification of `category` (there's one of each at most)."""
+    built = _build(activity_id, can_write)
+    (found,) = [n for n in built if n.category is category]
+    return found
+
+
+def _categories(built) -> list[str]:
+    return built if isinstance(built, str) else [n.category.value for n in built]
+
+
+SHOES, RENAME = "terminator.run.shoes", "terminator.run.rename"
+
+
 @pytest.mark.parametrize(
-    ("extra", "missing"),
+    ("extra", "missing", "categories"),
     [
-        ({"name": "Morning Run"}, ["shoes", "name"]),  # no shoes, Strava's name
-        ({"name": "Tempo", "gear_id": "g1"}, ["shoes"]),  # Strava's primary
-        ({"name": "Tempo", "gear_id": "g2"}, []),
-        ({"name": "Lunch Run", "gear_id": "g2"}, ["name"]),
-        ({"name": "Tempo", "gear_id": "g2", "local_name": "Afternoon Run"}, ["name"]),
+        ({"name": "Morning Run"}, ["shoes", "name"], [SHOES, RENAME]),  # no shoes, Strava's name
+        ({"name": "Tempo", "gear_id": "g1"}, ["shoes"], [SHOES]),  # Strava's primary
+        ({"name": "Tempo", "gear_id": "g2"}, [], "nothing_missing"),
+        ({"name": "Lunch Run", "gear_id": "g2"}, ["name"], [RENAME]),
+        ({"name": "Tempo", "gear_id": "g2", "local_name": "Afternoon Run"}, ["name"], [RENAME]),
     ],
 )
-async def test_what_a_run_is_missing(auth_headers, extra, missing):
+async def test_what_a_run_is_missing(auth_headers, extra, missing, categories):
+    """A run's shoes and name come in a notification each: one kind of action on each."""
     _setup()
     activity_id = _add(_user_id(), 1, START, sport_type="Run", **extra)
     built = _build(activity_id)
-    if not missing:
-        assert built == "nothing_missing"
+    assert _categories(built) == categories
+    if isinstance(built, str):
         return
-    assert built.category is push.Category.run and built.missing == missing
-    ours = built.payload["terminator"]
-    assert ours["rename"] is True and ours["rename_on_strava"] is True
-    # Active running gear only (no bike), the default first.
-    assert [s["id"] for s in ours["shoes"]] == ["g1", "g2"]
-    assert [s["current"] for s in ours["shoes"]] == [
-        extra.get("gear_id") == "g1",
-        extra.get("gear_id") == "g2",
-    ]
-    assert built.payload["aps"]["category"] == "terminator.run"
+    for notification in built:
+        assert notification.missing == missing
+        ours = notification.payload["terminator"]
+        assert ours["v"] == 2 and ours["missing"] == missing and ours["rename_on_strava"] is True
+        assert notification.payload["aps"]["category"] == notification.category.value
+        if notification.category is push.Category.run_shoes:
+            assert "rename" not in ours
+            assert notification.payload["aps"]["alert"]["body"] == "Which shoes did you wear?"
+            # Active running gear only (no bike), the default first.
+            assert [s["id"] for s in ours["shoes"]] == ["g1", "g2"]
+            assert [s["current"] for s in ours["shoes"]] == [
+                extra.get("gear_id") == "g1",
+                extra.get("gear_id") == "g2",
+            ]
+            assert notification.collapse_id == f"{activity_id}:shoes"
+        else:
+            assert ours["rename"] is True and "shoes" not in ours
+            assert notification.payload["aps"]["alert"]["body"] == "Give it a name?"
+            assert notification.collapse_id == f"{activity_id}:rename"
 
 
 async def test_the_runs_own_shoes_are_always_offered(auth_headers):
-    _setup()
+    _setup(always=True)  # its shoes aren't missing
     with sync_session() as s:
         for i in range(8):  # more than SHOES_MAX, all sorting before "Zoom"
             s.add(
@@ -372,7 +396,7 @@ async def test_the_runs_own_shoes_are_always_offered(auth_headers):
         )
         s.commit()
     activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run", gear_id="g99")
-    shoes = _build(activity_id).payload["terminator"]["shoes"]
+    shoes = _one(activity_id, push.Category.run_shoes).payload["terminator"]["shoes"]
     assert len(shoes) == push.SHOES_MAX
     assert shoes[-1] == {"id": "g99", "name": "Zoom", "current": True}
 
@@ -385,29 +409,49 @@ async def test_our_default_counts_as_the_default_too(auth_headers):
         s.add(g2)
         s.commit()
     activity_id = _add(_user_id(), 1, START, sport_type="TrailRun", name="Hills", gear_id="g2")
-    assert _build(activity_id).missing == ["shoes"]
-    assert [s["id"] for s in _build(activity_id).payload["terminator"]["shoes"]] == ["g2", "g1"]
+    shoes = _one(activity_id, push.Category.run_shoes)
+    assert shoes.missing == ["shoes"] and _categories(_build(activity_id)) == [SHOES]
+    assert [s["id"] for s in shoes.payload["terminator"]["shoes"]] == ["g2", "g1"]
 
 
 async def test_always_notifies_even_when_nothing_is_missing(auth_headers):
     _setup(always=True)
     activity_id = _add(_user_id(), 1, START, sport_type="VirtualRun", name="Zwift", gear_id="g2")
     built = _build(activity_id)
-    assert built.missing == [] and built.payload["aps"]["alert"]["title"] == "Zwift"
+    assert _categories(built) == [SHOES, RENAME]  # both, though nothing's missing
+    assert all(n.missing == [] and n.payload["aps"]["alert"]["title"] == "Zwift" for n in built)
 
 
 async def test_without_write_permission_a_run_offers_only_a_name_here(auth_headers):
     _setup()
     activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
-    ours = _build(activity_id, can_write=False).payload["terminator"]
+    built = _build(activity_id, can_write=False)
+    assert _categories(built) == [RENAME]
+    ours = built[0].payload["terminator"]
     assert "shoes" not in ours and ours["rename"] is True and ours["rename_on_strava"] is False
+    # Even when every activity is wanted, no shoes are offered without it.
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        user.notify_always = True
+        s.add(user)
+        s.commit()
+    assert _categories(_build(activity_id, can_write=False)) == [RENAME]
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        user.notify_always = False
+        s.add(user)
+        s.commit()
+    # Only its shoes missing, and none can be offered: nothing to send.
+    named = _add(_user_id(), 2, START, sport_type="Run", name="Tempo")
+    assert _build(named, can_write=False) == "not_eligible"
 
 
 async def test_a_workout_offers_its_presets(auth_headers):
     _setup()
     user_id = _user_id()
-    built = _build(_add(user_id, 1, START, sport_type="Workout", name="Evening Workout"))
+    (built,) = _build(_add(user_id, 1, START, sport_type="Workout", name="Evening Workout"))
     assert built.category is push.Category.workout and built.missing == ["preset"]
+    assert built.collapse_id == str(built.payload["terminator"]["activity_id"])
     assert built.payload["terminator"]["presets"][0] == "Planks & Abs"
     assert "rename" not in built.payload["terminator"]
     assert built.payload["aps"]["alert"]["body"] == "Which workout was it?"
@@ -426,8 +470,9 @@ async def test_a_workout_offers_its_presets(auth_headers):
 async def test_yoga_offers_a_name_and_other_sports_get_nothing(auth_headers):
     _setup()
     user_id = _user_id()
-    built = _build(_add(user_id, 1, START, sport_type="Yoga", name="Morning Yoga"))
+    (built,) = _build(_add(user_id, 1, START, sport_type="Yoga", name="Morning Yoga"))
     assert built.category is push.Category.yoga and built.missing == ["name"]
+    assert built.payload["terminator"]["rename"] is True
     assert _build(_add(user_id, 2, START, sport_type="Yoga", name="Flow")) == "nothing_missing"
     assert _build(_add(user_id, 3, START, sport_type="Ride", name="Morning Ride")) == (
         "not_eligible"
@@ -444,7 +489,9 @@ async def test_garmin_attribution_is_on_the_notification(auth_headers):
         name="Morning Run",
         device_name="Garmin Forerunner 265",
     )
-    assert _build(activity_id).payload["aps"]["alert"]["subtitle"] == "Garmin Forerunner 265"
+    built = _build(activity_id)
+    assert len(built) == 2  # on both of a run's
+    assert all(n.payload["aps"]["alert"]["subtitle"] == "Garmin Forerunner 265" for n in built)
 
 
 async def test_long_presets_are_dropped_to_fit_apples_limit(auth_headers):
@@ -455,7 +502,7 @@ async def test_long_presets_are_dropped_to_fit_apples_limit(auth_headers):
         user.name_presets = {"Workout": [f"{i} " + "🏋" * 250 for i in range(8)]}
         s.add(user)
         s.commit()
-    built = _build(_add(_user_id(), 1, START, sport_type="Workout", name="Night Workout"))
+    (built,) = _build(_add(_user_id(), 1, START, sport_type="Workout", name="Night Workout"))
     assert len(apns.encode(built.payload)) <= apns.PAYLOAD_MAX
     assert 1 <= len(built.payload["terminator"]["presets"]) < 8
 
@@ -472,11 +519,20 @@ def _new(**extra) -> uuid.UUID:
 async def test_a_new_run_notifies_the_phone(auth_headers, fake_apns, in_worker, queue):
     _setup()
     activity_id = _new(sport_type="Run", name="Morning Run")
-    (body,) = fake_apns.bodies()
-    assert body["terminator"]["activity_id"] == str(activity_id)
-    assert body["terminator"]["missing"] == ["shoes", "name"]
-    assert fake_apns.requests[0].headers["apns-collapse-id"] == str(activity_id)
-    assert _count(queue, "sent") == 1
+    shoes, rename = fake_apns.bodies()  # two notifications, the shoes first
+    assert (shoes["aps"]["category"], rename["aps"]["category"]) == (SHOES, RENAME)
+    assert "shoes" in shoes["terminator"] and "rename" not in shoes["terminator"]
+    assert rename["terminator"]["rename"] is True and "shoes" not in rename["terminator"]
+    for body in (shoes, rename):
+        assert body["terminator"]["activity_id"] == str(activity_id)
+        assert body["terminator"]["missing"] == ["shoes", "name"]
+        assert body["aps"]["thread-id"] == push.THREAD
+    # Collapse ids of their own: neither replaces the other.
+    assert [r.headers["apns-collapse-id"] for r in fake_apns.requests] == [
+        f"{activity_id}:shoes",
+        f"{activity_id}:rename",
+    ]
+    assert _count(queue, "sent") == 1  # one job, counted once
 
 
 async def test_a_notification_waits_for_the_activitys_details(auth_headers, fake_apns, monkeypatch):
@@ -560,16 +616,61 @@ async def test_every_device_gets_one_and_a_failure_is_retried(auth_headers, fake
         )
         s.commit()
     activity_id = _add(_user_id(), 1, START, name="Morning Run")
+    # The shoes reach the phone but not the iPad; the rename reaches both.
     fake_apns.answers = [(200, None), (503, "ServiceUnavailable")]
     with pytest.raises(apns.ApnsUnavailableError):
         followups.send_push(str(activity_id))
-    assert len(fake_apns.requests) == 2
+    assert len(fake_apns.requests) == 4  # both notifications were tried on both devices
     assert {str(r.url).split("/")[2] for r in fake_apns.requests} == {
         "api.push.apple.com",
         "api.sandbox.push.apple.com",
     }
     assert _count(queue, "unavailable") == 1
     assert followups.send_push(str(activity_id)) == "sent"
+
+
+async def test_a_refused_key_stops_a_runs_second_notification(auth_headers, fake_apns, queue):
+    _setup()
+    activity_id = _add(_user_id(), 1, START, name="Morning Run")  # both missing: two to send
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 1  # the rename wasn't tried with a refused key
+    # Refused on the second, after the first went: still counted as a refused key.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(200, None), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 2
+    # One that couldn't be reached and then a refused key: no retry, which would remake the
+    # refused token; the key needs fixing.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(503, "ServiceUnavailable"), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+
+
+async def test_a_refused_key_stops_the_other_devices_too(auth_headers, fake_apns, queue):
+    """Sending on to the next device would make a new provider token on the spot."""
+    _setup()
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=_user_id(),
+                name="iPad",
+                platform="ios",
+                push_token=OTHER_TOKEN,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+    # Only the name missing: one notification, to two devices.
+    activity_id = _add(_user_id(), 1, START, name="Lunch Run", gear_id="g2")
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 1
+    # Even after another device took it, a refused key is what's counted.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(200, None), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 2
 
 
 async def test_results_are_counted(auth_headers, fake_apns, queue, in_worker):

@@ -100,6 +100,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A run's shoes and name in separate notifications** (0.43.0): a new run gets one
+  notification to pick its shoes (`terminator.run.shoes`) and another to rename it
+  (`terminator.run.rename`), each sent when that's missing, since a text field swallows a
+  list of buttons on the same notification. The payload is version 2
+  ([Push notifications](push-notifications.md#the-payload)).
 - [x] **Made-up data for a development server** (0.42.0): `python -m app.cli seed` (`make
   seed`, `scripts/gcp/seed.sh`) makes a new account full of plausible activities, gear,
   measurements and daily totals, without Strava, so a
