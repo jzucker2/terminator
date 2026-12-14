@@ -517,7 +517,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   identifier, sensible range in SI), so a new kind is an entry there and a row in the table in
   docs/apple-health.md, never a migration. Values are stored in SI (kg, m, fractions 0 to 1);
   uploads say their unit (`UNITS`) and the GUI shows and takes the user's (`measurement_unit`).
-  An upload replaces samples by `(user_id, sample_id)`, refuses bad samples one by one, and is
+  An upload replaces samples by `(user_id, sample_id)`; one added by hand with a `client_id` is
+  found again by `(user_id, client_id)` (a retry gets it back, `200`). An upload refuses bad samples one by one, and is
   counted by `apple_health_events` (counts by result only, never values or kinds). Health data,
   like injuries: only for their user, never in webhooks. Step counts and other per-day totals
   are a different shape: `apple_health_daily` (a value per user, `DailyKind` and day, kinds in

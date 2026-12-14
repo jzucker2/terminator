@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.api.deps import CurrentUser, SessionDep, login_or_api_key
 from app.core import apple_health_events
@@ -91,17 +91,27 @@ async def list_measurements(
     )
 
 
-@router.post("/measurements", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/measurements",
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"description": "Added before, with this `client_id`: that one, unchanged"}},
+)
 async def add_measurement(
-    body: MeasurementCreate, session: SessionDep, user: CurrentUser
+    body: MeasurementCreate, session: SessionDep, user: CurrentUser, response: Response
 ) -> MeasurementPublic:
     """Add a measurement by hand: its `kind`, `value` in `unit` (one of the kind's; its stored
     unit if left out) and `measured_at` (now if left out). 422 if it's outside the kind's
-    range or in the future."""
+    range or in the future.
+
+    `client_id` (optional, up to 100 characters) makes it safe to send again: give each new
+    measurement its own, and send the same one on a retry. If you have a measurement with it
+    already, that one is returned with 200 and nothing is stored, whatever the rest says."""
     try:
-        row = await apple_health.add(session, user.id, body)
+        row, new = await apple_health.add(session, user.id, body)
     except apple_health.MeasurementError as error:
         raise _refused(error) from None
+    if not new:
+        response.status_code = status.HTTP_200_OK
     return apple_health.public(row)
 
 
