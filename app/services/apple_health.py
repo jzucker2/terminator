@@ -272,6 +272,13 @@ async def add(
     ):
         return found, False
     if await count(session, user_id) >= MAX_PER_USER:
+        # A copy sent at the same moment may have been stored since the look above, and be
+        # what's counted: a retry gets it back, never a refusal. (The other checks see only
+        # this request's values, which the stored copy passed already.)
+        if body.client_id is not None and (
+            found := await _by_client_id(session, user_id, body.client_id)
+        ):
+            return found, False
         raise MeasurementError(f"You have {MAX_PER_USER:,} measurements: delete some first.")
     values = {
         "id": uuid.uuid4(),

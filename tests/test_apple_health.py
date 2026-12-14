@@ -329,6 +329,26 @@ async def test_two_copies_at_once_store_one(client, auth_headers, monkeypatch):
     assert len(_rows()) == 1
 
 
+async def test_two_copies_at_once_at_the_limit_store_one(client, auth_headers, monkeypatch):
+    """At the limit, a copy that missed the other on its first look (it hadn't committed yet)
+    counts it, and gets it back rather than a refusal (Bugbot on #49)."""
+    first = await _add(client, auth_headers, client_id=CLIENT_ID)
+    monkeypatch.setattr(apple_health, "MAX_PER_USER", 1)  # the first copy fills it
+    missed = []
+
+    async def not_yet(*args, **kwargs):
+        if not missed:
+            missed.append(True)
+            return None
+        return await real(*args, **kwargs)
+
+    real = apple_health._by_client_id
+    monkeypatch.setattr(apple_health, "_by_client_id", not_yet)
+    again = await _add(client, auth_headers, client_id=CLIENT_ID)
+    assert again.status_code == 200 and again.json()["id"] == first.json()["id"]
+    assert len(_rows()) == 1
+
+
 async def test_client_ids_are_per_user(app, client, auth_headers):
     await _add(client, auth_headers, client_id=CLIENT_ID)
     async with await other_client(app) as other:
