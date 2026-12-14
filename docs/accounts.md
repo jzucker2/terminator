@@ -174,6 +174,10 @@ do. The code:
 - is kept only as a hash, in Redis, until it's used or runs out; the page showing it isn't
   cached.
 
+The QR code sends the phone to the address you opened Settings at, so open it at one the phone
+can reach too: on a development stack, the computer's address on your network
+(`http://192.168.1.20:8847`), not `localhost`, which on the phone is the phone itself.
+
 **For the app** (this is its contract with the server). The QR code holds a link:
 
 ```text
