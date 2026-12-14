@@ -628,6 +628,37 @@ async def test_a_refused_key_stops_a_runs_second_notification(auth_headers, fake
     fake_apns.answers = [(200, None), (403, "InvalidProviderToken")]
     assert followups.send_push(str(activity_id)) == "auth_failed"
     assert len(fake_apns.requests) == 2
+    # One that couldn't be reached and then a refused key: no retry, which would remake the
+    # refused token; the key needs fixing.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(503, "ServiceUnavailable"), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+
+
+async def test_a_refused_key_stops_the_other_devices_too(auth_headers, fake_apns, queue):
+    """Sending on to the next device would make a new provider token on the spot."""
+    _setup()
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=_user_id(),
+                name="iPad",
+                platform="ios",
+                push_token=OTHER_TOKEN,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+    # Only the name missing: one notification, to two devices.
+    activity_id = _add(_user_id(), 1, START, name="Lunch Run", gear_id="g2")
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 1
+    # Even after another device took it, a refused key is what's counted.
+    fake_apns.requests.clear()
+    fake_apns.answers = [(200, None), (403, "InvalidProviderToken")]
+    assert followups.send_push(str(activity_id)) == "auth_failed"
+    assert len(fake_apns.requests) == 2
 
 
 async def test_results_are_counted(auth_headers, fake_apns, queue, in_worker):

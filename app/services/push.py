@@ -333,10 +333,12 @@ def deliver(
     payload: dict[str, Any],
     collapse_id: str | None,
 ) -> str:
-    """Send to each device. Returns the job's result: `sent` if any device took it, else what
-    Apple said (auth_failed before refused before unregistered). Raises
-    ApnsUnavailableError, after trying every device, if any couldn't be reached, so the job
-    retries (a device that took it gets it again, replacing it: same collapse id)."""
+    """Send to each device. Returns the job's result: `auth_failed` as soon as Apple refuses the
+    key (no other device is tried: that would make a new provider token on the spot, which
+    Apple limits, and retrying won't fix the settings), else `sent` if any device took it,
+    else what Apple said (refused before unregistered). Raises ApnsUnavailableError, after
+    trying every device, if any couldn't be reached, so the job retries (a device that took
+    it gets it again, replacing it: same collapse id)."""
     answers: list[apns.Result] = []
     unavailable: apns.ApnsUnavailableError | None = None
     with apns.new_client() as client:
@@ -356,6 +358,8 @@ def deliver(
             except apns.ApnsUnavailableError as e:
                 unavailable = e
                 continue
+            if answer.result is apns.Result.auth_failed:
+                return answer.result.value
             if answer.result is apns.Result.unregistered:
                 _forget(session, device, token)
             answers.append(answer.result)
@@ -365,7 +369,7 @@ def deliver(
         return "sent"
     if unavailable is not None:
         raise unavailable
-    for result in (apns.Result.auth_failed, apns.Result.refused, apns.Result.unregistered):
+    for result in (apns.Result.refused, apns.Result.unregistered):
         if result in answers:
             return result.value
     return "no_device"
@@ -415,16 +419,19 @@ def notify_new_activity(
             result=result,
         )
         if result == apns.Result.auth_failed:
-            break  # Apple refused the key: the next would be refused too (and remake the token)
+            # Apple refused the key: nothing more is sent (the next would make a new provider
+            # token on the spot), and no retry, even if one couldn't be reached: it won't fix
+            # the settings.
+            return result
     if unavailable is not None:
         raise unavailable
     return _overall(results)
 
 
 def _overall(results: list[str]) -> str:
-    """One result for the job: `auth_failed` if Apple refused the key for any (an operator must
-    fix it, and the alert counts on it), else `sent` if any went, else as `deliver` ranks them."""
-    for result in ("auth_failed", "sent", "refused", "unregistered"):
+    """One result for the job (Apple refusing the key returns before this): `sent` if any
+    went, else as `deliver` ranks them."""
+    for result in ("sent", "refused", "unregistered"):
         if result in results:
             return result
     return results[0] if results else "no_device"
