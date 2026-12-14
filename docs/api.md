@@ -32,6 +32,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | Endpoint | What it does |
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
+| `POST /auth/device-login`, `POST /auth/device-pair` | The phone app's login, with a password or a QR code's pairing code: tokens tied to a device (see [Phone app devices](accounts.md#phone-app-devices) and [Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)) |
 | `GET /users/me` | Current user |
 | `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification (see [Phone app devices](accounts.md#phone-app-devices)) |

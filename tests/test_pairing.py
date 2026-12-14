@@ -1,0 +1,164 @@
+"""Logging the phone app in with a QR code (services/pairing.py): Settings shows one after the
+password again, and POST /auth/device-pair turns its code into device tokens, once, in time,
+while the user's logins are those of then."""
+
+import re
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from app.services import pairing
+from tests.test_web import PASSWORD, csrf, signup
+
+API = "/api/v1"
+DEVICE = {"name": "Ada's iPhone", "platform": "ios", "app_version": "1.0"}
+
+
+async def _show_qr(client, password: str = PASSWORD):
+    return await client.post(
+        "/settings/devices/pair", data={"password": password, "csrf": csrf(client)}
+    )
+
+
+async def _code(client) -> str:
+    r = await _show_qr(client)
+    assert r.status_code == 200, r.text
+    found = re.search(r'<p class="pairing-code"><code>([0-9A-Z-]+)</code>', r.text)
+    assert found
+    return found.group(1)
+
+
+async def _pair(client, code: str):
+    return await client.post(f"{API}/auth/device-pair", json={"code": code, "device": DEVICE})
+
+
+async def test_settings_shows_a_qr_code_that_logs_the_phone_in(client):
+    await signup(client)
+    r = await _show_qr(client)
+    assert r.status_code == 200
+    assert r.headers["Cache-Control"] == "no-store"  # shown once
+    assert re.search(r'<svg [^>]*class="qr"', r.text) and "<title>QR code: scan it" in r.text
+    assert "works <strong>once</strong>, for <strong>5 minutes</strong>" in r.text
+    code = re.search(r'<p class="pairing-code"><code>([0-9A-Z-]+)</code>', r.text).group(1)
+    assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}", code)
+
+    r = await _pair(client, code.lower().replace("-", " "))  # as typed: case, spaces
+    assert r.status_code == 201, r.text
+    body = r.json()
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    devices = (await client.get(f"{API}/devices", headers=headers)).json()
+    assert [(d["id"], d["name"], d["current"]) for d in devices] == [
+        (body["device_id"], "Ada's iPhone", True)
+    ]
+    assert (await client.get(f"{API}/users/me", headers=headers)).json()["email"] == (
+        "runner@example.com"
+    )
+    # Once only.
+    assert (await _pair(client, code)).status_code == 401
+
+
+def test_the_link_is_the_apps_contract():
+    """terminator://pair?v=1&server=...&code=... (docs: accounts.md)."""
+    link = pairing.pair_link("https://terminator.example.com/", "K7Q2-M9XD-4TPA")
+    parsed = urlparse(link)
+    assert (parsed.scheme, parsed.netloc) == ("terminator", "pair")
+    assert parse_qs(parsed.query) == {
+        "v": ["1"],
+        "server": ["https://terminator.example.com"],
+        "code": ["K7Q2-M9XD-4TPA"],
+    }
+
+
+async def test_the_qr_code_holds_the_link(client):
+    """The QR's link names the address the page was reached at, and the code shown."""
+    await signup(client)
+    r = await _show_qr(client)
+    code = re.search(r'<p class="pairing-code"><code>([0-9A-Z-]+)</code>', r.text).group(1)
+    made = pairing.pair_link("http://test", code)
+    assert pairing.qr_svg(made) in r.text  # the same QR code, for the same link
+
+
+async def test_a_wrong_password_shows_no_qr_code(client):
+    await signup(client)
+    r = await _show_qr(client, "not-my-password")
+    assert r.status_code == 400 and "The password is wrong." in r.text
+    assert not re.search(r'<svg [^>]*class="qr"', r.text)
+
+
+async def test_wrong_passwords_count_against_the_login_limits(client, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "login_max_failures_per_email", 2)
+    await signup(client)
+    for _ in range(2):
+        assert (await _show_qr(client, "nope-nope-nope")).status_code == 400
+    r = await _show_qr(client)  # the right one, too late
+    assert r.status_code == 429 and "Retry-After" in r.headers
+    assert not re.search(r'<svg [^>]*class="qr"', r.text)
+
+
+@pytest.mark.parametrize("code", ["", "K7Q2-M9XD", "K7Q2-M9XD-4TPA", "K7Q2-M9XD-4TPA-XXXX"])
+async def test_unknown_codes_are_refused(client, code):
+    r = await _pair(client, code)
+    assert r.status_code == 401
+    assert "show a new one on Settings" in r.json()["detail"]
+
+
+async def test_a_new_code_replaces_the_last(client):
+    await signup(client)
+    first = await _code(client)
+    second = await _code(client)
+    assert (await _pair(client, first)).status_code == 401
+    assert (await _pair(client, second)).status_code == 201
+
+
+async def test_an_expired_code_is_refused(client, queue):
+    await signup(client)
+    code = await _code(client)
+    redis = queue.connection
+    keys = redis.keys(pairing.PREFIX + "*")
+    assert keys and all(0 < redis.ttl(k) <= pairing.TTL_S for k in keys)
+    for key in keys:
+        redis.delete(key)  # what its time running out does
+    assert (await _pair(client, code)).status_code == 401
+
+
+async def test_logging_out_everywhere_ends_an_unused_code(client):
+    await signup(client)
+    code = await _code(client)
+    await client.post("/settings/logout-all", data={"csrf": csrf(client)})
+    assert (await _pair(client, code)).status_code == 401
+
+
+async def test_only_its_hash_is_kept(client, queue):
+    await signup(client)
+    code = await _code(client)
+    redis = queue.connection
+    stored = b" ".join(k + b" " + (redis.get(k) or b"") for k in redis.keys(pairing.PREFIX + "*"))
+    assert pairing.normalize(code).encode() not in stored and code.encode() not in stored
+
+
+async def test_an_inactive_user_cant_pair(client):
+    from sqlmodel import select
+
+    from app.core.db import sync_session
+    from app.models import User
+
+    await signup(client)
+    code = await _code(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.is_active = False
+        s.add(user)
+        s.commit()
+    assert (await _pair(client, code)).status_code == 403
+
+
+async def test_wrong_codes_from_an_address_are_limited(client, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "login_max_failures_per_ip", 3)
+    for _ in range(3):
+        assert (await _pair(client, "AAAA-AAAA-AAAA")).status_code == 401
+    r = await _pair(client, "AAAA-AAAA-AAAA")
+    assert r.status_code == 429 and "Retry-After" in r.headers

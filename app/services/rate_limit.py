@@ -38,6 +38,12 @@ def login_limits(email: str, ip: str) -> list[Limit]:
     ]
 
 
+def pairing_limits(ip: str) -> list[Limit]:
+    """Pairing codes tried from an address (POST /auth/device-pair): wrong ones count with
+    the address's failed logins."""
+    return login_limits("", ip)[1:]
+
+
 def signup_limit(ip: str) -> Limit:
     return Limit(f"signup:ip:{ip}", get_settings().signups_per_ip_per_hour, 3600)
 

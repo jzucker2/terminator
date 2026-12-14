@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from starlette.requests import Request
 
-Via = Literal["web", "api", "device", "refresh"]
+Via = Literal["web", "api", "device", "pairing", "refresh"]
 LoginResult = Literal["success", "failure", "inactive", "rate_limited"]
 SignupResult = Literal["success", "rejected", "rate_limited"]
 

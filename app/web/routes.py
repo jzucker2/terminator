@@ -89,6 +89,7 @@ from app.services import (
     devices,
     gear,
     injuries,
+    pairing,
     presets,
     push,
     rate_limit,
@@ -2529,6 +2530,49 @@ async def remove_device(session: SessionDep, user: WebUser, device_id: uuid.UUID
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
     await devices.remove(session, device)
     return redirect("/settings", "device_removed", _anchor="sessions")
+
+
+@router.post("/settings/devices/pair", dependencies=[CSRFChecked])
+async def pair_device(
+    request: Request,
+    session: SessionDep,
+    redis: RedisDep,
+    user: WebUser,
+    password: Annotated[str, Form()],
+) -> Response:
+    """A QR code that logs the phone app in (services/pairing.py), after the password again:
+    shown in this response only, working once, for a few minutes."""
+    right, wait = await _password_again(request, redis, user, password)
+    context: dict[str, Any] = {}
+    code = status.HTTP_200_OK
+    if wait:
+        context["pair_error"], code = TOO_MANY_WRONG, status.HTTP_429_TOO_MANY_REQUESTS
+    elif not right:
+        context["pair_error"], code = "The password is wrong.", status.HTTP_400_BAD_REQUEST
+    else:
+        # The address this page was reached at (behind a proxy, as it forwards it), which the
+        # phone can reach too.
+        server = str(request.base_url).rstrip("/")
+        made = await run_in_threadpool(pairing.create, redis, user.id, user.session_epoch, server)
+        context |= {
+            "pairing": made,
+            "pairing_qr": pairing.qr_svg(made.link),
+            "pairing_server": server,
+            "pairing_minutes": pairing.TTL_S // 60,
+        }
+        log.info("web.pairing_code_made", user_id=str(user.id))
+    page = render(
+        request,
+        "settings.html",
+        user,
+        status_code=code,
+        **context,
+        **await _settings_context(session, user),
+    )
+    page.headers["Cache-Control"] = "no-store"
+    if wait:
+        page.headers["Retry-After"] = str(wait)
+    return page
 
 
 @router.post("/settings/logout-all", dependencies=[CSRFChecked])

@@ -234,6 +234,12 @@ input, select, button, .button {
 input[type="checkbox"] { padding: 0; }
 input.short { width: 6rem; }
 input.key { width: 100%; font-family: ui-monospace, monospace; }
+/* A QR code that logs the phone app in (Settings), beside what it does. Always dark on white,
+   with its own quiet zone, so cameras read it in dark mode too. */
+.pairing { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
+.pairing svg.qr { width: 14rem; height: 14rem; flex: none; border-radius: 6px; }
+.pairing p { margin: 0 0 0.6rem; }
+.pairing-code code { font-size: 1.25rem; letter-spacing: 0.08em; }
 /* A key shown once, with its Copy button beside it. */
 .copy-key { display: flex; gap: 0.5rem; align-items: center; }
 .copy-key input.key { flex: 1; min-width: 0; }

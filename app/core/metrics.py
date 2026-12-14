@@ -69,7 +69,7 @@ NAMESPACE = "terminator"
 # it reads from the database or Redis at each scrape.
 API = counters.API
 WORKER = counters.WORKER
-AUTH_VIAS = ("web", "api", "device", "refresh")
+AUTH_VIAS = ("web", "api", "device", "pairing", "refresh")
 LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
 APPLE_HEALTH_RESULTS = apple_health_events.RESULTS
@@ -207,7 +207,7 @@ class Metrics:
         # Recorded through app.core.auth_events, which works with metrics on or off.
         self.logins = Counter(
             "auth_logins",
-            "Login attempts, by how (web, api, device, refresh) and outcome",
+            "Login attempts, by how (web, api, device, pairing: a QR code, refresh) and outcome",
             ["component", "via", "result"],
             namespace=NAMESPACE,
             registry=self.registry,

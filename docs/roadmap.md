@@ -104,6 +104,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Logging the phone app in with a QR code** (0.40.0): Settings › Logins shows a QR code,
+  after the password again, holding `terminator://pair?v=1&server=...&code=...`; the app sends
+  the code to `POST /auth/device-pair` for device tokens. A code works once, for 5 minutes, is
+  kept only as a hash, and ends with "log out everywhere" or a new password
+  ([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)).
 - [x] **A development deployment on Google Cloud** (0.40.0): a second deployment beside
   production, from the same scripts: `--env-file` for its own defaults (`scripts/gcp/dev.env`;
   git ignores every `*.env` there), `deploy.sh --tag sha-<commit>` for master's or a branch's
