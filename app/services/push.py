@@ -13,9 +13,11 @@ A new activity gets a notification when all of these hold:
 
 What each sport gets (the category, which the phone app registers with its actions):
 
-- runs (Run, TrailRun, VirtualRun): their shoes (active running gear, if the owner let us
-  write to Strava) and a new name. Missing: no shoes, or the default ones (Strava's primary
-  or ours, which Strava may have put on by itself), or still Strava's name.
+- runs (Run, TrailRun, VirtualRun): two notifications, one for each kind of action, since
+  iOS shows only one kind well on a notification (a text field swallows a list of buttons):
+  their shoes (active running gear, if the owner let us write to Strava), when the shoes are
+  missing: none, or the default ones (Strava's primary or ours, which Strava may have put on
+  by itself); and a new name, when it's still Strava's name.
 - workouts (Workout, WeightTraining): the owner's name presets for that sport; picking one
   renames the activity to it. Missing: not named with a preset.
 - yoga: a new name. Missing: still Strava's name.
@@ -45,7 +47,9 @@ from app.services.gear import ACTIVE, DEFAULT, RUNNING
 
 log = structlog.get_logger(__name__)
 
-PAYLOAD_VERSION = 1  # bump when a change could break the phone app
+# Bump when a change could break the phone app. 2 (0.43.0): a run's shoes and name come in
+# two notifications (terminator.run.shoes, terminator.run.rename), not one terminator.run.
+PAYLOAD_VERSION = 2
 RUN_SPORTS = frozenset({"Run", "TrailRun", "VirtualRun"})
 WORKOUT_SPORTS = frozenset({"Workout", "WeightTraining"})
 YOGA_SPORTS = frozenset({"Yoga"})
@@ -54,10 +58,19 @@ PRESETS_MAX = 8
 THREAD = "terminator.activities"  # groups them in Notification Center
 
 
+class Sport(StrEnum):
+    """The sports that get notifications."""
+
+    run = "run"
+    workout = "workout"
+    yoga = "yoga"
+
+
 class Category(StrEnum):
     """What the app registers actions for (UNNotificationCategory identifiers)."""
 
-    run = "terminator.run"
+    run_shoes = "terminator.run.shoes"
+    run_rename = "terminator.run.rename"
     workout = "terminator.workout"
     yoga = "terminator.yoga"
     test = "terminator.test"
@@ -69,14 +82,14 @@ class Missing(StrEnum):
     preset = "preset"  # not named with a preset
 
 
-def category_for(sport_type: str | None) -> Category | None:
+def sport_for(sport_type: str | None) -> Sport | None:
     sport = sport_type or ""
     if sport in RUN_SPORTS:
-        return Category.run
+        return Sport.run
     if sport in WORKOUT_SPORTS:
-        return Category.workout
+        return Sport.workout
     if sport in YOGA_SPORTS:
-        return Category.yoga
+        return Sport.yoga
     return None
 
 
@@ -121,6 +134,9 @@ class Notification:
     category: Category
     missing: list[Missing]
     payload: dict[str, Any] = field(default_factory=dict)
+    # APNs's collapse id: the activity's id, with ":shoes" or ":rename" for a run's two, so a
+    # resend replaces the same one and never the other.
+    collapse_id: str = ""
 
 
 def _shoes(session: Session, user_id: uuid.UUID) -> list[Shoe]:
@@ -160,62 +176,86 @@ def _default_gear(session: Session, user_id: uuid.UUID, gear_id: str) -> bool:
 
 def missing(session: Session, user: User, activity: StravaActivity) -> list[Missing]:
     """What's missing from a new activity, for its sport (see the module docstring)."""
-    category = category_for(activity.sport_type)
+    sport = sport_for(activity.sport_type)
     name = activity.local_name or activity.name
     found: list[Missing] = []
-    if category is Category.run:
+    if sport is Sport.run:
         if activity.gear_id is None or _default_gear(session, user.id, activity.gear_id):
             found.append(Missing.shoes)
         if is_generic_name(name):
             found.append(Missing.name)
-    elif category is Category.workout:
+    elif sport is Sport.workout:
         if activity.preset_name is None and presets.find(user, name or "") is None:
             found.append(Missing.preset)
-    elif category is Category.yoga and is_generic_name(name):
+    elif sport is Sport.yoga and is_generic_name(name):
         found.append(Missing.name)
     return found
 
 
-def _alert_body(category: Category, offers_shoes: bool) -> str:
-    if category is Category.run:
-        return "Pick the shoes or rename it." if offers_shoes else "Rename it."
-    if category is Category.workout:
-        return "Which workout was it?"
-    return "Give it a name?"
+BODIES = {
+    Category.run_shoes: "Which shoes did you wear?",
+    Category.run_rename: "Give it a name?",
+    Category.workout: "Which workout was it?",
+    Category.yoga: "Give it a name?",
+}
 
 
 def build(
     session: Session, user: User, activity: StravaActivity, *, can_write: bool
-) -> Notification | str:
-    """The notification for a new activity, or why there's none: `not_eligible` (a sport
-    without one), `nothing_missing` (and the owner wants them only then)."""
-    category = category_for(activity.sport_type)
-    if category is None:
+) -> list[Notification] | str:
+    """The notifications for a new activity (a run's shoes and name come in one each), or why
+    there's none: `not_eligible` (a sport without them, or nothing to offer), `nothing_missing`
+    (and the owner wants them only then)."""
+    sport = sport_for(activity.sport_type)
+    if sport is None:
         return "not_eligible"
     gaps = missing(session, user, activity)
     if not gaps and not user.notify_always:
         return "nothing_missing"
-    offer: dict[str, Any] = {}
-    if category is Category.run:
+    wanted = set(gaps) if not user.notify_always else set(Missing)
+    offers: list[tuple[Category, dict[str, Any]]] = []
+    if sport is Sport.run:
         shoes = _offered(_shoes(session, user.id), activity.gear_id) if can_write else []
-        if shoes:
-            offer["shoes"] = [
+        if shoes and Missing.shoes in wanted:
+            choices = [
                 {"id": s.id, "name": s.name, "current": s.id == activity.gear_id} for s in shoes
             ]
-        offer["rename"] = True
-    elif category is Category.workout:
+            offers.append((Category.run_shoes, {"shoes": choices}))
+        if Missing.name in wanted:
+            offers.append((Category.run_rename, {"rename": True}))
+    elif sport is Sport.workout:
         names = presets.for_sport(user, activity.sport_type)[:PRESETS_MAX]
-        if not names:
-            return "not_eligible"  # nothing to pick from
-        offer["presets"] = names
+        if names:
+            offers.append((Category.workout, {"presets": names}))
     else:
-        offer["rename"] = True
+        offers.append((Category.yoga, {"rename": True}))
+    if not offers:
+        return "not_eligible"  # nothing to pick from (no presets; no shoes to offer)
+    built = []
+    for category, offer in offers:
+        payload = _payload(activity, category, gaps, offer, can_write=can_write)
+        _fit(payload)
+        collapse = str(activity.id)
+        if category in (Category.run_shoes, Category.run_rename):
+            collapse += ":" + category.value.rsplit(".", 1)[1]
+        built.append(Notification(category, gaps, payload, collapse))
+    return built
+
+
+def _payload(
+    activity: StravaActivity,
+    category: Category,
+    gaps: list[Missing],
+    offer: dict[str, Any],
+    *,
+    can_write: bool,
+) -> dict[str, Any]:
     name = activity.local_name or activity.name or "New activity"
-    alert: dict[str, Any] = {"title": name, "body": _alert_body(category, "shoes" in offer)}
+    alert: dict[str, Any] = {"title": name, "body": BODIES[category]}
     attribution = garmin_attribution(activity.device_name)
     if attribution:
         alert["subtitle"] = attribution
-    payload = {
+    return {
         "aps": {
             "alert": alert,
             "category": category.value,
@@ -227,6 +267,7 @@ def build(
             "event": "activity.created",
             "activity_id": str(activity.id),
             "sport_type": activity.sport_type,
+            # Everything missing from the activity, not only what this one offers.
             "missing": [m.value for m in gaps],
             # Rename on Strava too (POST /activities/{id}/rename with strava: true), or here
             # only, when the owner hasn't let us write to Strava.
@@ -234,8 +275,6 @@ def build(
             **offer,
         },
     }
-    _fit(payload)
-    return Notification(category, gaps, payload)
 
 
 def _fit(payload: dict[str, Any]) -> None:
@@ -358,15 +397,34 @@ def notify_new_activity(
     devices = _devices(session, user.id)
     if not devices:
         return "no_device"
-    result = deliver(session, redis, devices, built.payload, str(activity.id))
-    log.info(
-        "push.activity_sent",
-        user_id=str(user.id),
-        category=built.category.value,
-        devices=len(devices),
-        result=result,
-    )
-    return result
+    results: list[str] = []
+    unavailable: apns.ApnsUnavailableError | None = None
+    for notification in built:  # each, even when one fails, then the retry sends both again
+        try:
+            result = deliver(
+                session, redis, devices, notification.payload, notification.collapse_id
+            )
+        except apns.ApnsUnavailableError as e:
+            unavailable, result = e, "unavailable"
+        results.append(result)
+        log.info(
+            "push.activity_sent",
+            user_id=str(user.id),
+            category=notification.category.value,
+            devices=len(devices),
+            result=result,
+        )
+    if unavailable is not None:
+        raise unavailable
+    return _overall(results)
+
+
+def _overall(results: list[str]) -> str:
+    """One result for the job: `sent` if any notification went, else as `deliver` ranks them."""
+    for result in ("sent", "auth_failed", "refused", "unregistered"):
+        if result in results:
+            return result
+    return results[0] if results else "no_device"
 
 
 def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uuid.UUID) -> str:

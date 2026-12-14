@@ -240,7 +240,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
 - **Push notifications** (`services/push.py`, `services/apns.py`): a follow-up job per new
   activity (`push-<activity id>`, `PUSH_LIMIT`, `PUSH_RETRY`) for users who turned on
   `notify_new_activities`, checked again when it runs (APNs set up, the `push_enabled` switch,
-  the user's choices, `missing` unless `notify_always`). Every request goes through
+  the user's choices, `missing` unless `notify_always`). One kind of action per notification
+  (a text field swallows buttons beside it): a run gets two, shoes and rename, each with its
+  own category and collapse id (`<activity id>:shoes`). Every request goes through
   `apns.send`; never log a device token or the URL (it holds the token), and never pass on
   httpx's errors. The provider token is one per `WINDOW_S` (40 minutes), stored in Redis with
   SET NX, encrypted, and used by every process (the worker forks per job, and Apple refuses
