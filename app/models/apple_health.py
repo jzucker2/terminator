@@ -25,6 +25,8 @@ from sqlmodel import Field, SQLModel
 from app.models.base import Timestamps, UUIDPrimaryKey
 
 SAMPLE_ID_MAX = 100
+# A client's own id for a measurement it adds (its retries send the same one).
+CLIENT_ID_MAX = 100
 SOURCE_NAME_MAX = 100
 TYPE_MAX = 100
 
@@ -120,6 +122,8 @@ class AppleHealthMeasurement(UUIDPrimaryKey, Timestamps, table=True):
         # A sample sent again replaces itself. Rows added by hand have no sample id (and NULLs
         # never clash).
         UniqueConstraint("user_id", "sample_id", name="uq_apple_health_measurements_sample"),
+        # A measurement added again with the same client id is the same one (a retry).
+        UniqueConstraint("user_id", "client_id", name="uq_apple_health_measurements_client"),
         Index("ix_apple_health_measurements_kind", "user_id", "kind", "measured_at"),
     )
 
@@ -135,6 +139,10 @@ class AppleHealthMeasurement(UUIDPrimaryKey, Timestamps, table=True):
     sample_id: str | None = Field(default=None, max_length=SAMPLE_ID_MAX)
     # The app or device that recorded it, as Apple Health says ("Withings", "Ada's iPhone").
     source_name: str | None = Field(default=None, max_length=SOURCE_NAME_MAX)
+    # The id a client gave a measurement it added by hand (POST /apple-health/measurements'
+    # `client_id`), so a retry of the same request finds it instead of storing it twice. None
+    # without one, and for samples.
+    client_id: str | None = Field(default=None, max_length=CLIENT_ID_MAX)
 
 
 class SampleIn(SQLModel):
@@ -186,6 +194,9 @@ class MeasurementCreate(SQLModel):
     value: float
     unit: str | None = None  # one of the kind's units; the stored unit if left out
     measured_at: datetime | None = None  # now if left out; without an offset, TIMEZONE
+    # The client's own id for it (the phone app's local id), the same on every retry: if you
+    # have a measurement with it already, that one is returned (200) and nothing is stored.
+    client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
 
 
 class MeasurementPublic(SQLModel):
@@ -197,6 +208,7 @@ class MeasurementPublic(SQLModel):
     source: Source
     source_name: str | None
     sample_id: str | None
+    client_id: str | None  # the client's id for one added by hand, if it sent one
 
 
 class KindPublic(SQLModel):

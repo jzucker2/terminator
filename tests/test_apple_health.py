@@ -269,6 +269,106 @@ async def test_measurements_stay_their_owners(app, client, auth_headers):
     assert sorted(r.value for r in _rows()) == [70, 90]
 
 
+# --- client_id: retries don't store duplicates (issue #48) --------------------------------
+
+CLIENT_ID = "7A0C6E9E-5B9B-4C43-9C8F-0D0B3C1E2F11"
+
+
+async def _add(client, headers, **body):
+    return await client.post(
+        f"{API}/measurements", headers=headers, json={"kind": "weight", "value": 72.5, **body}
+    )
+
+
+async def test_a_retry_with_the_same_client_id_returns_the_first(client, auth_headers):
+    first = await _add(client, auth_headers, client_id=CLIENT_ID)
+    assert first.status_code == 201, first.text
+    assert first.json()["client_id"] == CLIENT_ID
+    # Sent again (its answer was lost): the same one, 200, nothing stored, even if the rest
+    # differs (it's the same measurement to the client).
+    again = await _add(client, auth_headers, client_id=CLIENT_ID, value=80)
+    assert again.status_code == 200 and again.json() == first.json()
+    assert [(r.value, r.client_id) for r in _rows()] == [(72.5, CLIENT_ID)]
+    listed = (await client.get(f"{API}/measurements", headers=auth_headers)).json()
+    assert [m["client_id"] for m in listed] == [CLIENT_ID]
+
+
+async def test_without_a_client_id_each_add_is_new(client, auth_headers):
+    """Clients that don't send one work as before; different ids are different measurements."""
+    for body in ({}, {}, {"client_id": "a"}, {"client_id": "b"}):
+        r = await _add(client, auth_headers, **body)
+        assert r.status_code == 201, r.text
+    assert sorted((r.client_id or "") for r in _rows()) == ["", "", "a", "b"]
+
+
+async def test_a_retry_isnt_refused_by_what_changed_since(client, auth_headers, monkeypatch):
+    """The first one is found before anything is checked: a retry gets it back even once the
+    user is at the limit (or the time has moved on)."""
+    assert (await _add(client, auth_headers, client_id=CLIENT_ID)).status_code == 201
+    monkeypatch.setattr(apple_health, "MAX_PER_USER", 1)
+    assert (await _add(client, auth_headers, client_id=CLIENT_ID)).status_code == 200
+    assert (await _add(client, auth_headers, client_id="other")).status_code == 422
+
+
+async def test_two_copies_at_once_store_one(client, auth_headers, monkeypatch):
+    """Two copies of one request at the same moment: neither finds the other first, the
+    unique (user_id, client_id) lets one in, and the other gets it back."""
+    first = await _add(client, auth_headers, client_id=CLIENT_ID)
+    missed = []
+
+    async def not_yet(*args, **kwargs):  # the other copy hasn't committed when this looks
+        if not missed:
+            missed.append(True)
+            return None
+        return await real(*args, **kwargs)
+
+    real = apple_health._by_client_id
+    monkeypatch.setattr(apple_health, "_by_client_id", not_yet)
+    again = await _add(client, auth_headers, client_id=CLIENT_ID)
+    assert again.status_code == 200 and again.json()["id"] == first.json()["id"]
+    assert len(_rows()) == 1
+
+
+async def test_two_copies_at_once_at_the_limit_store_one(client, auth_headers, monkeypatch):
+    """At the limit, a copy that missed the other on its first look (it hadn't committed yet)
+    counts it, and gets it back rather than a refusal (Bugbot on #49)."""
+    first = await _add(client, auth_headers, client_id=CLIENT_ID)
+    monkeypatch.setattr(apple_health, "MAX_PER_USER", 1)  # the first copy fills it
+    missed = []
+
+    async def not_yet(*args, **kwargs):
+        if not missed:
+            missed.append(True)
+            return None
+        return await real(*args, **kwargs)
+
+    real = apple_health._by_client_id
+    monkeypatch.setattr(apple_health, "_by_client_id", not_yet)
+    again = await _add(client, auth_headers, client_id=CLIENT_ID)
+    assert again.status_code == 200 and again.json()["id"] == first.json()["id"]
+    assert len(_rows()) == 1
+
+
+async def test_client_ids_are_per_user(app, client, auth_headers):
+    await _add(client, auth_headers, client_id=CLIENT_ID)
+    async with await other_client(app) as other:
+        await other.post(
+            "/api/v1/auth/register", json={"email": "b@example.com", "password": "hunter2hunter2"}
+        )
+        login = await other.post(
+            "/api/v1/auth/login", data={"username": "b@example.com", "password": "hunter2hunter2"}
+        )
+        theirs = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        r = await _add(other, theirs, client_id=CLIENT_ID, value=90)
+        assert r.status_code == 201 and r.json()["value"] == 90  # theirs, not this user's
+    assert sorted(r.value for r in _rows()) == [72.5, 90]
+
+
+@pytest.mark.parametrize("client_id", ["", "x" * 101])
+async def test_client_ids_must_fit(client, auth_headers, client_id):
+    assert (await _add(client, auth_headers, client_id=client_id)).status_code == 422
+
+
 # --- Pages -------------------------------------------------------------------------------
 
 

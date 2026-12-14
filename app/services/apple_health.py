@@ -127,6 +127,7 @@ def public(row: AppleHealthMeasurement) -> MeasurementPublic:
         source=Source(row.source),
         source_name=row.source_name,
         sample_id=row.sample_id,
+        client_id=row.client_id,
     )
 
 
@@ -251,23 +252,61 @@ async def upload(
     )
 
 
+async def _by_client_id(
+    session: AsyncSession, user_id: uuid.UUID, client_id: str
+) -> AppleHealthMeasurement | None:
+    query = select(AppleHealthMeasurement).where(
+        AppleHealthMeasurement.user_id == user_id, AppleHealthMeasurement.client_id == client_id
+    )
+    return (await session.exec(query)).first()
+
+
 async def add(
     session: AsyncSession, user_id: uuid.UUID, body: MeasurementCreate
-) -> AppleHealthMeasurement:
-    """Add a measurement by hand. Raises MeasurementError."""
+) -> tuple[AppleHealthMeasurement, bool]:
+    """Add a measurement by hand: the row, and whether it's new. With a `client_id` the user
+    has stored already (a retry whose answer was lost), that measurement is returned as it is,
+    whatever the rest of the request says, and nothing is stored. Raises MeasurementError."""
+    if body.client_id is not None and (
+        found := await _by_client_id(session, user_id, body.client_id)
+    ):
+        return found, False
     if await count(session, user_id) >= MAX_PER_USER:
+        # A copy sent at the same moment may have been stored since the look above, and be
+        # what's counted: a retry gets it back, never a refusal. (The other checks see only
+        # this request's values, which the stored copy passed already.)
+        if body.client_id is not None and (
+            found := await _by_client_id(session, user_id, body.client_id)
+        ):
+            return found, False
         raise MeasurementError(f"You have {MAX_PER_USER:,} measurements: delete some first.")
-    row = AppleHealthMeasurement(
-        user_id=user_id,
-        kind=body.kind.value,
-        value=to_stored(body.kind, body.value, body.unit),
-        measured_at=_when(body.measured_at),
-        source=Source.manual.value,
+    values = {
+        "id": uuid.uuid4(),
+        "user_id": user_id,
+        "kind": body.kind.value,
+        "value": to_stored(body.kind, body.value, body.unit),
+        "measured_at": _when(body.measured_at),
+        "source": Source.manual.value,
+        "client_id": body.client_id,
+    }
+    # Two copies of one request at once: the unique (user_id, client_id) lets one in, and the
+    # other finds it.
+    insert_row = (
+        insert(AppleHealthMeasurement)
+        .values(**values)
+        .on_conflict_do_nothing(constraint="uq_apple_health_measurements_client")
+        .returning(col(AppleHealthMeasurement.id))
     )
-    session.add(row)
+    inserted = (await session.exec(insert_row)).first()
     await session.commit()
-    await session.refresh(row)
-    return row
+    if inserted is None:
+        assert body.client_id is not None  # only a client id can clash
+        found = await _by_client_id(session, user_id, body.client_id)
+        assert found is not None
+        return found, False
+    row = await session.get(AppleHealthMeasurement, inserted[0])
+    assert row is not None
+    return row, True
 
 
 async def get(

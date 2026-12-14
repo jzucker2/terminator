@@ -203,6 +203,28 @@ browser's time zone. Over the API it's
 wrong one from the list under the chart (or `DELETE /apple-health/measurements/{id}`). One
 from Apple Health comes back if it's sent again: delete it in the Health app too.
 
+### Sending one again safely
+
+A client that queues measurements (the phone app, adding them while offline) can't always tell
+whether one was stored: the answer can be lost after the server stored it (a timeout, a dropped
+connection, a proxy's `502`). So `POST /apple-health/measurements` takes a `client_id` too:
+the client's own id for that measurement, up to 100 characters (the app's local id, a UUID),
+the same on every retry.
+
+```json
+{"kind": "weight", "value": 72.5, "unit": "kg", "measured_at": "2026-12-14T07:30:00Z",
+ "client_id": "7A0C6E9E-5B9B-4C43-9C8F-0D0B3C1E2F11"}
+```
+
+- **New**: stored as usual, `201`.
+- **Seen before** (you have a measurement with that `client_id`): that one comes back as it is,
+  with `200`, and nothing is stored, whatever the rest of the request says. Not even the
+  limits are checked again, so a retry always gets its answer. Two copies sent at the same
+  moment store one.
+- Each user's ids are their own, and measurements list theirs (`client_id`, `null` for those
+  without one). Deleting a measurement frees its id: sent again after that, it's stored again.
+- Without `client_id`, nothing changes: each request adds one.
+
 ## Reading them
 
 `GET /apple-health/measurements` lists yours, newest first, each with its value in the

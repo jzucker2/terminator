@@ -104,6 +104,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Measurements sent again aren't stored twice** (0.41.0): `POST
+  /apple-health/measurements` takes a `client_id`, the client's own id for the measurement;
+  sent again with it, the first one comes back (`200`) and nothing is stored, so the phone
+  app can queue measurements offline and retry them safely
+  ([#48](https://github.com/jzucker2/terminator/issues/48), [Sending one again
+  safely](apple-health.md#sending-one-again-safely)).
 - [x] **Logging the phone app in with a QR code** (0.40.0): Settings › Logins shows a QR code,
   after the password again, holding `terminator://pair?v=1&server=...&code=...`; the app sends
   the code to `POST /auth/device-pair` for device tokens. A code works once, for 5 minutes, is
