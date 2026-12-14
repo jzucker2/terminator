@@ -164,6 +164,34 @@ runs_hint() {
   fi
 }
 
+# The deployed API's ENVIRONMENT, from the label deploy.sh puts on it (from 0.42.0 on; empty
+# for a service deployed before). Stops the script if the service can't be read.
+deployed_environment() {
+  gq run services describe "$SERVICE" --region="$REGION" \
+    --format="value(metadata.labels.environment)" ||
+    die "no Cloud Run service $SERVICE: run deploy.sh first"
+}
+
+# A plain setting of the deployed API (deploy.sh's or settings.sh's, not a secret's), or nothing
+# if it isn't set. Read from gcloud's JSON, where each of the container's settings is a "name"
+# line, then its "value". Stops the script if the service can't be read.
+service_setting() {
+  local want=$1 json line name="" name_re='"name": "([^"]*)"' value_re='"value": "([^"]*)"'
+  json=$(gq run services describe "$SERVICE" --region="$REGION" \
+    --format="json(spec.template.spec.containers[0].env)") ||
+    die "no Cloud Run service $SERVICE: run deploy.sh first"
+  while IFS= read -r line; do
+    if [[ $line =~ $name_re ]]; then
+      name=${BASH_REMATCH[1]}
+    elif [[ $name == "$want" && $line =~ $value_re ]]; then
+      printf '%s' "${BASH_REMATCH[1]}"
+      return 0
+    elif [[ $line == *"}"* ]]; then
+      name=""
+    fi
+  done <<<"$json"
+}
+
 # A setting's secret: SECRET_KEY -> terminator-secret-key.
 secret_name() {
   echo "$NAME-$(echo "$1" | tr '[:upper:]_' '[:lower:]-')"
@@ -401,9 +429,10 @@ read_secret() {
 # user $1 that it asks for (or reads from stdin). The password reaches the job only through a
 # temporary secret named $3, deleted again when the script exits: never a command line, the
 # job's settings or its logs. The CLI reads it from stdin, and the email is the job shell's
-# $0, so $2 names it as "$0" (create-user "$0" --superuser).
+# $0, so $2 names it as "$0" (create-user "$0" --superuser). The job's settings are $4
+# (--set-env-vars: ENVIRONMENT=production unless given).
 password_job() {
-  local email=$1 cli=$2 image connection password
+  local email=$1 cli=$2 settings=${4:-ENVIRONMENT=production} image connection password
   TEMP_SECRET=$3
   image=$(gq run services describe "$SERVICE" --region="$REGION" \
     --format="value(spec.template.spec.containers[0].image)") ||
@@ -420,7 +449,7 @@ password_job() {
   g run jobs deploy "$ADMIN_JOB" --region="$REGION" --image="$image" \
     --set-cloudsql-instances="$connection" --service-account="$SA" \
     --set-secrets="$(secrets_flag),NEW_USER_PASSWORD=$TEMP_SECRET:latest" \
-    --set-env-vars=ENVIRONMENT=production \
+    --set-env-vars="$settings" \
     --command=sh --args="-c,printenv NEW_USER_PASSWORD | python -m app.cli $cli,$email" \
     --max-retries=0 --task-timeout=5m
   g run jobs execute "$ADMIN_JOB" --region="$REGION" --wait

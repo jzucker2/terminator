@@ -465,6 +465,30 @@ bring it back; or tear it all down.
 **Metrics.** Give it a Prometheus scrape job of its own (`job="terminator-dev"`), so its alerts
 stay apart from production's: the [Grafana dashboard](../prometheus/index.md) picks the `job`.
 
+### Made-up data
+
+A new development deployment has nothing to show until someone links Strava. `seed.sh` makes
+a new account full of made-up data instead: about five activities a week (runs with routes,
+rides, swims, strength), shoes and a bike, body measurements, and daily steps and other totals,
+for the last 90 days (`--days`, up to 730), up to now in the deployment's time zone (its
+`TIMEZONE`, which the job is given). It runs `python -m app.cli seed` in the one-off admin job,
+and asks for the new account's password, which reaches the job through a temporary secret as
+for `superuser.sh`:
+
+```sh
+scripts/gcp/seed.sh --env-file scripts/gcp/dev.env --email demo@example.com
+```
+
+It runs only on a development deployment: `deploy.sh` labels the API's service with its
+environment (from 0.42.0 on), and `seed.sh` refuses any other, as the command itself does with
+`ENVIRONMENT=production`. It refuses an email that's registered already, so it never adds to a
+real account. Nothing in it comes from Strava, and the account has no Strava link, so it never
+syncs or calls Strava; "View on Strava" is left off its activities. Don't link Strava to it (use
+your own account for that): the made-up activities would stay beside the real ones until it's
+unlinked. Log in as it to look around,
+and delete it (its Settings › Delete account) when you're done. See
+[Admin](../admin.md#made-up-data) for running it in the compose stack.
+
 ## Tearing it down
 
 ```sh

@@ -163,9 +163,10 @@ g run jobs execute "$MIGRATE_JOB" --region="$REGION" --wait
 echo "== API and web GUI: service $SERVICE"
 # --remove-secrets drops the CA file that services deployed before 0.31.0 mount (a no-op when
 # there's none). Not on the worker pool: gcloud refuses any file path for one, and it never had
-# the mount.
+# the mount. The environment label is for seed.sh, which seeds only a development deployment.
 g run deploy "$SERVICE" --region="$REGION" --image="$IMAGE" "${DATA[@]}" "${VPC[@]}" \
   --update-secrets="$SECRETS" --remove-secrets="$OLD_REDIS_CA_PATH" --update-env-vars="$ENV" \
+  --update-labels="environment=$ENVIRONMENT" \
   --port=8847 --allow-unauthenticated --cpu=1 --memory=1Gi --cpu-boost \
   ${SCALE[@]+"${SCALE[@]}"} \
   --startup-probe=httpGet.path=/health/live,httpGet.port=8847,periodSeconds=5,failureThreshold=24

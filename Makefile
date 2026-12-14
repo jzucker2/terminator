@@ -190,6 +190,11 @@ delete-user: ## Delete an account and everything of theirs, for good (stack up):
 	@test -n "$(email)" || (echo 'usage: make delete-user email=me@example.com yes=1' && exit 1)
 	@$(COMPOSE) exec -T api python -m app.cli delete-user "$(email)" $(if $(yes),--yes)
 
+.PHONY: seed
+seed: ## Make a new account full of made-up data, prompting for its password (stack up, not production): make seed email=demo@x.com [days=90]
+	@test -n "$(email)" || (echo 'usage: make seed email=demo@example.com [days=90] [name="Demo"]' && exit 1)
+	@$(COMPOSE) exec api python -m app.cli seed "$(email)" $(if $(days),--days $(days)) $(if $(name),--name "$(name)")
+
 .PHONY: apns-check
 apns-check: ## Check Apple takes the APNS_* settings, no phone needed (stack up) [sandbox=1 for development builds]
 	@$(COMPOSE) exec -T api python -m app.cli apns-check $(if $(sandbox),--sandbox)

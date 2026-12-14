@@ -9,6 +9,7 @@ wrap them.
     python -m app.cli create-user EMAIL [--name NAME] [--superuser]
     python -m app.cli set-password EMAIL
     python -m app.cli delete-user EMAIL --yes
+    python -m app.cli seed EMAIL [--days N] [--name NAME]
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
@@ -25,6 +26,11 @@ all their logins, phone app devices included, as a password change in the GUI do
 
 `delete-user` deletes an account and everything of theirs, for good (Strava's API Policy
 requires it when a user asks), as "Delete account" in Settings does. It needs --yes.
+
+`seed` makes a new account full of made-up activities, gear, measurements and daily totals
+(`app.services.seed`), so a development server has something to show. It refuses on
+production and an email already registered, and reads the password like `create-user`.
+`delete-user` removes it again.
 
 `api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
 works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
@@ -44,7 +50,7 @@ from app.core.db import get_sync_engine, sync_session
 from app.core.security import create_token, hash_password
 from app.models import ApiKey, Device, User
 from app.models.api_key import ApiKeyScope
-from app.services import apns, users
+from app.services import apns, seed, users
 from app.services.api_keys import ApiKeyError, new_api_key
 
 
@@ -201,6 +207,25 @@ def delete_user(session: Session, email: str, confirmed: bool) -> str:
     return f"deleted {email} and all their data"
 
 
+def seed_user(session: Session, email: str, password: str, name: str | None, days: int) -> str:
+    """A new account with `days` of made-up data (`app.services.seed`)."""
+    try:
+        seed.check_allowed(days)  # before the account is made
+    except seed.SeedRefusedError as exc:
+        raise CliError(str(exc)) from None
+    create_user(session, email, password, name or "Made-up Runner", superuser=False)
+    user = _by_email(session, email)
+    user_id = user.id
+    try:
+        seeded = seed.seed(session, user, days)
+    except Exception:
+        # Not an empty account left behind, which a second try would find registered.
+        session.rollback()
+        users.delete_user(session, user_id)
+        raise
+    return f"created {user.email} with {seeded.summary()} (made up)"
+
+
 def apns_check(sandbox: bool) -> str:
     """Whether Apple takes the APNS_* settings, without a phone (`apns.check`)."""
     if not get_settings().push_configured:
@@ -276,6 +301,17 @@ def parser() -> argparse.ArgumentParser:
     )
     p_delete.add_argument("email", help="The user's email")
     p_delete.add_argument("--yes", action="store_true", help="Required: yes, delete it")
+    p_seed = sub.add_parser(
+        "seed", help="Make a new account full of made-up data (not on production)"
+    )
+    p_seed.add_argument("email", help="The new account's email (refused if registered)")
+    p_seed.add_argument(
+        "--days",
+        type=_positive,
+        default=seed.DAYS,
+        help=f"How many days up to today (default {seed.DAYS}, at most {seed.MAX_DAYS})",
+    )
+    p_seed.add_argument("--name", help='Full name (default "Made-up Runner")')
     p_apns = sub.add_parser(
         "apns-check", help="Check Apple takes the APNS_* settings (no phone needed)"
     )
@@ -311,11 +347,16 @@ def main(argv: list[str] | None = None) -> None:
                 output = create_user(session, args.email, password, args.name, args.superuser)
             elif args.cmd == "delete-user":
                 output = delete_user(session, args.email, args.yes)
+            elif args.cmd == "seed":
+                seed.check_allowed(args.days)  # before asking for a password
+                if session.exec(select(User).where(User.email == args.email.lower())).first():
+                    raise CliError(f"{args.email} is already registered")
+                output = seed_user(session, args.email, read_password(), args.name, args.days)
             elif args.cmd == "set-password":
                 output = set_password(session, args.email, read_password())
             else:
                 output = revoke_api_key(session, args.prefix)
-    except CliError as exc:
+    except (CliError, seed.SeedRefusedError) as exc:
         raise SystemExit(f"error: {exc}") from None
     finally:
         get_sync_engine().dispose()  # close pooled connections before exit

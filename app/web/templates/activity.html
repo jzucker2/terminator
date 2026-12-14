@@ -91,5 +91,7 @@
   </figure>
   {% endif %}
 </div>
+{% if activity.strava_id > 0 %}{# made-up ones (make seed) are negative: not on Strava #}
 <p><a class="strava" href="{{ strava_activity_url(activity.strava_id) }}" target="_blank" rel="noopener">View on Strava</a></p>
+{% endif %}
 {% endblock %}
