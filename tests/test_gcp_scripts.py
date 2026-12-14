@@ -897,6 +897,76 @@ def test_set_password_refuses_bad_input_before_touching_anything(cloud: Cloud) -
     assert done.returncode != 0 and "needs an email address" in done.stderr
 
 
+def _deploy_development(cloud: Cloud) -> None:
+    cloud.run("deploy.sh", "--tag", "sha-1a2b3c4", "--environment", "development")
+
+
+def test_deploy_labels_the_service_with_its_environment(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    (service,) = cloud.where("run", "deploy", "terminator")
+    assert flag(service, "--update-labels") == "environment=production"
+
+
+def test_seed_makes_made_up_data_on_a_development_deployment(cloud: Cloud) -> None:
+    set_up(cloud)
+    _deploy_development(cloud)
+    done = cloud.run(
+        "seed.sh", "--email", "demo@example.com", "--days", "30", stdin=PASSWORD + "\n"
+    )
+    assert "log in as demo@example.com" in done.stdout.lower()
+    (created,) = cloud.where("secrets", "create", "terminator-seed")
+    assert created["stdin"] == PASSWORD
+    (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
+    assert "NEW_USER_PASSWORD=terminator-seed:latest" in flag(job, "--set-secrets")
+    assert flag(job, "--set-env-vars") == "ENVIRONMENT=development"
+    assert flag(job, "--args") == (
+        '-c,printenv NEW_USER_PASSWORD | python -m app.cli seed "$0" --days 30,demo@example.com'
+    )
+    assert cloud.where("run", "jobs", "execute", "terminator-admin")
+    argvs = " ".join(" ".join(c["argv"]) for c in cloud.calls())
+    assert PASSWORD not in argvs
+    assert "terminator-seed" not in cloud.secrets()  # deleted again
+
+
+def test_seed_refuses_production_and_unlabelled_deployments(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)  # production
+    done = cloud.run("seed.sh", "--email", "a@example.com", stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and "only for a development deployment" in done.stderr
+    assert "terminator is production" in done.stderr
+    assert not cloud.where("secrets", "create", "terminator-seed")
+    # A service deployed before 0.42.0 has no label: refused too.
+    state = json.loads(cloud.state.read_text())
+    state.pop("labels/run services/terminator")
+    cloud.state.write_text(json.dumps(state))
+    done = cloud.run("seed.sh", "--email", "a@example.com", stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and "not labelled development" in done.stderr
+    # No service at all.
+    cloud.state.write_text(json.dumps({}))
+    done = cloud.run("seed.sh", "--email", "a@example.com", stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and "run deploy.sh first" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--email", "not-an-email"], "needs an email address"),
+        (["--email", "a@example.com", "--days", "0"], "--days must be 1 to 730"),
+        (["--email", "a@example.com", "--days", "731"], "--days must be 1 to 730"),
+        (["--email", "a@example.com", "--days", "9,x"], "--days must be 1 to 730"),
+    ],
+)
+def test_seed_refuses_bad_input_before_touching_anything(
+    cloud: Cloud, args: list[str], message: str
+) -> None:
+    set_up(cloud)
+    _deploy_development(cloud)
+    done = cloud.run("seed.sh", *args, stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert not cloud.where("secrets", "create", "terminator-seed")
+
+
 def test_superuser_refuses_a_short_password(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -1163,6 +1233,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: deploy(cloud, "--scaling", "1"))
     collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("set-password.sh", "--email", "a@example.com", stdin=PASSWORD))
+    collect(lambda: _deploy_development(cloud))
+    collect(lambda: cloud.run("seed.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))

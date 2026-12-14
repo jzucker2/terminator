@@ -494,7 +494,8 @@ def commands_page() -> str:
         "me@example.com)`). In development, the `make` targets listed with each run it in the "
         "stack for you. On Google Cloud ([Hosting on Google Cloud](../deploy/google-cloud.md)), "
         "`scripts/gcp/superuser.sh` runs `create-user --superuser` (a new superuser account), "
-        "`scripts/gcp/set-password.sh` runs `set-password`, "
+        "`scripts/gcp/set-password.sh` runs `set-password`, `scripts/gcp/seed.sh` runs `seed` "
+        "(on a development deployment only), "
         "and `scripts/gcp/strava-webhook.sh` does the webhook's subscription; there's no "
         "script for the other commands, and API keys, accounts and invites are in the GUI "
         "(Settings, Admin).\n",

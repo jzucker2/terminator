@@ -77,10 +77,6 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 ### Running a server
 
-- [ ] **Made-up data for a development server**: a command that fills an account with
-  plausible activities, gear, measurements and daily totals (no Strava), so a
-  [development deployment](deploy/google-cloud.md#a-development-deployment) or a fresh local
-  stack has something to show without linking a real account.
 - [ ] **Serving under a sub-path** (`example.com/terminator/` rather than a hostname of its
   own). Today every link, redirect and form in the GUI is an absolute path (about 230 of
   them), as are the service worker's scope, the manifest and the cookies' path. It would need
@@ -104,6 +100,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Made-up data for a development server** (0.42.0): `python -m app.cli seed` (`make
+  seed`, `scripts/gcp/seed.sh`) makes a new account full of plausible activities, gear,
+  measurements and daily totals, without Strava, so a
+  [development deployment](deploy/google-cloud.md#made-up-data) or a fresh local stack has
+  something to show. Refused on production ([Admin](admin.md#made-up-data)).
 - [x] **Measurements sent again aren't stored twice** (0.41.0): `POST
   /apple-health/measurements` takes a `client_id`, the client's own id for the measurement;
   sent again with it, the first one comes back (`200`) and nothing is stored, so the phone

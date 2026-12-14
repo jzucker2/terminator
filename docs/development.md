@@ -7,6 +7,7 @@ make install   # uv sync, and the git hooks (no commits to or pushes to master; 
 make check     # lint + tests (tests need Docker for testcontainers)
 make alerts-check   # check docs/prometheus/alerts.yml and run its tests with promtool (Docker; CI runs it)
 make watch     # stack with live code sync into containers
+make seed email=demo@example.com   # a new account full of made-up data, to look around with
 make migration m="add something"   # autogenerate a migration (stack must be up)
 make docs      # build this site, strictly (any warning fails), into docs/_build/html
 make docs-serve     # build it and serve it at http://localhost:8848 (DOCS_PORT=...)

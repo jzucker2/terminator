@@ -122,7 +122,11 @@ def gcloud(argv: list[str]) -> int:
             "value(host)": REDIS_HOST,
             "value(port)": REDIS_PORT,
             "value(serverCaCerts[0].cert)": REDIS_CA,
+            # A service's labels, from deploy's --update-labels (empty when it has none).
+            **{f"value(metadata.labels.{k})": v for k, v in state.get(f"labels/{key}", {}).items()},
         }
+        if fmt.startswith("value(metadata.labels.") and fmt not in values:
+            values[fmt] = ""
         print(values.get(fmt, state[key] if isinstance(state[key], str) else name))
     elif verb == "access":
         if error := os.environ.get("FAKE_ACCESS_ERROR"):
@@ -161,6 +165,10 @@ def gcloud(argv: list[str]) -> int:
     elif verb in {"create", "deploy"} or (group == "secrets" and verb == "add"):
         if group == "run" and verb == "deploy":
             key = f"run services/{name}"
+            labels = state.setdefault(f"labels/{key}", {})
+            for pair in (option(argv, "--update-labels") or "").split(","):
+                if pair:
+                    labels.update([pair.split("=", 1)])
             if (scaling := option(argv, "--scaling")) is not None:
                 state[f"annotations/{key}"] = (
                     ["run.googleapis.com/scalingMode=automatic"]

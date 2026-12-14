@@ -105,6 +105,24 @@ docker compose exec api python -m app.cli delete-user ada@example.com --yes
 make delete-user email=ada@example.com yes=1   # in development
 ```
 
+## Made-up data
+
+`seed` makes a new account full of made-up activities, gear, body measurements and daily totals
+(the last 90 days, or `--days N`), so a development server, or a fresh local stack, has
+something to show without linking Strava. It asks for the new account's password, as
+`create-user` does, and refuses on production (`ENVIRONMENT=production`) and an email that's
+registered already:
+
+```bash
+docker compose exec api python -m app.cli seed demo@example.com --days 90
+make seed email=demo@example.com   # in development
+```
+
+The account has no Strava link, so nothing syncs or calls Strava for it, and its activities
+have made-up (negative) ids, so they never clash with real ones. Remove it with `delete-user`,
+or Settings › Delete account. On Google Cloud, `scripts/gcp/seed.sh` runs it on a development
+deployment ([Made-up data](deploy/google-cloud.md#made-up-data)).
+
 ## API keys
 
 API keys are for machines, such as Prometheus. They're long-lived, labelled, and work only

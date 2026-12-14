@@ -104,12 +104,14 @@ app/
                         one alert to one device, the provider token kept in Redis
   services/push.py      Push notifications: which new activities get one, what it offers
                         (shoes, presets, a name), sending to each device; the switch
+  services/seed.py      Made-up data for a development server (`cli seed`): a new account with
+                        activities, gear, measurements, daily totals; never on production
   services/webhooks.py  Users' outbound webhooks: add/list/remove (async), signed delivery
                         (sync; jobs only), and the private-address check
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key,
-                        create-user, set-password, delete-user (make targets)
+                        create-user, set-password, delete-user, seed (make targets)
   envgen.py             Server settings with fresh secrets as JSON or .env lines (stdlib only)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint;
                         worker.py is our Worker (short heartbeat, maintenance every minute);
@@ -127,7 +129,7 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
-scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, settings,
+scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, seed, settings,
                         strava-webhook, teardown (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
