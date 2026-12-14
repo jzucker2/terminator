@@ -429,6 +429,18 @@ async def test_without_write_permission_a_run_offers_only_a_name_here(auth_heade
     assert _categories(built) == [RENAME]
     ours = built[0].payload["terminator"]
     assert "shoes" not in ours and ours["rename"] is True and ours["rename_on_strava"] is False
+    # Even when every activity is wanted, no shoes are offered without it.
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        user.notify_always = True
+        s.add(user)
+        s.commit()
+    assert _categories(_build(activity_id, can_write=False)) == [RENAME]
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        user.notify_always = False
+        s.add(user)
+        s.commit()
     # Only its shoes missing, and none can be offered: nothing to send.
     named = _add(_user_id(), 2, START, sport_type="Run", name="Tempo")
     assert _build(named, can_write=False) == "not_eligible"

@@ -403,7 +403,8 @@ def notify_new_activity(
         return "no_device"
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
-    for notification in built:  # each, even when one fails, then the retry sends both again
+    # Each, even when one can't be reached (the retry sends both again); a refused key stops it.
+    for notification in built:
         try:
             result = deliver(
                 session, redis, devices, notification.payload, notification.collapse_id

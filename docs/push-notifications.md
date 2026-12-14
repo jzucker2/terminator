@@ -74,8 +74,8 @@ them.
 | Workout, WeightTraining | `terminator.workout` | Your [name presets](web-gui.md) for that sport type; picking one renames it to the preset | It isn't named with a preset |
 | Yoga | `terminator.yoga` | A new name | It's still named as Strava names new ones |
 
-With `notify_always`, each is sent whether something is missing or not, so a run always gets
-both. A run's shoes and name come in two notifications because iOS shows one kind of action
+With `notify_always`, each is sent whether something is missing or not, so a run gets both
+(the shoes one only when there are shoes to offer: see below). A run's shoes and name come in two notifications because iOS shows one kind of action
 well on a notification: a text field for the name would swallow the list of shoes beside it.
 
 Other sports get none. Picking shoes edits the activity on Strava, so it needs the
