@@ -119,7 +119,8 @@ make seed email=demo@example.com   # in development
 ```
 
 The account has no Strava link, so nothing syncs or calls Strava for it, and its activities
-have made-up (negative) ids, so they never clash with real ones. Remove it with `delete-user`,
+have made-up (negative) ids, so they never clash with real ones. Don't link Strava to it: the
+made-up activities would stay beside the real ones until it's unlinked. Remove it with `delete-user`,
 or Settings › Delete account. On Google Cloud, `scripts/gcp/seed.sh` runs it on a development
 deployment ([Made-up data](deploy/google-cloud.md#made-up-data)).
 

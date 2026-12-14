@@ -6,8 +6,9 @@ Nothing here calls Strava or anyone else. The account has no linked Strava athle
 details jobs and webhook events never pick it (they need a link), and its activities are
 stored as if their full details had been fetched (`details_version`), so no backfill counts
 them as missing. Activity ids are negative, which Strava never uses, so they can't collide with
-real ones; gear ids are `g-seed-...` and `b-seed-...`. The same email and days give the same
-data (a seeded `random.Random`). Refused on production: it's for looking at, not for keeping.
+real ones; gear ids are `g-seed-...` and `b-seed-...`. The same email, days and day give the
+same data (a seeded `random.Random`), up to now: nothing later today. Refused on production:
+it's for looking at, not for keeping.
 """
 
 import math

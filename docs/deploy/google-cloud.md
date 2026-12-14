@@ -483,7 +483,9 @@ It runs only on a development deployment: `deploy.sh` labels the API's service w
 environment (from 0.42.0 on), and `seed.sh` refuses any other, as the command itself does with
 `ENVIRONMENT=production`. It refuses an email that's registered already, so it never adds to a
 real account. Nothing in it comes from Strava, and the account has no Strava link, so it never
-syncs or calls Strava; "View on Strava" is left off its activities. Log in as it to look around,
+syncs or calls Strava; "View on Strava" is left off its activities. Don't link Strava to it (use
+your own account for that): the made-up activities would stay beside the real ones until it's
+unlinked. Log in as it to look around,
 and delete it (its Settings › Delete account) when you're done. See
 [Admin](../admin.md#made-up-data) for running it in the compose stack.
 
