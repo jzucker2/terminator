@@ -162,3 +162,21 @@ async def test_wrong_codes_from_an_address_are_limited(client, monkeypatch):
         assert (await _pair(client, "AAAA-AAAA-AAAA")).status_code == 401
     r = await _pair(client, "AAAA-AAAA-AAAA")
     assert r.status_code == 429 and "Retry-After" in r.headers
+
+
+def test_only_the_newest_code_works_even_when_two_are_made_at_once(queue):
+    """Two codes made at the same moment (Bugbot on #47): the first one's create didn't delete
+    it, so it's still stored, but it's no longer its user's newest, and redeem refuses it."""
+    import uuid
+
+    redis = queue.connection
+    user = uuid.uuid4()
+    first = pairing.create(redis, user, 0, "https://terminator.example.com")
+    stored = redis.get(pairing._key(first.code))
+    second = pairing.create(redis, user, 0, "https://terminator.example.com")
+    assert redis.get(pairing._key(first.code)) is None  # the usual case: replaced, deleted
+    redis.set(pairing._key(first.code), stored, ex=pairing.TTL_S)  # as if made at once
+    assert pairing.redeem(redis, first.code) is None
+    claim = pairing.redeem(redis, second.code)
+    assert claim is not None and claim.user_id == user
+    assert pairing.redeem(redis, second.code) is None  # and once only

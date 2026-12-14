@@ -61,18 +61,22 @@ def pair_link(server: str, code: str) -> str:
 
 
 def create(redis: Redis, user_id: uuid.UUID, session_epoch: int, server: str) -> Pairing:
-    """A new code for the user, replacing their last one if it's still unused."""
+    """A new code for the user, replacing their last one: only the newest works (`redeem`
+    checks, so two made at once can't both), and the one it replaced is deleted too."""
     code = new_code()
     key = _key(code)
     value = json.dumps({"user_id": str(user_id), "epoch": session_epoch})
-    old = redis.get(_user_key(user_id))
-    pipe = redis.pipeline()
-    if old:
-        pipe.delete(old)
+    pipe = redis.pipeline()  # a transaction: the code exists before it's the newest
     pipe.set(key, value, ex=TTL_S)
-    pipe.set(_user_key(user_id), key, ex=TTL_S)
-    pipe.execute()
+    pipe.set(_user_key(user_id), key, ex=TTL_S, get=True)  # swapped in one step
+    _, old = pipe.execute()
+    if old is not None and _text(old) != key:
+        redis.delete(_text(old))
     return Pairing(code=code, link=pair_link(server, code))
+
+
+def _text(value: bytes | str) -> str:
+    return value.decode() if isinstance(value, bytes) else value
 
 
 @dataclass(frozen=True)
@@ -83,14 +87,23 @@ class Claim:
 
 def redeem(redis: Redis, code: str) -> Claim | None:
     """Use a code up: whose it was and their logins' epoch then, or None if it's unknown,
-    used or expired. Only the first of two at once gets it (GETDEL)."""
+    used, expired, or no longer the user's newest. Only the first of two at once gets it
+    (GETDEL)."""
     if len(normalize(code)) != GROUPS * GROUP_LEN:
         return None
-    raw = redis.getdel(_key(code))
+    key = _key(code)
+    raw = redis.getdel(key)
     if raw is None:
         return None
     found = json.loads(raw)
-    return Claim(user_id=uuid.UUID(found["user_id"]), session_epoch=int(found["epoch"]))
+    user_id = uuid.UUID(found["user_id"])
+    # A newer code replaced it, even one made at the same moment, whose create didn't see it.
+    # (The pointer to the newest is left to expire: deleting it here could orphan a code made
+    # meanwhile.)
+    newest = redis.get(_user_key(user_id))
+    if newest is None or _text(newest) != key:
+        return None
+    return Claim(user_id=user_id, session_epoch=int(found["epoch"]))
 
 
 def qr_svg(link: str) -> Markup:
