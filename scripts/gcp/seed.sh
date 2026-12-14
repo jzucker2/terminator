@@ -45,8 +45,15 @@ environment=$(deployed_environment)
   die "$SERVICE is ${environment:-not labelled development (deploy.sh labels it from 0.42.0 on)}:" \
     "made-up data is only for a development deployment"
 
+# The deployment's time zone, so "today" and the times of day are its own, as the GUI shows them.
+timezone=$(service_setting TIMEZONE)
+[[ -z $timezone || $timezone =~ ^[A-Za-z0-9_+/-]+$ ]] ||
+  die "$SERVICE's TIMEZONE ($timezone) isn't a time zone name"
+settings="ENVIRONMENT=development"
+[[ -z $timezone ]] || settings+=",TIMEZONE=$timezone"
+
 echo "== Making $EMAIL with $DAYS days of made-up data (job $ADMIN_JOB)"
 # shellcheck disable=SC2016 # "$0" is for the job's shell: the email
-password_job "$EMAIL" 'seed "$0" --days '"$DAYS" "$NAME-seed" development
+password_job "$EMAIL" 'seed "$0" --days '"$DAYS" "$NAME-seed" "$settings"
 
 echo "Done: log in as $EMAIL. Delete the account in its Settings when you're done with it."

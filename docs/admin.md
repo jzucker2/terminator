@@ -108,7 +108,7 @@ make delete-user email=ada@example.com yes=1   # in development
 ## Made-up data
 
 `seed` makes a new account full of made-up activities, gear, body measurements and daily totals
-(the last 90 days, or `--days N`), so a development server, or a fresh local stack, has
+(the last 90 days up to now, in the server's `TIMEZONE`, or `--days N`), so a development server, or a fresh local stack, has
 something to show without linking Strava. It asks for the new account's password, as
 `create-user` does, and refuses on production (`ENVIRONMENT=production`) and an email that's
 registered already:

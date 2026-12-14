@@ -251,7 +251,15 @@ def _activity(
     return StravaActivity(
         user_id=user.id,
         athlete_id=None,  # no Strava athlete
-        raw={"id": strava_id, "made_up": True, "name": name, "sport_type": plan.sport},
+        # As full details would have them: the GUI reads the description from `raw`.
+        raw={
+            "id": strava_id,
+            "made_up": True,
+            "name": name,
+            "sport_type": plan.sport,
+            "description": values["description"],
+            "device_name": device,
+        },
         details_fetched_at=now,
         details_version=DETAILS_VERSION,
         seen_at=now,
@@ -281,31 +289,39 @@ def _activities(
                     gear_row = shoes["Old trainers"] if plan.workout_type is None else gear_row
             elif plan.sport == "Ride":
                 gear_row = bike
+            row = _activity(
+                rng,
+                user,
+                next_id,
+                day,
+                plan,
+                next(hours),
+                gear_row.strava_id if gear_row else None,
+                now,
+            )
+            if (
+                row.start_date is None
+                or row.start_date + timedelta(seconds=row.elapsed_time_s or 0) > now
+            ):
+                continue  # later today: not done yet
             if gear_row is not None and plan.distance_m:
                 gear_row.distance_m = (gear_row.distance_m or 0) + plan.distance_m
-            rows.append(
-                _activity(
-                    rng,
-                    user,
-                    next_id,
-                    day,
-                    plan,
-                    next(hours),
-                    gear_row.strava_id if gear_row else None,
-                    now,
-                )
-            )
+            rows.append(row)
             next_id -= 1
     return rows
 
 
-def _measurements(rng: random.Random, user: User, days: list[date]) -> list[AppleHealthMeasurement]:
+def _measurements(
+    rng: random.Random, user: User, days: list[date], now: datetime
+) -> list[AppleHealthMeasurement]:
     tz = get_settings().timezone
     rows: list[AppleHealthMeasurement] = []
     weight = rng.uniform(74, 78)
 
     def add(kind: MeasurementKind, value: float, day: date) -> None:
         at = datetime.combine(day, time(7, rng.randint(0, 30)), tzinfo=tz).astimezone(UTC)
+        if at > now:
+            return  # later today
         rows.append(
             AppleHealthMeasurement(
                 user_id=user.id, kind=kind, value=value, measured_at=at, source=Source.manual
@@ -328,8 +344,15 @@ def _measurements(rng: random.Random, user: User, days: list[date]) -> list[Appl
 
 
 def _daily(
-    rng: random.Random, user: User, days: list[date], activities: list[StravaActivity]
+    rng: random.Random,
+    user: User,
+    days: list[date],
+    activities: list[StravaActivity],
+    now: datetime,
 ) -> list[AppleHealthDaily]:
+    local_now = now.astimezone(get_settings().timezone)
+    midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    so_far = (local_now - midnight) / timedelta(days=1)  # today's totals: the day so far
     run_steps: dict[date, float] = {}
     for a in activities:
         if a.sport_type == "Run" and a.start_date_local and a.moving_time_s:
@@ -338,13 +361,14 @@ def _daily(
     rows: list[AppleHealthDaily] = []
     for day in days:
         running = round(run_steps.get(day, 0))
-        steps = running + rng.randint(4_000, 11_000)
+        part = so_far if day == local_now.date() else 1.0
+        steps = running + round(rng.randint(4_000, 11_000) * part)
         values = {
             DailyKind.steps: steps,
             DailyKind.running_steps: running,
             DailyKind.walking_running_distance: round(steps * rng.uniform(0.72, 0.8)),
-            DailyKind.flights_climbed: rng.randint(2, 18),
-            DailyKind.active_energy: round(steps * 0.04 + rng.uniform(150, 300)),
+            DailyKind.flights_climbed: round(rng.randint(2, 18) * part),
+            DailyKind.active_energy: round(steps * 0.04 + rng.uniform(150, 300) * part),
         }
         rows += [
             AppleHealthDaily(user_id=user.id, kind=kind, day=day, value=float(value))
@@ -363,8 +387,8 @@ def seed(session: Session, user: User, days: int = DAYS) -> Seeded:
     span = [today - timedelta(days=n) for n in range(days - 1, -1, -1)]
     gear = _gear(user, now)
     activities = _activities(session, rng, user, span, gear, now)
-    measurements = _measurements(rng, user, span)
-    daily = _daily(rng, user, span, activities)
+    measurements = _measurements(rng, user, span, now)
+    daily = _daily(rng, user, span, activities, now)
     user.daily_step_goal = STEP_GOAL
     session.add(user)
     session.add_all([*gear, *activities, *measurements, *daily])

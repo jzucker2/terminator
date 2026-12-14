@@ -215,7 +215,14 @@ def seed_user(session: Session, email: str, password: str, name: str | None, day
         raise CliError(str(exc)) from None
     create_user(session, email, password, name or "Made-up Runner", superuser=False)
     user = _by_email(session, email)
-    seeded = seed.seed(session, user, days)
+    user_id = user.id
+    try:
+        seeded = seed.seed(session, user, days)
+    except Exception:
+        # Not an empty account left behind, which a second try would find registered.
+        session.rollback()
+        users.delete_user(session, user_id)
+        raise
     return f"created {user.email} with {seeded.summary()} (made up)"
 
 

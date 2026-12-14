@@ -54,8 +54,8 @@ def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch
     assert all(a.strava_id < 0 and a.athlete_id is None for a in activities)
     # Stored as if fully fetched, so no backfill or trickle counts them as missing.
     assert not any(strava.needs_details(a) for a in activities)
-    today = datetime.now(UTC)
-    assert all(today - timedelta(days=61) < a.start_date <= today for a in activities)
+    now = datetime.now(UTC)
+    assert all(now - timedelta(days=61) < a.start_date <= now for a in activities)
     runs = [a for a in activities if a.sport_type == "Run"]
     assert all(a.summary_polyline and a.distance_m and a.gear_id for a in runs)
     assert any(a.device_name == seed.GARMIN for a in runs)  # Garmin attribution shows too
@@ -74,7 +74,30 @@ def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch
     assert len(daily) == 60 * len(DailyKind)
     steps = {d.day: d.value for d in daily if d.kind == DailyKind.steps}
     running = {d.day: d.value for d in daily if d.kind == DailyKind.running_steps}
-    assert all(0 <= running[day] < steps[day] for day in steps)
+    assert all(0 <= running[day] <= steps[day] for day in steps)
+
+
+@pytest.mark.parametrize("hour", [0, 6, 13, 23])
+def test_nothing_seeded_is_later_than_now(_migrated_db, monkeypatch, hour):
+    """Whatever the time of day: today has only what's happened so far."""
+    tz = get_settings().timezone
+    now = datetime.now(tz).replace(hour=hour, minute=1).astimezone(UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz is None else now.astimezone(tz)
+
+    monkeypatch.setattr(seed, "datetime", Clock)
+    _seed(monkeypatch, "--days", "14")
+    user = _user()
+    assert all(a.start_date <= now for a in _rows(StravaActivity, user))
+    assert all(m.measured_at <= now for m in _rows(AppleHealthMeasurement, user))
+    if hour == 0:  # a minute into the day: nothing from today yet but tiny totals
+        today = now.astimezone(tz).date()
+        assert not [a for a in _rows(StravaActivity, user) if a.start_date_local.date() == today]
+        steps = [d.value for d in _rows(AppleHealthDaily, user) if d.day == today]
+        assert max(steps) < 100
 
 
 def test_seed_never_calls_strava_and_shows_in_the_api(_migrated_db, monkeypatch):
@@ -102,6 +125,11 @@ async def test_seeded_account_logs_in_and_lists_its_data(_migrated_db, monkeypat
     assert (await client.post("/login", data=form)).status_code == 303
     html = (await client.get(f"/activities/{page['items'][0]['id']}")).text
     assert "View on Strava" not in html
+    # A named one shows its description, which the page reads from `raw`.
+    named = next(a for a in _rows(StravaActivity, _user()) if a.description)
+    assert named.raw["description"] == named.description
+    html = (await client.get(f"/activities/{named.id}")).text
+    assert "Made-up data for trying the app out." in html
 
 
 def test_seed_refuses_production_before_asking_for_a_password(_migrated_db, monkeypatch):
@@ -134,6 +162,21 @@ def test_seed_refuses_days_out_of_range(_migrated_db, monkeypatch, days):
         _seed(monkeypatch, "--days", days)
     with sync_session() as s:
         assert s.exec(select(User)).first() is None
+
+
+def test_a_failed_seed_leaves_no_account_behind(_migrated_db, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("seeding broke")
+
+    monkeypatch.setattr(seed, "_daily", broken)
+    with pytest.raises(RuntimeError):
+        _seed(monkeypatch, "--days", "5")
+    with sync_session() as s:
+        assert s.exec(select(User)).first() is None
+        assert s.exec(select(StravaActivity)).first() is None
+    monkeypatch.undo()
+    monkeypatch.setattr(get_settings(), "environment", "development")
+    _seed(monkeypatch, "--days", "5")  # and it can be tried again
 
 
 def test_seeded_accounts_never_share_ids(_migrated_db, monkeypatch):

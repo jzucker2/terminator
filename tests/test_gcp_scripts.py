@@ -919,7 +919,7 @@ def test_seed_makes_made_up_data_on_a_development_deployment(cloud: Cloud) -> No
     assert created["stdin"] == PASSWORD
     (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
     assert "NEW_USER_PASSWORD=terminator-seed:latest" in flag(job, "--set-secrets")
-    assert flag(job, "--set-env-vars") == "ENVIRONMENT=development"
+    assert flag(job, "--set-env-vars") == "ENVIRONMENT=development"  # no TIMEZONE set
     assert flag(job, "--args") == (
         '-c,printenv NEW_USER_PASSWORD | python -m app.cli seed "$0" --days 30,demo@example.com'
     )
@@ -927,6 +927,19 @@ def test_seed_makes_made_up_data_on_a_development_deployment(cloud: Cloud) -> No
     argvs = " ".join(" ".join(c["argv"]) for c in cloud.calls())
     assert PASSWORD not in argvs
     assert "terminator-seed" not in cloud.secrets()  # deleted again
+
+
+def test_seed_uses_the_deployments_time_zone(cloud: Cloud) -> None:
+    set_up(cloud)
+    _deploy_development(cloud)
+    cloud.run("settings.sh", "TIMEZONE=America/New_York", "LOG_LEVEL=info")
+    cloud.run("seed.sh", "--email", "demo@example.com", stdin=PASSWORD + "\n")
+    (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
+    assert flag(job, "--set-env-vars") == "ENVIRONMENT=development,TIMEZONE=America/New_York"
+    # Something that isn't a time zone name never reaches the job's settings.
+    cloud.run("settings.sh", "TIMEZONE=UTC,SIGNUPS=open")
+    done = cloud.run("seed.sh", "--email", "b@example.com", stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and "isn't a time zone name" in done.stderr
 
 
 def test_seed_refuses_production_and_unlabelled_deployments(cloud: Cloud) -> None:

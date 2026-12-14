@@ -67,6 +67,23 @@ def not_found(group: str, name: str, project: str | None) -> str:
     return f"ERROR: ({command}) {message}"
 
 
+def env_settings(value: str | None) -> dict[str, str]:
+    """--update-env-vars's pairs: comma-separated, or gcloud's ^DELIM^ form (settings.sh's)."""
+    if not value:
+        return {}
+    delimiter = ","
+    if value.startswith("^") and value.count("^") >= 2:
+        delimiter, value = value[1:].split("^", 1)
+    return dict(pair.split("=", 1) for pair in value.split(delimiter) if pair)
+
+
+def update_env(state: dict, key: str, argv: list[str]) -> None:
+    env = state.setdefault(f"env/{key}", {})
+    env.update(env_settings(option(argv, "--update-env-vars")))
+    for name in (option(argv, "--remove-env-vars") or "").split(","):
+        env.pop(name, None)
+
+
 def gcloud(argv: list[str]) -> int:
     stdin = sys.stdin.read() if "--data-file=-" in argv else None
     if stdin is None and os.environ.get("FAKE_GCLOUD_READS_STDIN"):
@@ -127,6 +144,12 @@ def gcloud(argv: list[str]) -> int:
         }
         if fmt.startswith("value(metadata.labels.") and fmt not in values:
             values[fmt] = ""
+        if fmt == "json(spec.template.spec.containers[0].env)":  # as gcloud prints it
+            env = [{"name": k, "value": v} for k, v in state.get(f"env/{key}", {}).items()]
+            containers = [{"env": env}] if env else [{}]
+            values[fmt] = json.dumps(
+                {"spec": {"template": {"spec": {"containers": containers}}}}, indent=2
+            )
         print(values.get(fmt, state[key] if isinstance(state[key], str) else name))
     elif verb == "access":
         if error := os.environ.get("FAKE_ACCESS_ERROR"):
@@ -155,6 +178,8 @@ def gcloud(argv: list[str]) -> int:
         for pair in (option(argv, "--update-labels") or "").split(","):
             if pair:
                 labels.update([pair.split("=", 1)])
+    elif group == "run services" and verb == "update":  # settings.sh
+        update_env(state, key, argv)
     elif group == "secrets" and verb == "list":
         # Only --filter="labels.KEY=VALUE" and value(name.basename()), what teardown.sh asks.
         wanted = (option(argv, "--filter") or "").removeprefix("labels.").split("=", 1)
@@ -165,6 +190,7 @@ def gcloud(argv: list[str]) -> int:
     elif verb in {"create", "deploy"} or (group == "secrets" and verb == "add"):
         if group == "run" and verb == "deploy":
             key = f"run services/{name}"
+            update_env(state, key, argv)
             labels = state.setdefault(f"labels/{key}", {})
             for pair in (option(argv, "--update-labels") or "").split(","):
                 if pair:
@@ -182,6 +208,7 @@ def gcloud(argv: list[str]) -> int:
     elif verb == "delete":
         state.pop(key, None)
         state.pop(f"labels/{key}", None)
+        state.pop(f"env/{key}", None)
         if group == "sql instances":  # its databases go with it
             state = {k: v for k, v in state.items() if not k.startswith("sql databases/")}
     state_file.write_text(json.dumps(state))
