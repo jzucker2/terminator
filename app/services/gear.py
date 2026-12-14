@@ -1,13 +1,16 @@
 """Read stored Strava gear from Postgres, with usage computed from stored activities, and
 change our own fields on it (active, running, local default).
 
-Never calls Strava. Gear is fetched by the sync job (see `strava.sync_gear`).
+Never calls Strava. Gear is fetched by the sync job (see `strava.sync_gear`), and by gear jobs
+(`followups.fetch_gear`), which `queue_refresh` asks for.
 """
 
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from fastapi.concurrency import run_in_threadpool
+from rq import Queue
 from sqlalchemy.orm import aliased
 from sqlmodel import col, exists, false, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -18,8 +21,10 @@ from app.models.strava import (
     GearDefaults,
     GearKind,
     GearPublic,
+    GearRefresh,
     GearUpdate,
 )
+from app.worker import followups
 
 # Our fields as SQL, matching GearPublic.active and .running.
 ACTIVE = func.coalesce(col(StravaGear.is_active), ~func.coalesce(col(StravaGear.retired), false()))
@@ -210,3 +215,21 @@ async def update_many(session: AsyncSession, user_id: uuid.UUID, changes: GearBu
         )
         await session.commit()
     return int(found)
+
+
+async def queue_refresh(
+    session: AsyncSession, queue: Queue, user_id: uuid.UUID, gear_id: str | None = None
+) -> GearRefresh | None:
+    """Fetch the user's gear from Strava again, in gear jobs (one Strava call each, one at a
+    time across everyone): `gear_id`, or all of it that Strava still has. None if `gear_id`
+    isn't theirs. Gear with a job pending already isn't asked for twice."""
+    query = select(StravaGear.strava_id).where(
+        StravaGear.user_id == user_id, col(StravaGear.deleted_in_strava).is_(False)
+    )
+    if gear_id is not None:
+        query = query.where(StravaGear.strava_id == gear_id)
+    ids = list(await session.exec(query))
+    if gear_id is not None and not ids:
+        return None
+    queued = await run_in_threadpool(followups.queue_gear, user_id, ids, queue)
+    return GearRefresh(queued=queued, already_queued=len(ids) - queued)

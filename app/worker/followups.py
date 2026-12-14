@@ -26,13 +26,18 @@ Each recent activity also gets a `send_webhook` job for each webhook its owner s
 failures allowed), so the POST includes them, or goes without them if one fails or is skipped.
 One waiting for a retry holds its webhooks back until it succeeds or gives up.
 
+`queue_gear` queues a `fetch_gear` job per gear (one Strava call) after a Strava webhook event
+brings an activity whose gear needs fetching, after an edit moves an activity between gear
+(both pairs' distances change on Strava), and when a user asks for a refresh
+(`gear.queue_refresh`: the Gear and Integrations pages' buttons, `POST /gear/refresh`).
+
 `backfill_details` queues details jobs for older activities ("the last N"), spaced out so they
 leave most of Strava's rate limit to syncs.
 """
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -41,7 +46,7 @@ from redis import Redis
 from redis.exceptions import WatchError
 from rq import Queue, RateLimit, Retry, get_current_job
 from rq.exceptions import NoSuchJobError
-from rq.job import Job
+from rq.job import Job, JobStatus
 from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, select
 
@@ -51,7 +56,14 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import StravaActivity, User
 from app.services import apns, conditions, push, server_settings, strava, webhooks
-from app.worker.queue import Enqueued, active_ids, enqueue, enqueue_unless_active, get_queue
+from app.worker.queue import (
+    ACTIVE_STATUSES,
+    Enqueued,
+    active_ids,
+    enqueue,
+    enqueue_unless_active,
+    get_queue,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -167,6 +179,67 @@ def fetch_details(activity_id: str, only_missing: bool = True) -> str:
                 raise
 
     return _counted("details", run)
+
+
+# Gear jobs (one per user and gear, fetching it from Strava): after a Strava webhook event,
+# after an edit moves an activity between gear, and when a user asks (gear.queue_refresh).
+# Each is one Strava call from the shared read quota, one at a time, and they wait while
+# details jobs are paused (a rate limit).
+GEAR_LIMIT = RateLimit("strava-gear", 1)
+GEAR_RETRY = Retry(max=3, interval=[15 * 60, 30 * 60, 60 * 60])
+
+
+def fetch_gear(user_id: str, gear_id: str) -> str:
+    """Fetch and store one of the user's gear (strava.fetch_one_gear). Raises, so RQ retries
+    it, when Strava's rate limit is used up or Strava can't be asked."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        if redis.exists(DETAILS_PAUSE_KEY):
+            raise DetailsPausedError("Strava's rate limit was used up a moment ago")
+        with sync_session() as session:
+            try:
+                return strava.fetch_one_gear(session, uuid.UUID(user_id), gear_id)
+            except strava.DetailsRateLimitedError:
+                pause_details(redis)
+                log.warning("strava.gear_rate_limited")
+                raise
+
+    return _counted("gear", run)
+
+
+def gear_job_id(user_id: uuid.UUID, gear_id: str) -> str:
+    return f"gear-{user_id}-{gear_id}"
+
+
+def queue_gear(user_id: uuid.UUID, gear_ids: Collection[str], queue: Queue | None = None) -> int:
+    """Queue a gear job for each of these gear ids, unless one is waiting to run already (it
+    hasn't asked Strava yet, so it gets the newest). One that's running may have asked already,
+    so a second id (`-again`) queues another after it: at most one waiting and one running per
+    gear. Returns how many were queued."""
+    queue = queue or get_queue()
+    queued = 0
+    for gear_id in sorted(set(gear_ids)):
+        ids = (gear_job_id(user_id, gear_id), gear_job_id(user_id, gear_id) + "-again")
+        jobs = Job.fetch_many(list(ids), connection=queue.connection, serializer=queue.serializer)
+        status = {j.id: j.get_status() for j in jobs if j is not None}
+        if any(s in ACTIVE_STATUSES and s != JobStatus.STARTED for s in status.values()):
+            continue  # one is waiting: it fetches what the newest change made
+        free = [i for i in ids if status.get(i) not in ACTIVE_STATUSES]
+        if not free:
+            continue
+        job = enqueue_unless_active(
+            queue,
+            free[0],
+            fetch_gear,
+            str(user_id),
+            gear_id,
+            user_id=user_id,
+            rate_limit=GEAR_LIMIT,
+            retry=GEAR_RETRY,
+        )
+        queued += job is not None
+    return queued
 
 
 def details_job_id(activity_id: uuid.UUID) -> str:

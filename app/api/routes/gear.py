@@ -1,14 +1,18 @@
-"""Strava gear (shoes, bikes) stored in Postgres. These endpoints never call Strava."""
+"""Strava gear (shoes, bikes) stored in Postgres. These endpoints never call Strava
+themselves: a refresh queues gear jobs that do."""
 
 from fastapi import APIRouter, HTTPException, status
+from sqlmodel import select
 
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, QueueDep, SessionDep
+from app.models import StravaAccount
 from app.models.strava import (
     GearBulkResult,
     GearBulkUpdate,
     GearDefaults,
     GearKind,
     GearPublic,
+    GearRefresh,
     GearUpdate,
 )
 from app.services import gear
@@ -85,3 +89,34 @@ async def update_gear(
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
     return item
+
+
+async def _linked(session: SessionDep, user: CurrentUser) -> None:
+    found = await session.exec(select(StravaAccount.id).where(StravaAccount.user_id == user.id))
+    if found.first() is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Link your Strava account first.")
+
+
+@router.post("/refresh", status_code=status.HTTP_202_ACCEPTED)
+async def refresh_gear(session: SessionDep, user: CurrentUser, queue: QueueDep) -> GearRefresh:
+    """Fetch all your gear from Strava again (its distance, name, retired, ...), now rather
+    than at the next sync: a gear job per bike or pair of shoes, one Strava call each (see
+    GET /jobs, kind `gear`). Gear with a job pending already isn't asked for twice. 409 if
+    Strava isn't linked."""
+    await _linked(session, user)
+    result = await gear.queue_refresh(session, queue, user.id)
+    assert result is not None  # only None for one gear id that isn't yours
+    return result
+
+
+@router.post("/{gear_id}/refresh", status_code=status.HTTP_202_ACCEPTED)
+async def refresh_one_gear(
+    gear_id: str, session: SessionDep, user: CurrentUser, queue: QueueDep
+) -> GearRefresh:
+    """Fetch one item of gear from Strava again, in a gear job. 404 if it isn't yours (or
+    Strava no longer has it), 409 if Strava isn't linked."""
+    await _linked(session, user)
+    result = await gear.queue_refresh(session, queue, user.id, gear_id)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
+    return result

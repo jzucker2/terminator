@@ -57,6 +57,12 @@ DETAILS_FETCHES = Counter(
     "Full details job runs, by result; retries count again",
     ("result",),
 )
+GEAR_FETCHES = Counter(
+    "gear_fetches",
+    "Gear job runs (one gear fetched from Strava after a webhook event, an edit that moved an "
+    "activity between gear, or a refresh asked for), by result; retries count again",
+    ("result",),
+)
 CONDITIONS_LOOKUPS = Counter(
     "conditions_lookups",
     "Weather and air quality lookup job runs, by kind (weather, air_quality) and result; "
@@ -133,6 +139,7 @@ STRAVA_RATE_LIMITED = Counter(
 
 COUNTERS = (
     DETAILS_FETCHES,
+    GEAR_FETCHES,
     CONDITIONS_LOOKUPS,
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
@@ -151,7 +158,7 @@ COUNTERS = (
 # "other". Set with strava.calls_strava_as.
 STRAVA_CALLERS = {
     API: ("link", "unlink", "rename", "edit", "on_demand", "other"),
-    WORKER: ("sync", "event", "details", "other"),
+    WORKER: ("sync", "event", "details", "gear", "other"),
 }
 # Strava's endpoints we call (the `endpoint` label); any other path is "other".
 STRAVA_ENDPOINTS = (
@@ -171,6 +178,16 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
     "details": (
         "fetched",
         "had_details",
+        "gone",
+        "inactive",
+        "not_linked",
+        "revoked",
+        "rate_limited",
+        "paused",
+        "error",
+    ),
+    "gear": (
+        "fetched",
         "gone",
         "inactive",
         "not_linked",
@@ -206,6 +223,7 @@ FOLLOWUP_RESULTS["push_test"] = tuple(
 # Each follow-up kind's counter, and its labels besides `result`.
 FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "details": (DETAILS_FETCHES, {}),
+    "gear": (GEAR_FETCHES, {}),
     "weather": (CONDITIONS_LOOKUPS, {"kind": "weather"}),
     "air_quality": (CONDITIONS_LOOKUPS, {"kind": "air_quality"}),
     "webhook": (WEBHOOK_DELIVERIES, {}),
@@ -233,7 +251,13 @@ KNOWN: dict[str, list[dict[str, str]]] = {
             )
         ]
     )
-    for counter in (DETAILS_FETCHES, CONDITIONS_LOOKUPS, WEBHOOK_DELIVERIES, PUSH_NOTIFICATIONS)
+    for counter in (
+        DETAILS_FETCHES,
+        GEAR_FETCHES,
+        CONDITIONS_LOOKUPS,
+        WEBHOOK_DELIVERIES,
+        PUSH_NOTIFICATIONS,
+    )
 } | {
     DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),

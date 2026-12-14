@@ -150,7 +150,8 @@ def test_the_commands_page_names_each_google_cloud_script_for_them(reference: Pa
     scripts = [
         path.relative_to(ROOT).as_posix()
         for path in sorted((ROOT / "scripts" / "gcp").glob("*.sh"))
-        if any(module in path.read_text() for module in modules)
+        if path.name != "lib.sh"  # sourced by the others (superuser.sh, ...), never run
+        and any(module in path.read_text() for module in modules)
     ]
     assert scripts
     for script in scripts:
@@ -251,3 +252,16 @@ def test_a_preview_build_says_so_and_escapes_the_branch(monkeypatch: pytest.Monk
     monkeypatch.delenv("DOCS_PREVIEW")
     released = runpy.run_path(str(ROOT / "docs" / "conf.py"))
     assert "announcement" not in released["html_theme_options"]
+
+
+def test_the_roadmap_is_planned_then_done_newest_first():
+    """AGENTS.md: Planned (open items, by area), then Done (shipped, newest release first)."""
+    text = (ROOT / "docs" / "roadmap.md").read_text()
+    planned, done = text.split("\n## Planned\n")[1].split("\n## Done\n")
+    assert "- [x]" not in planned and "- [ ]" not in done
+    assert planned.count("- [ ]") > 0 and planned.lstrip().startswith("### ")
+    assert "still open" not in done.lower()
+    items = re.findall(r"^- \[x\] \*\*.+?\*\* \((\d+)\.(\d+)\.(\d+)", done, re.M)
+    assert len(items) == done.count("\n- [x]") + done.startswith("- [x]")  # each has a release
+    versions = [tuple(map(int, v)) for v in items]
+    assert versions == sorted(versions, reverse=True)

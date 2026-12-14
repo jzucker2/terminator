@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr, field_validator
-from sqlalchemy import Boolean, Column, Integer, String, false
+from sqlalchemy import Boolean, Column, Integer, String, false, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -174,6 +174,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     )
     # A daily step goal, drawn on the steps chart (Measurements); None: no goal.
     daily_step_goal: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # Steps on the home page (the week's, from Apple Health's daily totals), when there are
+    # any: on until the user turns it off (Integrations).
+    show_steps_on_home: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
     # Quick names for renaming activities, by Strava sport type (see services/presets.py).
     # None until the user edits them: until then they get DEFAULT_PRESETS.
     name_presets: dict[str, Any] | None = Field(
@@ -228,6 +233,7 @@ class UserPublic(UserBase):
     notify_new_activities: bool  # push notifications to the phone app for new activities
     notify_always: bool  # for every one (true) or only when something's missing (false)
     daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
+    show_steps_on_home: bool  # the week's steps on the GUI's home page, when there are any
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
     gear_columns: list[GearColumn]  # the GUI's gear table columns, likewise
@@ -264,6 +270,8 @@ class Preferences(SQLModel):
     notify_always: bool | None = None
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
+    # The week's steps on the GUI's home page (from Apple Health), when there are any.
+    show_steps_on_home: bool | None = None
 
 
 class TokenPair(SQLModel):

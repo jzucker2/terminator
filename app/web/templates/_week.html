@@ -18,6 +18,24 @@
   </nav>
 </div>
 
+{% if steps %}
+<section class="card steps-card" aria-labelledby="steps-head">
+  <h2 id="steps-head"><a href="/measurements#daily">Steps</a> <span class="muted">from Apple Health</span></h2>
+  <dl class="stats">
+    {% if steps.today is not none %}<div><dt>Today</dt><dd>{{ "{:,}".format(steps.today) }}</dd></div>{% endif %}
+    <div><dt>{% if is_current %}This week{% else %}That week{% endif %}</dt><dd>{{ "{:,}".format(steps.total) }}</dd></div>
+    <div><dt>Daily average</dt><dd>{{ "{:,}".format(steps.average) }}</dd></div>
+    {% if steps.met is not none %}<div><dt>Goal met</dt><dd>{{ steps.met }} of {{ steps.counted }} days</dd></div>{% endif %}
+  </dl>
+  {% if is_current %}{% from "_step_days.html" import step_days_note %}{{ step_days_note(steps.step_days) }}{% endif %}
+  <ol class="step-days">
+    {% for day, value, is_today in steps.days %}
+    <li{% if is_today %} class="today"{% endif %}><span class="muted">{{ day.strftime("%a") }}</span> {% if value is not none %}{{ "{:,}".format(value) }}{% if steps.goal and value >= steps.goal %} <span class="met" aria-hidden="true">✓</span><span class="visually-hidden">goal met</span>{% endif %}{% else %}–{% endif %}</li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
 {% if sports %}
 {% from "_garmin.html" import garmin_note %}
 {{ garmin_note(garmin_devices) }}

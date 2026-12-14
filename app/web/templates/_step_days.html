@@ -1,0 +1,6 @@
+{#- How "Today" and "This week" are counted for daily totals (apple_health.StepDays), the same
+    line on Home and Measurements, so the rule is easy to see and check. Docs: apple-health.md,
+    "Today and this week". #}
+{% macro step_days_note(sd) -%}
+<p class="hint muted step-days-note" title="Today is the day on your phone, as near as the server can tell: it can be ahead of the server's, but where the phone is behind it, the server's day is shown until the phone's catches up. This week is the server's week ({{ sd.timezone }}), the same as Home's activities, so today may fall after it.">Today: your phone's day ({{ sd.today.strftime("%a %-d %b") }}) · This week: the server's, from {{ sd.week_start.strftime("%a %-d %b") }} ({{ sd.timezone }}) · <a href="{{ docs_url('apple-health', 'today-and-this-week') }}" target="_blank" rel="noopener">How they're counted</a></p>
+{%- endmacro %}

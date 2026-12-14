@@ -232,6 +232,9 @@ input, select, button, .button {
 input[type="checkbox"] { padding: 0; }
 input.short { width: 6rem; }
 input.key { width: 100%; font-family: ui-monospace, monospace; }
+/* A key shown once, with its Copy button beside it. */
+.copy-key { display: flex; gap: 0.5rem; align-items: center; }
+.copy-key input.key { flex: 1; min-width: 0; }
 button, .button {
   background: var(--accent); color: var(--accent-text); border-color: var(--accent);
   cursor: pointer; text-decoration: none; display: inline-block; font-weight: 600;
@@ -408,6 +411,12 @@ h2 > .icon { width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
 .rotation-day .workouts li { padding: 0.15rem 0; }
 .rotation-day .workouts li.done { color: var(--ok-text); }
 .rotation-day .also { font-size: 0.85rem; margin: 0.5rem 0 0; }
+/* Home's steps card: the week's days in a row (wrapping on a phone), today's ringed. */
+.steps-card h2 .muted { font-size: 0.8em; font-weight: normal; }
+.step-days { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 0.5rem; }
+.step-days li { border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.5rem; font-variant-numeric: tabular-nums; }
+.step-days li.today { border-color: var(--accent); }
+.step-days .met { color: var(--accent); }
 .sport-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
 .sport-card { display: block; text-decoration: none; color: inherit; margin: 0; }
 .sport-card:hover { border-color: var(--accent); }

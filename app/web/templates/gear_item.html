@@ -14,6 +14,13 @@
   <div><dt>Last used</dt><dd>{{ item.last_used_at | local }}</dd></div>
 </dl>
 <p class="muted">Strava's distance includes activities logged before they were synced here, and any it was adjusted by.</p>
+{% if not item.deleted_in_strava %}
+<form method="post" action="/gear/{{ item.strava_id }}/refresh" class="row">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <button type="submit" class="secondary-btn">Refresh from Strava</button>
+  <span class="hint muted">Fetches it again (Strava's distance, name, retired), now rather than at the next sync.</span>
+</form>
+{% endif %}
 
 {%- set kind_name = "shoes" if item.kind == "shoe" else item.kind %}
 <section class="card" id="default">

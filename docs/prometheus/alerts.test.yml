@@ -554,6 +554,35 @@ tests:
         alertname: TerminatorDetailsFetchesFailing
         exp_alerts: []
 
+  # Gear jobs raising every minute: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_gear_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorGearFetchesFailing
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: warning
+            exp_annotations:
+              summary: Gear jobs are failing
+              description: >-
+                More than 5 runs raised in an hour (they're retried). Strava's
+                rate limits are counted apart (TerminatorStravaRateLimited); see
+                the worker's logs.
+
+  # Five errors in the hour: quiet (more than 5 fires).
+  - interval: 1m
+    input_series:
+      - series: terminator_gear_fetches_total{component="worker",result="error",job="terminator",instance="api:8847"}
+        values: 0 1 2 3 4 5x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TerminatorGearFetchesFailing
+        exp_alerts: []
+
   # Air quality lookups raising every minute: fires, per kind.
   - interval: 1m
     input_series:

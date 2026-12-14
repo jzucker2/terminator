@@ -328,6 +328,10 @@ async def test_users_make_and_revoke_their_own_health_keys(app, client):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     key = r.text.split('class="key" type="text" value="')[1].split('"')[0]
     assert key.startswith("tk_")
+    # With a Copy button (shown by app.js) naming the box.
+    assert 'id="new-health-key"' in r.text
+    copy = '<button type="button" class="secondary-btn" data-copy="new-health-key" hidden>'
+    assert copy in r.text
     with sync_session() as s:
         row = s.exec(select(ApiKey)).one()
     assert row.scopes == ["apple_health"]

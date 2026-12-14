@@ -159,6 +159,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "not_linked": ("error", "Link your Strava account first."),
     "sync_queued": ("ok", "Sync queued."),
+    "gear_refresh_queued": (
+        "ok",
+        "Fetching your gear from Strava again: its distances update in a moment (Recent jobs, "
+        "on Integrations, shows how it went).",
+    ),
+    "gear_refresh_none": ("ok", "No gear to fetch yet: it comes with your first sync."),
     "sync_running": ("ok", "A sync is already queued or running; showing that one."),
     "profile_saved": ("ok", "Profile saved."),
     "password_changed": ("ok", "Password changed. Your other logins have ended."),
@@ -184,6 +190,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "preferences_saved": ("ok", "Preferences saved."),
     "step_goal_invalid": ("error", "The step goal is a whole number of steps, up to 100,000."),
     "day_deleted": ("ok", "That day's totals were deleted."),
+    "steps_home_saved": ("ok", "Steps on Home saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
@@ -532,8 +539,8 @@ async def home(
     if user is None:
         return redirect("/login")
     first_day = WeekStart(user.week_start).weekday
-    today = server_time.today()
-    this_week = charts.period_start(today, "week", first_day)
+    # The server's week, as apple_health.StepDays has it for the steps card.
+    this_week = server_time.week_start(server_time.today(), first_day)
     start = this_week
     if week:
         try:
@@ -577,6 +584,7 @@ async def home(
         "page_url": lambda _n: week_url,
         "gear_names": await _gear_names(session, user),
         "linked": await _account(session, user) is not None,
+        "steps": await _home_steps(session, user, start, end, start == this_week),
     }
     if _is_htmx(request):
         return render(request, "_week.html", user, **context)
@@ -1063,6 +1071,7 @@ async def edit(
     request: Request,
     session: SessionDep,
     user: WebUser,
+    queue: QueueDep,
     activity_id: uuid.UUID,
     sport_type: Annotated[str, Form()] = "",
     gear_id: Annotated[str, Form()] = "",  # "" keeps the gear; only NO_GEAR removes it
@@ -1095,9 +1104,13 @@ async def edit(
             **{**context, "error": problem},
         )
     try:
-        await run_in_threadpool(strava.edit_activity_now, user.id, activity.strava_id, changes)
+        moved = await run_in_threadpool(
+            strava.edit_activity_now, user.id, activity.strava_id, changes
+        )
     except strava.EditError as error:
         return redirect(page, error.code)
+    if moved:
+        await run_in_threadpool(followups.queue_gear, user.id, moved, queue)
     return redirect(page, "edited")
 
 
@@ -1652,6 +1665,20 @@ async def gear_bulk(
     return redirect(back, "gear_updated")
 
 
+@router.post("/gear/refresh", dependencies=[CSRFChecked])
+async def gear_refresh_all(session: SessionDep, user: WebUser, queue: QueueDep) -> Response:
+    """Fetch all the user's gear from Strava again (a gear job each)."""
+    return await _refresh_gear(session, user, queue, "/gear")
+
+
+@router.post("/gear/{gear_id}/refresh", dependencies=[CSRFChecked])
+async def gear_refresh_one(
+    session: SessionDep, user: WebUser, queue: QueueDep, gear_id: str
+) -> Response:
+    """Fetch one item of gear from Strava again (a gear job)."""
+    return await _refresh_gear(session, user, queue, f"/gear/{gear_id}", gear_id)
+
+
 @router.post("/gear/{gear_id}/settings", dependencies=[CSRFChecked])
 async def gear_settings(
     session: SessionDep,
@@ -1749,13 +1776,10 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
     step goal's line on steps), a few figures, and the days, newest first."""
     series = series if series in DAILY_SERIES else "steps"
     span = span if span in DAILY_SPANS else 30
-    tz = get_settings().timezone
-    today = server_time.now().astimezone(tz).date()
-    # Days are the phone's, which may already be tomorrow here: then the span ends there.
-    last = today + apple_health.FUTURE_SLACK
-    found = await apple_health.days(session, user.id, until=last, limit=1)
-    if not found or found[0].day < last:
-        last = today
+    # The span ends on the phone's today, which may already be the server's tomorrow; "This
+    # week" is the server's (apple_health.StepDays, shared with Home).
+    step_days = await apple_health.step_days(session, user)
+    last = step_days.today
     first = last - timedelta(days=span - 1)
     found = await apple_health.days(session, user.id, since=first, until=last, limit=span)
     label, field = DAILY_SERIES[series]
@@ -1774,8 +1798,7 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
         if counted
         else None
     )
-    week_start = 6 if user.week_start == WeekStart.sunday else 0
-    week_first = charts.period_start(last, "week", week_start)
+    in_week = [v or 0 for d, v in by_day.items() if step_days.week_start <= d < step_days.week_end]
     return {
         "daily_series": DAILY_SERIES,
         "daily": series,
@@ -1786,13 +1809,54 @@ async def _daily_context(session: SessionDep, user: User, series: str, span: int
         "daily_days": found[:DAILY_LIST],
         "daily_list_max": DAILY_LIST,
         "daily_stats": {
-            "week": fmt(sum(v or 0 for d, v in by_day.items() if d >= week_first)),
+            "week": fmt(sum(in_week)),
             "average": fmt(sum(counted) / len(counted)) if counted else None,
             "best": fmt(max(counted)) if counted else None,
             "counted": len(counted),
             "met": sum(1 for v in counted if goal and v >= goal) if goal else None,
         },
         "step_goal": user.daily_step_goal,
+        "step_days": step_days,
+    }
+
+
+async def _home_steps(
+    session: SessionDep, user: User, start: date, end: date, current: bool
+) -> dict[str, Any] | None:
+    """Home's steps card for the week from `start` to `end` (not included): each day's
+    steps, the week's, today's (in the phone's calendar) and the step goal's days. On the
+    `current` week, today's always shows, even when the phone's already in the next week
+    (Home's weeks are the server's). None when the user turned it off, or there are no steps
+    to show."""
+    if not user.show_steps_on_home:
+        return None
+    found = await apple_health.days(
+        session, user.id, since=start, until=end - timedelta(days=1), limit=7
+    )
+    by_day = {d.day: d.steps for d in found if d.steps is not None}
+    total = sum(by_day.values())
+    step_days = await apple_health.step_days(session, user)
+    today = step_days.today
+    today_steps: int | None = None
+    if current and start <= today:
+        if today < end:
+            today_steps = by_day.get(today)
+        else:  # the phone's already in next week
+            ahead = await apple_health.days(session, user.id, since=today, until=today, limit=1)
+            today_steps = ahead[0].steps if ahead else None
+    if total <= 0 and not today_steps:
+        return None
+    goal = user.daily_step_goal
+    week = [start + timedelta(days=i) for i in range((end - start).days)]
+    return {
+        "total": total,
+        "today": today_steps,
+        "average": round(total / len(by_day)) if by_day else 0,
+        "days": [(day, by_day.get(day), day == today) for day in week],
+        "goal": goal,
+        "met": sum(1 for v in by_day.values() if v >= goal) if goal else None,
+        "counted": len(by_day),
+        "step_days": step_days,
     }
 
 
@@ -2020,6 +2084,17 @@ async def create_health_key(
     return response
 
 
+@router.post("/integrations/apple-health/home", dependencies=[CSRFChecked])
+async def save_steps_on_home(
+    session: SessionDep,
+    user: WebUser,
+    show_steps_on_home: Annotated[bool, Form()] = False,
+) -> Response:
+    """Whether Home shows the week's steps (when it has any)."""
+    await users.set_preferences(session, user, Preferences(show_steps_on_home=show_steps_on_home))
+    return redirect("/integrations", "steps_home_saved", _anchor="apple-health")
+
+
 @router.post("/integrations/apple-health/keys/{key_id}/revoke", dependencies=[CSRFChecked])
 async def revoke_health_key(session: SessionDep, user: WebUser, key_id: uuid.UUID) -> Response:
     if not await api_keys.revoke_own(session, user, key_id):
@@ -2069,6 +2144,25 @@ async def strava_sync(
     )
     msg = "sync_queued" if queued.created else "sync_running"
     return redirect("/integrations", msg, job=queued.job_id)
+
+
+async def _refresh_gear(
+    session: SessionDep, user: User, queue: Queue, page: str, gear_id: str | None = None
+) -> Response:
+    """Queue gear jobs (`gear.queue_refresh`) and go back to `page` saying so."""
+    if await _account(session, user) is None:
+        return redirect(page, "not_linked")
+    result = await gear.queue_refresh(session, queue, user.id, gear_id)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gear not found")
+    asked = result.queued + result.already_queued
+    return redirect(page, "gear_refresh_queued" if asked else "gear_refresh_none")
+
+
+@router.post("/integrations/strava/gear", dependencies=[CSRFChecked])
+async def strava_refresh_gear(session: SessionDep, user: WebUser, queue: QueueDep) -> Response:
+    """Fetch all the user's gear from Strava again (a gear job each)."""
+    return await _refresh_gear(session, user, queue, "/integrations")
 
 
 def _own_job(queue: QueueDep, job_id: str, user: User) -> dict[str, Any] | None:
@@ -2727,6 +2821,12 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Full details",
         "Gets an activity's full details from Strava (calories, the description, laps, ...). "
         "One Strava call each, one at a time.",
+    ),
+    "gear": (
+        "Gear",
+        "Gets one bike or pair of shoes from Strava (its distance), after a Strava webhook "
+        "event, an edit that moved an activity to other gear, or Refresh gear. One Strava call "
+        "each, one at a time.",
     ),
     "details_backfill": (
         "Full details for the last N",

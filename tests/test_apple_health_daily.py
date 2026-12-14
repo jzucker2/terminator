@@ -2,6 +2,7 @@
 units and refusals, walking steps worked out, the API's days, deleting a day, the step goal,
 the Measurements page's card, and that everything stays its owner's."""
 
+import re
 from datetime import UTC, date, datetime
 
 import pytest
@@ -317,7 +318,7 @@ async def test_the_card_shows_a_phone_day_ahead_of_the_server(client):
     assert "Sun 13 Dec 2026" in page and "Sat 12 Dec 2026" in page
     assert "<title>13 Dec 2026: 900</title>" in page
     assert "8,900" in page  # this week has both days
-    assert "apple-health/#days-and-weeks" in page  # why, in the docs
+    assert "apple-health/#today-and-this-week" in page  # why, in the docs
 
 
 async def test_the_goal_field_takes_any_whole_number(client):
@@ -349,3 +350,166 @@ async def test_a_day_without_a_total_isnt_charted_as_zero(client):
 def test_a_chart_of_nothing_but_gaps_still_has_a_scale():
     chart = charts.bar_chart([(date(2026, 12, 11), None)], "day", str, goal=None)
     assert chart is not None and chart.bars[0].height == 0
+
+
+# --- Steps on Home -------------------------------------------------------------------------
+
+
+async def test_home_shows_the_weeks_steps(client):
+    # Saturday 12 Dec 2026; the week (from Monday) is 7 to 13 Dec.
+    headers = await _page_user(client)
+    page = (await client.get("/")).text
+    assert "steps-card" not in page  # nothing sent yet
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-12", 11000),
+            _total("steps", "2026-12-08", 5000),
+            _total("steps", "2026-12-06", 99999),  # the week before: not this week's
+        ],
+    )
+    await client.post(
+        "/settings/preferences", data={"daily_step_goal": "10000", "csrf": csrf(client)}
+    )
+    page = (await client.get("/")).text
+    assert "steps-card" in page
+    assert "<dt>Today</dt><dd>11,000</dd>" in page
+    assert "<dt>This week</dt><dd>16,000</dd>" in page
+    assert "<dt>Daily average</dt><dd>8,000</dd>" in page
+    assert "1 of 2 days" in page
+    assert '<li class="today"><span class="muted">Sat</span> 11,000' in page
+    assert "goal met" in page
+
+    # The week before (htmx paging too): its own steps, and no "Today".
+    r = await client.get("/", params={"week": "2026-12-01"}, headers={"HX-Request": "true"})
+    assert "<dt>That week</dt><dd>99,999</dd>" in r.text and "<dt>Today</dt>" not in r.text
+    # A week with none: no card.
+    r = await client.get("/", params={"week": "2026-11-01"})
+    assert "steps-card" not in r.text
+
+
+async def test_a_week_of_zero_steps_has_no_card(client):
+    headers = await _page_user(client)
+    await _upload(client, headers, [_total("steps", "2026-12-12", 0)])
+    assert "steps-card" not in (await client.get("/")).text
+
+
+async def test_steps_on_home_can_be_turned_off(client):
+    headers = await _page_user(client)
+    await _upload(client, headers, [_total("steps", "2026-12-12", 4000)])
+    page = (await client.get("/integrations")).text
+    assert 'name="show_steps_on_home" value="true" checked' in page
+    assert "daily totals (steps" in page  # the card says what Apple Health sends now
+    r = await client.post("/integrations/apple-health/home", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/integrations?msg=steps_home_saved#apple-health"
+    assert "steps-card" not in (await client.get("/")).text
+    me = (await client.get("/api/v1/users/me", headers=headers)).json()
+    assert me["show_steps_on_home"] is False
+    r = await client.patch(
+        "/api/v1/users/me/preferences", json={"show_steps_on_home": True}, headers=headers
+    )
+    assert r.status_code == 200 and r.json()["show_steps_on_home"] is True
+    assert "steps-card" in (await client.get("/")).text
+
+
+async def test_today_shows_when_the_phone_is_already_in_next_week(client):
+    # Weeks from Sunday: Home's is Sun 6 to Sat 12 Dec (the server's), and a phone east of the
+    # date line is on Sunday 13, the next week, which Home doesn't open yet.
+    headers = await _page_user(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.week_start = "sunday"
+        s.add(user)
+        s.commit()
+    await _upload(
+        client, headers, [_total("steps", "2026-12-13", 900), _total("steps", "2026-12-12", 7000)]
+    )
+    page = (await client.get("/")).text
+    assert "<dt>Today</dt><dd>900</dd>" in page
+    assert "<dt>This week</dt><dd>7,000</dd>" in page  # the 13th isn't this week's
+    # Only today's steps so far: the card still shows them.
+    await client.delete(f"{API}/daily/2026-12-12", headers=headers)
+    page = (await client.get("/")).text
+    assert "<dt>Today</dt><dd>900</dd>" in page
+    # An earlier week never shows "Today".
+    r = await client.get("/", params={"week": "2026-11-29"})
+    assert "steps-card" not in r.text
+
+
+# --- One rule for "Today" and "This week" ----------------------------------------------------
+
+
+def _figure(page: str, name: str) -> str:
+    found = re.search(rf"<dt>{name}</dt><dd>(.*?)</dd>", page)
+    assert found, name
+    return found.group(1)
+
+
+def _note(page: str) -> str:
+    found = re.search(r'<p class="hint muted step-days-note".*?</p>', page, re.S)
+    assert found
+    return found.group(0)
+
+
+@pytest.mark.parametrize(
+    ("week_start", "this_week", "from_day"),
+    [
+        # The server's week is Mon 7 to Sun 13: the phone's today (13) is in it.
+        ("monday", "6,800", "Mon 7 Dec"),
+        # The server's week is Sun 6 to Sat 12: the phone's today (Sun 13) is after it, so it
+        # isn't counted (the phone has started its next week; the server hasn't).
+        ("sunday", "7,000", "Sun 6 Dec"),
+    ],
+)
+async def test_home_and_measurements_count_today_and_this_week_alike(
+    client, week_start, this_week, from_day
+):
+    """apple_health.StepDays: Today is the phone's day, This week the server's week, on both
+    pages (docs: apple-health.md, "Today and this week")."""
+    headers = await _page_user(client)
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.week_start = week_start
+        s.add(user)
+        s.commit()
+    await _upload(
+        client,
+        headers,
+        [
+            _total("steps", "2026-12-06", 1000),
+            _total("steps", "2026-12-07", 2000),
+            _total("steps", "2026-12-12", 4000),
+            _total("steps", "2026-12-13", 800),  # the phone's today, the server's tomorrow
+        ],
+    )
+    home = (await client.get("/")).text
+    measurements = (await client.get("/measurements")).text
+    assert _figure(home, "This week") == _figure(measurements, "This week") == this_week
+    assert _note(home) == _note(measurements)
+    note = _note(home)
+    assert "Today: your phone's day (Sun 13 Dec)" in note
+    assert f"This week: the server's, from {from_day} ({get_settings().timezone})" in note
+    assert "apple-health/#today-and-this-week" in note and "title=" in note
+    assert _figure(home, "Today") == "800"
+    assert "<title>13 Dec 2026: 800</title>" in measurements  # the chart ends on Today
+
+
+async def test_a_phone_behind_the_server_keeps_the_servers_today(client, clock):
+    """The server can't tell a phone is behind it (docs: "Today and this week"): just after the
+    server's midnight, a phone still on the server's yesterday has its steps there, and "Today"
+    stays the server's day, with nothing yet, on both pages alike."""
+    clock(datetime(2026, 12, 13, 0, 30, tzinfo=get_settings().timezone))  # Sun 13, 00:30
+    headers = await _page_user(client)
+    await _upload(
+        client,
+        headers,
+        [_total("steps", "2026-12-07", 2000), _total("steps", "2026-12-12", 4000)],
+    )
+    home = (await client.get("/")).text
+    measurements = (await client.get("/measurements")).text
+    assert _note(home) == _note(measurements)
+    assert "Today: your phone's day (Sun 13 Dec)" in _note(home)
+    assert "<dt>Today</dt>" not in home  # no steps yet on the server's Sunday
+    # Monday weeks: Mon 7 to Sun 13, holding the phone's Saturday.
+    assert _figure(home, "This week") == _figure(measurements, "This week") == "6,000"

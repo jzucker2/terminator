@@ -321,7 +321,11 @@ async def rename_activity(
 
 @router.patch("/{activity_id}", response_model=ActivityDetail)
 async def edit_activity(
-    activity_id: uuid.UUID, body: ActivityEdit, session: SessionDep, user: CurrentUser
+    activity_id: uuid.UUID,
+    body: ActivityEdit,
+    session: SessionDep,
+    user: CurrentUser,
+    queue: QueueDep,
 ) -> StravaActivity:
     """Change an activity on Strava: sport type, gear, description, commute or trainer.
     Leave out what you don't change. (Rename with `POST /{activity_id}/rename`.)
@@ -356,9 +360,13 @@ async def edit_activity(
         )
         raise HTTPException(code, problem)
     try:
-        await run_in_threadpool(strava.edit_activity_now, user.id, activity.strava_id, changes)
+        moved = await run_in_threadpool(
+            strava.edit_activity_now, user.id, activity.strava_id, changes
+        )
     except strava.EditError as error:
         code, detail = strava.EDIT_ERROR_STATUS[error.code]
         raise HTTPException(code, detail) from None
+    if moved:  # both gear's distances changed on Strava: fetch them again, in jobs
+        await run_in_threadpool(followups.queue_gear, user.id, moved, queue)
     await session.refresh(activity)
     return activity

@@ -1,0 +1,10 @@
+{#- A secret shown only once (a new key, secret or invite code), in a read-only box, with a
+    Copy button. The button is hidden until app.js shows it: without JavaScript the box still
+    selects and copies as usual. `id` must be unique on the page. #}
+{% macro copy_key(value, id, label) -%}
+<div class="copy-key">
+  <input class="key" type="text" value="{{ value }}" readonly id="{{ id }}" aria-label="{{ label }}">
+  <button type="button" class="secondary-btn" data-copy="{{ id }}" hidden>Copy</button>
+  <span class="visually-hidden" role="status" aria-live="polite"></span>
+</div>
+{%- endmacro %}

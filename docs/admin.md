@@ -85,8 +85,13 @@ make set-password email=ada@example.com   # in development
 
 It ends all of that user's logins: every browser, access and refresh tokens, and phone app
 devices. Their API keys keep working. Tell the user
-their new password some private way, and have them change it in Settings. On Google Cloud
-there's no script for it yet ([roadmap](roadmap.md)).
+their new password some private way, and have them change it in Settings. On Google Cloud,
+`scripts/gcp/set-password.sh` does it in a one-off job, the password passing through a
+temporary secret as for `superuser.sh` ([Hosting on Google Cloud](deploy/google-cloud.md)):
+
+```sh
+scripts/gcp/set-password.sh --project my-project --region us-central1 --email ada@example.com
+```
 
 ## Deleting accounts
 

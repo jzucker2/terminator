@@ -870,6 +870,33 @@ def test_the_temporary_secret_goes_even_when_the_job_fails(cloud: Cloud) -> None
     assert "terminator-new-user-password" not in cloud.secrets()
 
 
+def test_set_password_passes_the_password_only_through_a_temporary_secret(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("set-password.sh", "--email", "ada@example.com", stdin=PASSWORD + "\n")
+    assert "their logins have ended" in done.stdout.lower()
+    (created,) = cloud.where("secrets", "create", "terminator-set-password")
+    assert created["stdin"] == PASSWORD
+    (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
+    assert "NEW_USER_PASSWORD=terminator-set-password:latest" in flag(job, "--set-secrets")
+    assert flag(job, "--args") == (
+        '-c,printenv NEW_USER_PASSWORD | python -m app.cli set-password "$0",ada@example.com'
+    )
+    assert cloud.where("run", "jobs", "execute", "terminator-admin")
+    argvs = " ".join(" ".join(c["argv"]) for c in cloud.calls())
+    assert PASSWORD not in argvs
+    assert "terminator-set-password" not in cloud.secrets()  # deleted again
+
+
+def test_set_password_refuses_bad_input_before_touching_anything(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("set-password.sh", "--email", "a@example.com", stdin="short\n", check=False)
+    assert done.returncode != 0 and not cloud.where("secrets", "create")
+    done = cloud.run("set-password.sh", "--email", "not-an-email", stdin=PASSWORD, check=False)
+    assert done.returncode != 0 and "needs an email address" in done.stderr
+
+
 def test_superuser_refuses_a_short_password(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -1135,6 +1162,7 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: deploy(cloud, "--min-instances", "0", "--max-instances", "2"))
     collect(lambda: deploy(cloud, "--scaling", "1"))
     collect(lambda: cloud.run("superuser.sh", "--email", "a@example.com", stdin=PASSWORD))
+    collect(lambda: cloud.run("set-password.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))

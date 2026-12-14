@@ -357,3 +357,36 @@ read_secret() {
   fi
   printf '%s' "$value"
 }
+
+# Runs `python -m app.cli $2` in the one-off admin job ($ADMIN_JOB), with a password for the
+# user $1 that it asks for (or reads from stdin). The password reaches the job only through a
+# temporary secret named $3, deleted again when the script exits: never a command line, the
+# job's settings or its logs. The CLI reads it from stdin, and the email is the job shell's
+# $0, so $2 names it as "$0" (create-user "$0" --superuser).
+password_job() {
+  local email=$1 cli=$2 image connection password
+  TEMP_SECRET=$3
+  image=$(gq run services describe "$SERVICE" --region="$REGION" \
+    --format="value(spec.template.spec.containers[0].image)") ||
+    die "no Cloud Run service $SERVICE: run deploy.sh first"
+  connection=$(gq sql instances describe "$SQL" --format="value(connectionName)")
+
+  password=$(read_secret "Password for $email (8 to 128 characters)")
+  [[ ${#password} -ge 8 && ${#password} -le 128 ]] || die "the password must be 8 to 128 characters"
+
+  trap _delete_temp_secret EXIT
+  printf '%s' "$password" | put_secret "$TEMP_SECRET"
+  unset password
+
+  g run jobs deploy "$ADMIN_JOB" --region="$REGION" --image="$image" \
+    --set-cloudsql-instances="$connection" --service-account="$SA" \
+    --set-secrets="$(secrets_flag),NEW_USER_PASSWORD=$TEMP_SECRET:latest" \
+    --set-env-vars=ENVIRONMENT=production \
+    --command=sh --args="-c,printenv NEW_USER_PASSWORD | python -m app.cli $cli,$email" \
+    --max-retries=0 --task-timeout=5m
+  g run jobs execute "$ADMIN_JOB" --region="$REGION" --wait
+}
+
+_delete_temp_secret() {
+  g secrets delete "$TEMP_SECRET" --quiet >/dev/null 2>&1 || true
+}

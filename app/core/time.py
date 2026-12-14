@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.core.config import get_settings
 
@@ -12,6 +12,12 @@ def now() -> datetime:
 def today() -> date:
     """Today's date in the server's TIMEZONE (see `now`)."""
     return now().date()
+
+
+def week_start(day: date, first_weekday: int) -> date:
+    """The first day of `day`'s week, for weeks starting on `first_weekday` (date.weekday()
+    numbering: 0 Monday ... 6 Sunday; see WeekStart.weekday)."""
+    return day - timedelta(days=(day.weekday() - first_weekday) % 7)
 
 
 def with_server_tz(value: datetime | None) -> datetime | None:
