@@ -2920,7 +2920,10 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Notifies the owner's phones of a new run, workout or yoga session, to pick its shoes, "
         "a preset or a name (through Apple's push service).",
     ),
-    "push_test": ("Test notifications", "A test notification to one phone, asked for by its app."),
+    "push_test": (
+        "Test notifications",
+        "A test notification to one phone, asked for by its app or a superuser (Admin).",
+    ),
 }
 
 

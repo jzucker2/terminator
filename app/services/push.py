@@ -459,7 +459,8 @@ async def test_targets(session: AsyncSession, device_id: uuid.UUID | None) -> li
 
 
 def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uuid.UUID) -> str:
-    """A test notification to one of the user's devices (from the app's settings)."""
+    """A test notification to one of the user's devices (from the app's settings, or a
+    superuser's from Admin)."""
     if not enabled(session):
         return "off"
     devices = _devices(session, user_id, only=device_id)

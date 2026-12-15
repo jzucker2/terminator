@@ -69,9 +69,9 @@
 
 <section class="card" id="push">
   <h2>Push notifications</h2>
+  <p>Push notifications to the phone app are <strong>{{ "on" if push_on else "off" }}</strong> for everyone.</p>
   <form method="post" action="/admin/push" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <p>Push notifications to the phone app are <strong>{{ "on" if push_on else "off" }}</strong> for everyone.</p>
     {% if push_on %}
     <input type="hidden" name="enabled" value="false">
     <button type="submit" class="danger" data-confirm="Turn push notifications off for everyone?" data-confirm-detail="Nothing more is sent to anyone's phone, including notifications already queued and tests; they aren't sent later. Phones stay registered and users keep their choices, so turning it back on works at once." data-confirm-button="Turn off">Turn off</button>
