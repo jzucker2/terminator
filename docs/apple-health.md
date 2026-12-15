@@ -40,7 +40,9 @@ Apple Health has no web API: its data stays on the phone until something there s
 the server takes uploads at `POST /api/v1/apple-health/samples` (the Integrations page shows
 the full address), from:
 
-- **The phone app** (planned), with its login, like every other request it makes.
+- **[The iOS app](ios-app.md)**, with its login, like every other request it makes: the
+  samples new or deleted since its last upload, and the last week's daily totals, in the
+  background as Health gets them.
 - **A Shortcut, or an app that exports Health data**, with a key. Make one on
   **Integrations**, under Apple Health: name it, copy it (it's shown once), and send it as
   `Authorization: Bearer <key>`. These keys have only the `apple_health` scope: they can send

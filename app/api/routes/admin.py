@@ -24,8 +24,10 @@ from app.models.server_setting import (
     DetailsTrickle,
     PushState,
     PushSwitch,
+    PushTest,
     WebhooksSwitch,
 )
+from app.models.strava import JobAccepted
 from app.models.user import AdminUser, AdminUserUpdate
 from app.services import apns, conditions, push, server_settings, users, webhooks
 from app.services import jobs as job_service
@@ -166,6 +168,29 @@ async def set_push_switch(body: PushSwitch, session: SessionDep, admin: SuperUse
     Users keep their choices."""
     on = await push.set_switch(session, admin.id, body.enabled)
     return PushState(enabled=on, configured=apns.configured())
+
+
+@router.post("/push/test", status_code=status.HTTP_202_ACCEPTED)
+async def test_push(
+    body: PushTest, session: SessionDep, admin: SuperUser, queue: QueueDep
+) -> list[JobAccepted]:
+    """Send a test notification (category `terminator.test`) to one device, any user's, or to
+    every device that can get one (a push token, an active owner) when `device_id` is left out:
+    a job each, as the app's own test (`GET /jobs/{job_id}` gives what Apple said). 404 without
+    such a device; 503 while the server can't send notifications."""
+    try:
+        targets = await push.test_targets(session, body.device_id)
+    except push.PushTestError as error:
+        if error.reason == "off":
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "This server isn't sending notifications."
+            ) from None
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No device with a push token.") from None
+    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets)
+    log.info("admin.push_test", by=str(admin.id), devices=len(jobs))
+    return [
+        JobAccepted(job_id=j.job_id, status=j.status, already_queued=not j.created) for j in jobs
+    ]
 
 
 @router.get("/jobs")

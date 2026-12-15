@@ -68,6 +68,23 @@ async def list_devices(session: AsyncSession, user_id: uuid.UUID) -> list[Device
     return list(await session.exec(query))
 
 
+async def reachable(
+    session: AsyncSession, device_id: uuid.UUID | None = None
+) -> list[tuple[Device, str]]:
+    """Every device that can get notifications (a push token, an active owner), with its
+    owner's email, by email then name: for a superuser's test notification (Admin > Push
+    notifications). Only the device `device_id`, if given."""
+    query = (
+        select(Device, User.email)
+        .join(User, col(User.id) == col(Device.user_id))
+        .where(col(Device.push_token).is_not(None), col(User.is_active))
+        .order_by(col(User.email), col(Device.name))
+    )
+    if device_id is not None:
+        query = query.where(col(Device.id) == device_id)
+    return [(device, email) for device, email in await session.exec(query)]
+
+
 async def remove(session: AsyncSession, device: Device) -> None:
     """Log the device out: its tokens stop working, and its push token goes with it."""
     await session.delete(device)

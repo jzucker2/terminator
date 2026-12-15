@@ -42,7 +42,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core import time as server_time
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
 from app.models.strava import garmin_attribution, is_generic_name
-from app.services import apns, conditions, presets, server_settings, strava
+from app.services import apns, conditions, devices, presets, server_settings, strava
 from app.services.gear import ACTIVE, DEFAULT, RUNNING
 
 log = structlog.get_logger(__name__)
@@ -438,8 +438,29 @@ def _overall(results: list[str]) -> str:
     return results[0] if results else "no_device"
 
 
+class PushTestError(Exception):
+    """A superuser's test notification can't go: `off` (APNs not set up, or turned off for
+    everyone) or `no_device` (no such device with a push token)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def test_targets(session: AsyncSession, device_id: uuid.UUID | None) -> list[Device]:
+    """The devices a superuser's test notification goes to: `device_id`, or every device that
+    can get one (`devices.reachable`). Raises PushTestError."""
+    if not await aenabled(session):
+        raise PushTestError("off")
+    found = await devices.reachable(session, device_id)
+    if not found:
+        raise PushTestError("no_device")
+    return [device for device, _ in found]
+
+
 def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uuid.UUID) -> str:
-    """A test notification to one of the user's devices (from the app's settings)."""
+    """A test notification to one of the user's devices (from the app's settings, or a
+    superuser's from Admin)."""
     if not enabled(session):
         return "off"
     devices = _devices(session, user_id, only=device_id)

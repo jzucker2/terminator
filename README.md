@@ -12,6 +12,11 @@ Postgres, with background jobs on Redis. It has a JSON API and a web GUI, and ca
 weather, air quality and Strava's full details to each new activity, and send them on to
 users' own webhooks.
 
+It's built to work with an iPhone and iPad app,
+[terminator-iOS](https://github.com/jzucker2/terminator-iOS): it logs in as a device, shows your
+activities, sends Apple Health data from the phone, and gets push notifications for new
+activities ([The iOS app](docs/ios-app.md)).
+
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
 Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), Jinja2 + htmx for
 the GUI, uv, Docker Compose.
@@ -46,7 +51,9 @@ To run the published image on a server instead, see [Deploying](docs/deploy/inde
 
 - Getting started: [Quick start](docs/quick-start.md), [Web GUI](docs/web-gui.md),
   [Deploying](docs/deploy/index.md)
-- Using it: [the API](docs/api.md), [accounts and devices](docs/accounts.md),
+- Using it: [the API](docs/api.md), [the iOS app](docs/ios-app.md),
+  [accounts and devices](docs/accounts.md), [Apple Health](docs/apple-health.md),
+  [push notifications](docs/push-notifications.md),
   [activity follow-ups](docs/follow-ups.md), [full details](docs/full-details.md),
   [weather and air quality](docs/weather-and-air-quality.md),
   [outbound webhooks](docs/webhooks.md), [the Strava webhook](docs/strava-webhook.md)

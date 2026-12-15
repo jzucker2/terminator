@@ -92,7 +92,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `sent`, `failed` (the receiver answered with an error), `gone`, `inactive`, `off`,
       `paused` or `error`.
     - `terminator_push_notifications_total{result}`: [push notifications](push-notifications.md)
-      to the phone app, for new activities and the app's tests. `sent` (to at least one
+      to the phone app, for new activities and test notifications (the app's own, and
+      superusers' from Admin). `sent` (to at least one
       device), `nothing_missing`, `not_eligible` (a sport without them, or too old),
       `no_device`, `off` (APNs not set up, turned off, or the user's off), `inactive`, `gone`,
       `unregistered` (Apple doesn't know the device's token, which is dropped), `refused`

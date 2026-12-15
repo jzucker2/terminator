@@ -9,6 +9,8 @@ A FastAPI service that links users' Strava accounts (OAuth via
 Postgres using background jobs on a Redis queue (RQ), with a JSON API and a server-rendered
 web GUI. Strava is the first data source; Apple Health (body measurements, sent from the
 iPhone) the second, as a sibling module. New activities can notify the phone app (APNs).
+The phone app is [terminator-iOS](https://github.com/jzucker2/terminator-iOS)
+(docs/ios-app.md): the server is built to work with it.
 
 ## Commands
 
@@ -130,7 +132,8 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
 scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, seed, settings,
-                        strava-webhook, teardown (lib.sh shared)
+                        apns (settings.sh for the APNs key), strava-webhook, teardown (lib.sh
+                        shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample
@@ -255,6 +258,13 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   the page in step. Actions call the usual edit endpoints; there are no notification-only
   ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
   call Apple.
+- **The iOS app** ([terminator-iOS](https://github.com/jzucker2/terminator-iOS), docs/ios-app.md):
+  it uses the public API only. `tests/test_mobile_app.py` sends each request it makes as it
+  encodes them and checks each answer against its DTOs (written out there from its
+  `TerminatorKit`): a field it requires present and not null, with the JSON type Swift reads.
+  Adding fields is fine; removing, renaming or retyping one it decodes breaks the app, so a
+  failure there means the app changes too. When the app uses something new, add it there and to
+  the table in docs/ios-app.md, and keep the page's notes on what the app supports true.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place

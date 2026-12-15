@@ -60,10 +60,11 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /apple-health/daily/kinds`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` | The daily totals kept (steps, running steps, distance, flights, active energy); your days, newest first, with walking steps worked out; deleting a day (see [Daily totals](apple-health.md#daily-totals)) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
-| `GET /jobs/{id}` | Status of your job |
+| `GET /jobs/{id}` | Status of your job (superusers: anyone's) |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
 | `GET/PATCH /admin/push` `{"enabled": false}` | Superusers: push notifications for everyone (on by default), and whether APNs is set up (see [Push notifications](push-notifications.md)) |
+| `POST /admin/push/test` `{"device_id": ...}` | Superusers: a test notification to one device, anyone's, or (`{}`) to every device that can get one; a job each (see [The switch and test notifications](push-notifications.md#the-switch-and-test-notifications)) |
 | `POST /admin/details/backfill` `{"count": 100}` | Superusers: full details for the newest `count` activities without them, whoever they belong to |
 | `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](full-details.md)) |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |

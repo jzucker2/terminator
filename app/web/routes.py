@@ -195,6 +195,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
+    "push_test_queued": ("ok", "Test notification queued: the Jobs page shows what Apple said."),
+    "push_test_off": ("error", "This server isn't sending notifications, so no test was sent."),
+    "push_test_no_device": (
+        "error",
+        "That device can't get notifications (no push token, or its owner is deactivated).",
+    ),
     "notifications_saved": ("ok", "Notifications saved."),
     "trickle_saved": ("ok", "Nightly full details saved."),
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
@@ -2746,6 +2752,7 @@ async def _admin_page(
         webhooks_on=await webhooks.aenabled(session),
         push_on=await push.aswitch(session),
         push_configured=apns.configured(),
+        push_devices=await devices.reachable(session),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
         trickle_hour=followups.TRICKLE_HOUR,
@@ -2821,6 +2828,25 @@ async def admin_push(
     return redirect("/admin", "push_saved", _anchor="push")
 
 
+@router.post("/admin/push/test", dependencies=[CSRFChecked])
+async def admin_push_test(
+    session: SessionDep, user: WebSuperuser, queue: QueueDep, device: Annotated[str, Form()]
+) -> Response:
+    """A test notification to one device (any user's) or, with `all`, to every device that can
+    get one."""
+    try:
+        device_id = None if device == "all" else uuid.UUID(device)
+    except ValueError:
+        return redirect("/admin", "push_test_no_device", _anchor="push")
+    try:
+        targets = await push.test_targets(session, device_id)
+    except push.PushTestError as error:
+        return redirect("/admin", f"push_test_{error.reason}", _anchor="push")
+    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets)
+    log.info("web.admin_push_test", by=str(user.id), devices=len(jobs))
+    return redirect("/admin", "push_test_queued", _anchor="push")
+
+
 @router.post("/admin/details-trickle", dependencies=[CSRFChecked])
 async def admin_details_trickle(
     session: SessionDep,
@@ -2894,7 +2920,10 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Notifies the owner's phones of a new run, workout or yoga session, to pick its shoes, "
         "a preset or a name (through Apple's push service).",
     ),
-    "push_test": ("Test notifications", "A test notification to one phone, asked for by its app."),
+    "push_test": (
+        "Test notifications",
+        "A test notification to one phone, asked for by its app or a superuser (Admin).",
+    ),
 }
 
 

@@ -1,0 +1,69 @@
+# The iOS app
+
+This server is built to work with an iPhone and iPad app,
+[terminator-iOS](https://github.com/jzucker2/terminator-iOS). The app logs in as a
+[device](accounts.md#phone-app-devices), shows your activities and Apple Health data (and keeps
+them for offline use), renames activities, sends Apple Health measurements and daily totals in
+the background, and gets the server's [push notifications](push-notifications.md) for new
+activities. Its README says how to build it and point it at a server, a local one included
+(`make up`, then log in to `http://localhost:8847`).
+
+The app uses only the public API ([API](api.md)); there are no app-only endpoints. This page
+lists what it uses, so a change to any of them can be checked against the app.
+
+## What the app uses
+
+Paths are under `/api/v1` unless they start with `/version`.
+
+| What | Endpoints |
+| --- | --- |
+| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token and `push_sandbox`), `POST /auth/refresh` after any `401` |
+| Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
+| About and bug reports | `GET /version`, no login needed |
+| Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
+| Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
+| Activities | `GET /activities?limit=&offset=`, `POST /activities/{id}/rename` (`strava`, `preset`) |
+| Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
+| Notification actions | `POST /activities/{id}/rename` with the typed name; picking shoes (`PATCH /activities/{id}` with `gear_id`) and presets come with the content extension ([Actions](push-notifications.md#actions)) |
+
+The server has more the app doesn't use yet: [logging in with a QR
+code](accounts.md#logging-in-with-a-qr-code) (`POST /auth/device-pair`), and adding a measurement
+by hand (`POST /apple-health/measurements`, which the app's API client has but no screen uses),
+with a `client_id` so a retry can't add it twice
+([Sending one again safely](apple-health.md#sending-one-again-safely)).
+
+How the app reads answers matters as much as the paths:
+
+- Datetimes are ISO 8601 with an offset (Pydantic's, microseconds and all); days are
+  `yyyy-MM-dd`.
+- Errors are FastAPI's: `{"detail": "..."}`, or for a `422` a list of `{"msg": ...}`. The app
+  shows `detail`. A `401` means log in again, after one refresh; `408`, `429` and `5xx` are
+  worth retrying; any other refusal (`403` without Strava write permission, `422`) is
+  permanent, so a change queued offline that gets one is dropped.
+- Fields the app doesn't know are ignored, so the server may add fields at any time. Removing or
+  renaming a field, changing its type, or sending null for one the app requires, breaks it.
+
+## How the server checks it
+
+`tests/test_mobile_app.py` sends every request the app makes, with its bodies as the app
+encodes them. Each answer is checked against what the app decodes: its data types (from the
+app's `TerminatorKit/API/DTOs.swift`) are written out in the test, required and optional fields
+alike, with the JSON type Swift reads. It also takes each notification action from the payload
+a fake APNs received, as the spec says. A server change that fails it would break the app, so
+the app changes with it (or the change is rethought). When the app starts using another
+endpoint or field, add it there.
+
+## Notifications: payload versions
+
+The notification payload is the app's contract, specified in
+[Push notifications](push-notifications.md#the-payload), with a version (`terminator.v`) that
+goes up only for changes that could break the app.
+
+```{note}
+The server sends version 2 (since 0.43.0), which split a run's notification into
+`terminator.run.shoes` and `terminator.run.rename`. The app's current build reads only version
+1, with the single `terminator.run` category. iOS still shows every notification, but the app
+ignores taps and actions on them (yoga's rename included), and a run's has no rename action.
+The app needs to accept version 2 and register the two run categories (see the
+[roadmap](roadmap.md#the-ios-app)).
+```
