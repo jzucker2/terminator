@@ -99,24 +99,26 @@
   {% endif %}
 
   <h3>Phones</h3>
-  {% if push_devices %}
+  {% if push_devices or dropped_devices %}
   {% set can_send = push_on and push_configured %}
   <div class="scroll">
   <table>
     <thead><tr><th>Owner</th><th>Phone</th><th>Build</th><th>Last test</th><th></th></tr></thead>
     <tbody>
-    {% for d, email in push_devices %}{% set t = push_tests[d.id] %}
+    {% for d, email in push_devices + dropped_devices %}{% set t = push_tests[d.id] %}
     <tr>
       <td>{{ email }}</td>
       <td>{{ d.name }}</td>
       <td>{{ "development" if d.push_sandbox else "App Store or TestFlight" }}</td>
       <td>{% if t %}<span class="answer {{ t.tone }}">{{ t.text }}</span>{% if t.at %} <span class="muted nowrap">({{ t.at | local }})</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>
       <td class="actions">
+        {% if d.push_token %}
         <form method="post" action="/admin/push/test">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
           <input type="hidden" name="device" value="{{ d.id }}">
           <button type="submit" class="small secondary-btn"{% if not can_send %} disabled{% endif %}>Send test</button>
         </form>
+        {% else %}<span class="muted nowrap">No push token</span>{% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -130,7 +132,7 @@
     <button type="submit" class="secondary-btn"{% if not can_send %} disabled{% endif %}>Send a test to all {{ push_devices | length }} phones</button>
   </form>
   {% endif %}
-  <p class="hint muted">Phones that can get notifications: logged in to the phone app with notifications allowed, their owner active. A test ("Notifications work") goes to the phone app on that phone, anyone's; its answer shows here (reload the page for it), and in Admin › Jobs{% if not can_send %}. Sending needs push notifications set up and on{% endif %}.</p>
+  <p class="hint muted">Phones that can get notifications: logged in to the phone app with notifications allowed, their owner active. A test ("Notifications work") goes to the phone app on that phone, anyone's; its answer shows here (reload the page for it), and in Admin › Jobs. A phone whose token a test dropped stays listed with that answer, without a token, until the app sends a new one or the answer expires{% if not can_send %}. Sending needs push notifications set up and on{% endif %}.</p>
   {% else %}
   <p class="hint muted">No phone can get notifications yet: none has logged in to the phone app with notifications allowed.</p>
   {% endif %}

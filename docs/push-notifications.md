@@ -73,7 +73,9 @@ On **Admin › Push notifications**, superusers can:
 - **See each phone's last test**: the table of phones (owner, phone, its build: development
   or App Store and TestFlight) shows what Apple said to its last test, from here or from the
   phone app, such as "Sent", "Apple doesn't know this phone's token: it was dropped, ..." or
-  "Apple refused the key", while its job is kept (`JOB_RESULT_TTL_S`).
+  "Apple refused the key", while its job is kept (`JOB_RESULT_TTL_S`). A phone whose token a
+  test dropped stays in the table with that answer, marked "No push token", until the app sends
+  a new token or the answer expires.
 - **Check the key with Apple**, for production or the sandbox, without a phone: the same
   check as `apns-check` above, run as a job in the worker (so it uses the worker's provider
   token and network). The page shows the answer under the buttons: "Apple accepted the key",

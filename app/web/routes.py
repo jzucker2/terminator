@@ -2773,11 +2773,15 @@ def _push_answer(run: job_service.LastRun | None) -> tuple[str, str] | None:
     return "muted", "Waiting for Apple's answer: reload the page"
 
 
-async def _push_runs(queue: Queue, push_devices: list[tuple[Device, str]]) -> dict[str, Any]:
+async def _push_runs(
+    queue: Queue, push_devices: list[tuple[Device, str]], tokenless: list[tuple[Device, str]]
+) -> dict[str, Any]:
     """The last key checks and each phone's last test, in words, for Admin > Push
-    notifications."""
+    notifications; and the phones without a push token whose last test is still known
+    (`dropped_devices`), so a test that dropped one ("Apple doesn't know this phone's token")
+    still shows beside it."""
     checks = {s: followups.apns_check_job_id(s) for s in (False, True)}
-    tests = {d.id: followups.push_test_job_id(d.id) for d, _ in push_devices}
+    tests = {d.id: followups.push_test_job_id(d.id) for d, _ in [*push_devices, *tokenless]}
     runs = await run_in_threadpool(
         job_service.last_runs, queue, [*checks.values(), *tests.values()]
     )
@@ -2789,9 +2793,11 @@ async def _push_runs(queue: Queue, push_devices: list[tuple[Device, str]]) -> di
             return None
         return {"tone": said[0], "text": said[1], "at": run.ended_at}
 
+    push_tests = {device_id: answer(j) for device_id, j in tests.items()}
     return {
         "apns_checks": {("sandbox" if s else "production"): answer(j) for s, j in checks.items()},
-        "push_tests": {device_id: answer(j) for device_id, j in tests.items()},
+        "push_tests": push_tests,
+        "dropped_devices": [(d, email) for d, email in tokenless if push_tests[d.id]],
     }
 
 
@@ -2816,7 +2822,7 @@ async def _admin_page(
         push_on=await push.aswitch(session),
         push_configured=apns.configured(),
         push_devices=push_devices,
-        **await _push_runs(queue, push_devices),
+        **await _push_runs(queue, push_devices, await devices.without_token(session)),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
         trickle_hour=followups.TRICKLE_HOUR,
