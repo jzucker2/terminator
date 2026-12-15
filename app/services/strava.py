@@ -5,6 +5,7 @@ these helpers through a threadpool; the RQ worker calls them directly.
 """
 
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
@@ -1002,9 +1003,24 @@ EDIT_ERROR_STATUS = {
 }
 
 
+def _invisible(char: str) -> bool:
+    """Whitespace, or a format character that shows nothing (a zero-width space, a BOM)."""
+    return char.isspace() or unicodedata.category(char) == "Cf"
+
+
 def tidy_name(name: str) -> str:
-    """Single spaces, no line breaks, no padding."""
-    return " ".join(name.split())
+    """Single spaces, no line breaks, no control characters, no padding: whitespace and
+    invisible characters (zero-width spaces, BOMs) are trimmed from both ends, so a name with
+    nothing visible comes out "" (refused as blank). Invisible characters inside are kept: a
+    zero-width joiner holds an emoji such as a family together."""
+    kept = "".join(c for c in name if c.isspace() or unicodedata.category(c) != "Cc")
+    tidied = " ".join(kept.split())
+    start, end = 0, len(tidied)
+    while start < end and _invisible(tidied[start]):
+        start += 1
+    while end > start and _invisible(tidied[end - 1]):
+        end -= 1
+    return tidied[start:end]
 
 
 def rename_activity_now(

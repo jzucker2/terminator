@@ -45,6 +45,23 @@ How the app reads answers matters as much as the paths:
 - Fields the app doesn't know are ignored, so the server may add fields at any time. Removing or
   renaming a field, changing its type, or sending null for one the app requires, breaks it.
 
+### The server's feature switches
+
+`GET /client-config` (logged in) is what the app is meant to read at launch, as defaults for its
+feature switches, so a feature can be turned off for everyone without a release:
+
+```json
+{"features": {"health_sync": true, "background_refresh": true,
+              "notification_actions": true, "verbose_logging": false}}
+```
+
+Each matches one of the app's switches in Settings › Developer (`FeatureFlag`: `healthSync`,
+`backgroundRefresh`, `notificationActions`, `verboseLogging`), with the same defaults, so nothing
+changes until a superuser turns one off on **Admin › Phone app** (or with
+`PATCH /admin/client-config`). What a phone sets in its Developer settings should still win, and
+the app should ignore sections and features it doesn't know: more may be added. If the server
+can't be reached, the app keeps what it read last. `tests/test_mobile_app.py` checks the shape.
+
 ## How the server checks it
 
 `tests/test_mobile_app.py` sends every request the app makes, with its bodies as the app

@@ -64,6 +64,33 @@ class PushSwitch(SQLModel):
     enabled: bool  # on by default; off: nothing is queued or sent, tests included
 
 
+class ClientFeatures(SQLModel):
+    """The phone app's features, on or off for everyone: defaults it reads at launch, so one
+    can be turned off without a release (a phone's own Developer settings can still override
+    them). GET /client-config, and superusers' GET/PATCH /admin/client-config."""
+
+    health_sync: bool  # sends Apple Health data
+    background_refresh: bool  # refreshes in the background
+    notification_actions: bool  # offers actions on notifications (rename, shoes, presets)
+    verbose_logging: bool  # logs in detail, for bug reports
+
+
+class ClientFeaturesUpdate(SQLModel):
+    """A change to the phone app's features; fields left out stay as they are."""
+
+    health_sync: bool | None = None
+    background_refresh: bool | None = None
+    notification_actions: bool | None = None
+    verbose_logging: bool | None = None
+
+
+class ClientConfig(SQLModel):
+    """What the phone app reads at launch (GET /client-config). New sections and features may
+    be added: the app ignores what it doesn't know."""
+
+    features: ClientFeatures
+
+
 class ApnsCheck(SQLModel):
     """A check that Apple takes the APNs key (POST /admin/push/check)."""
 

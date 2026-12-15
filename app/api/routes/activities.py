@@ -290,6 +290,10 @@ async def rename_activity(
 
     With `preset: true` the name must be one of your name presets (of any sport type; 422
     otherwise), and the activity is linked to it (`preset_name`); without, any link is cleared.
+
+    The name is tidied first: single spaces, no line breaks or control characters, and no
+    whitespace or invisible characters (zero-width spaces) at either end. 422 if nothing is
+    left.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:

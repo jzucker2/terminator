@@ -13,11 +13,29 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Payload version 2**: the app reads only version 1 and its single `terminator.run`
   category, so it ignores taps and actions on today's notifications. It needs to accept `v: 2`
   and register `terminator.run.shoes` and `terminator.run.rename`
-  ([Notifications: payload versions](ios-app.md#notifications-payload-versions)).
+  ([Notifications: payload versions](ios-app.md#notifications-payload-versions);
+  [terminator-iOS#5](https://github.com/jzucker2/terminator-iOS/issues/5)).
 - [ ] **Shoes and presets from a notification**: a notification content extension that builds
   the actions from the payload, as [Actions](push-notifications.md#actions) describes.
 - [ ] **Logging in with a QR code** (`POST /auth/device-pair`), and adding measurements by hand
   with a `client_id` (so a retry can't add one twice), which the server already takes.
+- [ ] **The server's feature switches**: read `GET /client-config` at launch, as defaults for
+  the switches in Settings › Developer
+  ([The server's feature switches](ios-app.md#the-servers-feature-switches)).
+
+### For the iOS app
+
+Server work that features on the app's roadmap wait for.
+
+- [ ] **Bug reports sent to the server**: `POST /bug-reports` for the report the app already
+  makes (redacted on the phone: no emails, tokens or health values), kept for superusers to
+  read on Admin. It needs a table and a migration, limits on size and on how many a user sends,
+  how long they're kept, deleting them with the account, a line on the privacy page, and a
+  metric of reports received.
+- [ ] **Changes since a time**: let the app pull only what changed since its last pull
+  (activities and measurements updated since a time, and what was deleted) rather than the newest
+  few hundred each time. Deletions need a record of what went (tombstones, kept for a while),
+  which means a migration, and something that removes old ones.
 
 ### Apple Health
 
@@ -129,6 +147,15 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The phone app's features from the server** (0.46.0): `GET /client-config` gives the app
+  its features (Apple Health sync, background refresh, notification actions, verbose logging),
+  each on or off for everyone, which superusers change on Admin › Phone app or with
+  `PATCH /admin/client-config`, so one can be turned off without a release
+  ([The server's feature switches](ios-app.md#the-servers-feature-switches)). The iOS app's
+  contract test checks the shape it will read.
+- [x] **Tidier names on renames** (0.46.0): control characters are dropped, and invisible
+  characters (zero-width spaces, byte-order marks) are trimmed from a name's ends with its
+  whitespace, so a name with nothing visible is refused like a blank one, in the API and the GUI.
 - [x] **Checking the APNs key, and each phone's last test** (0.45.0): Admin › Push
   notifications checks Apple takes the key, for production or the sandbox, without a phone (a
   job; also `POST /admin/push/check`), and lists the phones that can get notifications with what

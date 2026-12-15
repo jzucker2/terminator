@@ -229,7 +229,11 @@ def seed_user(session: Session, email: str, password: str, name: str | None, day
 def apns_check(sandbox: bool) -> str:
     """Whether Apple takes the APNS_* settings, without a phone (`apns.check`)."""
     if not get_settings().push_configured:
-        raise CliError("set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC first")
+        raise CliError(
+            "APNs isn't set up on this server: set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and "
+            "APNS_TOPIC (with the compose stack, in .env, then `make up` or "
+            "`docker compose up -d`), and check again"
+        )
     where = "sandbox (development builds)" if sandbox else "production"
     # The worker's Redis, so the check uses its provider token rather than making another
     # (Apple refuses tokens renewed too often); without it, one of its own.

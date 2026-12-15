@@ -138,6 +138,23 @@
   {% endif %}
 </section>
 
+<section class="card" id="phone-app">
+  <h2>Phone app</h2>
+  <form method="post" action="/admin/client-config" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    {% for field, label in [
+      ("health_sync", "Apple Health sync"),
+      ("background_refresh", "Background refresh"),
+      ("notification_actions", "Notification actions (renaming, and shoes and presets once the app has them)"),
+      ("verbose_logging", "Verbose logging, for bug reports"),
+    ] %}
+    <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if client_features[field] %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    <p class="hint muted">What the phone app does for everyone, read when it opens (<code>GET /client-config</code>), so a feature can be turned off without a new release, say while it misbehaves. All on by default except verbose logging. A phone's own Developer settings can still override them.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="details-trickle">
   <h2>Full details overnight</h2>
   <form method="post" action="/admin/details-trickle" class="row">

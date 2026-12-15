@@ -262,8 +262,9 @@ def test_apns_check(fake_apns, monkeypatch):
 
 def test_apns_check_needs_the_settings(monkeypatch):
     monkeypatch.setattr(get_settings(), "apns_key", None)
-    with pytest.raises(cli.CliError, match="set APNS_KEY"):
+    with pytest.raises(cli.CliError, match="isn't set up on this server: set APNS_KEY") as raised:
         cli.apns_check(sandbox=False)
+    assert "in .env, then `make up`" in str(raised.value)  # where, for the compose stack
 
 
 # --- Which activities, and what they offer --------------------------------------------------

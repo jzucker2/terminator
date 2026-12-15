@@ -17,7 +17,10 @@ A server sends nothing until it has an APNs key, from an Apple developer account
    go to Keys, add one with **Apple Push Notifications service (APNs)** on, and download its
    `.p8` file. Apple lets you download it only once. Note the key id shown beside it.
 2. Your team id is in [Membership details](https://developer.apple.com/account#MembershipDetailsCard).
-3. Set these four, then restart the API and the worker:
+3. Set these four, then restart the API and the worker. With the compose stack, in development
+   or on a server, they go in `.env` (`make env` made it; the four are there, commented out),
+   and `make up` (on a server, `docker compose up -d`) starts both again with them. Until they're
+   set, step 4 answers "APNs isn't set up on this server".
 
    | Setting | What it is |
    | --- | --- |

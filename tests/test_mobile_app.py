@@ -129,6 +129,14 @@ PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
     "rename": Opt(bool),
 }
 # FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
+CLIENT_CONFIG = {  # ClientConfig: not in the app yet (its roadmap's server-driven switches)
+    "features": {
+        "health_sync": bool,  # FeatureFlag.healthSync
+        "background_refresh": bool,  # .backgroundRefresh
+        "notification_actions": bool,  # .notificationActions
+        "verbose_logging": bool,  # .verboseLogging
+    }
+}
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
 
@@ -346,6 +354,21 @@ async def test_a_test_notification(client, account, fake_apns):
     assert str(request.url) == f"{apns.SANDBOX}/3/device/{TOKEN}"  # push_sandbox: true
     r = await client.get(f"{API}/jobs/{job['job_id']}", headers=headers)
     assert r.json()["result"] == "sent"
+
+
+async def test_the_servers_feature_switches(client, account):
+    """Not in the app yet (docs: ios-app.md): read at launch, after logging in, as defaults for
+    its FeatureFlag switches, which Settings > Developer can still override."""
+    tokens = await _log_in(client)
+    r = await client.get(f"{API}/client-config", headers=_bearer(tokens))
+    config = _decoded(r, CLIENT_CONFIG)
+    # The app's own defaults, so nothing changes until a superuser turns one off.
+    assert config["features"] == {
+        "health_sync": True,
+        "background_refresh": True,
+        "notification_actions": True,
+        "verbose_logging": False,
+    }
 
 
 async def test_an_expired_login_is_refreshed(client, account):
