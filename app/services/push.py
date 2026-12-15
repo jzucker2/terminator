@@ -470,9 +470,22 @@ def notify_new_activity(
         log.info("push.held_back", user_id=str(user.id), devices=len(held_back))
     if not devices:
         return "old_app"  # every phone's app reads only an older payload: update the app
+    return _send_each(session, redis, user.id, devices, built, "push.activity_sent")
+
+
+def _send_each(
+    session: Session,
+    redis: Redis,
+    user_id: uuid.UUID,
+    devices: list[Device],
+    built: list[Notification],
+    event: str,
+) -> str:
+    """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
+    even when one can't be reached (then this raises, and the retry sends both again); Apple
+    refusing the key stops it."""
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
-    # Each, even when one can't be reached (the retry sends both again); a refused key stops it.
     for notification in built:
         try:
             result = deliver(
@@ -482,8 +495,8 @@ def notify_new_activity(
             unavailable, result = e, "unavailable"
         results.append(result)
         log.info(
-            "push.activity_sent",
-            user_id=str(user.id),
+            event,
+            user_id=str(user_id),
             category=notification.category.value,
             devices=len(devices),
             result=result,
@@ -566,11 +579,4 @@ def send_sample(
     built = build(session, user, activity, can_write=can_write, sample=True)
     if isinstance(built, str):
         return built
-    results = []
-    for notification in built:
-        result = deliver(session, redis, devices, notification.payload, notification.collapse_id)
-        if result == apns.Result.auth_failed:
-            return result  # no more: the next would make a new provider token on the spot
-        results.append(result)
-    log.info("push.sample_sent", user_id=str(user_id), kind=kind.value, result=_overall(results))
-    return _overall(results)
+    return _send_each(session, redis, user_id, devices, built, "push.sample_sent")

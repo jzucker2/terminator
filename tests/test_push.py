@@ -1256,3 +1256,20 @@ async def test_samples_from_the_admin_page(client, fake_apns, queue):
     r = await post("")
     assert r.headers["location"] == "/admin?msg=push_test_queued#push"
     assert fake_apns.bodies()[-1]["aps"]["category"] == "terminator.test"
+
+
+async def test_a_sample_tries_both_of_a_runs_when_apns_cant_be_reached(
+    auth_headers, fake_apns, queue
+):
+    """As a new run's job does: the rename is still tried when the shoes couldn't be reached,
+    and the job raises so its retry sends both again."""
+    user_id = _setup(opted_in=False)
+    _add(user_id, 1, START, sport_type="Run", name="Morning Run")
+    with sync_session() as s:
+        device_id = s.exec(select(Device.id).where(Device.push_token == TOKEN)).one()
+    fake_apns.answers = [(503, "ServiceUnavailable")]
+    with pytest.raises(apns.ApnsUnavailableError):
+        followups.send_test_push(str(user_id), str(device_id), "run")
+    assert len(fake_apns.requests) == 2
+    assert _count(queue, "unavailable") == 1
+    assert followups.send_test_push(str(user_id), str(device_id), "run") == "sent"
