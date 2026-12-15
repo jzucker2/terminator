@@ -12,12 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Send its payload version**: `push_payload_version` (2) with the device at login and on
-  `PATCH /devices/current`, so the server can hold back a newer version from phones still on
-  this app ([Payload versions per phone](push-notifications.md#payload-versions-per-phone)).
-- [ ] **The server's feature switches**: read `GET /client-config` at launch, as defaults for
-  the switches in Settings › Developer
-  ([The server's feature switches](ios-app.md#the-servers-feature-switches)).
 
 ### For the iOS app
 
@@ -28,6 +22,16 @@ Server work that features on the app's roadmap wait for.
   read on Admin. It needs a table and a migration, limits on size and on how many a user sends,
   how long they're kept, deleting them with the account, a line on the privacy page, and a
   metric of reports received.
+- [ ] **When the server last heard from Strava**: for the app's "Say what's missing today, and
+  why" (no activity yet: none recorded, or Strava hasn't sent it). The user's last completed sync
+  and last webhook event, in `GET /users/me` or an endpoint of its own.
+- [ ] **Its icons and terms**: for the app's "Icons and words from the server", a list of the
+  web app's sport types, gear kinds, measurement kinds and notification kinds with their labels
+  and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
+  app mostly, with this for what changes without a release.
+- [ ] **A Home summary in one request**: for the app's Home tab, today's steps, the week's
+  activities and totals, and what needs doing (a run without shoes, an unnamed workout). To decide
+  with the app: what the server works out and what the app takes from its cache.
 - [ ] **Changes since a time**: let the app pull only what changed since its last pull
   (activities and measurements updated since a time, and what was deleted) rather than the newest
   few hundred each time. Deletions need a record of what went (tombstones, kept for a while),
@@ -143,6 +147,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app's 0.4.0** (0.47.0, the app's 0.4.0): the app reads `GET /client-config` on
+  each refresh as defaults for its feature switches (a phone's own settings still win), sends
+  `push_payload_version` (2) with its device at login, pairing and each launch, and tidies names
+  as the server does before sending them. The app contract test sends and checks all three
+  ([The iOS app](ios-app.md)).
 - [x] **Each phone's payload version** (0.46.0): a phone can say the newest notification
   payload version its app reads (`push_payload_version` with its device, optional), Admin › Push
   notifications shows it, and a phone that reads only an older one is held back (`old_app`)
