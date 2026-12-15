@@ -83,23 +83,58 @@
   {% if not push_configured %}<p class="hint muted">Not set up: nothing is sent until APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC are set (<a href="{{ docs_url('push-notifications', 'setting-it-up') }}" target="_blank" rel="noopener">how</a>).</p>{% endif %}
   <p class="hint muted">On by default. Turning it off stops every user's notifications at once, including those already queued and tests; they aren't sent later. Phones keep their registrations (push tokens) and users their choices, and Settings tells them it's off. Admin › Jobs shows the notifications.</p>
 
-  <h3>Send a test notification</h3>
-  {% if push_devices %}
+  <h3>Check the key with Apple</h3>
+  {% if push_configured %}
+  <form method="post" action="/admin/push/check" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="secondary-btn" name="sandbox" value="false">Check production</button>
+    <button type="submit" class="secondary-btn" name="sandbox" value="true">Check the sandbox</button>
+  </form>
+  {% for where, label in (("production", "Production"), ("sandbox", "Sandbox")) %}{% set a = apns_checks[where] %}{% if a %}
+  <p>{{ label }}: <span class="answer {{ a.tone }}">{{ a.text }}</span>{% if a.at %} <span class="muted">({{ a.at | local }})</span>{% endif %}</p>
+  {% endif %}{% endfor %}
+  <p class="hint muted">Sends to a made-up phone, so nothing reaches anyone: Apple's answer says whether it takes APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC. Production is for App Store and TestFlight builds, the sandbox for development builds from Xcode. Works while notifications are turned off, too.</p>
+  {% else %}
+  <p class="hint muted">Nothing to check until APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC are set.</p>
+  {% endif %}
+
+  <h3>Phones</h3>
+  {% if push_devices or dropped_devices %}
+  {% set can_send = push_on and push_configured %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Owner</th><th>Phone</th><th>Build</th><th>Last test</th><th></th></tr></thead>
+    <tbody>
+    {% for d, email in push_devices + dropped_devices %}{% set t = push_tests[d.id] %}
+    <tr>
+      <td>{{ email }}</td>
+      <td>{{ d.name }}</td>
+      <td>{{ "development" if d.push_sandbox else "App Store or TestFlight" }}</td>
+      <td>{% if t %}<span class="answer {{ t.tone }}">{{ t.text }}</span>{% if t.at %} <span class="muted nowrap">({{ t.at | local }})</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="actions">
+        {% if d.push_token %}
+        <form method="post" action="/admin/push/test">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <input type="hidden" name="device" value="{{ d.id }}">
+          <button type="submit" class="small secondary-btn"{% if not can_send %} disabled{% endif %}>Send test</button>
+        </form>
+        {% else %}<span class="muted nowrap">No push token</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if push_devices | length > 1 %}
   <form method="post" action="/admin/push/test" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <label>To
-    <select name="device">
-      <option value="all">All {{ push_devices | length }} device{{ "s" if push_devices | length != 1 else "" }}</option>
-      {% for d, email in push_devices %}
-      <option value="{{ d.id }}">{{ email }}: {{ d.name }}{% if d.push_sandbox %} (development build){% endif %}</option>
-      {% endfor %}
-    </select>
-    </label>
-    <button type="submit" class="secondary-btn"{% if not (push_on and push_configured) %} disabled{% endif %}>Send test</button>
+    <input type="hidden" name="device" value="all">
+    <button type="submit" class="secondary-btn"{% if not can_send %} disabled{% endif %}>Send a test to all {{ push_devices | length }} phones</button>
   </form>
-  <p class="hint muted">"Notifications work", to the phone app on the device you pick (anyone's) or on every device that can get notifications. Admin › Jobs shows what Apple said for each{% if not (push_on and push_configured) %}; it needs push notifications set up and on{% endif %}.</p>
+  {% endif %}
+  <p class="hint muted">Phones that can get notifications: logged in to the phone app with notifications allowed, their owner active. A test ("Notifications work") goes to the phone app on that phone, anyone's; its answer shows here (reload the page for it), and in Admin › Jobs. A phone whose token a test dropped (Apple didn't know it) stays listed with that answer, until the app sends a new token or the answer expires{% if not can_send %}. Sending needs push notifications set up and on{% endif %}.</p>
   {% else %}
-  <p class="hint muted">No device can get notifications yet: none has logged in to the phone app with notifications allowed.</p>
+  <p class="hint muted">No phone can get notifications yet: none has logged in to the phone app with notifications allowed.</p>
   {% endif %}
 </section>
 

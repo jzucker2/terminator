@@ -99,6 +99,11 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `unregistered` (Apple doesn't know the device's token, which is dropped), `refused`
       (Apple refused the payload), `auth_failed` (Apple refused the APNs key: alert on it),
       `unavailable` (APNs couldn't be reached; retried) or `error`.
+    - `terminator_apns_checks_total{result}`: checks that Apple takes the APNs key, asked for
+      on Admin › Push notifications or with `POST /admin/push/check` (since 0.45.0).
+      `accepted`, `auth_failed` (Apple refused the key), `refused` (Apple refused the
+      notification, such as for its topic), `off` (APNs not set up), `unavailable` (APNs
+      couldn't be reached; not retried) or `error`.
   - `terminator_details_queued_total{by}` and `terminator_details_no_slot_total{by}`: full details jobs queued by
     backfills (`by="backfill"`) and the nightly trickle (`by="trickle"`), and activities they
     chose but couldn't queue because `STRAVA_DETAILS_PER_DAY` is used up for the days ahead.

@@ -85,6 +85,19 @@ async def reachable(
     return [(device, email) for device, email in await session.exec(query)]
 
 
+async def without_token(session: AsyncSession) -> list[tuple[Device, str]]:
+    """Devices of active owners with no push token (never had one, notifications off in the
+    app, or dropped as Apple didn't know it), with their owner's email, by email then name: for
+    Admin > Push notifications, which lists those whose token a test dropped, with its answer."""
+    query = (
+        select(Device, User.email)
+        .join(User, col(User.id) == col(Device.user_id))
+        .where(col(Device.push_token).is_(None), col(User.is_active))
+        .order_by(col(User.email), col(Device.name))
+    )
+    return [(device, email) for device, email in await session.exec(query)]
+
+
 async def remove(session: AsyncSession, device: Device) -> None:
     """Log the device out: its tokens stop working, and its push token goes with it."""
     await session.delete(device)

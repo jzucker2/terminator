@@ -211,7 +211,23 @@ break written `\n`, as the app reads it), sets `APNS_KEY_ID` (from the file's na
 `--key-id ABC123DEFG`), `APNS_TEAM_ID` and `APNS_TOPIC`, and starts the API and worker again
 with them. It's `settings.sh` underneath: the key goes on stdin, never a command line; the same
 key again stores nothing new; `deploy.sh` keeps the settings; and `teardown.sh` deletes the
-secret. Then send a test notification from Admin › Push notifications. To take them off again:
+secret.
+
+Add `--check` to ask Apple whether it takes the key once it's set, without a phone, or run it on
+its own later to check the key already set up (`--sandbox` asks the sandbox, which development
+builds from Xcode use):
+
+```sh
+scripts/gcp/apns.sh --project my-project --region us-central1 --check
+scripts/gcp/apns.sh --project my-project --region us-central1 --check --sandbox
+```
+
+It runs `python -m app.cli apns-check` in the one-off admin job (`terminator-admin`), with the
+service's image, the APNs key and ids, and the VPC (the check uses the provider token the worker
+keeps in Redis), and says whether Apple accepted the key. If not, it prints the
+`gcloud logging read` command that shows Apple's answer: `InvalidProviderToken` means the key,
+key id or team id doesn't match Apple's. Admin › Push notifications has the same check, and
+sends a phone a test notification. To take them off again:
 
 ```sh
 scripts/gcp/apns.sh --project my-project --region us-central1 --remove

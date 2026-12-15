@@ -44,7 +44,10 @@ A server sends nothing until it has an APNs key, from an Apple developer account
    $ make apns-check              # production (App Store and TestFlight builds)
    $ make apns-check sandbox=1    # development builds from Xcode
    $ docker compose exec api python -m app.cli apns-check   # on a server
+   $ scripts/gcp/apns.sh --project my-project --region us-central1 --check   # Google Cloud
    ```
+
+   Or press **Check production** or **Check the sandbox** on Admin › Push notifications.
 
    This sends to a made-up device token. Apple answers `BadDeviceToken` once it has accepted the
    key, and `InvalidProviderToken` if it hasn't. Nothing reaches any phone. See
@@ -67,6 +70,19 @@ On **Admin › Push notifications**, superusers can:
   is a job, as the app's own test is; Admin › Jobs shows what Apple said. The API's form is
   `POST /admin/push/test`, with `{"device_id": "..."}` for one device or `{}` for all; it
   answers with the jobs, which `GET /jobs/{job_id}` reads.
+- **See each phone's last test**: the table of phones (owner, phone, its build: development
+  or App Store and TestFlight) shows what Apple said to its last test, from here or from the
+  phone app, such as "Sent", "Apple doesn't know this phone's token: it was dropped, ..." or
+  "Apple refused the key", while its job is kept (`JOB_RESULT_TTL_S`). A phone whose token a
+  test dropped stays in the table with that answer, marked "No push token", until the app sends
+  a new token or the answer expires.
+- **Check the key with Apple**, for production or the sandbox, without a phone: the same
+  check as `apns-check` above, run as a job in the worker (so it uses the worker's provider
+  token and network). The page shows the answer under the buttons: "Apple accepted the key",
+  or "Apple refused the key" with Apple's reason. It's also a superuser's
+  `POST /admin/push/check {"sandbox": false}`, answering with the job; the job's result is
+  `accepted`, `auth_failed`, `refused` or `off`, and it fails if APNs can't be reached. It works
+  while notifications are switched off, and isn't retried.
 
 ## Turning them on
 
@@ -262,4 +278,4 @@ notifications on. The [privacy page](privacy.md) says so.
 ## Metrics
 
 `terminator_push_notifications_total{result}` counts each run, with the results above plus
-`error`. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).
+`error`; `terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).

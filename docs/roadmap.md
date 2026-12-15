@@ -92,6 +92,26 @@ used fully ([The iOS app](ios-app.md)).
   a `ROOT_PATH` setting, every one of those built from it (`url_for`, or a prefix in
   templates and redirects), and tests that the GUI works under a prefix.
 
+### CI and tests
+
+The test job takes about 7 minutes in CI (about 1,400 tests against real Postgres), and every
+other job under a minute, so CI takes as long as the tests; locally `make check` takes about
+8. Caching wouldn't help: uv's downloads are cached in every job that installs dependencies,
+and the image build uses GitHub's build cache. Running tests in parallel would.
+
+- [ ] **Find the slowest tests**: one run with `pytest --durations=30`, changing nothing, to see
+  where the time goes (the Google Cloud script tests each start bash against the fake gcloud)
+  and whether some are cheap to speed up. Do this first: it decides between the two below.
+- [ ] **Splitting the test job across CI runners** (2 to 4, each with its own Postgres): cuts
+  CI's time roughly by the number of runners, with no change to the tests.
+- [ ] **Running tests in parallel with pytest-xdist**, in CI and locally (`make check`): each
+  worker needs a database of its own, since tests truncate the tables after each one.
+
+Left out on purpose: caching Trivy's vulnerability database (a stale one can pass an image with
+a known vulnerability, for 10 to 20 seconds saved), mypy's cache or the tool images (seconds
+each), and running only the tests a change affects (pytest-testmon and the like), which can skip
+a test that should have run in the check that decides merges.
+
 ### Smaller follow-ups
 
 Loose ends of features that are done.
@@ -109,6 +129,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Checking the APNs key, and each phone's last test** (0.45.0): Admin › Push
+  notifications checks Apple takes the key, for production or the sandbox, without a phone (a
+  job; also `POST /admin/push/check`), and lists the phones that can get notifications with what
+  Apple said to each one's last test. `apns.sh --check` (`--sandbox`) asks Apple from Google
+  Cloud, after setting the key up or on its own
+  ([Push notifications](deploy/google-cloud.md#push-notifications)). The iOS app's contract test
+  sends the QR code's login (`POST /auth/device-pair`) as the app will.
 - [x] **Setting up push notifications, and testing them from Admin** (0.44.0): `apns.sh` takes
   Apple's `.p8` file, the team id and the app's bundle id, and sets up all four settings on
   Google Cloud ([Push notifications](deploy/google-cloud.md#push-notifications)). Admin › Push

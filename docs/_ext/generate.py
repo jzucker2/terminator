@@ -495,7 +495,8 @@ def commands_page() -> str:
         "stack for you. On Google Cloud ([Hosting on Google Cloud](../deploy/google-cloud.md)), "
         "`scripts/gcp/superuser.sh` runs `create-user --superuser` (a new superuser account), "
         "`scripts/gcp/set-password.sh` runs `set-password`, `scripts/gcp/seed.sh` runs `seed` "
-        "(on a development deployment only), "
+        "(on a development deployment only), `scripts/gcp/apns.sh` with `--check` runs "
+        "`apns-check`, "
         "and `scripts/gcp/strava-webhook.sh` does the webhook's subscription; there's no "
         "script for the other commands, and API keys, accounts and invites are in the GUI "
         "(Settings, Admin).\n",
