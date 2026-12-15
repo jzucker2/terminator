@@ -9,7 +9,7 @@ from stravalib import exc
 from app.core.db import sync_session
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
-from app.services import presets, strava
+from app.services import names, presets, strava
 from tests.fakes import FakeStrava, make_activity
 from tests.test_web import csrf, link_strava, signup
 
@@ -180,6 +180,8 @@ async def test_strava_errors_change_nothing(linked, fake, error, code):
 # Names with nothing visible: refused as blank, in the API and the GUI.
 BLANK_NAMES = ("", "   ", "\t\n", "\u200b", "\ufeff \u200b", "\u200b\u2060\x00")
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, held by zero-width joiners
+# Scotland's flag: a black flag, then tag characters (format characters) ending in a cancel tag.
+SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
 
 
 @pytest.mark.parametrize(
@@ -192,11 +194,13 @@ FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, held by zero
         ("Run \u200b ", "Run"),
         ("Hill\x00 repeats\x07", "Hill repeats"),  # control characters, anywhere
         (f"{FAMILY} Park run", f"{FAMILY} Park run"),  # joiners inside are kept
+        (f"Park run {SCOTLAND}", f"Park run {SCOTLAND}"),  # a flag ending in tag characters
+        (f"Park run {SCOTLAND}\u200b ", f"Park run {SCOTLAND}"),
         *((name, "") for name in BLANK_NAMES),
     ],
 )
 def test_tidy_name(given, tidied):
-    assert strava.tidy_name(given) == tidied
+    assert names.tidy(given) == tidied
 
 
 async def test_rename_validation_and_ownership(linked, fake, app):

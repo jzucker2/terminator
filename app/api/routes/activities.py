@@ -22,7 +22,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, conditions, presets, strava
+from app.services import activities, conditions, names, presets, strava
 from app.services.activities import ActivityFilters
 from app.worker import followups
 from app.worker.queue import enqueue_once
@@ -298,7 +298,7 @@ async def rename_activity(
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    name = strava.tidy_name(body.name)
+    name = names.tidy(body.name)
     if not name:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The name is blank")
     if body.preset:

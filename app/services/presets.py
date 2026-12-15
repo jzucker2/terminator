@@ -10,6 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import User
 from app.models.user import NamePresets
+from app.services import names as name_rules
 
 DEFAULT_PRESETS: dict[str, list[str]] = {
     "Workout": ["Planks & Abs", "Back & Bis", "Chest & Tris", "Leg Day", "Post Run Stretch"],
@@ -31,9 +32,12 @@ def key(name: str) -> str:
 
 
 def presets(user: User) -> dict[str, list[str]]:
-    """The user's presets by sport type, sorted by sport type."""
+    """The user's presets by sport type, sorted by sport type, each tidied as renames are
+    (`names.tidy`; presets saved before that tidying may hold a zero-width space), so a preset
+    and the name a rename with it stores are the same."""
     stored = user.name_presets if user.name_presets is not None else DEFAULT_PRESETS
-    return {sport: list(stored[sport]) for sport in sorted(stored) if stored[sport]}
+    tidied = {sport: [t for n in stored[sport] if (t := name_rules.tidy(n))] for sport in stored}
+    return {sport: tidied[sport] for sport in sorted(tidied) if tidied[sport]}
 
 
 def state(user: User) -> NamePresets:
@@ -43,8 +47,9 @@ def state(user: User) -> NamePresets:
 
 def find(user: User, name: str) -> str | None:
     """The preset (of any sport type) `name` is, ignoring case and spacing, as spelled in the
-    presets; None if it's not one."""
-    wanted = key(name)
+    presets (tidied, as `presets` gives them); None if it's not one. `name` is tidied the same
+    way first."""
+    wanted = key(name_rules.tidy(name))
     for names in presets(user).values():
         for preset in names:
             if key(preset) == wanted:
@@ -66,10 +71,10 @@ def for_sport(user: User, sport_type: str | None) -> list[str]:
 
 
 def clean(names: Iterable[str]) -> list[str]:
-    """Trimmed, single-spaced, without blanks or repeats, in the order given."""
+    """Tidied as renames are (`names.tidy`), without blanks or repeats, in the order given."""
     seen: dict[str, None] = {}
     for name in names:
-        tidy = " ".join(name.split())
+        tidy = name_rules.tidy(name)
         if not tidy:
             continue
         if len(tidy) > NAME_MAX:

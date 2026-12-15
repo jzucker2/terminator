@@ -90,6 +90,7 @@ from app.services import (
     devices,
     gear,
     injuries,
+    names,
     pairing,
     presets,
     push,
@@ -1004,7 +1005,7 @@ async def rename(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     # A preset button links the activity to that preset (when it still is one).
     linked_preset = presets.find(user, preset) if preset else None
-    name = linked_preset or strava.tidy_name(preset or name)
+    name = linked_preset or names.tidy(preset or name)
     page = safe_next(next, f"/activities/{activity.id}")
     if not name or len(name) > NAME_MAX:
         account = await _account(session, user)
