@@ -212,6 +212,7 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
         "nothing_missing",
         "not_eligible",
         "no_device",
+        "old_app",
         "off",
         "inactive",
         "gone",

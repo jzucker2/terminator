@@ -63,6 +63,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs/{id}` | Status of your job (superusers: anyone's) |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
+| `GET/PATCH /admin/client-config` `{"health_sync": false}` | Superusers: the phone app's features for everyone (`health_sync`, `background_refresh`, `notification_actions` on by default, `verbose_logging` off); fields left out stay as they are |
 | `GET/PATCH /admin/push` `{"enabled": false}` | Superusers: push notifications for everyone (on by default), and whether APNs is set up (see [Push notifications](push-notifications.md)) |
 | `POST /admin/push/check` `{"sandbox": false}` | Superusers: whether Apple takes the APNs key, for production or the sandbox, without a phone; a job, whose result is `accepted`, `auth_failed`, `refused` or `off`, failed if APNs couldn't be reached (`503` if APNs isn't set up) |
 | `POST /admin/push/test` `{"device_id": ...}` | Superusers: a test notification to one device, anyone's, or (`{}`) to every device that can get one; a job each (see [The switch and test notifications](push-notifications.md#the-switch-and-test-notifications)) |
@@ -70,6 +71,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](full-details.md)) |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
+| `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
 | `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations) |
 

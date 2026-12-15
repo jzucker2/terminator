@@ -3,10 +3,12 @@
 import re
 
 import pytest
+from sqlmodel import select
 
 from app.core.db import sync_session
+from app.models import User
 from app.models.strava import is_generic_name
-from app.services import strava
+from app.services import presets, strava
 from tests.fakes import FakeStrava, make_activity
 from tests.test_rename import _activity, _allow_edits, _updates
 from tests.test_web import csrf, link_strava, signup
@@ -149,6 +151,58 @@ async def test_gui_preset_button_links_and_filter(linked):
         data={"name": "Planks & Abs", "where": "local", "csrf": csrf(linked)},
     )
     assert _activity(5).preset_name is None
+
+
+def _store_presets(stored: dict[str, list[str]]) -> None:
+    """Presets as an older server may have saved them, before they were tidied."""
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.name_presets = stored
+        s.add(user)
+        s.commit()
+
+
+async def test_a_preset_saved_with_invisible_padding_still_matches(linked):
+    _store_presets({"Workout": ["\u200bCore\ufeff", "Legs"]})
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+    assert presets.presets(user) == {"Workout": ["Core", "Legs"]}
+    headers = await _headers(linked)
+    activity = _activity(2)
+    r = await linked.post(
+        f"{API}/activities/{activity.id}/rename",
+        headers=headers,
+        json={"name": "core\u200b ", "strava": False, "preset": True},
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["local_name"], r.json()["preset_name"]) == ("Core", "Core")
+    # The GUI's button sends the preset as stored; it's saved tidied and linked too.
+    activity = _activity(5)
+    r = await linked.post(
+        f"/activities/{activity.id}/rename",
+        data={"preset": "\u200bCore\ufeff", "where": "local", "csrf": csrf(linked)},
+    )
+    assert r.status_code == 303
+    assert (_activity(5).local_name, _activity(5).preset_name) == ("Core", "Core")
+    # Both count as the preset in its totals.
+    r = await linked.get(f"{API}/activities/totals", headers=headers, params={"by_preset": "true"})
+    assert r.status_code == 200, r.text
+    buckets = r.json()["buckets"]
+    assert sum(b["count"] for b in buckets if b["preset"] == "Core") == 2
+
+
+async def test_presets_are_saved_tidied(linked):
+    r = await linked.post(
+        "/settings/presets",
+        data={
+            "sport": "Run",
+            "names": "\u200bTempo\n Long\u2060 run \nTempo\ufeff",
+            "csrf": csrf(linked),
+        },
+    )
+    assert r.status_code == 303
+    with sync_session() as s:
+        assert s.exec(select(User)).one().name_presets["Run"] == ["Tempo", "Long\u2060 run"]
 
 
 async def test_rotation_counts_the_linked_preset(linked):

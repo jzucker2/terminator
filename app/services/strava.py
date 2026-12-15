@@ -1002,11 +1002,6 @@ EDIT_ERROR_STATUS = {
 }
 
 
-def tidy_name(name: str) -> str:
-    """Single spaces, no line breaks, no padding."""
-    return " ".join(name.split())
-
-
 def rename_activity_now(
     user_id: uuid.UUID, strava_id: int, name: str, preset: bool = False
 ) -> None:

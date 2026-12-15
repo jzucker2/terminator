@@ -18,12 +18,21 @@ WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users
 PUSH = "push_enabled"  # push notifications to the phone app for everyone (users opt in)
 # Activities a night to get full details for, for everyone (0: off). See followups.trickle.
 DETAILS_PER_NIGHT = "details_per_night"
+# The phone app's features, for everyone (GET /client-config; services/client_config.py).
+APP_HEALTH_SYNC = "app_health_sync"
+APP_BACKGROUND_REFRESH = "app_background_refresh"
+APP_NOTIFICATION_ACTIONS = "app_notification_actions"
+APP_VERBOSE_LOGGING = "app_verbose_logging"
 DEFAULTS: dict[str, Any] = {
     WEATHER: True,
     AIR_QUALITY: True,
     WEBHOOKS: True,
     PUSH: True,
     DETAILS_PER_NIGHT: 0,
+    APP_HEALTH_SYNC: True,
+    APP_BACKGROUND_REFRESH: True,
+    APP_NOTIFICATION_ACTIONS: True,
+    APP_VERBOSE_LOGGING: False,
 }
 # What each does, for Admin > Settings (a test checks every key has one). They're changed on
 # Admin > Users and invites.
@@ -35,6 +44,14 @@ DESCRIPTIONS: dict[str, str] = {
     PUSH: "Push notifications to the phone app for everyone; users still turn them on for "
     "themselves.",
     DETAILS_PER_NIGHT: "Activities a night to get full details for, for everyone (0: off).",
+    APP_HEALTH_SYNC: "The phone app sends Apple Health data, for everyone (a phone's Developer "
+    "settings can override it).",
+    APP_BACKGROUND_REFRESH: "The phone app refreshes in the background, for everyone (a phone's "
+    "Developer settings can override it).",
+    APP_NOTIFICATION_ACTIONS: "The phone app offers actions on notifications, such as renaming, "
+    "for everyone (a phone's Developer settings can override it).",
+    APP_VERBOSE_LOGGING: "The phone app logs in detail, for bug reports, for everyone (a phone's "
+    "Developer settings can override it).",
 }
 
 

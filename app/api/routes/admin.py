@@ -20,6 +20,8 @@ from app.models.job import (
 )
 from app.models.server_setting import (
     ApnsCheck,
+    ClientFeatures,
+    ClientFeaturesUpdate,
     ConditionsSwitches,
     ConditionsSwitchesUpdate,
     DetailsTrickle,
@@ -30,7 +32,15 @@ from app.models.server_setting import (
 )
 from app.models.strava import JobAccepted
 from app.models.user import AdminUser, AdminUserUpdate
-from app.services import apns, conditions, push, server_settings, users, webhooks
+from app.services import (
+    apns,
+    client_config,
+    conditions,
+    push,
+    server_settings,
+    users,
+    webhooks,
+)
 from app.services import jobs as job_service
 from app.worker import followups
 from app.worker.jobs import JOB_KINDS
@@ -169,6 +179,24 @@ async def set_push_switch(body: PushSwitch, session: SessionDep, admin: SuperUse
     Users keep their choices."""
     on = await push.set_switch(session, admin.id, body.enabled)
     return PushState(enabled=on, configured=apns.configured())
+
+
+@router.get("/client-config")
+async def get_client_features(session: SessionDep, admin: SuperUser) -> ClientFeatures:
+    """The phone app's features for everyone, as `GET /client-config` gives them."""
+    return await client_config.features(session)
+
+
+@router.patch("/client-config")
+async def set_client_features(
+    body: ClientFeaturesUpdate, session: SessionDep, admin: SuperUser
+) -> ClientFeatures:
+    """Turn the phone app's features on or off for everyone; fields left out stay as they are.
+    Phones see it the next time they read `GET /client-config` (at launch)."""
+    changes = body.model_dump(exclude_unset=True)
+    features = await client_config.set_features(session, admin.id, changes)
+    log.info("admin.client_config", by=str(admin.id), changes=changes)
+    return features
 
 
 @router.post("/push/check", status_code=status.HTTP_202_ACCEPTED)

@@ -9,7 +9,7 @@ from stravalib import exc
 from app.core.db import sync_session
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, User
-from app.services import presets, strava
+from app.services import names, presets, strava
 from tests.fakes import FakeStrava, make_activity
 from tests.test_web import csrf, link_strava, signup
 
@@ -177,14 +177,63 @@ async def test_strava_errors_change_nothing(linked, fake, error, code):
     assert _activity(2).name == "Morning Run"
 
 
+# Names with nothing visible: refused as blank, in the API and the GUI.
+BLANK_NAMES = (
+    "",
+    "   ",
+    "\t\n",
+    "\u200b",
+    "\ufeff \u200b",
+    "\u200b\u2060\x00",
+    "\u202e\u2066\u061c",  # a bidi override, an isolate, the Arabic letter mark
+    "\U000e0067\U000e007f",  # tag characters with no flag
+)
+FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, held by zero-width joiners
+# Scotland's flag: a black flag, then tag characters (format characters) ending in a cancel tag.
+SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
+SCOTLAND_VS = SCOTLAND.replace("\U0001f3f4", "\U0001f3f4\ufe0f")
+
+
+@pytest.mark.parametrize(
+    ("given", "tidied"),
+    [
+        ("  Morning   Run  ", "Morning Run"),
+        ("Morning Run\n", "Morning Run"),
+        ("Tempo\t\tintervals", "Tempo intervals"),
+        ("\ufeffLong run\u200b", "Long run"),  # a BOM and a zero-width space at the ends
+        ("Run \u200b ", "Run"),
+        ("Hill\x00 repeats\x07", "Hill repeats"),  # control characters, anywhere
+        (f"{FAMILY} Park run", f"{FAMILY} Park run"),  # joiners inside are kept
+        (f"Park run {SCOTLAND}", f"Park run {SCOTLAND}"),  # a flag ending in tag characters
+        (f"Park run {SCOTLAND}\u200b ", f"Park run {SCOTLAND}"),
+        (f"Run {SCOTLAND_VS}", f"Run {SCOTLAND_VS}"),  # a variation selector before the tags
+        (f"{SCOTLAND}", f"{SCOTLAND}"),  # the flag alone is a name
+        ("Run \u2764\ufe0f\U000e0067\U000e007f", "Run \u2764\ufe0f"),  # tags after a heart
+        ("Easy run\u202c\u2069\u200f", "Easy run"),  # bidi marks at the end
+        ("\u2067Easy run", "Easy run"),
+        ("Easy run \U000e0067\U000e007f", "Easy run"),  # tags, but no flag before them
+        ("\U000e0067\U000e007fEasy run", "Easy run"),
+        *((name, "") for name in BLANK_NAMES),
+    ],
+)
+def test_tidy_name(given, tidied):
+    assert names.tidy(given) == tidied
+
+
 async def test_rename_validation_and_ownership(linked, fake, app):
     activity = _activity(2)
-    for name in ("", "   ", "x" * 256):
+    for name in (*BLANK_NAMES, "x" * 256):
         r = await linked.post(
             f"/activities/{activity.id}/rename",
             data={"name": name, "where": "local", "csrf": csrf(linked)},
         )
-        assert r.status_code == 400 and "1 to 255" in r.text
+        assert r.status_code == 400 and "1 to 255" in r.text, repr(name)
+    assert _activity(2).local_name is None  # none of them was kept
+    r = await linked.post(
+        f"/activities/{activity.id}/rename",
+        data={"name": "\u200b Easy run \n", "where": "local", "csrf": csrf(linked)},
+    )
+    assert r.status_code == 303 and _activity(2).local_name == "Easy run"
     r = await linked.post(f"/activities/{activity.id}/rename", data={"name": "X"})
     assert r.status_code == 403  # no CSRF token
 
@@ -198,7 +247,7 @@ async def test_rename_validation_and_ownership(linked, fake, app):
             data={"name": "X", "where": "local", "csrf": csrf(other)},
         )
         assert r.status_code == 404
-    assert _activity(2).local_name is None
+    assert _activity(2).local_name == "Easy run"  # the other user's "X" changed nothing
 
 
 async def test_dialog_for_htmx_page_without(linked, fake):
@@ -316,9 +365,14 @@ async def test_api_rename(client, auth_headers, fake):
 async def test_api_rename_validation_and_ownership(client, auth_headers, fake):
     await _api_link(client, auth_headers)
     url = f"/api/v1/activities/{_activity(2).id}/rename"
-    for name in ("", "   ", "x" * 256):
+    for name in (*BLANK_NAMES, "x" * 256):
         r = await client.post(url, json={"name": name, "strava": False}, headers=auth_headers)
-        assert r.status_code == 422, name
+        assert r.status_code == 422, repr(name)
+    assert _activity(2).local_name is None  # none of them was kept
+    r = await client.post(
+        url, json={"name": " Easy run\u200b\t", "strava": False}, headers=auth_headers
+    )
+    assert r.status_code == 200 and r.json()["local_name"] == "Easy run"
     assert (await client.post(url, json={"name": "X"})).status_code == 401
 
     await client.post(

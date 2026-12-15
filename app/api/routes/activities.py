@@ -22,7 +22,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, conditions, presets, strava
+from app.services import activities, conditions, names, presets, strava
 from app.services.activities import ActivityFilters
 from app.worker import followups
 from app.worker.queue import enqueue_once
@@ -290,11 +290,15 @@ async def rename_activity(
 
     With `preset: true` the name must be one of your name presets (of any sport type; 422
     otherwise), and the activity is linked to it (`preset_name`); without, any link is cleared.
+
+    The name is tidied first: single spaces, no line breaks or control characters, and no
+    whitespace or invisible characters (zero-width spaces, bidi marks) at either end. 422 if
+    nothing is left.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    name = strava.tidy_name(body.name)
+    name = names.tidy(body.name)
     if not name:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The name is blank")
     if body.preset:

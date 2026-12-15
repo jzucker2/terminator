@@ -85,8 +85,20 @@ ACTIVITY = {  # ActivityDTO
     "total_elevation_gain_m": Opt(float),
     "average_heartrate": Opt(float),
     "gear_id": Opt(str),
+    "description": Opt(str),  # only once the server has the full details
+    "commute": Opt(bool),
+    "trainer": Opt(bool),
     "attribution": Opt(str),
     "generic_name": Opt(bool),
+}
+GEAR = {  # GearDTO
+    "strava_id": str,
+    "kind": str,
+    "name": Opt(str),
+    "brand_name": Opt(str),
+    "model_name": Opt(str),
+    "active": bool,
+    "default": bool,
 }
 PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
 MEASUREMENT = {  # MeasurementDTO
@@ -129,6 +141,14 @@ PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
     "rename": Opt(bool),
 }
 # FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
+CLIENT_CONFIG = {  # ClientConfig: not in the app yet (its roadmap's server-driven switches)
+    "features": {
+        "health_sync": bool,  # FeatureFlag.healthSync
+        "background_refresh": bool,  # .backgroundRefresh
+        "notification_actions": bool,  # .notificationActions
+        "verbose_logging": bool,  # .verboseLogging
+    }
+}
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
 
@@ -348,6 +368,21 @@ async def test_a_test_notification(client, account, fake_apns):
     assert r.json()["result"] == "sent"
 
 
+async def test_the_servers_feature_switches(client, account):
+    """Not in the app yet (docs: ios-app.md): read at launch, after logging in, as defaults for
+    its FeatureFlag switches, which Settings > Developer can still override."""
+    tokens = await _log_in(client)
+    r = await client.get(f"{API}/client-config", headers=_bearer(tokens))
+    config = _decoded(r, CLIENT_CONFIG)
+    # The app's own defaults, so nothing changes until a superuser turns one off.
+    assert config["features"] == {
+        "health_sync": True,
+        "background_refresh": True,
+        "notification_actions": True,
+        "verbose_logging": False,
+    }
+
+
 async def test_an_expired_login_is_refreshed(client, account):
     """APIClient: a 401 refreshes once, saves both new tokens, and retries."""
     tokens = await _log_in(client)
@@ -374,9 +409,9 @@ async def test_a_wrong_password_and_a_bad_request(client, account):
 
 
 async def test_logging_in_with_a_qr_code(client, account, queue):
-    """Not in the app yet (docs: ios-app.md): what it will send. It reads the QR code's link
-    (accounts.md, "Logging in with a QR code"), refuses a `v` it doesn't know, and sends the code
-    as the link has it with the same device as `/auth/device-login`; the answer is the same."""
+    """The app's 0.3.0 reads the QR code's link (accounts.md, "Logging in with a QR code"),
+    refuses a `v` it doesn't know, and sends the code as the link has it with the same device as
+    `/auth/device-login` (DevicePairRequest); the answer is the same."""
     with sync_session() as s:
         epoch = s.get(User, account).session_epoch
     made = pairing.create(queue.connection, account, epoch, "https://terminator.example.com/")
@@ -473,6 +508,65 @@ async def test_activities_and_renaming(client, account, fake):
     assert _activity(workout).preset_name == PRESET
 
 
+def _edit_body(**edit: Any) -> dict:
+    """ActivityEdit as the app encodes it: fields left nil aren't sent, and `remove_gear` only
+    when true (never false)."""
+    body = {k: v for k, v in edit.items() if v is not None and k != "remove_gear"}
+    if edit.get("remove_gear"):
+        body["remove_gear"] = True
+    return body
+
+
+async def test_editing_an_activity_and_its_gear(client, account, fake):
+    """The app's 0.3.0 edits activities on Strava (PATCH /activities/{id}), picking gear from
+    GET /gear."""
+    fake.activities = [  # Strava always sends both flags
+        make_activity(3, name="Morning Run", sport_type="Run", gear_id="g1")
+        | {"commute": False, "trainer": False}
+    ]
+    activity_id = _add(account, 3, START, name="Morning Run", gear_id="g1")
+    headers = _bearer(await _log_in(client))
+
+    gear = _decoded(await client.get(f"{API}/gear", headers=headers), [GEAR])
+    assert {(g["strava_id"], g["kind"], g["name"], g["default"]) for g in gear} == {
+        ("g1", "shoe", "Pegasus 41", True),
+        ("g2", "shoe", "Vaporfly 3", False),
+    }
+    assert all(g["active"] for g in gear)
+
+    url = f"{API}/activities/{str(activity_id).lower()}"
+    body = _edit_body(
+        sport_type="TrailRun", gear_id="g2", description="Felt good", commute=True, trainer=False
+    )
+    edited = _decoded(await client.patch(url, json=body, headers=headers), ACTIVITY)
+    assert (edited["sport_type"], edited["gear_id"], edited["commute"], edited["trainer"]) == (
+        "TrailRun",
+        "g2",
+        True,
+        False,
+    )
+    assert edited["description"].startswith("Felt good")  # with the server's edit note after
+    (sent,) = [c[1] for c in fake.calls if c[0] == "update_activity"]
+    assert sent["sport_type"] == "TrailRun" and sent["gear_id"] == "g2"
+
+    # An unknown sport type: 422, nothing sent.
+    r = await client.patch(url, json=_edit_body(sport_type="Quidditch"), headers=headers)
+    assert _decoded(r, ERROR, 422)["detail"]
+
+    # Taking the gear off: 403 until the user allows it (Settings), then done.
+    r = await client.patch(url, json=_edit_body(remove_gear=True), headers=headers)
+    assert "Allow it in Settings" in _decoded(r, ERROR, 403)["detail"]
+    assert _activity(activity_id).gear_id == "g2"
+    with sync_session() as s:
+        user = s.get(User, account)
+        user.allow_gear_removal = True
+        s.add(user)
+        s.commit()
+    r = await client.patch(url, json=_edit_body(remove_gear=True), headers=headers)
+    assert _decoded(r, ACTIVITY)["gear_id"] is None
+    assert len([c for c in fake.calls if c[0] == "update_activity"]) == 2
+
+
 async def test_renaming_on_strava_without_write_permission_is_refused(client, account, fake):
     with sync_session() as s:
         linked = s.exec(select(StravaAccount)).one()
@@ -488,6 +582,12 @@ async def test_renaming_on_strava_without_write_permission_is_refused(client, ac
     )
     assert _decoded(r, ERROR, 403)["detail"]  # permanent: the app drops the queued change
     assert _activity(activity_id).name == "Morning Run"
+    # Editing likewise (the app's 0.3.0).
+    r = await client.patch(
+        f"{API}/activities/{activity_id}", json=_edit_body(commute=True), headers=headers
+    )
+    assert _decoded(r, ERROR, 403)["detail"]
+    assert _activity(activity_id).commute is None
 
 
 async def test_apple_health_upload_and_screens(client, account):

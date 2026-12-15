@@ -84,11 +84,13 @@ from app.services import (
     api_keys,
     apns,
     apple_health,
+    client_config,
     conditions,
     config_view,
     devices,
     gear,
     injuries,
+    names,
     pairing,
     presets,
     push,
@@ -195,6 +197,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
+    "client_config_saved": (
+        "ok",
+        "Phone app features saved: phones see them when the app next opens.",
+    ),
     "push_test_queued": ("ok", "Test notification queued: its answer shows beside the phone."),
     "apns_check_queued": ("ok", "Checking with Apple: the answer shows under the button."),
     "apns_check_unconfigured": (
@@ -999,7 +1005,7 @@ async def rename(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
     # A preset button links the activity to that preset (when it still is one).
     linked_preset = presets.find(user, preset) if preset else None
-    name = linked_preset or strava.tidy_name(preset or name)
+    name = linked_preset or names.tidy(preset or name)
     page = safe_next(next, f"/activities/{activity.id}")
     if not name or len(name) > NAME_MAX:
         account = await _account(session, user)
@@ -2755,6 +2761,10 @@ PUSH_ANSWERS: dict[str, tuple[str, str]] = {
     ),
     "refused": ("error", "Apple refused the notification: check APNS_TOPIC (the app's bundle id)"),
     "no_device": ("muted", "The phone had no push token any more"),
+    "old_app": (
+        "error",
+        "Not sent: the app on this phone reads only an older payload version (update the app)",
+    ),
     "off": ("muted", "Not sent: notifications are off or not set up"),
 }
 
@@ -2830,6 +2840,8 @@ async def _admin_page(
         push_on=await push.aswitch(session),
         push_configured=apns.configured(),
         push_devices=push_devices,
+        payload_version=push.PAYLOAD_VERSION,
+        client_features=await client_config.features(session),
         **await _push_runs(queue, push_devices, await devices.without_token(session)),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
@@ -2907,6 +2919,27 @@ async def admin_push(
     """Turn push notifications to the phone app on or off for everyone."""
     await push.set_switch(session, user.id, enabled)
     return redirect("/admin", "push_saved", _anchor="push")
+
+
+@router.post("/admin/client-config", dependencies=[CSRFChecked])
+async def admin_client_config(
+    session: SessionDep,
+    user: WebSuperuser,
+    health_sync: Annotated[bool, Form()] = False,
+    background_refresh: Annotated[bool, Form()] = False,
+    notification_actions: Annotated[bool, Form()] = False,
+    verbose_logging: Annotated[bool, Form()] = False,
+) -> Response:
+    """Turn the phone app's features on or off for everyone (GET /client-config)."""
+    changes = {
+        "health_sync": health_sync,
+        "background_refresh": background_refresh,
+        "notification_actions": notification_actions,
+        "verbose_logging": verbose_logging,
+    }
+    await client_config.set_features(session, user.id, dict(changes))
+    log.info("web.admin_client_config", by=str(user.id), **changes)
+    return redirect("/admin", "client_config_saved", _anchor="phone-app")
 
 
 @router.post("/admin/push/test", dependencies=[CSRFChecked])

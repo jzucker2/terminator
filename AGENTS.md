@@ -86,6 +86,7 @@ app/
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
+  services/names.py     tidy(): how typed names (renames, presets) are cleaned up
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow;
                         paused workouts
   services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
