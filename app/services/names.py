@@ -1,27 +1,47 @@
 """Tidying names people type (activity renames, name presets), shared by the API and the GUI."""
 
-# Invisible characters that are only ever padding, trimmed from a name's ends with whitespace:
-# zero-width space, non-joiner and joiner, word joiner, byte-order mark, soft hyphen, and the
-# left-to-right and right-to-left marks. Other format characters are kept: the tag characters
-# that end a subdivision flag emoji (Scotland's, Wales's) are format characters too.
-PADDING = frozenset("​‌‍⁠﻿­‎‏")
+import unicodedata
+
+BLACK_FLAG = "\U0001f3f4"  # starts a subdivision flag (Scotland's, Wales's): then tag characters
+
+
+def _tag(char: str) -> bool:
+    """A tag character (U+E0020 to U+E007F), which ends a subdivision flag emoji."""
+    return "\U000e0020" <= char <= "\U000e007f"
+
+
+def _invisible(char: str) -> bool:
+    """Whitespace or a format character (zero-width spaces, joiners, byte-order marks, bidi
+    marks, overrides and isolates, ...): nothing a reader sees."""
+    return char.isspace() or unicodedata.category(char) == "Cf"
 
 
 def _control(char: str) -> bool:
     """A control character other than whitespace (NUL, BEL, DEL, ...)."""
-    return not char.isspace() and (char < " " or "\x7f" <= char <= "\x9f")
+    return not char.isspace() and unicodedata.category(char) == "Cc"
 
 
 def tidy(name: str) -> str:
-    """Single spaces, no line breaks, no control characters, no padding: whitespace and the
-    invisible PADDING characters are trimmed from both ends, so a name with nothing visible
-    comes out "" (refused as blank). Inside, they're kept: a zero-width joiner holds an emoji
-    such as a family together."""
+    """Single spaces, no line breaks, no control characters, and nothing invisible at either
+    end (whitespace and format characters such as zero-width spaces and bidi marks), so a name
+    with nothing visible comes out "" (refused as blank). Inside, they're kept: a zero-width
+    joiner holds an emoji such as a family together. The tag characters ending a flag emoji
+    are format characters too: they stay when they follow the flag they belong to."""
     kept = "".join(c for c in name if not _control(c))
     tidied = " ".join(kept.split())
     start, end = 0, len(tidied)
-    while start < end and (tidied[start].isspace() or tidied[start] in PADDING):
+    while start < end and _invisible(tidied[start]):
         start += 1
-    while end > start and (tidied[end - 1].isspace() or tidied[end - 1] in PADDING):
-        end -= 1
+    while end > start:
+        if _tag(tidied[end - 1]):
+            run = end
+            while run > start and _tag(tidied[run - 1]):
+                run -= 1
+            if run > start and tidied[run - 1] == BLACK_FLAG:
+                break  # a flag's own tags
+            end = run  # tags with no flag: invisible
+        elif _invisible(tidied[end - 1]):
+            end -= 1
+        else:
+            break
     return tidied[start:end]

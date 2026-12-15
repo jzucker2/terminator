@@ -178,7 +178,16 @@ async def test_strava_errors_change_nothing(linked, fake, error, code):
 
 
 # Names with nothing visible: refused as blank, in the API and the GUI.
-BLANK_NAMES = ("", "   ", "\t\n", "\u200b", "\ufeff \u200b", "\u200b\u2060\x00")
+BLANK_NAMES = (
+    "",
+    "   ",
+    "\t\n",
+    "\u200b",
+    "\ufeff \u200b",
+    "\u200b\u2060\x00",
+    "\u202e\u2066\u061c",  # a bidi override, an isolate, the Arabic letter mark
+    "\U000e0067\U000e007f",  # tag characters with no flag
+)
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, held by zero-width joiners
 # Scotland's flag: a black flag, then tag characters (format characters) ending in a cancel tag.
 SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
@@ -196,6 +205,10 @@ SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e00
         (f"{FAMILY} Park run", f"{FAMILY} Park run"),  # joiners inside are kept
         (f"Park run {SCOTLAND}", f"Park run {SCOTLAND}"),  # a flag ending in tag characters
         (f"Park run {SCOTLAND}\u200b ", f"Park run {SCOTLAND}"),
+        ("Easy run\u202c\u2069\u200f", "Easy run"),  # bidi marks at the end
+        ("\u2067Easy run", "Easy run"),
+        ("Easy run \U000e0067\U000e007f", "Easy run"),  # tags, but no flag before them
+        ("\U000e0067\U000e007fEasy run", "Easy run"),
         *((name, "") for name in BLANK_NAMES),
     ],
 )
