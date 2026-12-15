@@ -146,8 +146,9 @@ go.
 - The device can carry the app's own id for its install, `client_id` (up to 100 characters: a
   UUID the app keeps), optional. A login whose answer was lost (a timeout, a dropped
   connection) can then be sent again safely: if you already have a device with that
-  `client_id`, that device comes back (the same `device_id`, `201` as ever), updated with the
-  rest of the request, rather than a second one. Its earlier login keeps working. Logging in
+  `client_id`, that device comes back (the same `device_id`, `201` as ever) rather than a
+  second one, updated with only the fields the request sends: one left out keeps its value (a
+  push token set since with `PATCH /devices/current`), an explicit `null` clears it. Its earlier login keeps working. Logging in
   with a QR code does the same. Ids are each user's own; a removed device frees its id, so the
   next login from that install makes a new one. Without `client_id`, each login is a new
   device. `GET /devices` shows each one's `client_id`.

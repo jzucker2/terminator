@@ -81,7 +81,7 @@ class DeviceInfo(SQLModel):
     # The newest push payload version it reads; optional (left out: unknown, sent as before).
     push_payload_version: int | None = Field(default=None, ge=1, le=1000)
     # The app's own id for this install (a UUID it keeps), optional: a login that sends one the
-    # user already has a device with gets that device back (updated with the rest of this), so
+    # user already has a device with gets that device back (updated with the fields sent), so
     # a retry after a lost answer doesn't make a second one.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
 

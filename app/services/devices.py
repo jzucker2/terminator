@@ -39,12 +39,14 @@ async def _by_client_id(session: AsyncSession, user_id: uuid.UUID, client_id: st
 
 async def register(session: AsyncSession, user: User, info: DeviceInfo) -> Device:
     """A device for this login: a new one, or with a `client_id` the user already has a device
-    with, that one, updated with what the app says now (its old logins keep working)."""
+    with, that one (its old logins keep working), updated with only the fields this request
+    sends: one left out keeps its value (a push token set since with PATCH /devices/current,
+    say), an explicit null clears it."""
     now = datetime.now(UTC)
     found = await _by_client_id(session, user.id, info.client_id) if info.client_id else None
     if found is not None:
         device = found
-        for field, value in info.model_dump().items():
+        for field, value in info.model_dump(exclude_unset=True).items():
             setattr(device, field, value)
         device.last_seen_at = now
     else:

@@ -253,3 +253,37 @@ async def test_device_client_ids_must_fit(client):
     for bad in ("", "x" * 101):
         assert (await _device_login(client, client_id=bad)).status_code == 422
     assert (await _device_login(client, client_id="x" * 100)).status_code == 201
+
+
+async def test_a_login_again_keeps_what_it_leaves_out(client):
+    """Bugbot on #61: logging in again from the same install changes only what it sends. A
+    push token set since with PATCH /devices/current (the app sends it once it has one), the
+    payload version, the build: kept when left out; an explicit null clears."""
+    await _register(client, "a@example.com")
+    first = (await _device_login(client, client_id=INSTALL)).json()
+    changes = {"push_token": "apns-1", "push_sandbox": True, "push_payload_version": 2}
+    r = await client.patch(
+        f"{API}/devices/current", json=changes, headers=_bearer(first["access_token"])
+    )
+    assert r.status_code == 200, r.text
+
+    bare = {"name": "Ada's iPhone", "platform": "ios", "client_id": INSTALL}
+    body = {"email": "a@example.com", "password": PASSWORD, "device": bare}
+    again = await client.post(f"{API}/auth/device-login", json=body)
+    assert again.status_code == 201 and again.json()["device_id"] == first["device_id"]
+    (device,) = _devices_of("a@example.com")
+    assert (
+        device.push_token,
+        device.push_sandbox,
+        device.push_payload_version,
+        device.app_version,
+    ) == ("apns-1", True, 2, "1.0")
+
+    body["device"] = {**bare, "push_token": None, "app_version": "1.1"}
+    assert (await client.post(f"{API}/auth/device-login", json=body)).status_code == 201
+    (device,) = _devices_of("a@example.com")
+    assert (device.push_token, device.app_version, device.push_payload_version) == (
+        None,
+        "1.1",
+        2,
+    )

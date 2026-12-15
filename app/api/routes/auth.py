@@ -118,8 +118,8 @@ async def device_login(
     the app, Settings, or log out everywhere). Same limits and errors as `/auth/login`.
 
     With the app's id for its install (`device.client_id`), a device of yours with that id is
-    used again (updated with the rest of `device`) rather than another made, so a login retried
-    after its answer was lost doesn't leave a second device."""
+    used again (updated with the fields of `device` sent) rather than another made, so a
+    login retried after its answer was lost doesn't leave a second device."""
     user = await check_login(request, session, redis, body.email, body.password, "device")
     device = await devices.register(session, user, body.device)
     return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
