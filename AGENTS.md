@@ -269,6 +269,25 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   tidies names as `names.tidy` does (its `ActivityName`) before sending them, and sends the
   payload version it reads (`APP_PAYLOAD_VERSION` in the test): a change to either needs the app
   changed too.
+- **Safe to send again (`client_id`)**: the app queues changes offline and retries any whose
+  answer was lost (a timeout, a dropped connection), so an endpoint the app uses to add
+  something must not add it twice. Uploads with their own natural key use it (Apple Health
+  samples by `sample_id`); any other `POST` that adds a row and that the app sends (or will)
+  takes an optional `client_id`, as `POST /apple-health/measurements`, `POST /injuries`,
+  `POST /injuries/{id}/check-ins` and the device at `POST /auth/device-login` do:
+  - optional (left out, each request adds one, as before), 1 to 100 characters, on the same
+    endpoint, never a new one;
+  - unique per owner (a `UniqueConstraint` on the owner's id and `client_id`, in a
+    migration), and returned in the public model;
+  - one already stored comes back as it is with `200` (`201` when new), whatever the rest of
+    the request says; look it up before the checks and again before refusing at a limit, so a
+    retry always gets its answer;
+  - two copies at once store one (`insert ... on_conflict_do_nothing(constraint=...)`, then
+    find the stored one, as `services/injuries.py` does; or an advisory lock, as
+    `devices.register` does);
+  - tests for a retry, two copies at once (also at the limit), and ids being each owner's own;
+    the contract test (`tests/test_mobile_app.py`) and a "Sending one again safely" section on
+    the feature's docs page.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place
