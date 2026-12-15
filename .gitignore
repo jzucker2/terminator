@@ -1,5 +1,7 @@
 .venv/
 .idea
+# macOS Finder metadata, in any folder
+.DS_Store
 __pycache__/
 *.py[cod]
 .env

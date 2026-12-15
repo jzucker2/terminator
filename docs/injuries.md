@@ -62,18 +62,43 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 | Endpoint | What it does |
 | --- | --- |
 | `GET /injuries` | Yours, current ones first, each with its latest check-in |
-| `POST /injuries` | Add one: `name`, `body_part`, `side` (`left`, `right` or `both`), `started_on`, `ended_on` (left out while it lasts), `note` |
+| `POST /injuries` | Add one: `name`, `body_part`, `side` (`left`, `right` or `both`), `started_on`, `ended_on` (left out while it lasts), `note`, `client_id` ([below](#sending-one-again-safely)) |
 | `GET /injuries/{id}` | One, with its check-ins, newest first |
 | `PATCH /injuries/{id}` | Change the fields given; `"ended_on": null` makes it current again |
 | `DELETE /injuries/{id}` | Delete it and its check-ins |
 | `GET /injuries/{id}/course` | Its course: each date with check-ins or activities; `sport_type` and `preset` (each repeatable) narrow the activities |
-| `POST /injuries/{id}/check-ins` | Check in: `checked_on` (today if left out), `pain`, `feeling`, `note`; at least one of the last three |
+| `POST /injuries/{id}/check-ins` | Check in: `checked_on` (today if left out), `pain`, `feeling`, `note` (at least one of these three), `client_id` |
 | `DELETE /injuries/{id}/check-ins/{check_in_id}` | Delete a check-in |
 
 Dates can't be after today, an injury can't be over before it started, and its start can't
 move past its first check-in (delete that check-in first) (`422`). At most 200
 injuries each, and 1,000 check-ins an injury. See the [API reference](reference/api.md) for
 every field.
+
+### Sending one again safely
+
+A client that queues changes while offline (the phone app) can't always tell whether one was
+stored: the answer can be lost after the server stored it (a timeout, a dropped connection, a
+proxy's `502`). So `POST /injuries` and `POST /injuries/{id}/check-ins` take a `client_id`: the
+client's own id for the injury or check-in, up to 100 characters (the app's local id, a UUID),
+the same on every retry.
+
+```json
+{"name": "Sprained ankle", "started_on": "2026-12-01",
+ "client_id": "3F2B8C1D-6E4A-4F0B-9A7C-2D5E8F1A3B6C"}
+```
+
+- **New**: stored as usual, `201`.
+- **Seen before** (you have an injury with that `client_id`, or that injury a check-in with
+  it): that one comes back as it is, with `200`, and nothing is stored, whatever the rest of
+  the request says. Not even the limits are checked again, so a retry always gets its answer.
+  Two copies sent at the same moment store one.
+- Injuries' ids are each user's own, and check-ins' each injury's own. Both come back in
+  `client_id` (`null` without one). Deleting one frees its id: sent again after that, it's
+  stored again.
+- Without `client_id`, nothing changes: each request adds one.
+
+As for [measurements](apple-health.md#sending-one-again-safely).
 
 ## Privacy
 

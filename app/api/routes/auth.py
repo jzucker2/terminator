@@ -115,7 +115,11 @@ async def device_login(
 ) -> DeviceTokens:
     """Log in from the phone app. Makes a device (with its push token, if the app has one
     yet) and returns tokens tied to it: they stop working when the device is removed (from
-    the app, Settings, or log out everywhere). Same limits and errors as `/auth/login`."""
+    the app, Settings, or log out everywhere). Same limits and errors as `/auth/login`.
+
+    With the app's id for its install (`device.client_id`), a device of yours with that id is
+    used again (updated with the fields of `device` sent) rather than another made, so a
+    login retried after its answer was lost doesn't leave a second device."""
     user = await check_login(request, session, redis, body.email, body.password, "device")
     device = await devices.register(session, user, body.device)
     return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
@@ -127,9 +131,10 @@ async def device_pair(
 ) -> DeviceTokens:
     """Log in from the phone app with a QR code's pairing code instead of a password (see
     "Logging in with a QR code" in the docs): the same device and tokens as
-    `/auth/device-login`. A code works once, within 5 minutes of being made, while its user's
-    logins are those of then. 401 for a wrong, used or expired code, 403 for an inactive
-    user, 429 after too many failures from your address (counted with failed logins)."""
+    `/auth/device-login` (`client_id` included). A code works once, within 5 minutes of
+    being made, while its user's logins are those of then. 401 for a wrong, used or expired
+    code, 403 for an inactive user, 429 after too many failures from your address (counted
+    with failed logins)."""
     limits = rate_limit.pairing_limits(client_ip(request))
     if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.login(request, "pairing", "rate_limited")

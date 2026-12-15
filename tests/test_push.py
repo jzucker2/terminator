@@ -792,8 +792,10 @@ def test_every_result_starts_at_zero():
     results = {
         s.labels["result"] for s in values.samples if s.counter is counters.PUSH_NOTIFICATIONS
     }
-    assert results == set(counters.FOLLOWUP_RESULTS["push"])
-    assert set(counters.FOLLOWUP_RESULTS["push_test"]) <= results
+    # The two share the counter: a sample can also find no activity of its sport (#58).
+    expected = set(counters.FOLLOWUP_RESULTS["push"]) | set(counters.FOLLOWUP_RESULTS["push_test"])
+    assert results == expected
+    assert expected - set(counters.FOLLOWUP_RESULTS["push"]) == {"no_activity"}
 
 
 # --- The API and GUI -----------------------------------------------------------------------
@@ -958,10 +960,10 @@ async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue
     page = (await client.get("/admin")).text
     assert f'name="device" value="{device_id}"' in page
     assert "<td>App Store or TestFlight</td>" in page
-    assert "Send a test to all" not in page  # one phone: its own button does that
+    assert "Send to all" not in page  # one phone: its own button does that
     await _phone(client, "other@example.com", push_token="cd" * 32, push_sandbox=True)
     page = (await client.get("/admin")).text
-    assert "Send a test to all 2 phones</button>" in page and "<td>development</td>" in page
+    assert "Send to all 2 phones</button>" in page and "<td>development</td>" in page
     for device in ("all", device_id):
         r = await client.post("/admin/push/test", data={"device": device, "csrf": csrf(client)})
         assert r.headers["location"] == "/admin?msg=push_test_queued#push"
@@ -980,7 +982,7 @@ async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue
     assert r.headers["location"] == "/admin?msg=push_saved#push"
     page = (await client.get("/admin")).text
     assert "<strong>off</strong>" in page and ">Turn on</button>" in page
-    assert "disabled>Send test</button>" in page
+    assert "disabled>Send</button>" in page
     r = await client.post("/admin/push/test", data={"device": "all", "csrf": csrf(client)})
     assert r.headers["location"] == "/admin?msg=push_test_off#push"
     with sync_session() as s:
@@ -1109,3 +1111,165 @@ def test_what_the_admin_page_says_of_a_job(status, result, reason, tone, words):
     said = _push_answer(LastRun(status=status, result=result, reason=reason, ended_at=None))
     assert said is not None and said[0] == tone and words in said[1]
     assert _push_answer(None) is None
+
+
+# --- Samples of an activity's notifications (#58) ---------------------------------------------
+
+
+async def _sample(client, headers, kind: str | None):
+    body = {"kind": kind} if kind else {}
+    return await client.post(f"{API}/devices/current/test-push", json=body, headers=headers)
+
+
+async def test_a_sample_run_from_the_app(client, auth_headers, fake_apns, queue):
+    """A run's two notifications, built from the newest run as a new one's would be: every
+    action offered even though nothing's missing (and the user hasn't asked for notifications),
+    marked as a sample, with the activity's real ids so the buttons act on it."""
+    _setup(opted_in=False)
+    user_id = _user_id()
+    _add(user_id, 1, START - timedelta(days=2), sport_type="Run", name="Older Run")
+    run = _add(user_id, 2, START, sport_type="TrailRun", name="Hills", gear_id="g2")
+    _add(user_id, 3, START + timedelta(minutes=5), sport_type="Ride", name="Ride")
+    headers = await _device_headers(client)
+
+    r = await _sample(client, headers, "run")
+    assert r.status_code == 202, r.text
+    bodies = fake_apns.bodies()
+    assert [b["aps"]["category"] for b in bodies] == [
+        push.Category.run_shoes.value,
+        push.Category.run_rename.value,
+    ]
+    assert [rq.headers["apns-collapse-id"] for rq in fake_apns.requests] == [
+        f"{run}:shoes",
+        f"{run}:rename",
+    ]
+    for body in bodies:
+        assert body["aps"]["alert"]["title"].startswith(push.SAMPLE_TITLE)
+        assert body["terminator"]["sample"] is True
+        assert body["terminator"]["activity_id"] == str(run)
+    job = (await client.get(f"{API}/jobs/{r.json()['job_id']}", headers=headers)).json()
+    assert job["result"] == "sent"
+    assert _count(queue, "sent") == 1  # the job, once (push test results)
+
+
+async def test_sample_workouts_and_yoga(client, auth_headers, fake_apns, queue):
+    _setup(opted_in=False)
+    user_id = _user_id()
+    workout = _add(user_id, 1, START, sport_type="Workout", name="Leg Day")  # a preset: named
+    yoga = _add(user_id, 2, START, sport_type="Yoga", name="Flow")
+    headers = await _device_headers(client)
+
+    assert (await _sample(client, headers, "workout")).status_code == 202
+    assert (await _sample(client, headers, "yoga")).status_code == 202
+    workout_body, yoga_body = fake_apns.bodies()
+    assert workout_body["aps"]["category"] == push.Category.workout.value
+    assert workout_body["terminator"]["activity_id"] == str(workout)
+    assert workout_body["terminator"]["presets"][0] == "Planks & Abs"
+    assert yoga_body["aps"]["category"] == push.Category.yoga.value
+    assert yoga_body["terminator"]["activity_id"] == str(yoga)
+    assert yoga_body["terminator"]["rename"] is True
+    assert all(b["terminator"]["sample"] is True for b in (workout_body, yoga_body))
+
+
+async def test_a_sample_needs_an_activity_of_its_sport(client, auth_headers, fake_apns, queue):
+    _setup(opted_in=False)
+    user_id = _user_id()
+    headers = await _device_headers(client)
+    _add(user_id, 1, START, sport_type="Ride", name="Ride")
+    r = await _sample(client, headers, "run")
+    assert r.status_code == 404 and r.json()["detail"] == "No run to send a sample of."
+    r = await _sample(client, headers, "swim")
+    assert r.status_code == 422
+    assert fake_apns.requests == []
+
+    # Gone by the time the job runs.
+    run = _add(user_id, 2, START, sport_type="Run", name="Run")
+    with sync_session() as s:
+        device_id = s.exec(select(Device.id).where(Device.push_token == TOKEN)).one()
+        s.delete(s.get(StravaActivity, run))
+        s.commit()
+    assert followups.send_test_push(str(user_id), str(device_id), "run") == "no_activity"
+    assert _count(queue, "no_activity") == 1
+
+    # A workout whose sport type has no presets: nothing to offer.
+    with sync_session() as s:
+        user = s.get(User, user_id)
+        user.name_presets = {"Workout": []}
+        s.add(user)
+        s.commit()
+    _add(user_id, 3, START, sport_type="Workout", name="Workout")
+    r = await _sample(client, headers, "workout")
+    assert r.status_code == 202
+    job = (await client.get(f"{API}/jobs/{r.json()['job_id']}", headers=headers)).json()
+    assert job["result"] == "not_eligible"
+    assert fake_apns.requests == []
+
+    # No kind (or an empty body) is still the plain test.
+    for body in ({}, None):
+        r = await client.post(f"{API}/devices/current/test-push", json=body, headers=headers)
+        assert r.status_code == 202
+    assert {b["aps"]["category"] for b in fake_apns.bodies()} == {"terminator.test"}
+
+
+async def test_a_superuser_sends_samples(client, auth_headers, fake_apns, queue):
+    make_superuser()
+    _, mine = await _phone(client, "runner@example.com", push_token=TOKEN)
+    _, theirs = await _phone(client, "other@example.com", push_token=OTHER_TOKEN)
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+
+    # Theirs has no run: 404 for that phone alone.
+    r = await client.post(
+        f"{API}/admin/push/test", json={"device_id": theirs, "kind": "run"}, headers=auth_headers
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Its owner has no run to send a sample of."
+    # Everyone's: each owner's own newest run, and none for an owner without one.
+    r = await client.post(f"{API}/admin/push/test", json={"kind": "run"}, headers=auth_headers)
+    assert r.status_code == 202, r.text
+    assert {str(rq.url) for rq in fake_apns.requests} == {f"{apns.PRODUCTION}/3/device/{TOKEN}"}
+    assert {b["terminator"]["activity_id"] for b in fake_apns.bodies()} == {str(run)}
+    results = {}
+    for job in r.json():
+        status = await client.get(f"{API}/jobs/{job['job_id']}", headers=auth_headers)
+        results[job["job_id"]] = status.json()["result"]
+    assert results == {f"push-test-{mine}": "sent", f"push-test-{theirs}": "no_activity"}
+
+
+async def test_samples_from_the_admin_page(client, fake_apns, queue):
+    await signup(client)
+    make_superuser()
+    _, device_id = await _phone(client, "runner@example.com", push_token=TOKEN)
+    page = (await client.get("/admin")).text
+    assert '<option value="run">Sample run</option>' in page
+
+    def post(kind: str):
+        data = {"device": device_id, "kind": kind, "csrf": csrf(client)}
+        return client.post("/admin/push/test", data=data)
+
+    r = await post("yoga")
+    assert r.headers["location"] == "/admin?msg=push_sample_no_activity#push"
+    _add(_user_id(), 1, START, sport_type="Yoga", name="Flow")
+    r = await post("yoga")
+    assert r.headers["location"] == "/admin?msg=push_sample_queued#push"
+    (body,) = fake_apns.bodies()
+    assert body["terminator"]["sample"] is True
+    r = await post("")
+    assert r.headers["location"] == "/admin?msg=push_test_queued#push"
+    assert fake_apns.bodies()[-1]["aps"]["category"] == "terminator.test"
+
+
+async def test_a_sample_tries_both_of_a_runs_when_apns_cant_be_reached(
+    auth_headers, fake_apns, queue
+):
+    """As a new run's job does: the rename is still tried when the shoes couldn't be reached,
+    and the job raises so its retry sends both again."""
+    user_id = _setup(opted_in=False)
+    _add(user_id, 1, START, sport_type="Run", name="Morning Run")
+    with sync_session() as s:
+        device_id = s.exec(select(Device.id).where(Device.push_token == TOKEN)).one()
+    fake_apns.answers = [(503, "ServiceUnavailable")]
+    with pytest.raises(apns.ApnsUnavailableError):
+        followups.send_test_push(str(user_id), str(device_id), "run")
+    assert len(fake_apns.requests) == 2
+    assert _count(queue, "unavailable") == 1
+    assert followups.send_test_push(str(user_id), str(device_id), "run") == "sent"

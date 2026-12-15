@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentLogin, QueueDep, SessionDep
 from app.models import Device
-from app.models.device import DevicePublic, DeviceUpdate
+from app.models.device import DevicePublic, DeviceUpdate, TestPush
 from app.models.strava import JobAccepted
 from app.services import devices, push
 from app.worker import followups
@@ -43,20 +43,33 @@ async def update_current(
 
 
 @router.post("/current/test-push", status_code=status.HTTP_202_ACCEPTED)
-async def test_push(session: SessionDep, login: CurrentLogin, queue: QueueDep) -> JobAccepted:
+async def test_push(
+    session: SessionDep, login: CurrentLogin, queue: QueueDep, body: TestPush | None = None
+) -> JobAccepted:
     """From the app: queue a test notification to this device (category `terminator.test`),
-    unless one is still pending. 409 for a login that isn't a device's, or a device without a
-    push token; 503 while this server can't send notifications (APNs not set up, or turned
-    off for everyone). Follow it with GET /jobs/{job_id}: its result is `sent`, or what Apple
-    said (`unregistered`: Apple doesn't know the token, so it's dropped; send a new one)."""
+    unless a test or sample for it is still pending. 409 for a login that isn't a device's, or a
+    device without a push token; 503 while this server can't send notifications (APNs not set
+    up, or turned off for everyone). Follow it with GET /jobs/{job_id}: its result is `sent`, or
+    what Apple said (`unregistered`: Apple doesn't know the token, so it's dropped; send a new
+    one).
+
+    With `kind` (`run`, `workout` or `yoga`), a **sample** of a real activity's notifications
+    instead, to check the app's buttons: built from your newest activity of that sport as a new
+    one's would be (a run gets both of its notifications), with everything offered, and
+    "Sample: " before the title (`sample: true` in the payload). Its buttons change that
+    activity, as a real notification's do. 404 without such an activity. A workout without
+    name presets for its sport type ends `not_eligible` (nothing to offer)."""
     device = _current(login)
+    kind = body.kind if body else None
     if device.push_token is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This device has no push token.")
     if not await push.aenabled(session):
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "This server isn't sending notifications."
         )
-    job = await run_in_threadpool(followups.queue_test_push, queue, login.user.id, device.id)
+    if kind is not None and await push.anewest(session, login.user.id, kind) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {kind.value} to send a sample of.")
+    job = await run_in_threadpool(followups.queue_test_push, queue, login.user.id, device.id, kind)
     return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
 
 

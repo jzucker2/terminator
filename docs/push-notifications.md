@@ -73,6 +73,11 @@ On **Admin › Push notifications**, superusers can:
   is a job, as the app's own test is; Admin › Jobs shows what Apple said. The API's form is
   `POST /admin/push/test`, with `{"device_id": "..."}` for one device or `{}` for all; it
   answers with the jobs, which `GET /jobs/{job_id}` reads.
+- **Send a sample** in place of the test: pick "Sample run", "Sample workout" or "Sample yoga"
+  beside the button (`"kind": "run"`, `"workout"` or `"yoga"` in the API). Each phone gets a
+  [sample](#samples) of its owner's newest activity of that sport. For one phone whose owner
+  has none, it says so (`404` in the API); sent to all, an owner without one gets nothing and
+  that job's result is `no_activity`.
 - **See each phone's last test**: the table of phones (owner, phone, its build: development
   or App Store and TestFlight) shows what Apple said to its last test, from here or from the
   phone app, such as "Sent", "Apple doesn't know this phone's token: it was dropped, ..." or
@@ -139,6 +144,29 @@ drops it, and that device gets nothing until the app sends a token again. See
 the phone that asks. It answers `202` with a job; `GET /jobs/{job_id}` then gives the result:
 `sent`, or what Apple said (while APNs can't be reached it waits for a retry, as below). It
 answers `409` without a push token, and `503` while the server can't send notifications.
+
+### Samples
+
+To check how the app shows a real notification and that its buttons work, without waiting for
+a new activity, send `{"kind": "run"}` (or `"workout"`, `"yoga"`) to the same
+`POST /devices/current/test-push`. The server builds the notifications of the user's newest
+activity of that sport (Run, TrailRun, VirtualRun; Workout, WeightTraining; Yoga) as it would
+for a new one, and sends them to this phone:
+
+- Everything that sport gets is offered, as with `notify_always`, even if nothing is missing.
+  It doesn't need `notify_new_activities` on.
+- The title starts with "Sample: ", and the payload has `"sample": true` in `terminator`.
+- It carries the activity's real id, so its buttons change that activity (picking shoes sets
+  them; a rename renames it, on Strava too if `rename_on_strava`). It has the activity's
+  collapse ids too, so it replaces that activity's own notification on the phone, if one is
+  still showing.
+- It answers `404` ("No run to send a sample of.") if the user has no such activity. The job's
+  result is `sent` (or what Apple said), `no_activity` if the activity was deleted before the
+  job ran, or `not_eligible` if there's nothing to offer (a workout with no presets for its
+  sport type, or a run without write access and no shoes to pick).
+
+Without a `kind` (or without a body), it's the plain test notification. Samples share the test
+notification's job, so a sample and a test can't both be waiting for the same phone.
 
 ### Payload versions per phone
 
@@ -221,6 +249,7 @@ And the name:
   app. New keys may appear at any time; ignore the ones you don't know. Version 2 (0.43.0)
   split a run's single `terminator.run` notification, which had both the shoes and the rename,
   into `terminator.run.shoes` and `terminator.run.rename`.
+- `sample: true` is there only on a [sample](#samples): the app can say so, or ignore it.
 - `missing` lists everything missing from the activity (`shoes`, `name`, `preset`), not only
   what this notification offers. It's empty when the user asked for every activity and nothing
   was.
@@ -282,6 +311,7 @@ at once across all users.
 | APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. Each of a run's two is tried before that, and the retry sends both again: a device that already had one gets it again, replacing it |
 | Every phone's app reads only an older payload version ([Payload versions per phone](#payload-versions-per-phone)) | `old_app` | Done: nothing is sent until the app is updated |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
+| A [sample](#samples) whose activity is gone by the time its job runs | `no_activity` | Done |
 
 Requests are signed in with a provider token made from the key. Apple wants it renewed no more
 often than every 20 minutes and no less than every 60, so there's one for every 40 minutes of
@@ -301,4 +331,4 @@ notifications on. The [privacy page](privacy.md) says so.
 ## Metrics
 
 `terminator_push_notifications_total{result}` counts each run, with the results above plus
-`error`; `terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).
+`error` (tests and samples add `no_activity`); `terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).

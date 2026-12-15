@@ -520,3 +520,146 @@ async def test_gui_filter_matching_nothing_says_so(client):
     empty = r.headers["location"].split("?")[0]
     _named(3, "Old ride", "Ride")  # before it started
     assert "No check-ins or activities since it started yet." in (await client.get(empty)).text
+
+
+# --- client_id: retries don't store duplicates (issue #60) --------------------------------
+
+CLIENT_ID = "3F2504E0-4F89-41D3-9A0C-0305E82C3301"
+
+
+def _counts() -> tuple[int, int]:
+    with sync_session() as s:
+        return len(s.exec(select(Injury)).all()), len(s.exec(select(InjuryCheckIn)).all())
+
+
+async def test_a_retried_injury_returns_the_first(client, auth_headers):
+    first = await _create(client, auth_headers, client_id=CLIENT_ID)
+    assert first["client_id"] == CLIENT_ID
+    # Sent again (its answer was lost): the same one, 200, nothing stored, even if the rest
+    # differs (it's the same injury to the client).
+    body = {"name": "Something else", "started_on": _ago(2), "client_id": CLIENT_ID}
+    again = await client.post(API, headers=auth_headers, json=body)
+    assert again.status_code == 200 and again.json() == first
+    assert _counts() == (1, 0)
+    listed = (await client.get(API, headers=auth_headers)).json()
+    assert [i["client_id"] for i in listed] == [CLIENT_ID]
+    # Without one, or with another, each is new.
+    await _create(client, auth_headers)
+    await _create(client, auth_headers, client_id="other")
+    assert _counts() == (3, 0)
+
+
+async def test_a_retried_check_in_returns_the_first(client, auth_headers):
+    injury = await _create(client, auth_headers)
+    other = await _create(client, auth_headers, name="Shin splints")
+    url = f"{API}/{injury['id']}/check-ins"
+    r = await client.post(url, headers=auth_headers, json={"pain": 4, "client_id": CLIENT_ID})
+    assert r.status_code == 201 and r.json()["client_id"] == CLIENT_ID
+    first = r.json()
+    again = await client.post(url, headers=auth_headers, json={"pain": 9, "client_id": CLIENT_ID})
+    assert again.status_code == 200 and again.json() == first
+    detail = (await client.get(f"{API}/{injury['id']}", headers=auth_headers)).json()
+    assert [c["client_id"] for c in detail["check_ins"]] == [CLIENT_ID]
+    assert detail["last_check_in"]["client_id"] == CLIENT_ID
+    # Per injury: the same id on another injury is another check-in.
+    r = await client.post(
+        f"{API}/{other['id']}/check-ins",
+        headers=auth_headers,
+        json={"pain": 2, "client_id": CLIENT_ID},
+    )
+    assert r.status_code == 201
+    assert _counts() == (2, 2)
+
+
+async def test_a_retry_isnt_refused_by_what_changed_since(client, auth_headers, monkeypatch):
+    """The first one is found before anything is checked: a retry gets it back even once the
+    user is at the limit, or the dates it gave are no longer allowed."""
+    injury = await _create(client, auth_headers, client_id=CLIENT_ID)
+    url = f"{API}/{injury['id']}/check-ins"
+    r = await client.post(url, headers=auth_headers, json={"pain": 1, "client_id": CLIENT_ID})
+    assert r.status_code == 201
+    monkeypatch.setattr(injuries, "MAX_PER_USER", 1)
+    monkeypatch.setattr(injuries, "MAX_CHECK_INS", 1)
+    body = {"name": "x", "started_on": _ago(-5), "client_id": CLIENT_ID}  # in the future
+    assert (await client.post(API, headers=auth_headers, json=body)).status_code == 200
+    body = {"pain": 1, "checked_on": _ago(-5), "client_id": CLIENT_ID}
+    assert (await client.post(url, headers=auth_headers, json=body)).status_code == 200
+    r = await client.post(API, headers=auth_headers, json={**body, "client_id": "new"})
+    assert r.status_code == 422
+    r = await client.post(url, headers=auth_headers, json={"pain": 1, "client_id": "new"})
+    assert r.status_code == 422 and "already has 1" in r.text
+
+
+def _missing_once(monkeypatch, name: str) -> None:
+    """The other copy hasn't committed when this one first looks."""
+    real = getattr(injuries, name)
+    missed: list[bool] = []
+
+    async def not_yet(*args, **kwargs):
+        if not missed:
+            missed.append(True)
+            return None
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(injuries, name, not_yet)
+
+
+@pytest.mark.parametrize("at_the_limit", [False, True])
+async def test_two_copies_of_an_injury_at_once_store_one(
+    client, auth_headers, monkeypatch, at_the_limit
+):
+    first = await _create(client, auth_headers, client_id=CLIENT_ID)
+    if at_the_limit:
+        monkeypatch.setattr(injuries, "MAX_PER_USER", 1)  # the first copy fills it
+    _missing_once(monkeypatch, "_injury_by_client_id")
+    body = {"name": "Sprained ankle", "started_on": _ago(10), "client_id": CLIENT_ID}
+    again = await client.post(API, headers=auth_headers, json=body)
+    assert again.status_code == 200 and again.json()["id"] == first["id"]
+    assert _counts() == (1, 0)
+
+
+@pytest.mark.parametrize("at_the_limit", [False, True])
+async def test_two_copies_of_a_check_in_at_once_store_one(
+    client, auth_headers, monkeypatch, at_the_limit
+):
+    injury = await _create(client, auth_headers)
+    url = f"{API}/{injury['id']}/check-ins"
+    body = {"pain": 3, "client_id": CLIENT_ID}
+    first = (await client.post(url, headers=auth_headers, json=body)).json()
+    if at_the_limit:
+        monkeypatch.setattr(injuries, "MAX_CHECK_INS", 1)
+    _missing_once(monkeypatch, "_check_in_by_client_id")
+    again = await client.post(url, headers=auth_headers, json=body)
+    assert again.status_code == 200 and again.json()["id"] == first["id"]
+    assert _counts() == (1, 1)
+
+
+async def test_client_ids_are_per_user(client, auth_headers, app):
+    await _create(client, auth_headers, client_id=CLIENT_ID)
+    async with await other_client(app) as other:
+        await other.post(
+            "/api/v1/auth/register", json={"email": "other@example.com", "password": "x" * 12}
+        )
+        token = (
+            await other.post(
+                "/api/v1/auth/login", data={"username": "other@example.com", "password": "x" * 12}
+            )
+        ).json()["access_token"]
+        theirs = {"Authorization": f"Bearer {token}"}
+        body = {"name": "Theirs", "started_on": _ago(1), "client_id": CLIENT_ID}
+        r = await other.post(API, headers=theirs, json=body)
+        assert r.status_code == 201 and r.json()["name"] == "Theirs"
+    assert _counts() == (2, 0)
+
+
+@pytest.mark.parametrize("client_id", ["", "x" * 101])
+async def test_client_ids_must_fit(client, auth_headers, client_id):
+    body = {"name": "x", "started_on": _ago(1), "client_id": client_id}
+    assert (await client.post(API, headers=auth_headers, json=body)).status_code == 422
+    injury = await _create(client, auth_headers)
+    r = await client.post(
+        f"{API}/{injury['id']}/check-ins",
+        headers=auth_headers,
+        json={"pain": 1, "client_id": client_id},
+    )
+    assert r.status_code == 422

@@ -55,6 +55,7 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import Device, StravaActivity, User
+from app.models.device import SampleKind
 from app.services import apns, conditions, push, server_settings, strava, webhooks
 from app.worker.queue import (
     ACTIVE_STATUSES,
@@ -612,13 +613,20 @@ def send_push(activity_id: str) -> str:
     return _counted("push", run)
 
 
-def send_test_push(user_id: str, device_id: str) -> str:
-    """A test notification to one of the user's devices (push.send_test)."""
+def send_test_push(user_id: str, device_id: str, kind: str | None = None) -> str:
+    """A test notification to one of the user's devices, or with a `kind` (run, workout, yoga)
+    a sample of a real activity's (push.send_test)."""
     redis: Redis = get_queue().connection
 
     def run() -> str:
         with sync_session() as session:
-            return push.send_test(session, redis, uuid.UUID(user_id), uuid.UUID(device_id))
+            return push.send_test(
+                session,
+                redis,
+                uuid.UUID(user_id),
+                uuid.UUID(device_id),
+                SampleKind(kind) if kind else None,
+            )
 
     return _counted("push_test", run)
 
@@ -650,8 +658,15 @@ def push_test_job_id(device_id: uuid.UUID) -> str:
     return f"push-test-{device_id}"
 
 
-def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> Enqueued:
-    """Queue a test notification to a device, unless one for it is still pending."""
+def queue_test_push(
+    queue: Queue,
+    user_id: uuid.UUID,
+    device_id: uuid.UUID,
+    kind: SampleKind | None = None,
+) -> Enqueued:
+    """Queue a test notification (or with a `kind`, a sample) to a device, unless a test or a
+    sample for it is still pending: one at a time per device, under one job id, so the last
+    one's answer shows beside the phone on Admin."""
     job_id = push_test_job_id(device_id)
     created = (
         enqueue_unless_active(
@@ -660,6 +675,7 @@ def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> E
             send_test_push,
             str(user_id),
             str(device_id),
+            kind.value if kind else None,
             user_id=user_id,
             rate_limit=PUSH_LIMIT,
             retry=PUSH_RETRY,
@@ -712,10 +728,13 @@ def queue_apns_check(queue: Queue, user_id: uuid.UUID, sandbox: bool) -> Enqueue
     return Enqueued(job.id, job.get_status().value, created=created)
 
 
-def queue_test_pushes(queue: Queue, devices: list[Device]) -> list[Enqueued]:
-    """A superuser's test notification to each of `devices` (Admin > Push notifications): one
-    job per device, as from the app, sent as their owners' (`queue_test_push`)."""
-    return [queue_test_push(queue, device.user_id, device.id) for device in devices]
+def queue_test_pushes(
+    queue: Queue, devices: list[Device], kind: SampleKind | None = None
+) -> list[Enqueued]:
+    """A superuser's test notification (or sample) to each of `devices` (Admin > Push
+    notifications): one job per device, as from the app, sent as their owners'
+    (`queue_test_push`); a sample is of each owner's own activity."""
+    return [queue_test_push(queue, device.user_id, device.id, kind) for device in devices]
 
 
 def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
