@@ -88,7 +88,7 @@ async def reachable(
 async def without_token(session: AsyncSession) -> list[tuple[Device, str]]:
     """Devices of active owners with no push token (never had one, notifications off in the
     app, or dropped as Apple didn't know it), with their owner's email, by email then name: for
-    Admin > Push notifications, which still shows a test's answer beside the phone it dropped."""
+    Admin > Push notifications, which lists those whose token a test dropped, with its answer."""
     query = (
         select(Device, User.email)
         .join(User, col(User.id) == col(Device.user_id))

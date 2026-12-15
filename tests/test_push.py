@@ -900,11 +900,17 @@ async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue
 
 async def test_a_phone_whose_token_a_test_dropped_keeps_its_answer(client, fake_apns, queue):
     """Bugbot on #53: the table lists phones with a push token, and a test Apple answers
-    Unregistered drops it; the phone stays, with that answer, until the answer expires."""
+    Unregistered drops it; the phone stays, with that answer, until the answer expires. A phone
+    without a token for another reason isn't listed, even with a test kept."""
     await signup(client)
     make_superuser()
     _, device_id = await _phone(client, "runner@example.com", push_token=TOKEN)
     await _phone(client, "quiet@example.com")  # never had a token, never tested: not listed
+    # Tested (sent), then notifications turned off in the app: not listed either.
+    off_headers, off_id = await _phone(client, "off@example.com", push_token="cd" * 32)
+    await client.post("/admin/push/test", data={"device": off_id, "csrf": csrf(client)})
+    r = await client.patch(f"{API}/devices/current", json={"push_token": None}, headers=off_headers)
+    assert r.status_code == 200, r.text
     fake_apns.answers = [(410, "Unregistered")]
     await client.post("/admin/push/test", data={"device": device_id, "csrf": csrf(client)})
     with sync_session() as s:
@@ -916,6 +922,7 @@ async def test_a_phone_whose_token_a_test_dropped_keeps_its_answer(client, fake_
     assert "Apple doesn&#39;t know this phone&#39;s token" in page
     assert "No push token</span>" in page and f'value="{device_id}"' not in page  # no button
     assert "runner@example.com</td>" in page and "quiet@example.com" not in page
+    assert "off@example.com" not in page
 
     queue.connection.delete(f"rq:job:{followups.push_test_job_id(device_id)}")  # expired
     assert "No phone can get notifications yet" in (await client.get("/admin")).text

@@ -2773,13 +2773,19 @@ def _push_answer(run: job_service.LastRun | None) -> tuple[str, str] | None:
     return "muted", "Waiting for Apple's answer: reload the page"
 
 
+def _dropped_by_test(run: job_service.LastRun | None) -> bool:
+    """Whether a test's last run dropped the phone's token (Apple didn't know it)."""
+    return run is not None and run.status == "finished" and run.result == "unregistered"
+
+
 async def _push_runs(
     queue: Queue, push_devices: list[tuple[Device, str]], tokenless: list[tuple[Device, str]]
 ) -> dict[str, Any]:
     """The last key checks and each phone's last test, in words, for Admin > Push
-    notifications; and the phones without a push token whose last test is still known
-    (`dropped_devices`), so a test that dropped one ("Apple doesn't know this phone's token")
-    still shows beside it."""
+    notifications; and the phones whose token their last test dropped (`dropped_devices`: no
+    push token, and that test's answer, still kept, is `unregistered`), so "Apple doesn't know
+    this phone's token" still shows beside the phone. A phone without a token for any other
+    reason (notifications off in the app) isn't listed."""
     checks = {s: followups.apns_check_job_id(s) for s in (False, True)}
     tests = {d.id: followups.push_test_job_id(d.id) for d, _ in [*push_devices, *tokenless]}
     runs = await run_in_threadpool(
@@ -2797,7 +2803,9 @@ async def _push_runs(
     return {
         "apns_checks": {("sandbox" if s else "production"): answer(j) for s, j in checks.items()},
         "push_tests": push_tests,
-        "dropped_devices": [(d, email) for d, email in tokenless if push_tests[d.id]],
+        "dropped_devices": [
+            (d, email) for d, email in tokenless if _dropped_by_test(runs.get(tests[d.id]))
+        ],
     }
 
 
