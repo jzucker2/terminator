@@ -165,8 +165,10 @@ Loose ends of features that are done.
   ([The server's feature switches](ios-app.md#the-servers-feature-switches)). The iOS app's
   contract test checks the shape it will read.
 - [x] **Tidier names on renames** (0.46.0): control characters are dropped, and invisible
-  characters (zero-width spaces, byte-order marks) are trimmed from a name's ends with its
-  whitespace, so a name with nothing visible is refused like a blank one, in the API and the GUI.
+  characters (zero-width spaces, byte-order marks, bidi marks) are trimmed from a name's ends
+  with its whitespace, so a name with nothing visible is refused like a blank one, in the API and
+  the GUI; emoji joiners and flags are kept. Name presets are tidied the same way, when saved and
+  when read, so older ones still match.
 - [x] **Checking the APNs key, and each phone's last test** (0.45.0): Admin › Push
   notifications checks Apple takes the key, for production or the sandbox, without a phone (a
   job; also `POST /admin/push/check`), and lists the phones that can get notifications with what

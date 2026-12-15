@@ -41,8 +41,10 @@ How it works:
   activities" on the Integrations page asks Strava for it. That re-link only catches up with an
   incremental sync, not a full backfill.
   A new name is tidied first: spaces and line breaks become single spaces, control characters
-  go, and whitespace and invisible characters (such as zero-width spaces) are trimmed from both
-  ends. A name with nothing left is refused, as is one over 255 characters.
+  go, and whitespace and invisible characters (such as zero-width spaces and bidi marks) are
+  trimmed from both ends. Inside a name they stay (a zero-width joiner holds an emoji together),
+  and so do the characters that finish a flag such as Scotland's. A name with nothing left is
+  refused, as is one over 255 characters. Name presets are tidied the same way.
   The API does the same: `POST /api/v1/activities/{id}/rename` with
   `{"name": "...", "strava": true}` (`false` for here only), and
   `GET /api/v1/strava/connect?write=true` for the permission.

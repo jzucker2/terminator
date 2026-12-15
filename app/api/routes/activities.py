@@ -292,8 +292,8 @@ async def rename_activity(
     otherwise), and the activity is linked to it (`preset_name`); without, any link is cleared.
 
     The name is tidied first: single spaces, no line breaks or control characters, and no
-    whitespace or invisible characters (zero-width spaces) at either end. 422 if nothing is
-    left.
+    whitespace or invisible characters (zero-width spaces, bidi marks) at either end. 422 if
+    nothing is left.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
