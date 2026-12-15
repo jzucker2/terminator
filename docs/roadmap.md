@@ -34,6 +34,11 @@ Server work that features on the app's roadmap wait for.
   decide with the app: what the server works out and what the app takes from its cache.
 - [ ] **A `missing` filter**: `GET /activities?missing=shoes`, for a "needs doing" list longer
   than the app's cache ([#56](https://github.com/jzucker2/terminator/issues/56)).
+- [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
+  metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
+  Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
+  OpenTelemetry Collector, or a collector behind an authenticating proxy, with nothing here.
+  To decide with the app; never a secret built into it.
 - [ ] **Changes since a time**: let the app pull only what changed since its last pull
   (activities and measurements updated since a time, and what was deleted) rather than the newest
   few hundred each time. Deletions need a record of what went (tombstones, kept for a while),
@@ -130,7 +135,6 @@ and the image build uses GitHub's build cache. Running tests in parallel would.
 - [ ] **Splitting the rest across CI runners, or pytest-xdist for them**, only if the test job
   is still too slow after the above: each runner or worker needs its own database, since tests
   truncate the tables after each one.
-
 - [ ] **Name tidying cases shared with the iOS app**: the app ports `names.tidy` (its
   `ActivityName`), and the two drifted once (a flag with a variation selector, fixed in the
   app's 0.4.0). A file of cases (name in, name out) that `tests/test_rename.py` reads and the app

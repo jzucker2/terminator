@@ -558,8 +558,8 @@ def _edit_body(**edit: Any) -> dict:
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):
-    """The app's 0.3.0 edits activities on Strava (PATCH /activities/{id}), picking gear from
-    GET /gear."""
+    """The app (since its 0.3.0) edits activities on Strava (PATCH /activities/{id}), picking
+    gear from GET /gear."""
     fake.activities = [  # Strava always sends both flags
         make_activity(3, name="Morning Run", sport_type="Run", gear_id="g1")
         | {"commute": False, "trainer": False}
