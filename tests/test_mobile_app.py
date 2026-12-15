@@ -549,7 +549,8 @@ async def test_apple_health_upload_and_screens(client, account):
     )
     assert days[1]["walking_steps"] == 9000  # 0 running steps sent, so walking is worked out
 
-    # One added by hand (MeasurementCreate: no client_id yet), and deleting.
+    # One added by hand, as the app's API client sends it (MeasurementCreate: no client_id;
+    # no screen uses it yet), and deleting.
     r = await client.post(
         f"{API}/apple-health/measurements",
         json={"kind": "weight", "measured_at": "2026-12-07T19:00:00Z", "unit": "lb", "value": 180},

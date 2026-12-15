@@ -1612,3 +1612,20 @@ def test_apns_remove_takes_all_four_off(cloud: Cloud) -> None:
         assert flag(c, "--remove-secrets") == "APNS_KEY"
         assert flag(c, "--remove-env-vars") == "APNS_KEY_ID,APNS_TEAM_ID,APNS_TOPIC"
     assert APNS not in cloud.secrets()
+
+
+def test_apns_on_another_deployment_with_its_env_file(cloud: Cloud) -> None:
+    """--env-file (a development deployment's) reaches settings.sh: that deployment's services."""
+    cloud.local_env.write_text("PROJECT=my-proj\nREGION=us-central1\n")  # production's
+    dev = cloud.tmp / "dev.env"
+    dev.write_text(
+        "PROJECT=my-proj\nREGION=us-central1\nNAME=terminator-dev\nENVIRONMENT=development\n"
+    )
+    cloud.run(
+        "apns.sh", "--env-file", str(dev), "--key-file", str(_p8(cloud)),
+        "--team-id", "TEAM123456", "--topic", "com.example.terminator.dev", base=False,
+    )  # fmt: skip
+    service, worker = cloud.where("update", "--region=us-central1")
+    assert service["argv"][5] == "terminator-dev" and worker["argv"][5] == "terminator-dev-worker"
+    assert "terminator-dev-apns-key" in cloud.secrets()
+    assert "APNS_TOPIC=com.example.terminator.dev" in flag(service, "--update-env-vars")

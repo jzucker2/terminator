@@ -49,8 +49,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# settings.sh does the work, for the same deployment.
+# settings.sh does the work, for the same deployment (and the same file, if one was named).
 target=(--project "$PROJECT" --region "$REGION" --name "$NAME")
+[[ -z $ENV_FILE_ARG ]] || target+=(--env-file "$LOCAL_ENV")
 
 if [[ -n $REMOVE ]]; then
   [[ -z $KEY_FILE$KEY_ID$TEAM_ID$TOPIC ]] || die "--remove takes nothing else"
@@ -105,4 +106,4 @@ printf '%s\n' "${key//$'\n'/\\n}" | "$here/settings.sh" "${target[@]}" --secret 
 unset key body
 
 echo "Done. Check it with a test notification: Admin › Push notifications on the server, or"
-echo "Settings › Notifications in the phone app."
+echo "the phone app's Settings."

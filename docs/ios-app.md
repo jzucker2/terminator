@@ -41,7 +41,7 @@ How the app reads answers matters as much as the paths:
   worth retrying; any other refusal (`403` without Strava write permission, `422`) is
   permanent, so a change queued offline that gets one is dropped.
 - Fields the app doesn't know are ignored, so the server may add fields at any time. Removing or
-  renaming a field, changing its type, or making a field null where it wasn't, breaks the app.
+  renaming a field, changing its type, or sending null for one the app requires, breaks it.
 
 ## How the server checks it
 
