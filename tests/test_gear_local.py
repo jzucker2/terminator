@@ -277,15 +277,20 @@ async def test_gear_columns(linked, auth_headers):
     ]  # fmt: skip
     r = await linked.post(
         "/gear/columns",
-        data={"csrf": csrf(linked), "column": ["running", "activities"], "next": "/gear?show=all"},
+        data={
+            "csrf": csrf(linked),
+            "column": ["active", "running", "activities"],
+            "next": "/gear?show=all",
+        },
     )
     assert r.headers["location"] == "/gear?show=all&msg=columns_saved"
     page = (await linked.get("/gear")).text
     head = page.split("<thead>", 1)[1].split("</thead>", 1)[0]
     assert re.sub(r"<[^>]+>", " ", head).split() == [
-        "Select", "Name", "Running", "Activities", "Status", "Default",
+        "Select", "Name", "Active", "Running", "Activities", "Status", "Default",
     ]  # fmt: skip
-    assert 'Yes <span class="muted">(auto)</span>' in page
+    # Both follow Strava until set here: active unless retired.
+    assert page.count('Yes <span class="muted">(auto)</span>') >= 2
     await linked.post("/gear/columns", data={"csrf": csrf(linked), "reset": "true"})
     assert "Make and model" in (await linked.get("/gear")).text
 

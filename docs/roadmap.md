@@ -19,6 +19,9 @@ used fully ([The iOS app](ios-app.md)).
   notification settings (`POST /devices/current/test-push` with a `kind`), maybe saying it's a
   sample from the payload's `sample: true`
   ([#58](https://github.com/jzucker2/terminator/issues/58)).
+- [ ] **Each kind of notification on its own** in its notification settings: the four
+  switches in `PATCH /users/me/preferences` (`notify_run_shoes`, `notify_run_rename`,
+  `notify_workout`, `notify_yoga`) and when each was last sent, from `GET /users/me` (0.51.0).
 
 ### For the iOS app
 
@@ -160,6 +163,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Each kind of notification on its own** (0.51.0): a switch for a run's shoes, a run's
+  name, a workout's preset and yoga's name (all on by default), and when one of each was last
+  sent, in Settings › Notifications and the API; Settings says when a run's shoes can't be
+  offered for want of Strava's edit permission
+  ([Turning them on](push-notifications.md#turning-them-on)).
+- [x] **An "Active" column on the Gear page** (0.51.0), beside "Running", each saying when it
+  follows Strava ("(auto)").
 - [x] **The iOS app's 0.7.0** (0.50.0, the app's 0.7.0,
   [terminator-iOS#9](https://github.com/jzucker2/terminator-iOS/pull/9)): a Profile tab with
   its gear settings (`PATCH /gear/{id}`, `POST /gear/{id}/refresh`), injuries and check-ins,

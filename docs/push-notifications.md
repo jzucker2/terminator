@@ -101,6 +101,17 @@ Each user turns them on for themselves, in Settings › Notifications or with
 | --- | --- |
 | `notify_new_activities` | Notifications for new runs, workouts and yoga sessions |
 | `notify_always` | `false` (the default): only when something is missing (below). `true`: for every one |
+| `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, yoga's name. All on by default, so `notify_new_activities` alone sends every kind |
+
+`GET /users/me` also says when one of each kind was last sent (`run_shoes_notified_at`,
+`run_rename_notified_at`, `workout_notified_at`, `yoga_notified_at`: when Apple took it for at
+least one of your phones; `null` until one is). Samples don't count. Settings › Notifications
+shows each kind's switch with that time beside it, and says so when a run's shoes can't be
+offered because Strava's edit permission is missing.
+
+With a kind off, an activity that would only get that kind gets nothing (its job's result is
+`off`), and one that gets another kind still gets that: a run with its shoes off still gets
+its name notification. A sport with all its kinds off isn't queued at all.
 
 They go to every device of theirs that has a push token, and only for activities that started
 within `FOLLOWUP_MAX_AGE_DAYS`. A full sync's history, or a first link, never sends a flood of
@@ -154,7 +165,8 @@ activity of that sport (Run, TrailRun, VirtualRun; Workout, WeightTraining; Yoga
 for a new one, and sends them to this phone:
 
 - Everything that sport gets is offered, as with `notify_always`, even if nothing is missing.
-  It doesn't need `notify_new_activities` on.
+  It doesn't need `notify_new_activities` on, or that sport's kinds, and it doesn't count as
+  the last one sent.
 - The title starts with "Sample: ", and the payload has `"sample": true` in `terminator`.
 - It carries the activity's real id, so its buttons change that activity (picking shoes sets
   them; a rename renames it, on Strava too if `rename_on_strava`). It has the activity's

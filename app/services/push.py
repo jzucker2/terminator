@@ -9,6 +9,8 @@ A new activity gets a notification when all of these hold:
 - its owner turned on `notify_new_activities` (off by default), and is active;
 - it's recent (FOLLOWUP_MAX_AGE_DAYS: never a full sync's history) and of a sport below;
 - the owner set `notify_always`, or something is missing (`missing`);
+- the owner left that kind on (`notify_run_shoes`, `notify_run_rename`, `notify_workout`,
+  `notify_yoga`: all on by default; `KIND_SWITCHES`);
 - the owner has a device with a push token.
 
 What each sport gets (the category, which the phone app registers with its actions):
@@ -83,6 +85,37 @@ class Missing(StrEnum):
     shoes = "shoes"  # none, or the default ones
     name = "name"  # still the name Strava gave it
     preset = "preset"  # not named with a preset
+
+
+# Each kind of notification's switch (a User column, on by default) and when one was last sent
+# (a User column, set when Apple takes one; samples don't count).
+KIND_SWITCHES = {
+    Category.run_shoes: "notify_run_shoes",
+    Category.run_rename: "notify_run_rename",
+    Category.workout: "notify_workout",
+    Category.yoga: "notify_yoga",
+}
+KIND_SENT = {
+    Category.run_shoes: "run_shoes_notified_at",
+    Category.run_rename: "run_rename_notified_at",
+    Category.workout: "workout_notified_at",
+    Category.yoga: "yoga_notified_at",
+}
+SPORT_CATEGORIES = {
+    Sport.run: (Category.run_shoes, Category.run_rename),
+    Sport.workout: (Category.workout,),
+    Sport.yoga: (Category.yoga,),
+}
+
+
+def wants(user: User, category: Category) -> bool:
+    """Whether the user left this kind of notification on."""
+    return bool(getattr(user, KIND_SWITCHES[category]))
+
+
+def wants_sport(user: User, sport: Sport) -> bool:
+    """Whether any of the sport's kinds is on (a run's: shoes or rename)."""
+    return any(wants(user, c) for c in SPORT_CATEGORIES[sport])
 
 
 def sport_for(sport_type: str | None) -> Sport | None:
@@ -226,12 +259,15 @@ def build(
     sample: bool = False,
 ) -> list[Notification] | str:
     """The notifications for a new activity (a run's shoes and name come in one each), or why
-    there's none: `not_eligible` (a sport without them, or nothing to offer), `nothing_missing`
-    (and the owner wants them only then). A `sample` (`send_sample`) offers everything, as with
-    `notify_always`, and says it's a sample."""
+    there's none: `not_eligible` (a sport without them, or nothing to offer), `off` (the owner
+    turned off every kind it would get), `nothing_missing` (and the owner wants them only then).
+    A `sample` (`send_sample`) offers everything, as with `notify_always`, whatever kinds are
+    on, and says it's a sample."""
     sport = sport_for(activity.sport_type)
     if sport is None:
         return "not_eligible"
+    if not sample and not wants_sport(user, sport):
+        return "off"
     gaps = missing(session, user, activity)
     everything = user.notify_always or sample
     if not gaps and not everything:
@@ -255,6 +291,10 @@ def build(
         offers.append((Category.yoga, {"rename": True}))
     if not offers:
         return "not_eligible"  # nothing to pick from (no presets; no shoes to offer)
+    if not sample:
+        offers = [(c, o) for c, o in offers if wants(user, c)]
+        if not offers:
+            return "off"  # what it would get, the owner turned off (a run's shoes, say)
     built = []
     for category, offer in offers:
         payload = _payload(activity, category, gaps, offer, can_write=can_write)
@@ -471,7 +511,7 @@ def notify_new_activity(
         log.info("push.held_back", user_id=str(user.id), devices=len(held_back))
     if not devices:
         return "old_app"  # every phone's app reads only an older payload: update the app
-    return _send_each(session, redis, user.id, devices, built, "push.activity_sent")
+    return _send_each(session, redis, user.id, devices, built, "push.activity_sent", note_sent=True)
 
 
 def _send_each(
@@ -481,10 +521,13 @@ def _send_each(
     devices: list[Device],
     built: list[Notification],
     event: str,
+    *,
+    note_sent: bool = False,
 ) -> str:
     """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
     even when one can't be reached (then this raises, and the retry sends both again); Apple
-    refusing the key stops it."""
+    refusing the key stops it. With `note_sent` (a new activity's, not a sample), each kind
+    Apple took is noted as the user's last of that kind (`KIND_SENT`)."""
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
     for notification in built:
@@ -495,6 +538,8 @@ def _send_each(
         except apns.ApnsUnavailableError as e:
             unavailable, result = e, "unavailable"
         results.append(result)
+        if note_sent and result == apns.Result.sent:
+            _note_sent(session, user_id, notification.category)
         log.info(
             event,
             user_id=str(user_id),
@@ -510,6 +555,15 @@ def _send_each(
     if unavailable is not None:
         raise unavailable
     return _overall(results)
+
+
+def _note_sent(session: Session, user_id: uuid.UUID, category: Category) -> None:
+    """The user's last notification of this kind was sent now (only that column)."""
+    column = KIND_SENT.get(category)
+    if column is None:
+        return
+    session.exec(update(User).where(col(User.id) == user_id).values({column: server_time.now()}))
+    session.commit()
 
 
 def _overall(results: list[str]) -> str:

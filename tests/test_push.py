@@ -1289,3 +1289,133 @@ async def test_a_sample_run_without_write_permission_still_offers_a_rename(
     assert body["aps"]["category"] == push.Category.run_rename.value
     assert body["terminator"]["rename_on_strava"] is False
     assert body["terminator"]["sample"] is True
+
+
+# --- Each kind on its own, and when one was last sent -------------------------------------------
+
+
+def _kinds(**on: bool) -> None:
+    """Turn the user's kinds on or off (`run_shoes=False`, ...)."""
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        for kind, value in on.items():
+            setattr(user, f"notify_{kind}", value)
+        s.add(user)
+        s.commit()
+
+
+def _sent_times() -> dict[str, object]:
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        return {kind: getattr(user, f"{kind}_notified_at") for kind in KINDS}
+
+
+KINDS = ("run_shoes", "run_rename", "workout", "yoga")
+
+
+def test_every_kind_has_a_switch_and_a_time():
+    sendable = set(push.Category) - {push.Category.test}
+    assert set(push.KIND_SWITCHES) == set(push.KIND_SENT) == sendable
+    assert {c for cs in push.SPORT_CATEGORIES.values() for c in cs} == sendable
+    for category in sendable:
+        assert hasattr(User, push.KIND_SWITCHES[category])
+        assert hasattr(User, push.KIND_SENT[category])
+
+
+@pytest.mark.parametrize(
+    ("off", "sport", "name", "expected"),
+    [
+        ({"run_shoes": False}, "Run", "Morning Run", [RENAME]),
+        ({"run_rename": False}, "Run", "Morning Run", [SHOES]),
+        ({"run_shoes": False, "run_rename": False}, "Run", "Morning Run", "off"),
+        # Only its name missing, and that kind is off: nothing, and why.
+        ({"run_rename": False}, "Run", "Lunch Run", "off"),
+        ({"workout": False}, "Workout", "Something", "off"),
+        ({"yoga": False}, "Yoga", "Yoga", "off"),
+        # Another sport's kinds don't matter.
+        ({"workout": False, "yoga": False}, "Run", "Morning Run", [SHOES, RENAME]),
+    ],
+)
+async def test_each_kind_can_be_turned_off(auth_headers, off, sport, name, expected):
+    _setup()
+    _kinds(**off)
+    gear = {"gear_id": "g2"} if name == "Lunch Run" else {}
+    activity_id = _add(_user_id(), 1, START, sport_type=sport, name=name, **gear)
+    assert _categories(_build(activity_id)) == expected
+
+
+async def test_a_kind_turned_off_isnt_queued_or_sent(auth_headers, fake_apns, queue):
+    _setup()
+    _kinds(workout=False)
+    workout = _new(sport_type="Workout", name="Something")
+    assert fake_apns.requests == []
+    # A job queued before it was turned off is skipped when it runs.
+    assert followups.send_push(str(workout)) == "off"
+    # A run still gets its own.
+    _new(strava_id=2, sport_type="Run", name="Morning Run")
+    assert [b["aps"]["category"] for b in fake_apns.bodies()] == [SHOES, RENAME]
+
+
+async def test_when_each_kind_was_last_sent(auth_headers, fake_apns, in_worker, queue):
+    _setup()
+    assert _sent_times() == dict.fromkeys(KINDS)
+    _new(sport_type="Run", name="Morning Run")
+    assert _sent_times() == {"run_shoes": NOW, "run_rename": NOW, "workout": None, "yoga": None}
+
+    # Only what Apple took: a refused one leaves its time as it was.
+    fake_apns.answers = [(400, "BadDeviceToken")]
+    _new(strava_id=2, sport_type="Yoga", name="Yoga")
+    assert _sent_times()["yoga"] is None
+
+
+async def test_samples_ignore_the_kinds_and_dont_count_as_sent(
+    client, auth_headers, fake_apns, queue
+):
+    """A sample shows what each kind looks like, so it's sent even with that kind off, and it
+    isn't the last real one."""
+    _setup(opted_in=False)
+    _kinds(run_shoes=False, run_rename=False)
+    _add(_user_id(), 1, START, sport_type="Run", name="Hills", gear_id="g2")
+    headers = await _device_headers(client)
+    assert (await _sample(client, headers, "run")).status_code == 202
+    assert len(fake_apns.requests) == 2
+    assert _sent_times() == dict.fromkeys(KINDS)
+
+
+async def test_kinds_through_the_api(client, auth_headers):
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert all(me[f"notify_{kind}"] is True for kind in KINDS)  # on until turned off
+    assert all(me[f"{kind}_notified_at"] is None for kind in KINDS)
+    r = await client.patch(
+        f"{API}/users/me/preferences",
+        json={"notify_run_shoes": False, "notify_yoga": False},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert [me[f"notify_{kind}"] for kind in KINDS] == [False, True, True, False]
+
+
+async def test_kinds_on_the_settings_page(client, queue):
+    await signup(client)
+    page = (await client.get("/settings")).text
+    assert 'name="notify_run_shoes" value="true" checked' in page
+    assert page.count("last sent never") == 4
+    # Not linked with permission to edit on Strava: says why a run's shoes won't come.
+    assert "offered only with permission to edit on Strava" in page
+
+    r = await client.post(
+        "/settings/notifications",
+        data={"notify_new_activities": "true", "notify_run_rename": "true", "csrf": csrf(client)},
+    )
+    assert r.headers["location"] == "/settings?msg=notifications_saved#notifications"
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        assert [getattr(user, f"notify_{kind}") for kind in KINDS] == [False, True, False, False]
+        user.run_rename_notified_at = NOW
+        s.add(user)
+        s.commit()
+    page = (await client.get("/settings")).text
+    assert page.count("last sent never") == 3
+    # Shoes off: nothing to explain.
+    assert "offered only with permission to edit on Strava" not in page

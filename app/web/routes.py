@@ -2255,11 +2255,25 @@ def _switch_state(source: SourceSwitch) -> str:
     return "on" if source.enabled else "off (turned off by an admin)"
 
 
+# Each kind of push notification on Settings: its switch and last-sent columns (push.KIND_*)
+# and what it's called there.
+NOTIFICATION_KINDS = [
+    (push.KIND_SWITCHES[c], push.KIND_SENT[c], label)
+    for c, label in (
+        (push.Category.run_shoes, "A run's shoes"),
+        (push.Category.run_rename, "A run's name"),
+        (push.Category.workout, "A workout's preset"),
+        (push.Category.yoga, "Yoga's name"),
+    )
+]
+
+
 async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
     settings = get_settings()
     switches = await conditions.aswitches(session)
     webhooks_on = await webhooks.aenabled(session)
     push_switch = await push.aswitch(session)
+    account = await _account(session, user)
     return {
         "server": {
             "Environment": settings.environment,
@@ -2280,7 +2294,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         },
         "switches": switches,
         "followup_max_age_days": settings.followup_max_age_days,
-        "linked": await _account(session, user) is not None,
+        "linked": account is not None,
+        # Picking a run's shoes changes it on Strava: without write access none are offered.
+        "strava_can_write": account is not None and strava.can_write(account),
+        "notification_kinds": NOTIFICATION_KINDS,
         "missing_details": await activities.count_missing_details(session, user.id),
         "backfill_counts": BACKFILL_COUNTS,
         "details_spacing_s": followups.DETAILS_SPACING_S,
@@ -2376,9 +2393,21 @@ async def save_notifications(
     user: WebUser,
     notify_new_activities: Annotated[bool, Form()] = False,
     notify_always: Annotated[bool, Form()] = False,
+    notify_run_shoes: Annotated[bool, Form()] = False,
+    notify_run_rename: Annotated[bool, Form()] = False,
+    notify_workout: Annotated[bool, Form()] = False,
+    notify_yoga: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Push notifications to the phone app for new activities, and whether for every one."""
-    prefs = Preferences(notify_new_activities=notify_new_activities, notify_always=notify_always)
+    """Push notifications to the phone app for new activities, whether for every one, and
+    each kind on its own."""
+    prefs = Preferences(
+        notify_new_activities=notify_new_activities,
+        notify_always=notify_always,
+        notify_run_shoes=notify_run_shoes,
+        notify_run_rename=notify_run_rename,
+        notify_workout=notify_workout,
+        notify_yoga=notify_yoga,
+    )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "notifications_saved", _anchor="notifications")
 
