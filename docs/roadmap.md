@@ -112,7 +112,7 @@ Server work that features on the app's roadmap wait for.
 
 ### CI and tests
 
-The test job takes about 7 minutes in CI (about 1,400 tests against real Postgres), and every
+The test job takes about 7 minutes in CI (about 1,500 tests against real Postgres), and every
 other job under a minute, so CI takes as long as the tests; locally `make check` takes about
 8. Caching wouldn't help: uv's downloads are cached in every job that installs dependencies,
 and the image build uses GitHub's build cache. Running tests in parallel would.
@@ -124,6 +124,11 @@ and the image build uses GitHub's build cache. Running tests in parallel would.
   CI's time roughly by the number of runners, with no change to the tests.
 - [ ] **Running tests in parallel with pytest-xdist**, in CI and locally (`make check`): each
   worker needs a database of its own, since tests truncate the tables after each one.
+
+- [ ] **Name tidying cases shared with the iOS app**: the app ports `names.tidy` (its
+  `ActivityName`), and the two drifted once (a flag with a variation selector, fixed in the
+  app's 0.4.0). A file of cases (name in, name out) that `tests/test_rename.py` reads and the app
+  copies into its tests would catch a change on either side that the other misses.
 
 Left out on purpose: caching Trivy's vulnerability database (a stale one can pass an image with
 a known vulnerability, for 10 to 20 seconds saved), mypy's cache or the tool images (seconds
