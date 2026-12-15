@@ -21,7 +21,7 @@ Use the Makefile. Run `make help` for the full list.
 | Install deps | `make install` (uses `uv sync --locked`, and turns on the git hooks) |
 | Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
 | Auto-fix | `make fmt` |
-| Tests | `make test` (needs Docker: testcontainers starts Postgres) |
+| Tests | `make test` (needs Docker: testcontainers starts Postgres), `make test-scripts` (the Google Cloud script tests only, in parallel) |
 | Lint + tests | `make check` |
 | Alert rules | `make alerts-check` (promtool via Docker; CI runs it too) |
 | Shell scripts | `make scripts-check` (shellcheck via Docker; CI runs it too) |
@@ -646,6 +646,9 @@ pages, not the README.
 ## Tests
 
 - Real Postgres with migrations applied (testcontainers, or `TEST_DATABASE_URL`).
+- Tests that need no database (the Google Cloud script tests) are marked `no_database`: they
+  start no Postgres and run in parallel (`make test-scripts`, pytest-xdist). Mark only tests
+  that never touch the database; the rest run one at a time, since tests truncate the tables.
 - Redis is fakeredis with a synchronous RQ queue, so enqueued jobs run inline.
 - Never hit Strava. Monkeypatch `app.services.strava.new_client` with `FakeStrava`.
 - Tables are truncated after each test.
