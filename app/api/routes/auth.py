@@ -142,15 +142,20 @@ async def device_pair(
     if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.login(request, "pairing", "rate_limited")
         raise too_many(wait, "failed logins")
-    claim = await run_in_threadpool(pairing.redeem, redis, body.code, body.device.client_id)
+    client_id = body.device.client_id
+    if client_id:
+        # Before using the code, so a retry waits here until the first use (still storing its
+        # device) commits, and then finds that device.
+        await devices.lock_client(session, client_id)
+    claim = await run_in_threadpool(pairing.redeem, redis, body.code, client_id)
     user = await session.get(User, claim.user_id) if claim else None
-    # A retry gets back the device the code made, never a new one: removed since (from
-    # Settings, a lost phone), the code is used up.
+    # A retry gets back the device the first use made, never a new one: none (removed since,
+    # from Settings or the app; or the first use failed), the code is used up.
     if (
         claim is not None
         and user is not None
-        and claim.device_id is not None
-        and await devices.get(session, user.id, claim.device_id) is None
+        and claim.retry
+        and not (client_id and await devices.has_client(session, user.id, client_id))
     ):
         claim = None
     if claim is None or user is None or user.session_epoch != claim.session_epoch:
@@ -165,8 +170,6 @@ async def device_pair(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Inactive user")
     auth_events.login(request, "pairing", "success")
     device = await devices.register(session, user, body.device)
-    if body.device.client_id and not claim.retry:
-        await run_in_threadpool(pairing.note_device, redis, body.code, device.id)
     return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
 
 

@@ -96,13 +96,9 @@ def _text(value: bytes | str) -> str:
 class Claim:
     user_id: uuid.UUID
     session_epoch: int
-    # A used code sent again by the phone that used it (`redeem`).
+    # A used code sent again by the phone that used it (`redeem`): it gets back the device the
+    # first use made, never a new one (POST /auth/device-pair checks).
     retry: bool = False
-    # For a retry, the device the first use made, once it was stored (`note_device`): good only
-    # while it exists (POST /auth/device-pair checks), so removing it ends the retry. None while
-    # the first use is still storing it (a retry sent while that's slow): the retry goes ahead
-    # and gets the same device (devices.register takes turns per client_id).
-    device_id: uuid.UUID | None = None
 
 
 def redeem(redis: Redis, code: str, client_id: str | None = None) -> Claim | None:
@@ -144,24 +140,7 @@ def _retried(redis: Redis, key: str, client_id: str | None) -> Claim | None:
     used = json.loads(raw)
     if not secrets.compare_digest(used["client"], _hashed(client_id)):
         return None
-    device = used.get("device")
-    return Claim(
-        user_id=uuid.UUID(used["user_id"]),
-        session_epoch=int(used["epoch"]),
-        retry=True,
-        device_id=uuid.UUID(device) if device else None,
-    )
-
-
-def note_device(redis: Redis, code: str, device_id: uuid.UUID) -> None:
-    """Record the device a code's use made, on its retry record (if `redeem` kept one), so a
-    retry gets back only that one, while it exists."""
-    key = _used_key(_key(code))
-    raw = redis.get(key)
-    if raw is None:
-        return
-    used = {**json.loads(raw), "device": str(device_id)}
-    redis.set(key, json.dumps(used), keepttl=True, xx=True)
+    return Claim(user_id=uuid.UUID(used["user_id"]), session_epoch=int(used["epoch"]), retry=True)
 
 
 def qr_svg(link: str) -> Markup:

@@ -2,11 +2,16 @@
 password again, and POST /auth/device-pair turns its code into device tokens, once, in time,
 while the user's logins are those of then."""
 
+import asyncio
 import re
+import time
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from sqlmodel import select
 
+from app.core.db import sync_session
+from app.models import Device
 from app.services import pairing
 from tests.test_web import PASSWORD, csrf, signup
 
@@ -247,16 +252,36 @@ async def test_a_removed_device_isnt_made_again_by_a_retry(client):
     assert (await _pair_from(client, code)).status_code == 401
 
 
-async def test_a_retry_while_the_first_use_is_still_storing_its_device(client, queue):
-    """Bugbot on #63: a retry is what a slow first use brings, so it can arrive after the code
-    was used but before the device is stored. It isn't refused: it goes ahead, and both get the
-    one device (devices.register takes turns per client_id)."""
+async def test_two_copies_of_a_pairing_at_once_get_one_device(client, monkeypatch):
+    """Bugbot on #63: a retry is what a slow first use brings, so it can arrive while the first
+    is still storing its device. It waits for it (a lock on the install's id, taken before the
+    code is used) and gets that device: both answers, one device. The first is held just after
+    using the code, so the second comes in then."""
     await signup(client)
     code = await _code(client)
-    # The first use, as far as using the code up (its device not stored yet).
+    real = pairing.redeem
+
+    def slow_first(*args, **kwargs):
+        claim = real(*args, **kwargs)
+        if claim is not None and not claim.retry:
+            time.sleep(0.5)  # in the threadpool: the other request runs meanwhile
+        return claim
+
+    monkeypatch.setattr(pairing, "redeem", slow_first)
+    first, second = await asyncio.gather(_pair_from(client, code), _pair_from(client, code))
+    assert (first.status_code, second.status_code) == (201, 201), (first.text, second.text)
+    assert first.json()["device_id"] == second.json()["device_id"]
+    headers = {"Authorization": f"Bearer {second.json()['access_token']}"}
+    assert len((await client.get(f"{API}/devices", headers=headers)).json()) == 1
+
+
+async def test_a_retry_never_makes_a_device(client, queue):
+    """Bugbot on #63: a retry only gets back the device the first use made. If that use failed
+    before storing one (here: the code used up, nothing else), the retry is refused, so no
+    retry can make a device that removing would then not end."""
+    await signup(client)
+    code = await _code(client)
     assert pairing.redeem(queue.connection, code, INSTALL) is not None
-    retried = await _pair_from(client, code)
-    assert retried.status_code == 201, retried.text
-    headers = {"Authorization": f"Bearer {retried.json()['access_token']}"}
-    devices = (await client.get(f"{API}/devices", headers=headers)).json()
-    assert [d["id"] for d in devices] == [retried.json()["device_id"]]
+    assert (await _pair_from(client, code)).status_code == 401
+    with sync_session() as s:
+        assert s.exec(select(Device)).all() == []

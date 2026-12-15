@@ -220,8 +220,10 @@ with that address's failed logins, with `Retry-After`).
 If the answer is lost (a timeout, a dropped connection), the app can send the same request
 again for 2 minutes after the code was used, as long as its device has a `client_id` (the
 install's own id, a random UUID the app keeps; see [Phone app devices](#phone-app-devices)): it
-gets the same device, logged in again, while that device exists (removing it, from Settings
-or the app, ends the retry too). Only that phone can: the same code with another `client_id`,
+gets the device the first request made, logged in again (if the first is still being
+handled, the retry waits for it). A retry never makes a device: if there's none (removed since,
+from Settings or the app, or the first request failed before making it), it's `401`, and the
+phone needs a new code. Only that phone can: the same code with another `client_id`,
 or none, is `401` as for any used code. The server keeps only hashes of the code
 and the `client_id`, for those 2 minutes, and logging out everywhere ends it as it ends a code. Logins this way are counted in
 `terminator_auth_logins_total{via="pairing"}` ([metrics](metrics.md)).
