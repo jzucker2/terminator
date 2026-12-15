@@ -47,12 +47,17 @@ fmt: ## Auto-fix lint issues and format
 	$(RUN) ruff format .
 
 .PHONY: test
-test: ## Run tests (starts a throwaway Postgres via testcontainers; needs Docker)
-	$(RUN) pytest
+test: ## Run tests: those needing Postgres (a throwaway one via testcontainers; needs Docker), then the script tests in parallel
+	$(RUN) pytest -m "not no_database"
+	$(RUN) pytest -m no_database -n auto
+
+.PHONY: test-scripts
+test-scripts: ## Run only the Google Cloud script tests, in parallel (no database needed)
+	$(RUN) pytest -m no_database -n auto
 
 .PHONY: test-cov
-test-cov: ## Run tests with coverage
-	$(RUN) pytest --cov=app --cov-report=term-missing
+test-cov: ## Run the tests needing Postgres, with coverage of app/ (the script tests cover none of it)
+	$(RUN) pytest -m "not no_database" --cov=app --cov-report=term-missing
 
 .PHONY: check
 check: lint test ## Lint and tests (CI also runs alerts-check)

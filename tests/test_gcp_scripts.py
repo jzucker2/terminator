@@ -26,6 +26,9 @@ from redis import Redis
 
 from tests import fake_gcloud
 
+# No Postgres: they run on their own, in parallel (make test-scripts).
+pytestmark = pytest.mark.no_database
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts" / "gcp"
 # macOS's own bash is 3.2, the oldest the scripts promise to work with; use it where it is.
@@ -800,13 +803,24 @@ def test_a_long_refusal_is_shortened_after_the_token_is_hidden(cloud: Cloud) -> 
     set_up(cloud)
     deploy(cloud)
     token = cloud.secrets()["terminator-strava-webhook-verify-token"]
-    # The echoed address puts the token across the 300th character of the message.
-    for pad in range(180, 200):
-        url = "https://terminator.example.com/" + "a" * pad
+
+    def message(url: str) -> str:
+        """Strava's message as the fake sends it and the script reads it (backslashes gone)."""
+        callback = f"{url}/api/v1/strava/webhook/{token}"
+        answer = {"message": "(fake) refused", "callback_url": callback}
+        return json.dumps(answer, separators=(",", ":"))
+
+    # Paddings that put the 300th character just inside the token, in its middle and at its
+    # last character: a cut made before hiding it would show part of it.
+    base = "https://terminator.example.com/"
+    start = message(base).index(token)
+    for inside in (1, len(token) // 2, len(token) - 1):
+        url = base + "a" * (300 - start - inside)
+        assert message(url).index(token) + inside == 300
         done = webhook_on(cloud, "--public-url", url, check=False, FAKE_STRAVA_POST_CODE="400")
         assert done.returncode != 0 and "HTTP 400" in done.stderr
         shown = done.stdout + done.stderr
-        assert not any(token[i : i + 6] in shown for i in range(len(token) - 5)), pad
+        assert not any(token[i : i + 6] in shown for i in range(len(token) - 5)), inside
 
 
 def test_a_secret_that_cant_be_read_stops_the_webhook_script(cloud: Cloud) -> None:

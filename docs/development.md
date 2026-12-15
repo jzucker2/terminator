@@ -40,7 +40,8 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
 
 ## CI / images
 
-- `.github/workflows/ci.yml`: `make lint`, `make test-cov`, `make alerts-check`, `make
+- `.github/workflows/ci.yml`: `make lint`, `make test-cov` and `make test-scripts` (the Google
+  Cloud script tests, in parallel, beside the rest; together they're `make test`), `make alerts-check`, `make
   scripts-check` (shellcheck on `scripts/gcp/` and the git hooks), an `alembic
   check` that fails if models changed without a migration, `make docs` (the site builds with
   no warnings: no broken links between pages) and `make docs-linkcheck` (links elsewhere), and gitleaks scans of every commit and of

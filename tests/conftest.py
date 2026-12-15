@@ -3,6 +3,9 @@
 Uses a real Postgres (testcontainers, or TEST_DATABASE_URL if set, e.g. in CI)
 with migrations applied, and fakeredis with a synchronous RQ queue so jobs run
 inline. Strava is never called: tests swap `strava.new_client` for a fake.
+
+Tests marked `no_database` (the Google Cloud script tests) start no Postgres, so they can run
+in parallel (`make test-scripts`, pytest-xdist) without a database per worker.
 """
 
 import os
@@ -39,7 +42,7 @@ def database_url() -> Iterator[str]:
         yield pg.get_connection_url()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def _migrated_db(database_url: str) -> None:
     os.environ["DATABASE_URL"] = database_url
     from alembic.config import Config
@@ -79,7 +82,13 @@ def queue(app, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _clean_tables(_migrated_db: None) -> Iterator[None]:
+def _clean_tables(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Migrates the database once (the first test that needs it starts Postgres), and empties
+    the tables after each test; nothing for a `no_database` test."""
+    if request.node.get_closest_marker("no_database"):
+        yield
+        return
+    request.getfixturevalue("_migrated_db")
     yield
     from sqlalchemy import text
 

@@ -119,21 +119,14 @@ Server work that features on the app's roadmap wait for.
 
 ### CI and tests
 
-The test job takes about 7 minutes in CI (about 1,500 tests against real Postgres), and every
-other job under a minute, so CI takes as long as the tests; locally `make check` takes about
-8. Caching wouldn't help: uv's downloads are cached in every job that installs dependencies,
-and the image build uses GitHub's build cache. Running tests in parallel would.
+Since 0.48.0 the Google Cloud script tests (140, no database) run in parallel in a CI job of
+their own, beside the rest (about 1,360 tests against real Postgres, one at a time); locally
+`make check` takes about 3½ minutes (the database tests 2½, the script tests 1). Caching
+wouldn't help: uv's downloads are cached in every job that installs dependencies, and the image
+build uses GitHub's build cache.
 
-- [ ] **The Google Cloud script tests on their own, in parallel**: they're 140 of about 1,500
-  tests but over half the time (6 of 10¾ minutes locally), each starting bash and the fake
-  gcloud (a Python process per call), and none uses Postgres. Run in a CI job of their own,
-  beside the rest, and with pytest-xdist there (no database, so no per-worker one needed);
-  `make check` could do the same. Then the test job is about 4½ minutes, set by the rest.
-- [ ] **Fewer runs in the slowest script test**: `test_a_long_refusal_is_shortened_after_the_token_is_hidden`
-  (30 seconds) runs the webhook script 20 times, a padding each; the paddings where the cut
-  falls inside the token would do.
-- [ ] **Splitting the rest across CI runners, or pytest-xdist for them**, only if the test job
-  is still too slow after the above: each runner or worker needs its own database, since tests
+- [ ] **Splitting the database tests across CI runners, or pytest-xdist for them**, only if the
+  test job gets too slow again: each runner or worker needs its own database, since tests
   truncate the tables after each one.
 - [ ] **Name tidying cases shared with the iOS app**: the app ports `names.tidy` (its
   `ActivityName`), and the two drifted once (a flag with a variation selector, fixed in the
@@ -162,6 +155,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The Google Cloud script tests in parallel** (0.48.0): marked `no_database`, they start
+  no Postgres and run with pytest-xdist (`make test-scripts`), in a CI job of their own beside
+  the rest; `make test` runs both. Locally they take 1 minute instead of 6, and `make check`
+  about 3½ instead of 9. The slowest of them, the long-refusal test, runs the webhook script 3
+  times instead of 20 (the cut just inside the token, in its middle and at its end), 5 seconds
+  instead of 30, and still fails if the message were cut before the token is hidden.
 - [x] **Finding the slowest tests** (0.47.0): a run with `--durations`, changing nothing. All
   40 slowest are the Google Cloud script tests (140 tests, 6 of 10¾ minutes), so they come first
   in "CI and tests" above.
