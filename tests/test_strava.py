@@ -629,6 +629,16 @@ async def test_linking_another_athlete_forgets_the_last_event(client, auth_heade
     await _link(client, auth_headers, fake)  # the same athlete again
     account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
     assert account["last_event_at"] is not None
+    # Bugbot again: nor before its first sync completes (`last_synced_at` still null).
+    with sync_session() as s:
+        acct = s.exec(select(StravaAccount)).one()
+        acct.last_synced_at = None
+        s.add(acct)
+        s.commit()
+    fake.activities = []  # so the sync that linking queues has nothing to page through
+    await _link(client, auth_headers, fake)
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["last_event_at"] is not None
     fake.athlete_id = 111
     await _link(client, auth_headers, fake)
     account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()

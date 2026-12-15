@@ -144,12 +144,15 @@ async def device_pair(
         raise too_many(wait, "failed logins")
     claim = await run_in_threadpool(pairing.redeem, redis, body.code, body.device.client_id)
     user = await session.get(User, claim.user_id) if claim else None
-    if claim is not None and user is not None and claim.retry:
-        # A retry gets back the device the code made, never a new one: removed since (from
-        # Settings, a lost phone), the code is used up.
-        assert body.device.client_id is not None  # redeem gives retries only with one
-        if not await devices.has_client(session, user.id, body.device.client_id):
-            claim = None
+    # A retry gets back the device the code made, never a new one: removed since (from
+    # Settings, a lost phone), the code is used up.
+    if (
+        claim is not None
+        and user is not None
+        and claim.device_id is not None
+        and await devices.get(session, user.id, claim.device_id) is None
+    ):
+        claim = None
     if claim is None or user is None or user.session_epoch != claim.session_epoch:
         auth_events.login(request, "pairing", "failure")
         raise HTTPException(
@@ -162,6 +165,8 @@ async def device_pair(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Inactive user")
     auth_events.login(request, "pairing", "success")
     device = await devices.register(session, user, body.device)
+    if body.device.client_id and not claim.retry:
+        await run_in_threadpool(pairing.note_device, redis, body.code, device.id)
     return DeviceTokens(**_tokens(user, device.id).model_dump(), device_id=device.id)
 
 

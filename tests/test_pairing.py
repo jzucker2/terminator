@@ -245,3 +245,18 @@ async def test_a_removed_device_isnt_made_again_by_a_retry(client):
     r = await client.delete(f"{API}/devices/{first['device_id']}", headers=headers)
     assert r.status_code == 204
     assert (await _pair_from(client, code)).status_code == 401
+
+
+async def test_a_retry_while_the_first_use_is_still_storing_its_device(client, queue):
+    """Bugbot on #63: a retry is what a slow first use brings, so it can arrive after the code
+    was used but before the device is stored. It isn't refused: it goes ahead, and both get the
+    one device (devices.register takes turns per client_id)."""
+    await signup(client)
+    code = await _code(client)
+    # The first use, as far as using the code up (its device not stored yet).
+    assert pairing.redeem(queue.connection, code, INSTALL) is not None
+    retried = await _pair_from(client, code)
+    assert retried.status_code == 201, retried.text
+    headers = {"Authorization": f"Bearer {retried.json()['access_token']}"}
+    devices = (await client.get(f"{API}/devices", headers=headers)).json()
+    assert [d["id"] for d in devices] == [retried.json()["device_id"]]
