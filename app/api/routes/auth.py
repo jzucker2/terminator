@@ -134,13 +134,30 @@ async def device_pair(
     `/auth/device-login` (`client_id` included). A code works once, within 5 minutes of
     being made, while its user's logins are those of then. 401 for a wrong, used or expired
     code, 403 for an inactive user, 429 after too many failures from your address (counted
-    with failed logins)."""
+    with failed logins).
+
+    A phone that sent its `client_id` can send the same code again for 2 minutes after using
+    it (a login whose answer was lost): it gets the same device, logged in again."""
     limits = rate_limit.pairing_limits(client_ip(request))
     if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.login(request, "pairing", "rate_limited")
         raise too_many(wait, "failed logins")
-    claim = await run_in_threadpool(pairing.redeem, redis, body.code)
+    client_id = body.device.client_id
+    if client_id:
+        # Before using the code, so a retry waits here until the first use (still storing its
+        # device) commits, and then finds that device.
+        await devices.lock_client(session, client_id)
+    claim = await run_in_threadpool(pairing.redeem, redis, body.code, client_id)
     user = await session.get(User, claim.user_id) if claim else None
+    # A retry gets back the device the first use made, never a new one: none (removed since,
+    # from Settings or the app; or the first use failed), the code is used up.
+    if (
+        claim is not None
+        and user is not None
+        and claim.retry
+        and not (client_id and await devices.has_client(session, user.id, client_id))
+    ):
+        claim = None
     if claim is None or user is None or user.session_epoch != claim.session_epoch:
         auth_events.login(request, "pairing", "failure")
         raise HTTPException(

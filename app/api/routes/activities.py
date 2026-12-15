@@ -21,7 +21,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, conditions, names, presets, strava
+from app.services import activities, conditions, names, presets, push, strava
 from app.services.activities import ActivityFilters
 from app.worker import followups
 from app.worker.queue import enqueue_once
@@ -30,6 +30,7 @@ router = APIRouter(prefix="/activities", tags=["activities"])
 
 
 def activity_filters(
+    user: CurrentUser,
     sport_type: Annotated[
         list[str] | None,
         Query(
@@ -70,6 +71,13 @@ def activity_filters(
             "renamed with it or named like it (case and spacing don't count)."
         ),
     ] = None,
+    missing: Annotated[
+        list[push.Missing] | None,
+        Query(
+            description="What it's missing (`shoes`, `name`, `preset`), as each activity's "
+            "`missing` says: repeat for any of several, e.g. missing=shoes&missing=name."
+        ),
+    ] = None,
 ) -> ActivityFilters:
     """Query filters shared by the list, count and totals endpoints."""
     return ActivityFilters(
@@ -83,6 +91,8 @@ def activity_filters(
         private=private,
         generic_name=generic_name,
         presets=_presets(preset),
+        missing=tuple(missing or ()),
+        known_presets=tuple(presets.ordered(user)) if missing else (),
     )
 
 

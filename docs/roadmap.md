@@ -12,9 +12,9 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Sending `client_id` for injuries, check-ins and its device**: the server takes one
-  (0.49.0) so a retry after a lost answer can't add a second injury, check-in or device; the
-  app's outbox and login send none yet.
+- [ ] **The Home tab's "needs doing" and "nothing today yet"** from the server: `missing=` on
+  `GET /activities` for the list beyond its cache, and `GET /strava/account`'s `last_event_at`
+  and `webhook` to say why there's nothing today (0.50.0).
 - [ ] **Samples of notifications from the app**: a "Send a sample run / workout / yoga" in its
   notification settings (`POST /devices/current/test-push` with a `kind`), maybe saying it's a
   sample from the payload's `sample: true`
@@ -29,9 +29,6 @@ Server work that features on the app's roadmap wait for.
   read on Admin. It needs a table and a migration, limits on size and on how many a user sends,
   how long they're kept, deleting them with the account, a line on the privacy page, and a
   metric of reports received.
-- [ ] **When the server last heard from Strava**: for the app's "Say what's missing today, and
-  why" (no activity yet: none recorded, or Strava hasn't sent it). The user's last completed sync
-  and last webhook event, in `GET /users/me` or an endpoint of its own.
 - [ ] **Its icons and terms**: for the app's "Icons and words from the server", a list of the
   web app's sport types, gear kinds, measurement kinds and notification kinds with their labels
   and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
@@ -39,8 +36,6 @@ Server work that features on the app's roadmap wait for.
 - [ ] **A Home summary in one request**: for the app's Home tab, today's steps, the week's
   activities and totals, and what needs doing (each activity's `missing` already says it). To
   decide with the app: what the server works out and what the app takes from its cache.
-- [ ] **A `missing` filter**: `GET /activities?missing=shoes`, for a "needs doing" list longer
-  than the app's cache ([#56](https://github.com/jzucker2/terminator/issues/56)).
 - [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
@@ -149,15 +144,9 @@ a test that should have run in the check that decides merges.
 
 Loose ends of features that are done.
 
-- [ ] **A QR code login retried after a lost answer**: a pairing code works once, so if its
-  answer is lost the retry gets `401` and the phone must show a new code. Keeping a used code's
-  device for a minute or two, keyed by the install's `client_id`, would let the same request
-  log in again; it hands out login tokens, so it needs care (only the same install, a short
-  window, still counted in the limits).
 - [ ] **Webhooks and API keys added twice on a retry**: `POST /webhooks` and `POST /api-keys`
   make a second one if a client sends the request again after losing the answer. Both come from
   the web app or machines, not the phone, so a `client_id` there waits until someone needs it.
-
 - [ ] **AirNow's history for older activities**: AirNow's daily historical endpoint could
   look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
   a real key), which would need an age limit of its own (see
@@ -171,6 +160,28 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app's 0.7.0** (0.50.0, the app's 0.7.0,
+  [terminator-iOS#9](https://github.com/jzucker2/terminator-iOS/pull/9)): a Profile tab with
+  its gear settings (`PATCH /gear/{id}`, `POST /gear/{id}/refresh`), injuries and check-ins,
+  queued offline, and `client_id` sent for new injuries, check-ins and with its device at login
+  and pairing, so a retry after a lost answer stores one copy (and a pairing can be sent again).
+  The app contract test and [The iOS app](ios-app.md) follow it
+  ([#62](https://github.com/jzucker2/terminator/issues/62)).
+- [x] **A `missing` filter** (0.50.0): `GET /activities?missing=shoes` (`name`, `preset`;
+  repeat for any of several), on `/count` and `/totals` too, for a "needs doing" list longer
+  than the app's cache. The same rules as each activity's `missing`, in SQL, with a test that
+  the two agree ([filters](api.md#reading-activities);
+  [#56](https://github.com/jzucker2/terminator/issues/56)).
+- [x] **When the server last heard from Strava** (0.50.0): `GET /strava/account` has
+  `last_event_at` (the last webhook event handled for you) beside `last_synced_at`, and
+  `webhook` (whether this server gets Strava's events), for the app's "nothing today yet: none
+  recorded, or Strava hasn't said".
+- [x] **A QR code login retried after a lost answer** (0.50.0): the phone that used a code
+  (its `client_id`) can send it again for 2 minutes and gets the same device; anyone else gets
+  `401`, and logging out everywhere ends it
+  ([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)).
+- [x] **Samples can't end `not_eligible` for a run** (0.50.0): the docs said a run without
+  permission to write to Strava could; it always offers a rename. A test says so.
 - [x] **Logging in again from the same phone** (0.49.0): the device at `POST /auth/device-login`
   (and `/auth/device-pair`) takes the app's id for its install, `client_id`, so a login retried
   after a lost answer gets the same device back rather than a second

@@ -200,6 +200,8 @@ async def _link(
             )
         )
         account.last_synced_at = None
+        if account.athlete_id != athlete.id:
+            account.last_event_at = None  # heard about another athlete
         # Another athlete's place, or the same athlete's first backfill, which starts over.
         account.backfill_before = account.backfill_started_at = None
     account.athlete_id = athlete.id  # type: ignore[assignment]
@@ -232,9 +234,15 @@ async def _link(
     }
 
 
-@router.get("/account", response_model=StravaAccountPublic)
-async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccount:
-    return await _account(session, user)
+@router.get("/account")
+async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccountPublic:
+    """Your linked Strava account, and when the server last heard from Strava: the last
+    completed sync (`last_synced_at`) and, with the webhook (`webhook`), the last event Strava
+    sent about you (`last_event_at`). 404 if none is linked."""
+    account = await _account(session, user)
+    return StravaAccountPublic.model_validate(
+        account, update={"webhook": get_settings().strava_webhook_enabled}
+    )
 
 
 @router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)

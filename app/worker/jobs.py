@@ -212,6 +212,7 @@ def handle_strava_event(event: dict[str, Any]) -> dict[str, Any]:
                 and (event.get("updates") or {}).get("authorized") == "false"
             ):
                 strava.unlink_if_revoked(session, owner_id)
+            strava.note_event(session, owner_id)  # unlinked: no row, nothing noted
     except Exception:
         counters.add(redis, counters.STRAVA_EVENTS, object_type=obj, aspect=asp, result="error")
         raise

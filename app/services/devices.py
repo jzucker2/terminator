@@ -27,14 +27,25 @@ async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | Non
     )
 
 
-async def _by_client_id(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> Device | None:
-    """The user's device with this `client_id`, after taking a transaction-scoped lock on the
-    pair, so two logins sending it at once take turns: the later one finds the earlier's device
-    instead of hitting the unique constraint."""
-    key = f"device:{user_id}:{client_id}"
+async def lock_client(session: AsyncSession, client_id: str) -> None:
+    """Take a transaction-scoped lock on an install's `client_id` (held until commit), so logins
+    from it take turns: the later one finds the earlier's device rather than hitting the unique
+    constraint, and a pairing retry waits for the first use to store its device. Taking it again
+    in the same transaction is fine."""
+    key = f"device:{client_id}"
     await session.exec(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+
+
+async def _by_client_id(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> Device | None:
+    """The user's device with this `client_id`, under its lock (`lock_client`)."""
+    await lock_client(session, client_id)
     query = select(Device).where(Device.user_id == user_id, Device.client_id == client_id)
     return (await session.exec(query)).first()
+
+
+async def has_client(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> bool:
+    """Whether the user has a device with this `client_id` (a pairing retry's, still there)."""
+    return await _by_client_id(session, user_id, client_id) is not None
 
 
 async def register(session: AsyncSession, user: User, info: DeviceInfo) -> Device:

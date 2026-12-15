@@ -183,8 +183,9 @@ do. The code:
   so don't share it or leave it on screen;
 - stops working when you log out everywhere or change your password, and when you show a new
   one (one at a time);
-- is kept only as a hash, in Redis, until it's used or runs out; the page showing it isn't
-  cached.
+- is kept only as a hash, in Redis, until it's used or runs out (once used by a phone that
+  sent its `client_id`, 2 minutes more, with a hash of that id, for a retry: below); the page
+  showing it isn't cached.
 
 The QR code sends the phone to the address you opened Settings at, so open it at one the phone
 can reach too: on a development stack, the computer's address on your network
@@ -215,5 +216,15 @@ app then sends the code with its device, as for `/auth/device-login`, to
 It gets the same answer as `/auth/device-login` (`201`: access and refresh tokens and a
 `device_id`), and from then on works as any device does. A wrong, used or expired code is
 `401`, an inactive account `403`, and too many wrong codes from one address `429` (they count
-with that address's failed logins, with `Retry-After`). Logins this way are counted in
+with that address's failed logins, with `Retry-After`).
+
+If the answer is lost (a timeout, a dropped connection), the app can send the same request
+again for 2 minutes after the code was used, as long as its device has a `client_id` (the
+install's own id, a random UUID the app keeps; see [Phone app devices](#phone-app-devices)): it
+gets the device the first request made, logged in again (if the first is still being
+handled, the retry waits for it). A retry never makes a device: if there's none (removed since,
+from Settings or the app, or the first request failed before making it), it's `401`, and the
+phone needs a new code. Only that phone can: the same code with another `client_id`,
+or none, is `401` as for any used code. The server keeps only hashes of the code
+and the `client_id`, for those 2 minutes, and logging out everywhere ends it as it ends a code. Logins this way are counted in
 `terminator_auth_logins_total{via="pairing"}` ([metrics](metrics.md)).

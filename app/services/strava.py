@@ -22,6 +22,7 @@ from stravalib import Client, exc
 from stravalib.model import DetailedActivity, SummaryActivity, SummaryAthlete
 from stravalib.strava_model import DetailedGear, SportType
 
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import decrypt, encrypt
@@ -947,6 +948,17 @@ def forget_if_revoked(session: Session, user_id: uuid.UUID) -> bool:
     if account is None:
         return False
     return unlink_if_revoked(session, account.athlete_id)
+
+
+def note_event(session: Session, athlete_id: int) -> None:
+    """Record that a webhook event for this athlete was handled (`last_event_at`): when the
+    server last heard from Strava about them. Only that column, so it never races a sync."""
+    session.exec(
+        update(StravaAccount)
+        .where(col(StravaAccount.athlete_id) == athlete_id)
+        .values(last_event_at=server_time.now())
+    )
+    session.commit()
 
 
 @calls_strava_as("event")

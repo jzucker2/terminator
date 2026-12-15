@@ -34,6 +34,10 @@ APP_PAYLOAD_VERSION = 2
 EMAIL = "runner@example.com"
 PASSWORD = "hunter2hunter2"
 NEW_TOKEN = "ef" * 32
+# This install's id, which the app sends with its device since its 0.7.0 (`identifierForVendor`,
+# an uppercase UUID).
+INSTALL = "3C9D2E1F-7A6B-4C5D-8E9F-0A1B2C3D4E5F"
+IPAD = "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D"  # another device of the same user
 PRESET = presets.DEFAULT_PRESETS["Workout"][0]
 
 # --- What the app decodes --------------------------------------------------------------------
@@ -128,6 +132,7 @@ CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "feeling": Opt(str),
     "note": Opt(str),
     "created_at": DATE,
+    "client_id": Opt(str),  # its local id, as it sent it
 }
 INJURY = {  # InjuryDTO
     "id": UUID,
@@ -138,6 +143,7 @@ INJURY = {  # InjuryDTO
     "ended_on": Opt(DAY),
     "note": Opt(str),
     "created_at": DATE,
+    "client_id": Opt(str),
     "last_check_in": Opt(CHECK_IN),
     "check_ins": Opt([CHECK_IN]),  # only in one injury's answer
 }
@@ -280,6 +286,7 @@ def _device_body(**device: Any) -> dict:
             "push_payload_version": APP_PAYLOAD_VERSION,
             "push_sandbox": True,
             "push_token": TOKEN,
+            "client_id": INSTALL,
             **device,
         },
         "email": EMAIL,
@@ -470,9 +477,9 @@ async def test_a_wrong_password_and_a_bad_request(client, account):
 
 
 async def test_a_login_retried_after_a_lost_answer(client, account, queue):
-    """With the install's own id (`client_id`, a UUID the app keeps; once the app sends one), a
-    login sent again after its answer was lost gets the same device, not a second one."""
-    install = str(uuid.uuid4()).upper()  # as Swift's UUID().uuidString
+    """With the install's own id (`client_id`, sent since its 0.7.0), a login sent again after
+    its answer was lost gets the same device, not a second one."""
+    install = INSTALL
     first = await _log_in(client, client_id=install)
     again = await _log_in(client, client_id=install, push_token=NEW_TOKEN)
     assert again["device_id"] == first["device_id"]
@@ -486,6 +493,9 @@ async def test_a_login_retried_after_a_lost_answer(client, account, queue):
     body = {"code": code, "device": _device_body(client_id=install)["device"]}
     paired = _decoded(await client.post(f"{API}/auth/device-pair", json=body), DEVICE_TOKENS, 201)
     assert paired["device_id"] == first["device_id"]
+    # Its answer lost too: the same code, from the same install, logs it in again.
+    again = _decoded(await client.post(f"{API}/auth/device-pair", json=body), DEVICE_TOKENS, 201)
+    assert again["device_id"] == first["device_id"]
 
 
 async def test_logging_in_with_a_qr_code(client, account, queue):
@@ -515,8 +525,10 @@ async def test_logging_in_with_a_qr_code(client, account, queue):
     r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
     _decoded(r, TOKENS)
 
-    # Used once: shown as the app shows any refusal, from `detail`.
-    r = await client.post(f"{API}/auth/device-pair", json={"code": query["code"], "device": device})
+    # Used once: on another phone (another install's id), refused, shown as the app shows any
+    # refusal, from `detail`. (The same install may send it again for a while: a retry.)
+    other = {**device, "client_id": IPAD}
+    r = await client.post(f"{API}/auth/device-pair", json={"code": query["code"], "device": other})
     assert "show a new one on Settings" in _decoded(r, ERROR, 401)["detail"]
 
 
@@ -916,7 +928,7 @@ async def test_injuries_and_check_ins_added_offline(client, account, clock):
 
 async def test_devices_and_logging_out(client, account):
     phone = await _log_in(client)
-    ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN)
+    ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN, client_id=IPAD)
     headers = _bearer(phone)
     devices = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
     assert sorted((d["name"], d["current"]) for d in devices) == [
@@ -937,7 +949,8 @@ async def test_devices_and_logging_out(client, account):
     assert (await client.get(f"{API}/users/me", headers=headers)).status_code == 401
 
     # Log out everywhere: every login, this one included.
-    first, second = await _log_in(client), await _log_in(client, push_token=NEW_TOKEN)
+    first = await _log_in(client)
+    second = await _log_in(client, push_token=NEW_TOKEN, client_id=IPAD)
     r = await client.post(f"{API}/auth/logout-all", headers=_bearer(first))
     assert r.status_code == 204
     for tokens in (first, second):

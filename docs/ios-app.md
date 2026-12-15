@@ -3,7 +3,8 @@
 This server is built to work with an iPhone and iPad app,
 [terminator-iOS](https://github.com/jzucker2/terminator-iOS). The app logs in as a
 [device](accounts.md#phone-app-devices), shows your activities and Apple Health data (and keeps
-them for offline use), renames and edits activities, sends Apple Health measurements and daily
+them for offline use), renames and edits activities, keeps your gear's settings and your
+injuries and check-ins (queued offline, since its 0.7.0), sends Apple Health measurements and daily
 totals in the background, and gets the server's [push notifications](push-notifications.md) for
 new activities, with their actions (shoes, presets, a name). Its README says how to build it and point it at a server, a local one included
 (`make up`, then log in to `http://localhost:8847`).
@@ -17,13 +18,14 @@ Paths are under `/api/v1` unless they start with `/version`.
 
 | What | Endpoints |
 | --- | --- |
-| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token, `push_sandbox` and `push_payload_version`), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body; `POST /auth/refresh` after any `401` |
+| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token, `push_sandbox`, `push_payload_version` and, since its 0.7.0, `client_id`: the install's id, `identifierForVendor` as an uppercase UUID, so a retried login gets the same device), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body (with `client_id`, a pairing whose answer was lost can be sent again for 2 minutes); `POST /auth/refresh` after any `401` |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | About and bug reports | `GET /version`, no login needed |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
 | Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
-| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing"; once the app reads it), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
-| Gear | `GET /gear`, to pick an activity's gear |
+| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
+| Gear | `GET /gear` with every field, to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline |
+| Injuries (since its 0.7.0) | `GET /injuries`; `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in changed; `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
@@ -31,15 +33,12 @@ Paths are under `/api/v1` unless they start with `/version`.
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client has but no screen uses), with a
 `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)); injuries and check-ins,
-which the app's next release adds with its gear settings (`GET/POST /injuries`,
-`PATCH/DELETE /injuries/{id}`, `POST /injuries/{id}/check-ins`, `PATCH /gear/{id}`,
-`POST /gear/{id}/refresh`; already in the contract test), with a `client_id` likewise
-([Injuries](injuries.md#sending-one-again-safely)); a `client_id` in the device at login, so
-a retried login doesn't make a second device ([Phone app devices](accounts.md#phone-app-devices));
-and [samples](push-notifications.md#samples)
-of a run's, workout's or yoga session's notifications (`POST /devices/current/test-push` with a
-`kind`), to check its buttons.
+([Sending one again safely](apple-health.md#sending-one-again-safely));
+[samples](push-notifications.md#samples) of a run's, workout's or yoga session's notifications
+(`POST /devices/current/test-push` with a `kind`), to check its buttons; `missing=` on
+`GET /activities` for a "needs doing" list beyond the app's cache
+([filters](api.md#reading-activities)); and when the server last heard from Strava
+(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`).
 
 How the app reads answers matters as much as the paths:
 

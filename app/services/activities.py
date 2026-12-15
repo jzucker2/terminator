@@ -27,8 +27,8 @@ from app.models.strava import (
     garmin_attribution,
 )
 from app.models.user import User, WeekStart
+from app.services import names, push
 from app.services import presets as preset_service
-from app.services import push
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
 
@@ -59,6 +59,12 @@ class ActivityFilters:
     # Any of these name presets: activities renamed with one, or named like one (see
     # workout_key). None means all; empty means none (a user without presets).
     presets: tuple[str, ...] | None = None
+    # Any of these gaps (`push.Missing`: shoes, name, preset), by the rules of each activity's
+    # `missing` (`push.gaps`; see missing_clause). Empty means all.
+    missing: tuple[push.Missing, ...] = ()
+    # The user's name presets (`presets.ordered`), which `missing` needs for `preset`: a
+    # workout named like one has its preset.
+    known_presets: tuple[str, ...] = ()
 
 
 def workout_key() -> ColumnElement[str]:
@@ -73,6 +79,46 @@ def workout_key() -> ColumnElement[str]:
     )
     # Python's str.split() trims and splits on any whitespace; \s+ and btrim do the same.
     return func.lower(func.btrim(func.regexp_replace(name, r"\s+", " ", "g")))
+
+
+def _shown_name() -> ColumnElement[str]:
+    """The name an activity shows (a local rename first), as `push.gaps` reads it."""
+    return func.coalesce(
+        func.nullif(col(StravaActivity.local_name), ""), col(StravaActivity.name), ""
+    )
+
+
+def missing_clause(
+    user_id: uuid.UUID, gaps: Sequence[push.Missing], known_presets: Sequence[str]
+) -> ColumnElement[bool]:
+    """Activities missing any of `gaps`, by `push.gaps`' rules in SQL (keep the two in step;
+    tests/test_activity_missing.py checks they agree):
+
+    - shoes: a run with no gear, or the user's default gear (`push.default_gear`);
+    - name: a run or yoga still named as Strava names new ones;
+    - preset: a workout not renamed with a preset (`preset_name`) nor named like one of
+      `known_presets` (case and spacing don't count, as `presets.key`), the name tidied first
+      as `presets.find` does (`names.sql_tidy`).
+    """
+    sport = col(StravaActivity.sport_type)
+    generic = _shown_name().regexp_match(GENERIC_NAME_PATTERN)
+    found: list[ColumnElement[bool]] = []
+    if push.Missing.shoes in gaps:
+        gear = col(StravaActivity.gear_id)
+        found.append(
+            sport.in_(push.RUN_SPORTS)
+            & (gear.is_(None) | gear.in_(push.default_gear(user_id).scalar_subquery()))
+        )
+    if push.Missing.name in gaps:
+        found.append(sport.in_(push.RUN_SPORTS | push.YOGA_SPORTS) & generic)
+    if push.Missing.preset in gaps:
+        key = func.lower(names.sql_tidy(_shown_name()))
+        keys = {preset_service.key(p) for p in known_presets} - {""}
+        named = key.in_(keys) if keys else literal(False)
+        found.append(
+            sport.in_(push.WORKOUT_SPORTS) & col(StravaActivity.preset_name).is_(None) & ~named
+        )
+    return or_(*found) if found else literal(True)
 
 
 def conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bool]]:
@@ -121,6 +167,8 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
         # A blank name is never a preset (untitled activities have the key "").
         keys = {preset_service.key(p) for p in f.presets} - {""}
         conds.append(workout_key().in_(keys) if keys else literal(False))
+    if f.missing:
+        conds.append(missing_clause(user_id, f.missing, f.known_presets))
     return conds
 
 
