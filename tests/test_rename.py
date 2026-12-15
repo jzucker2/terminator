@@ -191,6 +191,7 @@ BLANK_NAMES = (
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, held by zero-width joiners
 # Scotland's flag: a black flag, then tag characters (format characters) ending in a cancel tag.
 SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
+SCOTLAND_VS = SCOTLAND.replace("\U0001f3f4", "\U0001f3f4\ufe0f")
 
 
 @pytest.mark.parametrize(
@@ -205,6 +206,9 @@ SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e00
         (f"{FAMILY} Park run", f"{FAMILY} Park run"),  # joiners inside are kept
         (f"Park run {SCOTLAND}", f"Park run {SCOTLAND}"),  # a flag ending in tag characters
         (f"Park run {SCOTLAND}\u200b ", f"Park run {SCOTLAND}"),
+        (f"Run {SCOTLAND_VS}", f"Run {SCOTLAND_VS}"),  # a variation selector before the tags
+        (f"{SCOTLAND}", f"{SCOTLAND}"),  # the flag alone is a name
+        ("Run \u2764\ufe0f\U000e0067\U000e007f", "Run \u2764\ufe0f"),  # tags after a heart
         ("Easy run\u202c\u2069\u200f", "Easy run"),  # bidi marks at the end
         ("\u2067Easy run", "Easy run"),
         ("Easy run \U000e0067\U000e007f", "Easy run"),  # tags, but no flag before them
