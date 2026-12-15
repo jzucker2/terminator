@@ -232,9 +232,15 @@ async def _link(
     }
 
 
-@router.get("/account", response_model=StravaAccountPublic)
-async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccount:
-    return await _account(session, user)
+@router.get("/account")
+async def get_account(session: SessionDep, user: CurrentUser) -> StravaAccountPublic:
+    """Your linked Strava account, and when the server last heard from Strava: the last
+    completed sync (`last_synced_at`) and, with the webhook (`webhook`), the last event Strava
+    sent about you (`last_event_at`). 404 if none is linked."""
+    account = await _account(session, user)
+    return StravaAccountPublic.model_validate(
+        account, update={"webhook": get_settings().strava_webhook_enabled}
+    )
 
 
 @router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)

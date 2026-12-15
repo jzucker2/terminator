@@ -49,7 +49,9 @@ What the worker does with each (the event's own details are never trusted; see
 Strava expects a `200` within two seconds and tries an event up to three times in all. The app
 answers at once and queues the work (job kind `strava_webhook`, with retries of its own: see
 [Jobs](jobs.md)). Each event is counted in `terminator_strava_events_total` by
-`object_type`, `aspect` and `result` ([Metrics](metrics.md)).
+`object_type`, `aspect` and `result` ([Metrics](metrics.md)). Each one handled sets the
+athlete's `last_event_at`, which `GET /strava/account` returns, so the phone app can tell
+"nothing recorded today" from "Strava hasn't said yet".
 
 ## Without the webhook
 

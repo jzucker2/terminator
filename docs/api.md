@@ -39,7 +39,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
-| `GET/DELETE /strava/account` | Linked athlete; unlink revokes access at Strava and deletes what was synced from it |
+| `GET/DELETE /strava/account` | Linked athlete, and when the server last heard from Strava about you: the last completed sync (`last_synced_at`), the last webhook event (`last_event_at`, with `webhook` saying whether this server gets them); unlink revokes access at Strava and deletes what was synced from it |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
@@ -151,6 +151,7 @@ combined with AND:
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
 | `preset` | `preset=Leg Day` | Renamed with that name preset, or named like it (case and spacing don't count); repeat for several |
 | `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
+| `missing` | `missing=shoes&missing=name` | Missing any of these, as each activity's `missing` says (`shoes`, `name`, `preset`: see [Reading activities](#reading-activities)); repeat for several |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
   the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.

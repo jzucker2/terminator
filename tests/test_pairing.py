@@ -180,3 +180,55 @@ def test_only_the_newest_code_works_even_when_two_are_made_at_once(queue):
     claim = pairing.redeem(redis, second.code)
     assert claim is not None and claim.user_id == user
     assert pairing.redeem(redis, second.code) is None  # and once only
+
+
+# --- A login retried after a lost answer ------------------------------------------------------
+
+INSTALL = "0F8E3B2A-1C4D-4E5F-9A6B-7C8D9E0F1A2B"
+
+
+async def _pair_from(client, code: str, client_id: str | None = INSTALL):
+    device = {**DEVICE, "client_id": client_id} if client_id else DEVICE
+    return await client.post(f"{API}/auth/device-pair", json={"code": code, "device": device})
+
+
+async def test_the_phone_that_used_a_code_can_send_it_again(client, queue):
+    """The answer to a pairing can be lost after the server used the code: the same phone (its
+    `client_id`) sends it again and gets the same device, logged in; no one else can."""
+    await signup(client)
+    code = await _code(client)
+    first = await _pair_from(client, code)
+    assert first.status_code == 201, first.text
+    again = await _pair_from(client, code)
+    assert again.status_code == 201, again.text
+    assert again.json()["device_id"] == first.json()["device_id"]
+    headers = {"Authorization": f"Bearer {again.json()['access_token']}"}
+    assert len((await client.get(f"{API}/devices", headers=headers)).json()) == 1
+
+    # Another phone, or one without a client id: a used code, 401.
+    assert (await _pair_from(client, code, "another-install")).status_code == 401
+    assert (await _pair_from(client, code, None)).status_code == 401
+    # For RETRY_S, then not at all; only hashes kept.
+    redis = queue.connection
+    (used,) = redis.keys(pairing.PREFIX + "used:*")
+    assert 0 < redis.ttl(used) <= pairing.RETRY_S
+    stored = redis.get(used) or b""
+    assert INSTALL.encode() not in stored and pairing.normalize(code).encode() not in used
+    redis.delete(used)  # what its time running out does
+    assert (await _pair_from(client, code)).status_code == 401
+
+
+async def test_a_code_used_without_a_client_id_works_once(client, queue):
+    await signup(client)
+    code = await _code(client)
+    assert (await _pair_from(client, code, None)).status_code == 201
+    assert (await _pair_from(client, code)).status_code == 401
+    assert queue.connection.keys(pairing.PREFIX + "used:*") == []
+
+
+async def test_logging_out_everywhere_ends_a_retry(client):
+    await signup(client)
+    code = await _code(client)
+    assert (await _pair_from(client, code)).status_code == 201
+    await client.post("/settings/logout-all", data={"csrf": csrf(client)})
+    assert (await _pair_from(client, code)).status_code == 401

@@ -163,7 +163,8 @@ for a new one, and sends them to this phone:
 - It answers `404` ("No run to send a sample of.") if the user has no such activity. The job's
   result is `sent` (or what Apple said), `no_activity` if the activity was deleted before the
   job ran, or `not_eligible` if there's nothing to offer (a workout with no presets for its
-  sport type, or a run without write access and no shoes to pick).
+  sport type). A run always has something: without permission to write to Strava it offers
+  no shoes, but still a rename, kept here.
 
 Without a `kind` (or without a body), it's the plain test notification. Samples share the test
 notification's job, so a sample and a test can't both be waiting for the same phone.

@@ -191,7 +191,8 @@ def missing(session: Session, user: User, activity: StravaActivity) -> list[Miss
 
 def gaps(user: User, activity: Named, default_gear_ids: Collection[str]) -> list[Missing]:
     """What's missing from an activity, for its sport, given the ids of the user's default gear
-    (`default_gear`). The rules for notifications and for `missing` in the API alike."""
+    (`default_gear`). The rules for notifications and for `missing` in the API alike, and in
+    SQL for `?missing=` (`activities.missing_clause`): change the two together."""
     sport = sport_for(activity.sport_type)
     name = activity.local_name or activity.name
     found: list[Missing] = []

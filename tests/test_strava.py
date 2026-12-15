@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlmodel import select
 
+from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, decrypt
 from app.models import ActivityWeather, StravaAccount, StravaActivity, StravaGear
@@ -587,3 +588,31 @@ async def test_syncs_events_and_new_activities_are_counted(
     with pytest.raises(RuntimeError):
         jobs.sync_strava_activities(str(user_id))
     assert count(redis, counters.STRAVA_SYNCS, kind="full", result="error") == 1
+
+
+async def test_when_the_server_last_heard_from_strava(
+    client, auth_headers, fake, clock, monkeypatch
+):
+    """GET /strava/account says when the last sync completed and, with the webhook, when
+    Strava last sent an event about you: for the app's "nothing today yet" (none recorded, or
+    Strava hasn't said)."""
+    from app.worker import jobs
+
+    await _link(client, auth_headers, fake)
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["last_synced_at"] is not None  # linking ran a sync
+    assert (account["last_event_at"], account["webhook"]) == (None, True)
+
+    clock(datetime(2026, 12, 15, 9, 30, tzinfo=UTC))
+    jobs.handle_strava_event(_event(aspect_type="create", object_id=555))
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["last_event_at"].startswith("2026-12-15T09:30:00")
+
+    # Another athlete's event doesn't touch it; without the webhook, the app is told so.
+    clock(datetime(2026, 12, 15, 10, 0, tzinfo=UTC))
+    jobs.handle_strava_event(_event(owner_id=ATHLETE_ID + 1, object_id=556))
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["last_event_at"].startswith("2026-12-15T09:30:00")
+    monkeypatch.setattr(get_settings(), "strava_webhook_enabled", False)
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["webhook"] is False

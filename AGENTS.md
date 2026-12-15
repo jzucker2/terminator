@@ -571,6 +571,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   fields they don't declare (such as `retired`). Effective values (`active`, `running`,
   `default`) are computed in `GearPublic` and, for filters, as SQL in `services/gear.py`; keep
   the two in step.
+- **What's missing**: an activity's `missing` (shoes, name, preset) is `push.gaps`, and
+  `?missing=` filters by the same rules in SQL (`activities.missing_clause`); change the two
+  together (`tests/test_activity_missing.py` checks they agree on every case listed there).
 - **Presets**: whether two names are the same preset is `presets.key` (spacing and case don't
   count); in SQL, `activities.workout_key()` applies the same rule to an activity (its
   `preset_name`, else its name). The rotation and preset totals both rely on it: change the two

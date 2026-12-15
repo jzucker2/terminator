@@ -486,6 +486,9 @@ async def test_a_login_retried_after_a_lost_answer(client, account, queue):
     body = {"code": code, "device": _device_body(client_id=install)["device"]}
     paired = _decoded(await client.post(f"{API}/auth/device-pair", json=body), DEVICE_TOKENS, 201)
     assert paired["device_id"] == first["device_id"]
+    # Its answer lost too: the same code, from the same install, logs it in again.
+    again = _decoded(await client.post(f"{API}/auth/device-pair", json=body), DEVICE_TOKENS, 201)
+    assert again["device_id"] == first["device_id"]
 
 
 async def test_logging_in_with_a_qr_code(client, account, queue):

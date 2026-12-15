@@ -37,7 +37,12 @@ which the app's next release adds with its gear settings (`GET/POST /injuries`,
 `POST /gear/{id}/refresh`; already in the contract test), with a `client_id` likewise
 ([Injuries](injuries.md#sending-one-again-safely)); a `client_id` in the device at login, so
 a retried login doesn't make a second device ([Phone app devices](accounts.md#phone-app-devices));
-and [samples](push-notifications.md#samples)
+the same QR code sent again by that install when its answer was lost
+([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)); `missing=` on
+`GET /activities` for a "needs doing" list beyond the app's cache
+([filters](api.md#reading-activities)); when the server last heard from Strava
+(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); and
+[samples](push-notifications.md#samples)
 of a run's, workout's or yoga session's notifications (`POST /devices/current/test-push` with a
 `kind`), to check its buttons.
 

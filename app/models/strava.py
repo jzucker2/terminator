@@ -93,6 +93,9 @@ class StravaAccount(UUIDPrimaryKey, Timestamps, table=True):
     # finishes). Both None when no full sync is unfinished.
     backfill_before: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     backfill_started_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # When a Strava webhook event for this athlete was last handled (an activity added,
+    # changed or deleted on Strava): None until one is (or without the webhook).
+    last_event_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class StravaAccountPublic(SQLModel):
@@ -100,7 +103,14 @@ class StravaAccountPublic(SQLModel):
     firstname: str | None
     lastname: str | None
     scope: str | None
+    # When the last completed sync began: everything Strava listed then is here.
     last_synced_at: datetime | None
+    # When the server last handled a webhook event from Strava for you (an activity added,
+    # changed or deleted there); null until one, and always without the webhook.
+    last_event_at: datetime | None = None
+    # Whether this server gets Strava's webhook events: new activities arrive within a minute
+    # or so; otherwise only with a sync.
+    webhook: bool = False
 
 
 class ActivityBase(SQLModel):

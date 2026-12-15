@@ -6,6 +6,8 @@ link (`pair_link`), which the phone app reads and sends to `POST /auth/device-pa
 device tokens as from `/auth/device-login`. A code works once, for `TTL_S`, and only while
 the user's logins are those of when it was made (`session_epoch`: "log out everywhere" and a
 new password end it). Only its hash is kept, in Redis; a new code replaces the user's last.
+A phone that sent its install's id (`client_id`) when it used a code can use it again for
+`RETRY_S` after, so a login whose answer was lost can be sent again (`redeem`).
 The link's format is the iOS app's contract: bump `LINK_VERSION` for a change that could
 break the app, and keep the docs in step.
 """
@@ -27,6 +29,9 @@ TTL_S = 5 * 60
 # Crockford's base32 (no I, L, O or U: nothing to misread when typed by hand).
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 GROUPS, GROUP_LEN = 3, 4  # XXXX-XXXX-XXXX: 60 bits
+# How long a used code still logs in the phone that used it (the same `client_id`): long
+# enough for the app to retry a login whose answer was lost.
+RETRY_S = 2 * 60
 PREFIX = "pairing:"
 
 
@@ -38,6 +43,14 @@ class Pairing:
 
 def _key(code: str) -> str:
     return PREFIX + "code:" + hashlib.sha256(normalize(code).encode()).hexdigest()
+
+
+def _used_key(code_key: str) -> str:
+    return PREFIX + "used:" + code_key.removeprefix(PREFIX + "code:")
+
+
+def _hashed(client_id: str) -> str:
+    return hashlib.sha256(client_id.encode()).hexdigest()
 
 
 def _user_key(user_id: uuid.UUID) -> str:
@@ -85,16 +98,21 @@ class Claim:
     session_epoch: int
 
 
-def redeem(redis: Redis, code: str) -> Claim | None:
+def redeem(redis: Redis, code: str, client_id: str | None = None) -> Claim | None:
     """Use a code up: whose it was and their logins' epoch then, or None if it's unknown,
     used, expired, or no longer the user's newest. Only the first of two at once gets it
-    (GETDEL)."""
+    (GETDEL).
+
+    With the phone's install id (`client_id`), the code is remembered as that phone's for
+    `RETRY_S` (only hashes kept): sent again with the same `client_id` within that time, it
+    gives the same claim again, so a login whose answer was lost can be retried. Anyone else
+    gets None, as for any used code."""
     if len(normalize(code)) != GROUPS * GROUP_LEN:
         return None
     key = _key(code)
     raw = redis.getdel(key)
     if raw is None:
-        return None
+        return _retried(redis, key, client_id)
     found = json.loads(raw)
     user_id = uuid.UUID(found["user_id"])
     # A newer code replaced it, even one made at the same moment, whose create didn't see it.
@@ -103,7 +121,23 @@ def redeem(redis: Redis, code: str) -> Claim | None:
     newest = redis.get(_user_key(user_id))
     if newest is None or _text(newest) != key:
         return None
+    if client_id:
+        used = {**found, "client": _hashed(client_id)}
+        redis.set(_used_key(key), json.dumps(used), ex=RETRY_S)
     return Claim(user_id=user_id, session_epoch=int(found["epoch"]))
+
+
+def _retried(redis: Redis, key: str, client_id: str | None) -> Claim | None:
+    """A used code sent again by the phone that used it (`redeem`), or None."""
+    if not client_id:
+        return None
+    raw = redis.get(_used_key(key))
+    if raw is None:
+        return None
+    used = json.loads(raw)
+    if not secrets.compare_digest(used["client"], _hashed(client_id)):
+        return None
+    return Claim(user_id=uuid.UUID(used["user_id"]), session_epoch=int(used["epoch"]))
 
 
 def qr_svg(link: str) -> Markup:

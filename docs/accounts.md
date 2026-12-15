@@ -215,5 +215,12 @@ app then sends the code with its device, as for `/auth/device-login`, to
 It gets the same answer as `/auth/device-login` (`201`: access and refresh tokens and a
 `device_id`), and from then on works as any device does. A wrong, used or expired code is
 `401`, an inactive account `403`, and too many wrong codes from one address `429` (they count
-with that address's failed logins, with `Retry-After`). Logins this way are counted in
+with that address's failed logins, with `Retry-After`).
+
+If the answer is lost (a timeout, a dropped connection), the app can send the same request
+again for 2 minutes after the code was used, as long as its device has a `client_id` (the
+install's own id, a random UUID the app keeps; see [Phone app devices](#phone-app-devices)): it
+gets the same device, logged in again. Only that phone can: the same code with another
+`client_id`, or none, is `401` as for any used code. The server keeps only hashes of the code
+and the `client_id`, for those 2 minutes, and logging out everywhere ends it as it ends a code. Logins this way are counted in
 `terminator_auth_logins_total{via="pairing"}` ([metrics](metrics.md)).

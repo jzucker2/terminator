@@ -1273,3 +1273,19 @@ async def test_a_sample_tries_both_of_a_runs_when_apns_cant_be_reached(
     assert len(fake_apns.requests) == 2
     assert _count(queue, "unavailable") == 1
     assert followups.send_test_push(str(user_id), str(device_id), "run") == "sent"
+
+
+async def test_a_sample_run_without_write_permission_still_offers_a_rename(
+    auth_headers, fake_apns, queue
+):
+    """No shoes to offer without `activity:write`, but a sample run is never `not_eligible`:
+    its rename is kept here (`rename_on_strava` false)."""
+    user_id = _setup(write=False, opted_in=False)
+    _add(user_id, 1, START, sport_type="Run", name="Tempo", gear_id="g2")
+    with sync_session() as s:
+        device_id = s.exec(select(Device.id).where(Device.push_token == TOKEN)).one()
+    assert followups.send_test_push(str(user_id), str(device_id), "run") == "sent"
+    (body,) = fake_apns.bodies()
+    assert body["aps"]["category"] == push.Category.run_rename.value
+    assert body["terminator"]["rename_on_strava"] is False
+    assert body["terminator"]["sample"] is True
