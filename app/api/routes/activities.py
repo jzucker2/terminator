@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
-from app.models import StravaActivity
 from app.models.conditions import ActivityConditions
 from app.models.job import DetailsBackfill, LookupQueued
 from app.models.strava import (
@@ -104,10 +103,12 @@ async def list_activities(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ActivityPage:
-    """Your synced activities, newest first. Reads the local database only."""
-    return await activities.list_activities(
+    """Your synced activities, newest first. Reads the local database only. Each says what it's
+    missing (`missing`), as a new activity's notification would."""
+    page = await activities.list_activities(
         session, user.id, limit=limit, offset=offset, filters=filters
     )
+    return await activities.with_missing(session, user, page)
 
 
 # /count and /totals are declared before /{activity_id}, which would otherwise try to parse
@@ -203,14 +204,14 @@ async def backfill_details(
     )
 
 
-@router.get("/{activity_id}", response_model=ActivityDetail)
+@router.get("/{activity_id}")
 async def get_activity(
     activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
-) -> StravaActivity:
+) -> ActivityDetail:
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    return activity
+    return await activities.detail(session, user, activity)
 
 
 @router.get("/{activity_id}/conditions")
@@ -228,10 +229,10 @@ async def get_conditions(
     return ActivityConditions(weather=weather, air_quality=air_quality)
 
 
-@router.post("/{activity_id}/fetch-details", response_model=ActivityDetail)
+@router.post("/{activity_id}/fetch-details")
 async def fetch_details(
     activity_id: uuid.UUID, session: SessionDep, user: CurrentUser, queue: QueueDep
-) -> StravaActivity:
+) -> ActivityDetail:
     """Get an activity's full details from Strava and store them. Syncs store summaries,
     which lack `calories_kcal`, `average_temp_c` and `perceived_exertion`, and in `raw` the
     description, private note, laps, splits, best efforts, segment efforts and photos. This
@@ -248,7 +249,7 @@ async def fetch_details(
         code, detail = strava.EDIT_ERROR_STATUS[error.code]
         raise HTTPException(code, detail) from None
     await session.refresh(activity)
-    return activity
+    return await activities.detail(session, user, activity)
 
 
 @router.post("/{activity_id}/details-job", status_code=status.HTTP_202_ACCEPTED)
@@ -276,10 +277,10 @@ async def queue_details(
     )
 
 
-@router.post("/{activity_id}/rename", response_model=ActivityDetail)
+@router.post("/{activity_id}/rename")
 async def rename_activity(
     activity_id: uuid.UUID, body: ActivityRename, session: SessionDep, user: CurrentUser
-) -> StravaActivity:
+) -> ActivityDetail:
     """Rename an activity, on Strava and here (`strava: true`, the default) or here only.
 
     On Strava it also adds `Updated by terminator v<version>` to the end of the description
@@ -320,17 +321,17 @@ async def rename_activity(
             code, detail = strava.EDIT_ERROR_STATUS[error.code]
             raise HTTPException(code, detail) from None
     await session.refresh(activity)
-    return activity
+    return await activities.detail(session, user, activity)
 
 
-@router.patch("/{activity_id}", response_model=ActivityDetail)
+@router.patch("/{activity_id}")
 async def edit_activity(
     activity_id: uuid.UUID,
     body: ActivityEdit,
     session: SessionDep,
     user: CurrentUser,
     queue: QueueDep,
-) -> StravaActivity:
+) -> ActivityDetail:
     """Change an activity on Strava: sport type, gear, description, commute or trainer.
     Leave out what you don't change. (Rename with `POST /{activity_id}/rename`.)
 
@@ -373,4 +374,4 @@ async def edit_activity(
     if moved:  # both gear's distances changed on Strava: fetch them again, in jobs
         await run_in_threadpool(followups.queue_gear, user.id, moved, queue)
     await session.refresh(activity)
-    return activity
+    return await activities.detail(session, user, activity)

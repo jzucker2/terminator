@@ -30,8 +30,10 @@ Server work that features on the app's roadmap wait for.
   and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
   app mostly, with this for what changes without a release.
 - [ ] **A Home summary in one request**: for the app's Home tab, today's steps, the week's
-  activities and totals, and what needs doing (a run without shoes, an unnamed workout). To decide
-  with the app: what the server works out and what the app takes from its cache.
+  activities and totals, and what needs doing (each activity's `missing` already says it). To
+  decide with the app: what the server works out and what the app takes from its cache.
+- [ ] **A `missing` filter**: `GET /activities?missing=shoes`, for a "needs doing" list longer
+  than the app's cache ([#56](https://github.com/jzucker2/terminator/issues/56)).
 - [ ] **Changes since a time**: let the app pull only what changed since its last pull
   (activities and measurements updated since a time, and what was deleted) rather than the newest
   few hundred each time. Deletions need a record of what went (tombstones, kept for a while),
@@ -117,13 +119,17 @@ other job under a minute, so CI takes as long as the tests; locally `make check`
 8. Caching wouldn't help: uv's downloads are cached in every job that installs dependencies,
 and the image build uses GitHub's build cache. Running tests in parallel would.
 
-- [ ] **Find the slowest tests**: one run with `pytest --durations=30`, changing nothing, to see
-  where the time goes (the Google Cloud script tests each start bash against the fake gcloud)
-  and whether some are cheap to speed up. Do this first: it decides between the two below.
-- [ ] **Splitting the test job across CI runners** (2 to 4, each with its own Postgres): cuts
-  CI's time roughly by the number of runners, with no change to the tests.
-- [ ] **Running tests in parallel with pytest-xdist**, in CI and locally (`make check`): each
-  worker needs a database of its own, since tests truncate the tables after each one.
+- [ ] **The Google Cloud script tests on their own, in parallel**: they're 140 of about 1,500
+  tests but over half the time (6 of 10¾ minutes locally), each starting bash and the fake
+  gcloud (a Python process per call), and none uses Postgres. Run in a CI job of their own,
+  beside the rest, and with pytest-xdist there (no database, so no per-worker one needed);
+  `make check` could do the same. Then the test job is about 4½ minutes, set by the rest.
+- [ ] **Fewer runs in the slowest script test**: `test_a_long_refusal_is_shortened_after_the_token_is_hidden`
+  (30 seconds) runs the webhook script 20 times, a padding each; the paddings where the cut
+  falls inside the token would do.
+- [ ] **Splitting the rest across CI runners, or pytest-xdist for them**, only if the test job
+  is still too slow after the above: each runner or worker needs its own database, since tests
+  truncate the tables after each one.
 
 - [ ] **Name tidying cases shared with the iOS app**: the app ports `names.tidy` (its
   `ActivityName`), and the two drifted once (a flag with a variation selector, fixed in the
@@ -152,6 +158,14 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Finding the slowest tests** (0.47.0): a run with `--durations`, changing nothing. All
+  40 slowest are the Google Cloud script tests (140 tests, 6 of 10¾ minutes), so they come first
+  in "CI and tests" above.
+- [x] **What each activity is missing** (0.47.0): `missing` on `GET /activities` and
+  `GET /activities/{id}` (`shoes`, `name`, `preset`), by the rules of a new activity's
+  notification (`push.gaps`), with one query for the user's default gear per page; for the iOS
+  app's Home tab ([API](api.md#reading-activities);
+  [#56](https://github.com/jzucker2/terminator/issues/56)).
 - [x] **The iOS app's 0.4.0** (0.47.0, the app's 0.4.0): the app reads `GET /client-config` on
   each refresh as defaults for its feature switches (a phone's own settings still win), sends
   `push_payload_version` (2) with its device at login, pairing and each launch, and tidies names

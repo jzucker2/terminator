@@ -22,7 +22,7 @@ Paths are under `/api/v1` unless they start with `/version`.
 | About and bug reports | `GET /version`, no login needed |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
 | Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
-| Activities | `GET /activities?limit=&offset=`, `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
+| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing"; once the app reads it), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
 | Gear | `GET /gear`, to pick an activity's gear |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |

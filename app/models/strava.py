@@ -342,6 +342,12 @@ class ActivityPublic(ActivityBase):
         been renamed; a local rename counts."""
         return is_generic_name(self.local_name or self.name)
 
+    # What it's missing, as a new activity's notification would say (`terminator.missing`):
+    # a run `shoes` (none, or the default ones) and `name` (still Strava's), a workout `preset`,
+    # yoga `name`; [] for anything else, or once it has them. The API fills it in; webhooks
+    # leave it out.
+    missing: list[str] = Field(default_factory=list)
+
 
 class ActivityDetail(ActivityPublic):
     """One activity, with Strava's full stored payload."""

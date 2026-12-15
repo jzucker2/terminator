@@ -272,7 +272,10 @@ def activity_data(session: Session, activity: StravaActivity) -> dict[str, Any]:
         select(ActivityAirQuality).where(ActivityAirQuality.activity_id == activity.id)
     ).first()
     return {
-        "activity": ActivityPublic.model_validate(activity).model_dump(mode="json"),
+        # `missing` is the API's (worked out per request), never sent on.
+        "activity": ActivityPublic.model_validate(activity).model_dump(
+            mode="json", exclude={"missing"}
+        ),
         "weather": WeatherPublic.model_validate(weather).model_dump(mode="json")
         if weather
         else None,

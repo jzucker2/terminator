@@ -93,6 +93,8 @@ ACTIVITY = {  # ActivityDTO
     "trainer": Opt(bool),
     "attribution": Opt(str),
     "generic_name": Opt(bool),
+    # What it's missing (#56), for the app's Home tab; read as optional, so older servers work.
+    "missing": Opt([str]),
 }
 GEAR = {  # GearDTO
     "strava_id": str,
@@ -489,6 +491,7 @@ async def test_activities_and_renaming(client, account, fake):
     assert first["id"] == str(garmin) and first["strava_id"] == 3
     assert first["attribution"] == "Garmin Forerunner 265"  # Garmin's, wherever it's shown
     assert first["generic_name"] is True and first["gear_id"] == "g1"
+    assert first["missing"] == ["shoes", "name"]  # Strava's primary shoes (the default), its name
     rest = _decoded(await client.get(f"{API}/activities?limit=2&offset=2", headers=headers), PAGE)
     assert [a["strava_id"] for a in rest["items"]] == [1]
 

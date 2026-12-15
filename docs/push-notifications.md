@@ -103,6 +103,9 @@ them.
 
 ## What each sport gets
 
+The same rules say what each activity is missing in the API (`missing` on `GET /activities`,
+[API](api.md#reading-activities)), whether or not it got a notification.
+
 | Sport types | Notification | Offers | Sent when |
 | --- | --- | --- | --- |
 | Run, TrailRun, VirtualRun | Shoes (`terminator.run.shoes`) | Its shoes (your active running gear, the default first) | It has no shoes, or your default ones (Strava's primary, which Strava puts on by itself, or the default you set here) |
