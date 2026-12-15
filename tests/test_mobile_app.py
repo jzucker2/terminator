@@ -1,0 +1,765 @@
+"""The iOS app's contract (https://github.com/jzucker2/terminator-iOS): every request the app
+makes, sent as it sends it, and every answer checked against what it decodes.
+
+The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `Support/PushPayload.swift`,
+`API/JSONCoding.swift`): a field the app requires must be there and not null, with the JSON type
+Swift decodes; an optional one (`String?`) may be null or missing. Renaming or retyping a field
+here breaks the app, so a failure in this module means the app needs changing too (or the server
+change needs rethinking). Keep the shapes in step with the app's DTOs.
+"""
+
+import re
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlmodel import select
+
+from app.core.db import sync_session
+from app.core.security import encrypt
+from app.models import StravaAccount, StravaActivity, StravaGear, User
+from app.services import apns, presets, push, strava
+from app.worker import followups
+from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
+from tests.test_activities import _add, _user_id
+from tests.test_conditions import NOW
+from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
+
+API = "/api/v1"
+EMAIL = "runner@example.com"
+PASSWORD = "hunter2hunter2"
+NEW_TOKEN = "ef" * 32
+PRESET = presets.DEFAULT_PRESETS["Workout"][0]
+
+# --- What the app decodes --------------------------------------------------------------------
+
+UUID, DATE, DAY = "uuid", "date", "day"
+
+
+class Opt:
+    """`T?` in Swift: null or missing is fine."""
+
+    def __init__(self, kind: Any) -> None:
+        self.kind = kind
+
+
+TOKENS = {"access_token": str, "refresh_token": str}  # TokenPair
+DEVICE_TOKENS = {**TOKENS, "device_id": UUID}  # DeviceTokens
+VERSION = {"version": str}  # ServerVersion
+JOB = {"job_id": str, "status": str, "already_queued": bool}  # JobAccepted
+USER = {  # UserDTO
+    "id": UUID,
+    "email": str,
+    "full_name": Opt(str),
+    "units": str,
+    "week_start": str,
+    "time_format": str,
+    "notify_new_activities": bool,
+    "notify_always": bool,
+    "daily_step_goal": Opt(int),
+}
+DEVICE = {  # DeviceDTO
+    "id": UUID,
+    "name": str,
+    "platform": str,
+    "app_version": Opt(str),
+    "has_push_token": bool,
+    "push_sandbox": bool,
+    "created_at": DATE,
+    "last_seen_at": DATE,
+    "current": bool,
+}
+ACTIVITY = {  # ActivityDTO
+    "id": UUID,
+    "strava_id": int,
+    "name": Opt(str),
+    "local_name": Opt(str),
+    "preset_name": Opt(str),
+    "sport_type": Opt(str),
+    "start_date": Opt(DATE),
+    "distance_m": Opt(float),
+    "moving_time_s": Opt(int),
+    "elapsed_time_s": Opt(int),
+    "total_elevation_gain_m": Opt(float),
+    "average_heartrate": Opt(float),
+    "gear_id": Opt(str),
+    "attribution": Opt(str),
+    "generic_name": Opt(bool),
+}
+PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
+MEASUREMENT = {  # MeasurementDTO
+    "id": UUID,
+    "kind": str,
+    "value": float,
+    "unit": str,
+    "measured_at": DATE,
+    "source": str,
+    "source_name": Opt(str),
+    "sample_id": Opt(str),
+}
+DAY_TOTALS = {  # DayDTO
+    "day": DAY,
+    "steps": Opt(int),
+    "running_steps": Opt(int),
+    "walking_steps": Opt(int),
+    "walking_running_distance_m": Opt(float),
+    "flights_climbed": Opt(int),
+    "active_energy_kcal": Opt(float),
+}
+REFUSED = {"index": int, "error": str}
+UPLOAD_RESULT = {  # HealthUploadResult
+    "stored": int,
+    "updated": int,
+    "unchanged": int,
+    "deleted": int,
+    "refused": [REFUSED],
+    "daily": {"stored": int, "updated": int, "unchanged": int, "refused": [REFUSED]},
+}
+PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
+    "v": Opt(int),
+    "event": Opt(str),
+    "activity_id": Opt(UUID),
+    "sport_type": Opt(str),
+    "missing": Opt([str]),
+    "rename_on_strava": Opt(bool),
+    "shoes": Opt([{"id": str, "name": str, "current": bool}]),
+    "presets": Opt([str]),
+    "rename": Opt(bool),
+}
+# FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
+ERROR = {"detail": str}
+VALIDATION_ERROR = {"detail": [{"msg": str}]}
+
+
+def _server_date(raw: str) -> bool:
+    """`ServerDate.parse`: an ISO 8601 date and time. The server always sends an offset."""
+    try:
+        return "T" in raw and datetime.fromisoformat(raw).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _check(value: Any, kind: Any, where: str = "$") -> None:
+    """Fails unless `value` decodes as the app's `kind` would."""
+    if isinstance(kind, Opt):
+        if value is not None:
+            _check(value, kind.kind, where)
+        return
+    assert value is not None, f"{where}: null, but the app requires it"
+    if isinstance(kind, dict):
+        assert isinstance(value, dict), f"{where}: {value!r} isn't an object"
+        for key, inner in kind.items():
+            if key not in value:
+                assert isinstance(inner, Opt), f"{where}.{key}: missing, but the app requires it"
+                continue
+            _check(value[key], inner, f"{where}.{key}")
+    elif isinstance(kind, list):
+        assert isinstance(value, list), f"{where}: {value!r} isn't a list"
+        for i, item in enumerate(value):
+            _check(item, kind[0], f"{where}[{i}]")
+    elif kind is bool:
+        assert type(value) is bool, f"{where}: {value!r} isn't a Bool"
+    elif kind is int:
+        assert type(value) is int, f"{where}: {value!r} isn't an Int"
+    elif kind is float:  # Swift's Double takes an integer too
+        assert type(value) in (int, float), f"{where}: {value!r} isn't a Double"
+    elif kind is str:
+        assert isinstance(value, str), f"{where}: {value!r} isn't a String"
+    elif kind == UUID:
+        assert isinstance(value, str), f"{where}: {value!r} isn't a UUID"
+        uuid.UUID(value)
+    elif kind == DATE:
+        assert isinstance(value, str) and _server_date(value), f"{where}: {value!r} isn't a date"
+    elif kind == DAY:  # DayKey: yyyy-MM-dd
+        assert isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value), where
+    else:
+        raise AssertionError(f"unknown kind {kind!r}")
+
+
+def _decoded(response, kind: Any, status: int = 200) -> Any:
+    assert response.status_code == status, response.text
+    body = response.json()
+    _check(body, kind)
+    return body
+
+
+def test_the_checks_catch_what_would_break_the_app():
+    for bad in (
+        {"version": None},  # null where required
+        {},  # missing where required
+        {"version": 1},  # a number for a String
+    ):
+        with pytest.raises(AssertionError):
+            _check(bad, VERSION)
+    with pytest.raises(AssertionError):
+        _check({**dict.fromkeys(JOB, 0), "job_id": "j", "status": "queued"}, JOB)  # 0 for a Bool
+    with pytest.raises(AssertionError):
+        _check({"day": "2026-12-07", "steps": 1.5}, DAY_TOTALS)  # a fraction for an Int
+    with pytest.raises(AssertionError):
+        _check({"measured_at": "2026-12-07"}, {"measured_at": DATE})  # a day for a date
+    _check({"day": "2026-12-07", "steps": None}, DAY_TOTALS)  # null or missing optionals
+    _check({"value": 3}, {"value": float})  # a Double from an integer
+
+
+# --- Helpers ---------------------------------------------------------------------------------
+
+
+def _bearer(body: dict) -> dict[str, str]:
+    return {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def _device_body(**device: Any) -> dict:
+    """DeviceLoginRequest, as the app encodes it (keys sorted; nil fields left out)."""
+    return {
+        "device": {
+            "app_version": "1.0 (12)",
+            "name": "Ada's iPhone",
+            "platform": "ios",
+            "push_sandbox": True,
+            "push_token": TOKEN,
+            **device,
+        },
+        "email": EMAIL,
+        "password": PASSWORD,
+    }
+
+
+async def _log_in(client, **device: Any) -> dict:
+    r = await client.post(f"{API}/auth/device-login", json=_device_body(**device))
+    return _decoded(r, DEVICE_TOKENS, 201)
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeStrava:
+    f = FakeStrava()
+    monkeypatch.setattr(strava, "new_client", f)
+    return f
+
+
+@pytest.fixture
+async def account(client, fake) -> uuid.UUID:
+    """A user (signed up as on the web) with Strava linked, write permission and two shoes."""
+    r = await client.post(f"{API}/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    assert r.status_code == 201, r.text
+    user_id = _user_id()
+    with sync_session() as s:
+        s.add(
+            StravaAccount(
+                user_id=user_id,
+                athlete_id=ATHLETE_ID,
+                scope="read,activity:read_all,activity:write",
+                access_token_enc=encrypt("a"),
+                refresh_token_enc=encrypt("r"),
+                expires_at=datetime(2100, 1, 1, tzinfo=NOW.tzinfo),
+            )
+        )
+        for gear_id, name, primary in (("g1", "Pegasus 41", True), ("g2", "Vaporfly 3", False)):
+            s.add(
+                StravaGear(
+                    user_id=user_id,
+                    athlete_id=ATHLETE_ID,
+                    strava_id=gear_id,
+                    kind="shoe",
+                    name=name,
+                    primary=primary,
+                    fetched_at=NOW,
+                )
+            )
+        s.commit()
+    return user_id
+
+
+def _activity(activity_id: uuid.UUID | str) -> StravaActivity:
+    with sync_session() as s:
+        return s.get(StravaActivity, uuid.UUID(str(activity_id)))
+
+
+# --- A session, in the app's order ----------------------------------------------------------
+
+
+async def test_version_needs_no_login(client):
+    """About and bug reports, from the login screen too: outside /api/v1."""
+    _decoded(await client.get("/version"), VERSION)
+
+
+async def test_logging_in_and_the_settings_screen(client, account):
+    tokens = await _log_in(client)
+    headers = _bearer(tokens)
+
+    me = _decoded(await client.get(f"{API}/users/me", headers=headers), USER)
+    assert me["email"] == EMAIL and me["notify_new_activities"] is False
+
+    # PreferencesUpdate sends only what changed; 0 removes the step goal.
+    update = {"daily_step_goal": 8000, "notify_new_activities": True, "units": "imperial"}
+    r = await client.patch(f"{API}/users/me/preferences", json=update, headers=headers)
+    me = _decoded(r, USER)
+    assert (me["daily_step_goal"], me["notify_new_activities"], me["units"]) == (
+        8000,
+        True,
+        "imperial",
+    )
+    r = await client.patch(
+        f"{API}/users/me/preferences",
+        json={"daily_step_goal": 0, "notify_always": True},
+        headers=headers,
+    )
+    me = _decoded(r, USER)
+    assert me["daily_step_goal"] is None and me["notify_always"] is True
+    assert me["units"] == "imperial"  # left out, so kept
+
+    # Devices: this phone, current, sandbox as it said.
+    (device,) = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
+    assert device["id"] == tokens["device_id"]
+    assert (device["current"], device["has_push_token"], device["push_sandbox"]) == (
+        True,
+        True,
+        True,
+    )
+    assert device["app_version"] == "1.0 (12)" and "push_token" not in device
+
+    # On each launch: a new token and version (DeviceUpdate leaves nil fields out).
+    r = await client.patch(
+        f"{API}/devices/current",
+        json={"app_version": "1.1 (13)", "push_sandbox": False, "push_token": NEW_TOKEN},
+        headers=headers,
+    )
+    device = _decoded(r, DEVICE)
+    assert (device["app_version"], device["push_sandbox"], device["name"]) == (
+        "1.1 (13)",
+        False,
+        "Ada's iPhone",
+    )
+    # Notifications turned off on the phone: clearPushToken sends null.
+    r = await client.patch(f"{API}/devices/current", json={"push_token": None}, headers=headers)
+    assert _decoded(r, DEVICE)["has_push_token"] is False
+    # A test notification now has nowhere to go: 409, with a detail the app shows.
+    r = await client.post(f"{API}/devices/current/test-push", headers=headers)
+    assert _decoded(r, ERROR, 409)["detail"]
+
+
+async def test_a_test_notification(client, account, fake_apns):
+    headers = _bearer(await _log_in(client))
+    job = _decoded(await client.post(f"{API}/devices/current/test-push", headers=headers), JOB, 202)
+    (request,) = fake_apns.requests
+    assert str(request.url) == f"{apns.SANDBOX}/3/device/{TOKEN}"  # push_sandbox: true
+    r = await client.get(f"{API}/jobs/{job['job_id']}", headers=headers)
+    assert r.json()["result"] == "sent"
+
+
+async def test_an_expired_login_is_refreshed(client, account):
+    """APIClient: a 401 refreshes once, saves both new tokens, and retries."""
+    tokens = await _log_in(client)
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    fresh = _decoded(r, TOKENS)
+    (device,) = (await client.get(f"{API}/devices", headers=_bearer(fresh))).json()
+    assert device["current"] is True  # still this phone's login
+
+    # A refused refresh token is a 401, which logs the app out.
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": "not-a-token"})
+    assert r.status_code == 401
+    r = await client.get(f"{API}/users/me", headers={"Authorization": "Bearer not-a-token"})
+    assert r.status_code == 401
+
+
+async def test_a_wrong_password_and_a_bad_request(client, account):
+    body = _device_body()
+    body["password"] = "wrong-password"
+    r = await client.post(f"{API}/auth/device-login", json=body)
+    assert _decoded(r, ERROR, 401)["detail"]
+    body = _device_body(platform="android")
+    r = await client.post(f"{API}/auth/device-login", json=body)
+    assert _decoded(r, VALIDATION_ERROR, 422)["detail"][0]["msg"]
+
+
+async def test_activities_and_renaming(client, account, fake):
+    user_id = account
+    garmin = _add(
+        user_id,
+        3,
+        START,
+        name="Morning Run",
+        moving_time_s=1500,
+        elapsed_time_s=1600,
+        total_elevation_gain_m=42.5,
+        average_heartrate=151.2,
+        gear_id="g1",
+        device_name="Garmin Forerunner 265",
+    )
+    workout = _add(user_id, 2, START - timedelta(hours=1), sport_type="Workout", name="Workout")
+    _add(user_id, 1, None, name=None, sport_type=None, distance_m=None)  # nearly empty
+    headers = _bearer(await _log_in(client))
+
+    # Paged as the app pages, newest first.
+    page = _decoded(await client.get(f"{API}/activities?limit=2&offset=0", headers=headers), PAGE)
+    assert (page["total"], page["limit"], page["offset"], len(page["items"])) == (3, 2, 0, 2)
+    first = page["items"][0]
+    assert first["id"] == str(garmin) and first["strava_id"] == 3
+    assert first["attribution"] == "Garmin Forerunner 265"  # Garmin's, wherever it's shown
+    assert first["generic_name"] is True and first["gear_id"] == "g1"
+    rest = _decoded(await client.get(f"{API}/activities?limit=2&offset=2", headers=headers), PAGE)
+    assert [a["strava_id"] for a in rest["items"]] == [1]
+
+    # Renamed here only: Strava isn't called.
+    r = await client.post(
+        f"{API}/activities/{str(garmin).lower()}/rename",
+        json={"name": "Tempo", "preset": False, "strava": False},
+        headers=headers,
+    )
+    renamed = _decoded(r, ACTIVITY)
+    assert (renamed["local_name"], renamed["name"], renamed["generic_name"]) == (
+        "Tempo",
+        "Morning Run",
+        False,
+    )
+    assert not [c for c in fake.calls if c[0] == "update_activity"]
+
+    # On Strava too: Strava's answer is stored.
+    r = await client.post(
+        f"{API}/activities/{garmin}/rename",
+        json={"name": "Long Run", "preset": False, "strava": True},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["name"] == "Long Run"
+    (update,) = [c[1] for c in fake.calls if c[0] == "update_activity"]
+    assert update["id"] == 3 and update["name"] == "Long Run"
+
+    # A workout renamed with one of the presets is linked to it.
+    r = await client.post(
+        f"{API}/activities/{workout}/rename",
+        json={"name": PRESET, "preset": True, "strava": False},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["preset_name"] == PRESET
+    # A preset that isn't one is refused, and changes nothing.
+    r = await client.post(
+        f"{API}/activities/{workout}/rename",
+        json={"name": "Not a preset", "preset": True, "strava": False},
+        headers=headers,
+    )
+    assert _decoded(r, ERROR, 422)["detail"]
+    assert _activity(workout).preset_name == PRESET
+
+
+async def test_renaming_on_strava_without_write_permission_is_refused(client, account, fake):
+    with sync_session() as s:
+        linked = s.exec(select(StravaAccount)).one()
+        linked.scope = "read,activity:read_all"
+        s.add(linked)
+        s.commit()
+    activity_id = _add(account, 3, START, name="Morning Run")
+    headers = _bearer(await _log_in(client))
+    r = await client.post(
+        f"{API}/activities/{activity_id}/rename",
+        json={"name": "Tempo", "preset": False, "strava": True},
+        headers=headers,
+    )
+    assert _decoded(r, ERROR, 403)["detail"]  # permanent: the app drops the queued change
+    assert _activity(activity_id).name == "Morning Run"
+
+
+async def test_apple_health_upload_and_screens(client, account):
+    headers = _bearer(await _log_in(client))
+    # HealthUpload as HealthSyncService builds it: stored units, dates as `.iso8601` (no
+    # fraction, Z), days as yyyy-MM-dd, running steps 0 on a day without a run.
+    upload = {
+        "daily": [
+            {"date": "2026-12-06", "type": "steps", "unit": "count", "value": 9000.0},
+            {"date": "2026-12-06", "type": "running_steps", "unit": "count", "value": 0.0},
+            {"date": "2026-12-07", "type": "steps", "unit": "count", "value": 12000.0},
+            {"date": "2026-12-07", "type": "running_steps", "unit": "count", "value": 5000.0},
+            {"date": "2026-12-07", "type": "walking_running_distance", "unit": "m", "value": 8e3},
+            {"date": "2026-12-07", "type": "flights_climbed", "unit": "count", "value": 4.0},
+            {"date": "2026-12-07", "type": "active_energy", "unit": "kcal", "value": 612.5},
+        ],
+        "deleted": [],
+        "samples": [
+            {
+                "date": "2026-12-07T07:30:00Z",
+                "id": "7E1C0B8A-0000-4000-8000-000000000001",
+                "source_name": "Withings",
+                "type": "weight",
+                "unit": "kg",
+                "value": 81.5,
+            },
+            {
+                "date": "2026-12-07T07:30:00Z",
+                "id": "7E1C0B8A-0000-4000-8000-000000000002",
+                "source_name": "Withings",
+                "type": "body_fat",
+                "unit": "fraction",  # HealthKit's percent unit gives 0 to 1
+                "value": 0.182,
+            },
+            {
+                "date": "2026-12-07T07:30:00Z",
+                "id": "7E1C0B8A-0000-4000-8000-000000000003",
+                "type": "bmi",
+                "unit": "count",
+                "value": 24.1,
+            },
+            {
+                "date": "2026-12-01T07:30:00Z",
+                "id": "7E1C0B8A-0000-4000-8000-000000000004",
+                "type": "waist",
+                "unit": "m",
+                "value": 0.84,
+            },
+        ],
+    }
+    result = _decoded(
+        await client.post(f"{API}/apple-health/samples", json=upload, headers=headers),
+        UPLOAD_RESULT,
+    )
+    assert (result["stored"], result["refused"], result["daily"]["stored"]) == (4, [], 7)
+
+    # Sent again (a retry after the answer was lost): nothing new.
+    again = (await client.post(f"{API}/apple-health/samples", json=upload, headers=headers)).json()
+    assert (again["unchanged"], again["daily"]["unchanged"]) == (4, 7)
+
+    # Deleted in Health, and a sample the server can't take, refused alone.
+    upload = {
+        "daily": [],
+        "deleted": ["7E1C0B8A-0000-4000-8000-000000000004"],
+        "samples": [{"date": "2026-12-07T08:00:00Z", "type": "weight", "unit": "kg", "value": -1}],
+    }
+    result = _decoded(
+        await client.post(f"{API}/apple-health/samples", json=upload, headers=headers),
+        UPLOAD_RESULT,
+    )
+    assert result["deleted"] == 1 and [r["index"] for r in result["refused"]] == [0]
+
+    # The Health screen.
+    rows = _decoded(
+        await client.get(f"{API}/apple-health/measurements?limit=100", headers=headers),
+        [MEASUREMENT],
+    )
+    by_kind = {m["kind"]: m for m in rows}
+    assert set(by_kind) == {"weight", "body_fat", "bmi"}
+    assert (by_kind["body_fat"]["value"], by_kind["body_fat"]["unit"]) == (0.182, "fraction")
+    assert by_kind["weight"]["sample_id"] == "7E1C0B8A-0000-4000-8000-000000000001"
+    assert by_kind["weight"]["source"] == "health"
+    days = _decoded(
+        await client.get(f"{API}/apple-health/daily?limit=30", headers=headers), [DAY_TOTALS]
+    )
+    assert [d["day"] for d in days] == ["2026-12-07", "2026-12-06"]
+    assert (days[0]["steps"], days[0]["running_steps"], days[0]["walking_steps"]) == (
+        12000,
+        5000,
+        7000,
+    )
+    assert days[1]["walking_steps"] == 9000  # 0 running steps sent, so walking is worked out
+
+    # One added by hand (MeasurementCreate: no client_id yet), and deleting.
+    r = await client.post(
+        f"{API}/apple-health/measurements",
+        json={"kind": "weight", "measured_at": "2026-12-07T19:00:00Z", "unit": "lb", "value": 180},
+        headers=headers,
+    )
+    added = _decoded(r, MEASUREMENT, 201)
+    assert (added["unit"], added["source"]) == ("kg", "manual")
+    assert added["value"] == pytest.approx(180 * 0.45359237)
+    r = await client.delete(
+        f"{API}/apple-health/measurements/{added['id'].lower()}", headers=headers
+    )
+    assert r.status_code == 204
+    r = await client.delete(f"{API}/apple-health/daily/2026-12-06", headers=headers)
+    assert r.status_code == 204
+    days = (await client.get(f"{API}/apple-health/daily?limit=30", headers=headers)).json()
+    assert [d["day"] for d in days] == ["2026-12-07"]
+
+
+async def test_an_upload_of_the_apps_largest_batch(client, account):
+    """HealthUploadBatcher splits at 1000 of each: the server takes exactly that, no more."""
+    headers = _bearer(await _log_in(client))
+    samples = [
+        {
+            "date": "2026-12-07T07:30:00Z",
+            "id": f"S-{i}",
+            "type": "weight",
+            "unit": "kg",
+            "value": 80,
+        }
+        for i in range(1001)
+    ]
+    r = await client.post(
+        f"{API}/apple-health/samples",
+        json={"daily": [], "deleted": [], "samples": samples[:1000]},
+        headers=headers,
+    )
+    assert _decoded(r, UPLOAD_RESULT)["stored"] == 1000
+    r = await client.post(
+        f"{API}/apple-health/samples",
+        json={"daily": [], "deleted": [], "samples": samples},
+        headers=headers,
+    )
+    assert r.status_code == 422
+
+
+async def test_devices_and_logging_out(client, account):
+    phone = await _log_in(client)
+    ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN)
+    headers = _bearer(phone)
+    devices = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
+    assert sorted((d["name"], d["current"]) for d in devices) == [
+        ("Ada's iPad", False),
+        ("Ada's iPhone", True),
+    ]
+
+    # Removing the iPad from the phone (the id lowercased, as the app sends it) logs it out.
+    r = await client.delete(f"{API}/devices/{ipad['device_id'].lower()}", headers=headers)
+    assert r.status_code == 204
+    assert (await client.get(f"{API}/users/me", headers=_bearer(ipad))).status_code == 401
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": ipad["refresh_token"]})
+    assert r.status_code == 401
+
+    # Log out (this phone): its tokens stop working.
+    r = await client.delete(f"{API}/devices/current", headers=headers)
+    assert r.status_code == 204
+    assert (await client.get(f"{API}/users/me", headers=headers)).status_code == 401
+
+    # Log out everywhere: every login, this one included.
+    first, second = await _log_in(client), await _log_in(client, push_token=NEW_TOKEN)
+    r = await client.post(f"{API}/auth/logout-all", headers=_bearer(first))
+    assert r.status_code == 204
+    for tokens in (first, second):
+        assert (await client.get(f"{API}/users/me", headers=_bearer(tokens))).status_code == 401
+
+
+async def test_deleting_the_account(client, account, fake):
+    headers = _bearer(await _log_in(client))
+    r = await client.request(
+        "DELETE", f"{API}/users/me", json={"password": "wrong-password"}, headers=headers
+    )
+    assert _decoded(r, ERROR, 403)["detail"]
+    r = await client.request(
+        "DELETE", f"{API}/users/me", json={"password": PASSWORD}, headers=headers
+    )
+    assert r.status_code == 204
+    assert ("deauthorize", "a") in fake.calls  # access revoked at Strava first
+    with sync_session() as s:
+        assert s.exec(select(User)).all() == []
+    assert (await client.get(f"{API}/users/me", headers=headers)).status_code == 401
+
+
+# --- Notifications and their actions ---------------------------------------------------------
+
+
+def _new(user_id: uuid.UUID, strava_id: int, **extra: Any) -> uuid.UUID:
+    activity_id = _add(user_id, strava_id, START, **extra)
+    followups.new_activities(user_id, [activity_id])
+    return activity_id
+
+
+async def _opted_in(client) -> dict[str, str]:
+    """Logged in on the phone, with notifications turned on in the app's settings."""
+    headers = _bearer(await _log_in(client))
+    r = await client.patch(
+        f"{API}/users/me/preferences", json={"notify_new_activities": True}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    return headers
+
+
+def _payloads(fake_apns) -> list[tuple[str, dict]]:
+    """Each notification's category and `terminator` part, checked as the app decodes them."""
+    found = []
+    for body in fake_apns.bodies():
+        _check(body["terminator"], PUSH_PAYLOAD)
+        assert body["terminator"]["v"] == push.PAYLOAD_VERSION
+        assert body["aps"]["category"] in {c.value for c in push.Category}
+        found.append((body["aps"]["category"], body["terminator"]))
+    fake_apns.requests.clear()
+    return found
+
+
+async def test_a_new_runs_two_notifications_and_their_actions(
+    client,
+    account,
+    fake,
+    fake_apns,
+):
+    headers = await _opted_in(client)
+    # As Strava sends a new run: its name, and the primary shoes it put on by itself (which
+    # count as missing, but are the run's current ones).
+    garmin = {"name": "Morning Run", "device_name": "Garmin Forerunner 265", "gear_id": "g1"}
+    fake.activities = [make_activity(3, **garmin)]
+    run = _new(account, 3, **garmin)
+
+    (shoes_category, shoes), (rename_category, rename) = _payloads(fake_apns)
+    assert (shoes_category, rename_category) == ("terminator.run.shoes", "terminator.run.rename")
+    for payload in (shoes, rename):
+        assert payload["activity_id"] == str(run) and payload["rename_on_strava"] is True
+        assert payload["missing"] == ["shoes", "name"]
+    assert [(s["id"], s["current"]) for s in shoes["shoes"]] == [("g1", True), ("g2", False)]
+    assert rename["rename"] is True
+
+    # The shoes action (`shoes:<id>`): PATCH the activity's gear.
+    r = await client.patch(
+        f"{API}/activities/{shoes['activity_id']}", json={"gear_id": "g2"}, headers=headers
+    )
+    assert _decoded(r, ACTIVITY)["gear_id"] == "g2"
+    # The rename action: the typed name, on Strava as the payload says.
+    r = await client.post(
+        f"{API}/activities/{rename['activity_id']}/rename",
+        json={"name": "Hill repeats", "strava": rename["rename_on_strava"]},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["name"] == "Hill repeats"
+    edits = [c[1] for c in fake.calls if c[0] == "update_activity"]
+    assert [e.get("gear_id") for e in edits] == ["g2", None]
+    assert edits[1]["name"] == "Hill repeats"
+    stored = _activity(run)
+    assert (stored.gear_id, stored.name) == ("g2", "Hill repeats")
+
+
+async def test_a_workouts_preset_and_yogas_rename(client, account, fake, fake_apns):
+    headers = await _opted_in(client)
+    fake.activities = [
+        make_activity(4, name="Workout", sport_type="Workout", type="Workout"),
+        make_activity(5, name="Evening Yoga", sport_type="Yoga", type="Yoga"),
+    ]
+    _new(account, 4, name="Workout", sport_type="Workout")
+    _new(account, 5, name="Evening Yoga", sport_type="Yoga")
+    (workout_category, workout), (yoga_category, yoga) = _payloads(fake_apns)
+    assert (workout_category, yoga_category) == ("terminator.workout", "terminator.yoga")
+
+    # A preset (`preset:<index>`): renamed with it, linked to it.
+    preset = workout["presets"][0]
+    r = await client.post(
+        f"{API}/activities/{workout['activity_id']}/rename",
+        json={"name": preset, "preset": True, "strava": workout["rename_on_strava"]},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["preset_name"] == preset
+    r = await client.post(
+        f"{API}/activities/{yoga['activity_id']}/rename",
+        json={"name": "Flow", "strava": yoga["rename_on_strava"]},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["name"] == "Flow"
+
+
+async def test_without_write_permission_actions_stay_here(
+    client,
+    account,
+    fake,
+    fake_apns,
+):
+    """No shoes notification, and the rename's `rename_on_strava` is false: renamed here."""
+    with sync_session() as s:
+        linked = s.exec(select(StravaAccount)).one()
+        linked.scope = "read,activity:read_all"
+        s.add(linked)
+        s.commit()
+    headers = await _opted_in(client)
+    fake.activities = [make_activity(3, name="Morning Run")]
+    _new(account, 3, name="Morning Run")
+    ((category, rename),) = _payloads(fake_apns)
+    assert category == "terminator.run.rename" and rename["rename_on_strava"] is False
+    r = await client.post(
+        f"{API}/activities/{rename['activity_id']}/rename",
+        json={"name": "Easy", "strava": rename["rename_on_strava"]},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["local_name"] == "Easy"
+    assert not [c for c in fake.calls if c[0] == "update_activity"]

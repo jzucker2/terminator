@@ -5,8 +5,9 @@ actions on it. A run gets two: one to pick its shoes, and one to rename it. For 
 pick one of your name presets. For yoga you rename it. They go through Apple's push service (APNs) to the
 [phone app devices](accounts.md#phone-app-devices) of users who turn them on.
 
-The server side is done; the iOS app isn't written yet. [For the phone app](#for-the-phone-app)
-is the spec it's built against.
+The phone app is [terminator-iOS](ios-app.md), and [For the phone app](#for-the-phone-app) is
+the spec it's built against. Its current build reads only payload version 1: see
+[Notifications: payload versions](ios-app.md#notifications-payload-versions).
 
 ## Setting it up
 
@@ -25,16 +26,18 @@ A server sends nothing until it has an APNs key, from an Apple developer account
    | `APNS_TEAM_ID` | Your team id (10 characters) |
    | `APNS_TOPIC` | The app's bundle id, such as `com.example.terminator` |
 
-   On Google Cloud, `APNS_KEY` is a secret, and the other three are plain settings (see
-   [Google Cloud](deploy/google-cloud.md)). `settings.sh` reads one line, so flatten the file
-   the same way:
+   On Google Cloud, `apns.sh` does all four in one go, from the downloaded file: it checks the
+   file, stores the key as a secret (`APNS_KEY`, written on one line for you), sets the other
+   three, and starts the API and worker again with them. The key id comes from the file's name
+   (`AuthKey_<key id>.p8`), or `--key-id`:
 
    ```console
-   $ { awk 'BEGIN { ORS = "\\n" } 1' AuthKey_ABC123DEFG.p8; echo; } | \
-       scripts/gcp/settings.sh --project my-project --region us-central1 --secret APNS_KEY
-   $ scripts/gcp/settings.sh --project my-project --region us-central1 \
-       APNS_KEY_ID=ABC123DEFG APNS_TEAM_ID=TEAM123456 APNS_TOPIC=com.example.terminator
+   $ scripts/gcp/apns.sh --project my-project --region us-central1 \
+       --key-file ~/Downloads/AuthKey_ABC123DEFG.p8 \
+       --team-id TEAM123456 --topic com.example.terminator
    ```
+
+   See [Push notifications](deploy/google-cloud.md#push-notifications) there.
 4. Check that Apple accepts them, without a phone:
 
    ```console
@@ -46,10 +49,24 @@ A server sends nothing until it has an APNs key, from an Apple developer account
    This sends to a made-up device token. Apple answers `BadDeviceToken` once it has accepted the
    key, and `InvalidProviderToken` if it hasn't. Nothing reaches any phone. See
    [Commands](reference/commands.md).
+5. Once a phone has logged in to the app with notifications allowed, send it a test
+   notification from **Admin › Push notifications** (see below), or from the app's own
+   settings.
 
-Superusers can turn notifications off for everyone on Admin › Users and invites (or with
-`PATCH /admin/push {"enabled": false}`), for example while something misbehaves. That stops
-the ones already queued too, and they aren't sent later.
+### The switch and test notifications
+
+On **Admin › Push notifications**, superusers can:
+
+- **Turn notifications off for everyone** (after a confirmation), for example while something
+  misbehaves, and back on. Off, nothing more is sent, including notifications already queued
+  and tests, and they aren't sent later. Phones stay registered (their push tokens are kept)
+  and users keep their choices, so turning it back on works at once. The API's form is
+  `PATCH /admin/push {"enabled": false}`.
+- **Send a test notification** ("Notifications work", category `terminator.test`) to one
+  device, anyone's, or to every device that can get one (a push token, an active owner). Each
+  is a job, as the app's own test is; Admin › Jobs shows what Apple said. The API's form is
+  `POST /admin/push/test`, with `{"device_id": "..."}` for one device or `{}` for all; it
+  answers with the jobs, which `GET /jobs/{job_id}` reads.
 
 ## Turning them on
 

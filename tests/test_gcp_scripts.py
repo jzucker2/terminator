@@ -1251,6 +1251,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))
+    collect(lambda: _apns(cloud))
+    collect(lambda: cloud.run("apns.sh", "--remove"))
     collect(lambda: cloud.run("strava-webhook.sh"))
     collect(lambda: cloud.run("strava-webhook.sh", "--off"))
     collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))
@@ -1510,3 +1512,103 @@ def test_a_bad_environment_in_an_env_file_stops_it(cloud: Cloud) -> None:
     done = cloud.run("settings.sh", "A=b", base=False, check=False)
     assert done.returncode != 0
     assert "line 3: ENVIRONMENT must be production or development" in done.stderr
+
+
+# --- apns.sh ----------------------------------------------------------------------------------
+
+# A made-up key in a .p8's shape (the header is split so secret scanners don't take this file for
+# a key; the body is plain base64, nothing real).
+P8_LINES = ["-----BEGIN " + "PRIVATE KEY-----", "AAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AA==",
+            "-----END " + "PRIVATE KEY-----"]  # fmt: skip
+P8_ONE_LINE = "\\n".join(P8_LINES)  # as the app reads it: each line break written \n
+APNS = "terminator-apns-key"
+APNS_SETTINGS = (
+    "^|^APNS_KEY_ID=ABC123DEFG|APNS_TEAM_ID=TEAM123456|APNS_TOPIC=com.example.terminator"
+)
+
+
+def _p8(cloud: Cloud, name: str = "AuthKey_ABC123DEFG.p8", text: str | None = None) -> Path:
+    path = cloud.tmp / name
+    path.write_text("\n".join(P8_LINES) + "\n" if text is None else text)
+    return path
+
+
+def _apns(cloud: Cloud, *args: str, key: Path | None = None, check: bool = True):
+    key = key or _p8(cloud)
+    return cloud.run(
+        "apns.sh", "--key-file", str(key), "--team-id", "TEAM123456",
+        "--topic", "com.example.terminator", *args, check=check,
+    )  # fmt: skip
+
+
+def test_apns_stores_the_key_and_sets_the_ids_on_both(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    _apns(cloud)
+    assert cloud.secrets()[APNS] == P8_ONE_LINE
+    assert not [c for c in cloud.calls() if any("AAAAAAAA" in a for a in c["argv"])]  # stdin only
+    state = json.loads(cloud.state.read_text())
+    assert state[f"labels/secrets/{APNS}"] == {"settings_for": "terminator"}  # teardown deletes it
+    service, worker = cloud.where("update", "--region=us-central1")
+    assert service["argv"][2:5] == ["run", "services", "update"]
+    assert worker["argv"][2:5] == ["run", "worker-pools", "update"]
+    for c in (service, worker):
+        assert flag(c, "--update-secrets") == f"APNS_KEY={APNS}:latest"
+        assert flag(c, "--update-env-vars").startswith(APNS_SETTINGS + "|SECRETS_UPDATED_AT=")
+    assert MARKER not in cloud.secrets()  # both started again with it
+
+    # Again with the same key, from a file with Windows line endings: nothing new to store.
+    crlf = _p8(cloud, "AuthKey_ABC123DEFG.p8", "\r\n".join(P8_LINES) + "\r\n")
+    _apns(cloud, key=crlf)
+    assert not cloud.where("versions", "add")
+    service, _ = cloud.where("update", "--region=us-central1")
+    assert flag(service, "--update-env-vars") == APNS_SETTINGS
+
+
+def test_apns_key_id_from_the_option(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    _apns(cloud, "--key-id", "ZYX987WVUT", key=_p8(cloud, "push-key.p8"))
+    service, _ = cloud.where("update", "--region=us-central1")
+    assert "APNS_KEY_ID=ZYX987WVUT|" in flag(service, "--update-env-vars")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "args", "message"),
+    [
+        ("push-key.p8", None, [], "can't tell the key id"),
+        ("AuthKey_ABC123DEFG.p8", "not a key\n", [], "isn't an APNs key"),
+        ("AuthKey_ABC123DEFG.p8", "\n".join([*P8_LINES[:1], "not base64!", *P8_LINES[3:]]), [],
+         "aren't base64"),
+        ("AuthKey_ABC123DEFG.p8", None, ["--team-id", "team"], "--team-id must be"),
+        ("AuthKey_ABC123DEFG.p8", None, ["--topic", "terminator"], "--topic must be a bundle id"),
+        ("AuthKey_ABC123DEFG.p8", None, ["--key-id", "short"], "--key-id must be"),
+    ],
+)  # fmt: skip
+def test_apns_refuses_what_isnt_right(cloud: Cloud, name, text, args, message) -> None:
+    done = _apns(cloud, *args, key=_p8(cloud, name, text), check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert not cloud.where("update") and not cloud.where("secrets")
+
+
+def test_apns_needs_its_arguments(cloud: Cloud) -> None:
+    for args, message in (
+        ([], "--key-file is required"),
+        (["--key-file", str(cloud.tmp / "missing.p8")], "can't read"),
+        (["--key-file", str(_p8(cloud))], "--team-id is required"),
+        (["--key-file", str(_p8(cloud)), "--team-id", "TEAM123456"], "--topic is required"),
+        (["--remove", "--team-id", "TEAM123456"], "--remove takes nothing else"),
+    ):
+        done = cloud.run("apns.sh", *args, check=False)
+        assert done.returncode != 0 and message in done.stderr, args
+
+
+def test_apns_remove_takes_all_four_off(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    _apns(cloud)
+    cloud.run("apns.sh", "--remove")
+    for c in cloud.where("update", "--region=us-central1"):
+        assert flag(c, "--remove-secrets") == "APNS_KEY"
+        assert flag(c, "--remove-env-vars") == "APNS_KEY_ID,APNS_TEAM_ID,APNS_TOPIC"
+    assert APNS not in cloud.secrets()

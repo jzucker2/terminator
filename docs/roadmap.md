@@ -5,10 +5,22 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 ## Planned
 
+### The iOS app
+
+Work in [terminator-iOS](https://github.com/jzucker2/terminator-iOS), for the server's side to be
+used fully ([The iOS app](ios-app.md)).
+
+- [ ] **Payload version 2**: the app reads only version 1 and its single `terminator.run`
+  category, so it ignores taps and actions on today's notifications. It needs to accept `v: 2`
+  and register `terminator.run.shoes` and `terminator.run.rename`
+  ([Notifications: payload versions](ios-app.md#notifications-payload-versions)).
+- [ ] **Shoes and presets from a notification**: a notification content extension that builds
+  the actions from the payload, as [Actions](push-notifications.md#actions) describes.
+- [ ] **Logging in with a QR code** (`POST /auth/device-pair`), and adding measurements by hand
+  with a `client_id` (so a retry can't add one twice), which the server already takes.
+
 ### Apple Health
 
-- [ ] **Apple Health from the phone app**: once the iOS app exists, it reads HealthKit with an
-  anchored query and sends new samples and deletions with its login, in the background.
 - [ ] **Configurable "Today" and "This week" for daily totals**: today they're fixed (Today
   is the phone's day, This week the server's week; see
   [Today and this week](apple-health.md#today-and-this-week)). A preference could pick the
@@ -52,9 +64,6 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 ### Notifications
 
-- [ ] **The iOS app's notifications**: register for them, send the device token, and build the
-  actions in a notification content extension, as
-  [Push notifications](push-notifications.md#for-the-phone-app) describes.
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
@@ -100,6 +109,19 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Setting up push notifications, and testing them from Admin** (0.44.0): `apns.sh` takes
+  Apple's `.p8` file, the team id and the app's bundle id, and sets up all four settings on
+  Google Cloud ([Push notifications](deploy/google-cloud.md#push-notifications)). Admin › Push
+  notifications sends a test notification to one device, anyone's, or to all (also
+  `POST /admin/push/test`), and asks before turning notifications off for everyone; turning
+  them off keeps the phones' push tokens, so turning them back on works at once.
+- [x] **The iOS app's contract, tested** (0.44.0):
+  [terminator-iOS](https://github.com/jzucker2/terminator-iOS) is the server's phone app
+  (logging in as a device, activities and renames, Apple Health in the background,
+  notifications), and [The iOS app](ios-app.md) lists what it uses. `tests/test_mobile_app.py`
+  sends every request the app makes, as it encodes them, checks each answer against what it
+  decodes, and takes each notification action as the spec says. The app sends Apple Health
+  data, which was planned here as "Apple Health from the phone app".
 - [x] **A run's shoes and name in separate notifications** (0.43.0): a new run gets one
   notification to pick its shoes (`terminator.run.shoes`) and another to rename it
   (`terminator.run.rename`), each sent when that's missing, since a text field swallows a

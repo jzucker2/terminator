@@ -64,5 +64,12 @@ class PushSwitch(SQLModel):
     enabled: bool  # on by default; off: nothing is queued or sent, tests included
 
 
+class PushTest(SQLModel):
+    """A test notification from a superuser (POST /admin/push/test)."""
+
+    # One device, by its id (any user's, with a push token); every such device if left out.
+    device_id: uuid.UUID | None = None
+
+
 class PushState(PushSwitch):
     configured: bool  # whether APNs is set up (the APNS_* settings); nothing is sent until it is

@@ -785,3 +785,106 @@ async def test_the_settings_and_admin_pages(client, queue):
     assert r.headers["location"] == "/admin?msg=push_saved#push"
     with sync_session() as s:
         assert server_settings.read(s, server_settings.PUSH) == {server_settings.PUSH: False}
+
+
+# --- A superuser's test notifications ---------------------------------------------------------
+
+
+async def _phone(client, email: str, **device) -> tuple[dict[str, str], str]:
+    """A phone app login of `email` (signed up here): its headers and its device id."""
+    await client.post(f"{API}/auth/register", json={"email": email, "password": "hunter2hunter2"})
+    body = {
+        "email": email,
+        "password": "hunter2hunter2",
+        "device": {"name": "Phone", "platform": "ios", **device},
+    }
+    r = await client.post(f"{API}/auth/device-login", json=body)
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}, r.json()["device_id"]
+
+
+async def test_a_superuser_sends_test_notifications(client, auth_headers, fake_apns, queue):
+    make_superuser()
+    _, mine = await _phone(client, "runner@example.com", push_token=TOKEN)
+    other_headers, theirs = await _phone(
+        client, "other@example.com", push_token=OTHER_TOKEN, push_sandbox=True
+    )
+    # Neither a device without a push token nor a deactivated user's gets one.
+    await _phone(client, "tokenless@example.com")
+    await _phone(client, "gone@example.com", push_token="ef" * 32)
+    with sync_session() as s:
+        gone = s.exec(select(User).where(User.email == "gone@example.com")).one()
+        gone.is_active = False
+        s.add(gone)
+        s.commit()
+
+    # Every device that can get one.
+    r = await client.post(f"{API}/admin/push/test", json={}, headers=auth_headers)
+    assert r.status_code == 202, r.text
+    jobs = r.json()
+    assert len(jobs) == 2 and all(j["already_queued"] is False for j in jobs)
+    assert sorted(str(r.url) for r in fake_apns.requests) == sorted(
+        [f"{apns.PRODUCTION}/3/device/{TOKEN}", f"{apns.SANDBOX}/3/device/{OTHER_TOKEN}"]
+    )
+    assert {b["aps"]["category"] for b in fake_apns.bodies()} == {"terminator.test"}
+    # A superuser reads what Apple said for anyone's; the owner can too.
+    for job in jobs:
+        status = await client.get(f"{API}/jobs/{job['job_id']}", headers=auth_headers)
+        assert status.json()["result"] == "sent"
+    r = await client.get(f"{API}/jobs/push-test-{theirs}", headers=other_headers)
+    assert r.json()["result"] == "sent"
+    r = await client.get(f"{API}/jobs/push-test-{mine}", headers=other_headers)
+    assert r.status_code == 404  # but not someone else's
+
+    # One device.
+    fake_apns.requests.clear()
+    r = await client.post(
+        f"{API}/admin/push/test", json={"device_id": theirs}, headers=auth_headers
+    )
+    assert [j["job_id"] for j in r.json()] == [f"push-test-{theirs}"]
+    assert [str(r.url) for r in fake_apns.requests] == [f"{apns.SANDBOX}/3/device/{OTHER_TOKEN}"]
+    r = await client.post(
+        f"{API}/admin/push/test", json={"device_id": str(uuid.uuid4())}, headers=auth_headers
+    )
+    assert r.status_code == 404
+
+    # Only superusers; and nothing while it's off.
+    r = await client.post(f"{API}/admin/push/test", json={}, headers=other_headers)
+    assert r.status_code == 403
+    await client.patch(f"{API}/admin/push", json={"enabled": False}, headers=auth_headers)
+    r = await client.post(f"{API}/admin/push/test", json={}, headers=auth_headers)
+    assert r.status_code == 503
+
+
+async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue):
+    await signup(client)
+    make_superuser()
+    page = (await client.get("/admin")).text
+    assert "No device can get notifications yet" in page
+    assert 'data-confirm="Turn push notifications off for everyone?"' in page
+    _, device_id = await _phone(client, "runner@example.com", push_token=TOKEN)
+
+    page = (await client.get("/admin")).text
+    assert (
+        "All 1 device</option>" in page and f'value="{device_id}">runner@example.com: Phone' in page
+    )
+    for device in ("all", device_id):
+        r = await client.post("/admin/push/test", data={"device": device, "csrf": csrf(client)})
+        assert r.headers["location"] == "/admin?msg=push_test_queued#push"
+    assert len(fake_apns.requests) == 2
+    for device in ("not-an-id", str(uuid.uuid4())):
+        r = await client.post("/admin/push/test", data={"device": device, "csrf": csrf(client)})
+        assert r.headers["location"] == "/admin?msg=push_test_no_device#push"
+
+    # Turned off (after the confirmation): phones stay registered, tests can't go.
+    r = await client.post("/admin/push", data={"enabled": "false", "csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=push_saved#push"
+    page = (await client.get("/admin")).text
+    assert "<strong>off</strong>" in page and ">Turn on</button>" in page
+    assert ">Send test</button>" in page and "disabled>Send test" in page
+    r = await client.post("/admin/push/test", data={"device": "all", "csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=push_test_off#push"
+    with sync_session() as s:
+        assert s.exec(select(Device)).one().push_token == TOKEN
+    r = await client.post("/admin/push", data={"enabled": "true", "csrf": csrf(client)})
+    assert "<strong>on</strong>" in (await client.get("/admin")).text

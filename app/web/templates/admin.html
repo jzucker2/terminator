@@ -69,13 +69,38 @@
 
 <section class="card" id="push">
   <h2>Push notifications</h2>
-  <form method="post" action="/admin/push" class="stack">
+  <form method="post" action="/admin/push" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="enabled" value="true" {% if push_on %}checked{% endif %}> Push notifications to the phone app for everyone</label>
-    {% if not push_configured %}<p class="hint muted">Not set up: nothing is sent until APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC are set.</p>{% endif %}
-    <p class="hint muted">On by default. Turning it off stops every user's notifications at once, including those already queued and tests; they aren't sent later. Users keep their choices, and Settings tells them it's off. Admin › Jobs shows the notifications.</p>
-    <button type="submit">Save</button>
+    <p>Push notifications to the phone app are <strong>{{ "on" if push_on else "off" }}</strong> for everyone.</p>
+    {% if push_on %}
+    <input type="hidden" name="enabled" value="false">
+    <button type="submit" class="danger" data-confirm="Turn push notifications off for everyone?" data-confirm-detail="Nothing more is sent to anyone's phone, including notifications already queued and tests; they aren't sent later. Phones stay registered and users keep their choices, so turning it back on works at once." data-confirm-button="Turn off">Turn off</button>
+    {% else %}
+    <input type="hidden" name="enabled" value="true">
+    <button type="submit">Turn on</button>
+    {% endif %}
   </form>
+  {% if not push_configured %}<p class="hint muted">Not set up: nothing is sent until APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC are set (<a href="{{ docs_url('push-notifications', 'setting-it-up') }}" target="_blank" rel="noopener">how</a>).</p>{% endif %}
+  <p class="hint muted">On by default. Turning it off stops every user's notifications at once, including those already queued and tests; they aren't sent later. Phones keep their registrations (push tokens) and users their choices, and Settings tells them it's off. Admin › Jobs shows the notifications.</p>
+
+  <h3>Send a test notification</h3>
+  {% if push_devices %}
+  <form method="post" action="/admin/push/test" class="row">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <label>To
+    <select name="device">
+      <option value="all">All {{ push_devices | length }} device{{ "s" if push_devices | length != 1 else "" }}</option>
+      {% for d, email in push_devices %}
+      <option value="{{ d.id }}">{{ email }}: {{ d.name }}{% if d.push_sandbox %} (development build){% endif %}</option>
+      {% endfor %}
+    </select>
+    </label>
+    <button type="submit" class="secondary-btn"{% if not (push_on and push_configured) %} disabled{% endif %}>Send test</button>
+  </form>
+  <p class="hint muted">"Notifications work", to the phone app on the device you pick (anyone's) or on every device that can get notifications. Admin › Jobs shows what Apple said for each{% if not (push_on and push_configured) %}; it needs push notifications set up and on{% endif %}.</p>
+  {% else %}
+  <p class="hint muted">No device can get notifications yet: none has logged in to the phone app with notifications allowed.</p>
+  {% endif %}
 </section>
 
 <section class="card" id="details-trickle">

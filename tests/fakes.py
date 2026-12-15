@@ -141,15 +141,18 @@ class FakeStrava:
         self.calls.append(("update_activity", {"id": activity_id, **changes}))
         if self.update_error is not None:
             raise self.update_error
-        current = {
-            "name": "From webhook",
-            "athlete": {"id": self.athlete_id},
-            **self.detail_extra,
-            **{k: v for k, v in changes.items() if v is not None},
-        }
-        if current.get("gear_id") == "none":  # how Strava is told to remove the gear
-            current["gear_id"] = None
-        return DetailedActivity.model_validate(make_activity(activity_id, **current))
+        edits = {k: v for k, v in changes.items() if v is not None}
+        if edits.get("gear_id") == "none":  # how Strava is told to remove the gear
+            edits["gear_id"] = None
+        # One it lists keeps the edit, so later answers (and listings) have it, as Strava's do.
+        listed = next((a for a in self.activities if a["id"] == activity_id), None)
+        if listed is not None:
+            listed.update(edits)
+            base = dict(listed)
+        else:
+            base = make_activity(activity_id, name="From webhook")
+        current = {**base, "athlete": {"id": self.athlete_id}, **self.detail_extra, **edits}
+        return DetailedActivity.model_validate(current)
 
     def get_gear(self, gear_id: str) -> DetailedGear:
         return DetailedGear.model_validate(self.protocol.get("/gear/{id}", id=gear_id))

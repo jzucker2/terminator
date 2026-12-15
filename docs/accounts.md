@@ -133,7 +133,7 @@ card points out:
 
 ## Phone app devices
 
-For the iOS app: each phone's login, and where its [push notifications](push-notifications.md)
+For the [iOS app](ios-app.md): each phone's login, and where its [push notifications](push-notifications.md)
 go.
 
 - The app logs in with `POST /auth/device-login`:

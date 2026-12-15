@@ -54,7 +54,7 @@ from app.core import counters
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.models import StravaActivity, User
+from app.models import Device, StravaActivity, User
 from app.services import apns, conditions, push, server_settings, strava, webhooks
 from app.worker.queue import (
     ACTIVE_STATUSES,
@@ -664,6 +664,12 @@ def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> E
     )
     job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
     return Enqueued(job.id, job.get_status().value, created=created)
+
+
+def queue_test_pushes(queue: Queue, devices: list[Device]) -> list[Enqueued]:
+    """A superuser's test notification to each of `devices` (Admin > Push notifications): one
+    job per device, as from the app, sent as their owners' (`queue_test_push`)."""
+    return [queue_test_push(queue, device.user_id, device.id) for device in devices]
 
 
 def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:

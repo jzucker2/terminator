@@ -55,7 +55,8 @@ async def get_job(job_id: str, user: CurrentUser, queue: QueueDep) -> JobStatus:
         job = Job.fetch(job_id, connection=queue.connection)
     except NoSuchJobError:
         job = None
-    if job is None or job.meta.get("user_id") != str(user.id):
+    # Yours; a superuser may read anyone's (Admin > Push notifications' tests, say).
+    if job is None or (job.meta.get("user_id") != str(user.id) and not user.is_superuser):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
     status_ = job.get_status().value
     error = job_service.error_line(job) if status_ == "failed" else None

@@ -12,7 +12,8 @@ Postgres, with background jobs on Redis. It has a JSON API and a web GUI, and ca
 weather, air quality and Strava's full details to each new activity, and send them on to
 users' own webhooks. Body measurements (weight, waist, body fat, ...) come from Apple Health,
 sent from the iPhone, and new runs, workouts and yoga can notify the phone app, with actions to
-pick their shoes, a preset or a name.
+pick their shoes, a preset or a name. It's built to work with an iPhone and iPad app,
+[terminator-iOS](ios-app.md).
 
 **Stack:** Python 3.13, FastAPI, SQLModel (SQLAlchemy 2 + Pydantic 2), Alembic,
 Postgres 17, Redis 8 + RQ, stravalib, JWT auth (PyJWT, argon2 via pwdlib), Jinja2 + htmx for
@@ -39,6 +40,7 @@ deploy/google-cloud
 :maxdepth: 2
 
 api
+ios-app
 accounts
 follow-ups
 full-details

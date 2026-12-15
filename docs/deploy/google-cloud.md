@@ -194,6 +194,32 @@ scripts/gcp/settings.sh --project my-project --region us-central1 \
   'NWS_USER_AGENT=(terminator, you@example.com)' --secret AIRNOW_API_KEY
 ```
 
+### Push notifications
+
+Notifications to the [phone app](../ios-app.md) need a key from Apple (how to make one:
+[Setting it up](../push-notifications.md#setting-it-up)). `apns.sh` takes the downloaded `.p8`
+file, your team id and the app's bundle id:
+
+```sh
+scripts/gcp/apns.sh --project my-project --region us-central1 \
+  --key-file ~/Downloads/AuthKey_ABC123DEFG.p8 \
+  --team-id TEAM123456 --topic com.example.terminator
+```
+
+It checks the file is an APNs key, stores it as the secret `APNS_KEY` (on one line, each line
+break written `\n`, as the app reads it), sets `APNS_KEY_ID` (from the file's name, or
+`--key-id ABC123DEFG`), `APNS_TEAM_ID` and `APNS_TOPIC`, and starts the API and worker again
+with them. It's `settings.sh` underneath: the key goes on stdin, never a command line; the same
+key again stores nothing new; `deploy.sh` keeps the settings; and `teardown.sh` deletes the
+secret. Then send a test notification from Admin › Push notifications. To take them off again:
+
+```sh
+scripts/gcp/apns.sh --project my-project --region us-central1 --remove
+```
+
+A [development deployment](#a-development-deployment) can use the same key, with `--env-file
+scripts/gcp/dev.env` (and its own `--topic` if its app has its own bundle id).
+
 ## A domain of your own
 
 To use `terminator.example.com` instead of the `run.app` address, point it at the service
