@@ -265,7 +265,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `TerminatorKit`): a field it requires present and not null, with the JSON type Swift reads.
   Adding fields is fine; removing, renaming or retyping one it decodes breaks the app, so a
   failure there means the app changes too. When the app uses something new, add it there and to
-  the table in docs/ios-app.md, and keep the page's notes on what the app supports true.
+  the table in docs/ios-app.md, and keep the page's notes on what the app supports true. The app
+  tidies names as `names.tidy` does (its `ActivityName`) before sending them, and sends the
+  payload version it reads (`APP_PAYLOAD_VERSION` in the test): a change to either needs the app
+  changed too.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place

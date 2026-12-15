@@ -28,16 +28,18 @@ presets go to Apple to reach the phone: that's on the privacy page.
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 import structlog
 from redis import Redis
-from sqlalchemy import update
+from sqlalchemy import false, func, update
 from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core import time as server_time
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
@@ -160,27 +162,40 @@ def _offered(shoes: list[Shoe], current: str | None) -> list[Shoe]:
     return offered
 
 
-def _default_gear(session: Session, user_id: uuid.UUID, gear_id: str) -> bool:
-    """Whether the activity's gear is a default: Strava's primary (which Strava puts on new
-    activities by itself) or ours."""
-    row = session.exec(
-        select(StravaGear, DEFAULT).where(
-            col(StravaGear.user_id) == user_id, col(StravaGear.strava_id) == gear_id
-        )
-    ).first()
-    if row is None:
-        return False
-    gear, default = row
-    return bool(gear.primary) or bool(default)
+def default_gear(user_id: uuid.UUID) -> SelectOfScalar[str]:
+    """The ids of the user's default gear: Strava's primary (which Strava puts on new activities
+    by itself) or ours. A run with one of them counts as missing its shoes. One query for any
+    number of activities, in a sync or an async session."""
+    return select(StravaGear.strava_id).where(
+        col(StravaGear.user_id) == user_id,
+        func.coalesce(col(StravaGear.primary), false()) | DEFAULT,
+    )
+
+
+class Named(Protocol):
+    """What `gaps` reads of an activity: a stored one, or one the API returns."""
+
+    sport_type: str | None
+    name: str | None
+    local_name: str | None
+    preset_name: str | None
+    gear_id: str | None
 
 
 def missing(session: Session, user: User, activity: StravaActivity) -> list[Missing]:
     """What's missing from a new activity, for its sport (see the module docstring)."""
+    defaults = set(session.exec(default_gear(user.id)).all()) if activity.gear_id else set()
+    return gaps(user, activity, defaults)
+
+
+def gaps(user: User, activity: Named, default_gear_ids: Collection[str]) -> list[Missing]:
+    """What's missing from an activity, for its sport, given the ids of the user's default gear
+    (`default_gear`). The rules for notifications and for `missing` in the API alike."""
     sport = sport_for(activity.sport_type)
     name = activity.local_name or activity.name
     found: list[Missing] = []
     if sport is Sport.run:
-        if activity.gear_id is None or _default_gear(session, user.id, activity.gear_id):
+        if activity.gear_id is None or activity.gear_id in default_gear_ids:
             found.append(Missing.shoes)
         if is_generic_name(name):
             found.append(Missing.name)

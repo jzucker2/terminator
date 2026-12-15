@@ -131,6 +131,14 @@ The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also 
 fast and doesn't use Strava's rate limit. To pull new data, `POST /strava/sync` (or turn on
 the webhook) and read again once the job finishes.
 
+Each activity says what it's missing (`missing`), by the rules of a new activity's
+[push notification](push-notifications.md#what-each-sport-gets): a run `shoes` (none, or your
+default ones) and `name` (still named as Strava names new ones), a workout `preset` (not named
+with a name preset), yoga `name`, and `[]` for any other sport or once nothing is missing:
+`{"sport_type": "Run", "name": "Morning Run", "gear_id": null, "missing": ["shoes", "name"]}`.
+`GET /activities`, `GET /activities/{id}` and the answers to renaming and editing have it;
+webhooks don't.
+
 `GET /activities`, `/activities/count` and `/activities/totals` take the same filters,
 combined with AND:
 

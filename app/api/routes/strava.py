@@ -292,6 +292,7 @@ async def list_activities(
 ) -> ActivityPage:
     """Synced Strava activities from the local database. Same data as `GET /activities`."""
     filters = ActivityFilters(sport_types=(sport_type,) if sport_type else ())
-    return await activities.list_activities(
+    page = await activities.list_activities(
         session, user.id, limit=limit, offset=offset, filters=filters
     )
+    return await activities.with_missing(session, user, page)

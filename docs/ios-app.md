@@ -17,21 +17,21 @@ Paths are under `/api/v1` unless they start with `/version`.
 
 | What | Endpoints |
 | --- | --- |
-| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token and `push_sandbox`), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body; `POST /auth/refresh` after any `401` |
+| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token, `push_sandbox` and `push_payload_version`), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body; `POST /auth/refresh` after any `401` |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | About and bug reports | `GET /version`, no login needed |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
-| Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
-| Activities | `GET /activities?limit=&offset=`, `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
+| Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
+| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing"; once the app reads it), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
 | Gear | `GET /gear`, to pick an activity's gear |
+| Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client has but no screen uses), with a
 `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)), and its feature switches
-(below).
+([Sending one again safely](apple-health.md#sending-one-again-safely)).
 
 How the app reads answers matters as much as the paths:
 
@@ -43,11 +43,16 @@ How the app reads answers matters as much as the paths:
   permanent, so a change queued offline that gets one is dropped.
 - Fields the app doesn't know are ignored, so the server may add fields at any time. Removing or
   renaming a field, changing its type, or sending null for one the app requires, breaks it.
+- A new name (typed, from a preset or typed into a notification) is tidied on the phone as the
+  server tidies it (its `ActivityName`, a port of `services/names.py`'s `tidy`) and refused there
+  if blank or over 255 characters, so nothing the server would refuse waits in its outbox, and
+  the name the phone shows is the one the server keeps. A change to `names.tidy` needs the same
+  change in the app.
 
 ### The server's feature switches
 
-`GET /client-config` (logged in) is what the app is meant to read at launch, as defaults for its
-feature switches, so a feature can be turned off for everyone without a release:
+`GET /client-config` (logged in) is what the app reads on each refresh (since its 0.4.0), as
+defaults for its feature switches, so a feature can be turned off for everyone without a release:
 
 ```json
 {"features": {"health_sync": true, "background_refresh": true,
@@ -57,9 +62,11 @@ feature switches, so a feature can be turned off for everyone without a release:
 Each matches one of the app's switches in Settings › Developer (`FeatureFlag`: `healthSync`,
 `backgroundRefresh`, `notificationActions`, `verboseLogging`), with the same defaults, so nothing
 changes until a superuser turns one off on **Admin › Phone app** (or with
-`PATCH /admin/client-config`). What a phone sets in its Developer settings should still win, and
-the app should ignore sections and features it doesn't know: more may be added. If the server
-can't be reached, the app keeps what it read last. `tests/test_mobile_app.py` checks the shape.
+`PATCH /admin/client-config`). What a phone sets in its Developer settings still wins, and the
+app ignores sections and features it doesn't know, so more may be added. If the server can't be
+reached, the app keeps what it read last; a `404` (a server older than 0.46.0) clears what it
+read. Its Developer settings and bug reports say where each switch's value came from.
+`tests/test_mobile_app.py` checks the shape.
 
 ## How the server checks it
 
@@ -84,7 +91,8 @@ notification content extension, which builds the shoe and preset buttons from th
 `terminator.run.rename` and `terminator.yoga` have the one `rename` text action; and
 `terminator.test` has none. It clears a run's other notification by its collapse id
 (`<activity id>:shoes`, `<activity id>:rename`). It ignores a payload of any other version, so
-the server going to a version 3 needs a new app first. The app can tell the server which version
-it reads (`push_payload_version` with its device, optional), and then the server holds a newer
-one back from that phone instead of sending what it would ignore
+the server going to a version 3 needs a new app first. Since its 0.4.0 the app tells the server
+which version it reads (`push_payload_version: 2` with its device, at login, pairing and each
+launch's `PATCH /devices/current`), so the server holds a newer one back from that phone instead
+of sending what it would ignore; phones still on an older app say nothing and get everything
 ([Payload versions per phone](push-notifications.md#payload-versions-per-phone)).

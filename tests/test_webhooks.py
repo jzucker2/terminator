@@ -352,6 +352,7 @@ async def test_a_new_activity_is_sent_with_its_weather_and_air_quality(client, s
     assert by_activity[str(indoors)]["weather"] is None  # nothing to look up indoors
     assert all(_verify(hook["secret"], r) for r in receiver.requests)
     assert "raw" not in sent["activity"]
+    assert "missing" not in sent["activity"]  # the API's, worked out per request
 
 
 async def test_webhooks_dont_need_weather_or_air_quality(client, receiver, monkeypatch):

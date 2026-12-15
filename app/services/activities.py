@@ -17,6 +17,7 @@ from app.models.strava import (
     GARMIN,
     GENERIC_NAME_PATTERN,
     ActivityCount,
+    ActivityDetail,
     ActivityPage,
     ActivityPublic,
     ActivitySums,
@@ -27,6 +28,7 @@ from app.models.strava import (
 )
 from app.models.user import User, WeekStart
 from app.services import presets as preset_service
+from app.services import push
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
 
@@ -145,6 +147,28 @@ async def list_activities(
         limit=limit,
         offset=offset,
     )
+
+
+async def fill_missing(session: AsyncSession, user: User, items: Sequence[ActivityPublic]) -> None:
+    """Set each activity's `missing` (`push.gaps`), with one query for the user's default gear."""
+    if not items:
+        return
+    defaults = set((await session.exec(push.default_gear(user.id))).all())
+    for item in items:
+        item.missing = [str(gap) for gap in push.gaps(user, item, defaults)]
+
+
+async def with_missing(session: AsyncSession, user: User, page: ActivityPage) -> ActivityPage:
+    """A page from `list_activities`, with each activity's `missing` (for the API)."""
+    await fill_missing(session, user, page.items)
+    return page
+
+
+async def detail(session: AsyncSession, user: User, activity: StravaActivity) -> ActivityDetail:
+    """One activity as the API returns it, with its `missing`."""
+    shown = ActivityDetail.model_validate(activity)
+    await fill_missing(session, user, [shown])
+    return shown
 
 
 async def count_missing_details(session: AsyncSession, user_id: uuid.UUID | None) -> int:

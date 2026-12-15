@@ -19,8 +19,8 @@ from sqlmodel import select
 
 from app.core.db import sync_session
 from app.core.security import encrypt
-from app.models import StravaAccount, StravaActivity, StravaGear, User
-from app.services import apns, pairing, presets, push, strava
+from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
+from app.services import apns, names, pairing, presets, push, strava
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
 from tests.test_activities import _add, _user_id
@@ -28,6 +28,9 @@ from tests.test_conditions import NOW
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
 
 API = "/api/v1"
+# The notification payload version the app reads and sends with its device (its
+# `PushPayload.supportedVersion`, since its 0.4.0).
+APP_PAYLOAD_VERSION = 2
 EMAIL = "runner@example.com"
 PASSWORD = "hunter2hunter2"
 NEW_TOKEN = "ef" * 32
@@ -90,6 +93,8 @@ ACTIVITY = {  # ActivityDTO
     "trainer": Opt(bool),
     "attribution": Opt(str),
     "generic_name": Opt(bool),
+    # What it's missing (#56), for the app's Home tab; read as optional, so older servers work.
+    "missing": Opt([str]),
 }
 GEAR = {  # GearDTO
     "strava_id": str,
@@ -237,6 +242,7 @@ def _device_body(**device: Any) -> dict:
             "app_version": "1.0 (12)",
             "name": "Ada's iPhone",
             "platform": "ios",
+            "push_payload_version": APP_PAYLOAD_VERSION,
             "push_sandbox": True,
             "push_token": TOKEN,
             **device,
@@ -339,10 +345,17 @@ async def test_logging_in_and_the_settings_screen(client, account):
     )
     assert device["app_version"] == "1.0 (12)" and "push_token" not in device
 
+    assert _payload_version(tokens) == APP_PAYLOAD_VERSION
+
     # On each launch: a new token and version (DeviceUpdate leaves nil fields out).
     r = await client.patch(
         f"{API}/devices/current",
-        json={"app_version": "1.1 (13)", "push_sandbox": False, "push_token": NEW_TOKEN},
+        json={
+            "app_version": "1.1 (13)",
+            "push_payload_version": APP_PAYLOAD_VERSION,
+            "push_sandbox": False,
+            "push_token": NEW_TOKEN,
+        },
         headers=headers,
     )
     device = _decoded(r, DEVICE)
@@ -351,12 +364,25 @@ async def test_logging_in_and_the_settings_screen(client, account):
         False,
         "Ada's iPhone",
     )
-    # Notifications turned off on the phone: clearPushToken sends null.
+    # Notifications turned off on the phone: clearPushToken sends null, and the payload version
+    # (left out) is kept.
     r = await client.patch(f"{API}/devices/current", json={"push_token": None}, headers=headers)
     assert _decoded(r, DEVICE)["has_push_token"] is False
+    assert _payload_version(tokens) == APP_PAYLOAD_VERSION
     # A test notification now has nowhere to go: 409, with a detail the app shows.
     r = await client.post(f"{API}/devices/current/test-push", headers=headers)
     assert _decoded(r, ERROR, 409)["detail"]
+
+
+def _payload_version(tokens: dict) -> int | None:
+    with sync_session() as s:
+        return s.get(Device, uuid.UUID(tokens["device_id"])).push_payload_version
+
+
+def test_the_app_reads_the_servers_payload_version():
+    """The app sends the version it reads; were the server's newer, every notification would be
+    held back from it (`old_app`), so a new payload version needs a new app first."""
+    assert push.PAYLOAD_VERSION == APP_PAYLOAD_VERSION
 
 
 async def test_a_test_notification(client, account, fake_apns):
@@ -409,9 +435,9 @@ async def test_a_wrong_password_and_a_bad_request(client, account):
 
 
 async def test_logging_in_with_a_qr_code(client, account, queue):
-    """The app's 0.3.0 reads the QR code's link (accounts.md, "Logging in with a QR code"),
-    refuses a `v` it doesn't know, and sends the code as the link has it with the same device as
-    `/auth/device-login` (DevicePairRequest); the answer is the same."""
+    """The app (since its 0.3.0) reads the QR code's link (accounts.md, "Logging in with a QR
+    code"), refuses a `v` it doesn't know, and sends the code as the link has it with the same
+    device as `/auth/device-login` (DevicePairRequest); the answer is the same."""
     with sync_session() as s:
         epoch = s.get(User, account).session_epoch
     made = pairing.create(queue.connection, account, epoch, "https://terminator.example.com/")
@@ -431,6 +457,7 @@ async def test_logging_in_with_a_qr_code(client, account, queue):
         True,
         True,
     )
+    assert _payload_version(tokens) == APP_PAYLOAD_VERSION
     r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
     _decoded(r, TOKENS)
 
@@ -464,6 +491,7 @@ async def test_activities_and_renaming(client, account, fake):
     assert first["id"] == str(garmin) and first["strava_id"] == 3
     assert first["attribution"] == "Garmin Forerunner 265"  # Garmin's, wherever it's shown
     assert first["generic_name"] is True and first["gear_id"] == "g1"
+    assert first["missing"] == ["shoes", "name"]  # Strava's primary shoes (the default), its name
     rest = _decoded(await client.get(f"{API}/activities?limit=2&offset=2", headers=headers), PAGE)
     assert [a["strava_id"] for a in rest["items"]] == [1]
 
@@ -490,6 +518,18 @@ async def test_activities_and_renaming(client, account, fake):
     assert _decoded(r, ACTIVITY)["name"] == "Long Run"
     (update,) = [c[1] for c in fake.calls if c[0] == "update_activity"]
     assert update["id"] == 3 and update["name"] == "Long Run"
+
+    # The app sends names already tidied (its ActivityName, a port of names.tidy), so the name
+    # it shows is the one kept: a family emoji and a flag (with a variation selector) included.
+    flag = "\U0001f3f4\ufe0f" + "".join(chr(0xE0000 + ord(c)) for c in "gbsct") + "\U000e007f"
+    tidied = f"Park run \U0001f468\u200d\U0001f467 {flag}"
+    assert names.tidy(tidied) == tidied
+    r = await client.post(
+        f"{API}/activities/{garmin}/rename",
+        json={"name": tidied, "preset": False, "strava": False},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["local_name"] == tidied
 
     # A workout renamed with one of the presets is linked to it.
     r = await client.post(
@@ -518,8 +558,8 @@ def _edit_body(**edit: Any) -> dict:
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):
-    """The app's 0.3.0 edits activities on Strava (PATCH /activities/{id}), picking gear from
-    GET /gear."""
+    """The app (since its 0.3.0) edits activities on Strava (PATCH /activities/{id}), picking
+    gear from GET /gear."""
     fake.activities = [  # Strava always sends both flags
         make_activity(3, name="Morning Run", sport_type="Run", gear_id="g1")
         | {"commute": False, "trainer": False}
