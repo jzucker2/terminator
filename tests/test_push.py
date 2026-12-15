@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import encrypt
 from app.models import Device, ServerSetting, StravaAccount, StravaActivity, StravaGear, User
-from app.services import apns, push, server_settings
+from app.services import apns, push, server_settings, strava
 from app.worker import followups
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
@@ -1364,7 +1364,8 @@ async def test_when_each_kind_was_last_sent(auth_headers, fake_apns, in_worker, 
 
     # Only what Apple took: a refused one leaves its time as it was.
     fake_apns.answers = [(400, "BadDeviceToken")]
-    _new(strava_id=2, sport_type="Yoga", name="Yoga")
+    _new(strava_id=2, sport_type="Yoga", name="Morning Yoga")
+    assert fake_apns.bodies()[-1]["aps"]["category"] == "terminator.yoga"  # it was tried
     assert _sent_times()["yoga"] is None
 
 
@@ -1419,3 +1420,51 @@ async def test_kinds_on_the_settings_page(client, queue):
     assert page.count("last sent never") == 3
     # Shoes off: nothing to explain.
     assert "offered only with permission to edit on Strava" not in page
+
+
+async def test_unlinking_strava_forgets_when_they_were_sent(auth_headers, fake_apns, queue):
+    """Derived from Strava's activities, so deleted with them (Strava's API Policy)."""
+    _setup()
+    _new(sport_type="Run", name="Morning Run")
+    assert _sent_times()["run_shoes"] == NOW
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        strava.unlink_and_forget(s, account)
+    assert _sent_times() == dict.fromkeys(KINDS)
+    with sync_session() as s:
+        assert s.get(User, _user_id()).notify_run_shoes is True  # the choices stay
+
+
+def _add_ipad() -> None:
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=_user_id(),
+                name="iPad",
+                platform="ios",
+                push_token=OTHER_TOKEN,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+
+
+@pytest.mark.parametrize(
+    ("second", "raises"),
+    [((503, "ServiceUnavailable"), True), ((403, "InvalidProviderToken"), False)],
+)
+async def test_a_kind_taken_by_one_phone_counts_as_sent(
+    auth_headers, fake_apns, queue, second, raises
+):
+    """The phone took it, though the iPad couldn't be reached (the job retries) or Apple then
+    refused the key (the job stops): it was sent, so its time is kept."""
+    _setup()
+    _add_ipad()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    fake_apns.answers = [(200, None), second]
+    if raises:
+        with pytest.raises(apns.ApnsUnavailableError):
+            followups.send_push(str(yoga))
+    else:
+        assert followups.send_push(str(yoga)) == "auth_failed"
+    assert _sent_times()["yoga"] == NOW

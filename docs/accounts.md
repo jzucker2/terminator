@@ -104,7 +104,8 @@ app's access, and to confirm it was done. So unlinking Strava deletes it too (se
 
 **Unlink Strava** on the Integrations page (or `DELETE /strava/account`) revokes our access at
 Strava and deletes everything synced from it: your activities (with their weather and air
-quality) and gear. Your account, settings and presets stay. Linking again syncs your
+quality), gear, and when a notification about one was last sent. Your account, settings
+(notification choices included) and presets stay. Linking again syncs your
 activities afresh, as the first time; local names and preset renames don't come back.
 
 Taking the app's access back on Strava's side does the same once we hear of it: the

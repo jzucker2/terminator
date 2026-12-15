@@ -29,6 +29,7 @@ from app.core.security import decrypt, encrypt
 from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, StravaGear, User
 from app.models.strava import gear_kind
+from app.models.user import NOTIFIED_AT_COLUMNS
 from app.services.strava_metrics import calls_strava_as, record_response
 
 log = structlog.get_logger(__name__)
@@ -831,7 +832,8 @@ def sync_activities(
 
 def unlink_and_forget(session: Session, account: StravaAccount) -> None:
     """Delete the link and everything we hold from Strava for its user: their activities
-    (with the weather and air quality looked up for them, which go with them) and gear.
+    (with the weather and air quality looked up for them, which go with them), gear, and when
+    notifications about them were last sent.
     Strava's API Policy requires it when a user revokes our access or asks for their data to
     be deleted. The account goes first: deleting it locks its row, so a sync writing a batch
     (`still_linked`) finishes before the data is deleted, or finds the link gone after."""
@@ -840,6 +842,10 @@ def unlink_and_forget(session: Session, account: StravaAccount) -> None:
     session.flush()
     session.exec(delete(StravaActivity).where(col(StravaActivity.user_id) == user_id))
     session.exec(delete(StravaGear).where(col(StravaGear.user_id) == user_id))
+    # When notifications about its activities were last sent: derived from them too.
+    session.exec(
+        update(User).where(col(User.id) == user_id).values(dict.fromkeys(NOTIFIED_AT_COLUMNS))
+    )
     session.commit()
 
 

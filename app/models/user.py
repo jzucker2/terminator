@@ -88,6 +88,16 @@ class GearColumn(StrEnum):
     description = "description"
 
 
+# When a push notification of each kind was last sent (User columns, set by services/push.py):
+# derived from Strava's activities, so unlinking Strava clears them (strava.unlink_and_forget).
+NOTIFIED_AT_COLUMNS = (
+    "run_shoes_notified_at",
+    "run_rename_notified_at",
+    "workout_notified_at",
+    "yoga_notified_at",
+)
+
+
 DEFAULT_GEAR_COLUMNS = (
     GearColumn.make_model,
     GearColumn.strava_distance,

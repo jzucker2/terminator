@@ -30,10 +30,11 @@ presets go to Apple to reach the phone: that's on the privacy page.
 """
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any, Protocol
 
 import structlog
@@ -47,6 +48,7 @@ from app.core import time as server_time
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
 from app.models.device import SampleKind
 from app.models.strava import garmin_attribution, is_generic_name
+from app.models.user import NOTIFIED_AT_COLUMNS
 from app.services import apns, conditions, devices, presets, server_settings, strava
 from app.services.gear import ACTIVE, DEFAULT, RUNNING
 
@@ -95,12 +97,13 @@ KIND_SWITCHES = {
     Category.workout: "notify_workout",
     Category.yoga: "notify_yoga",
 }
-KIND_SENT = {
-    Category.run_shoes: "run_shoes_notified_at",
-    Category.run_rename: "run_rename_notified_at",
-    Category.workout: "workout_notified_at",
-    Category.yoga: "yoga_notified_at",
-}
+KIND_SENT = dict(
+    zip(
+        (Category.run_shoes, Category.run_rename, Category.workout, Category.yoga),
+        NOTIFIED_AT_COLUMNS,
+        strict=True,
+    )
+)
 SPORT_CATEGORIES = {
     Sport.run: (Category.run_shoes, Category.run_rename),
     Sport.workout: (Category.workout,),
@@ -436,13 +439,15 @@ def deliver(
     devices: list[Device],
     payload: dict[str, Any],
     collapse_id: str | None,
+    on_sent: Callable[[], None] | None = None,
 ) -> str:
     """Send to each device. Returns the job's result: `auth_failed` as soon as Apple refuses the
     key (no other device is tried: that would make a new provider token on the spot, which
     Apple limits, and retrying won't fix the settings), else `sent` if any device took it,
     else what Apple said (refused before unregistered). Raises ApnsUnavailableError, after
     trying every device, if any couldn't be reached, so the job retries (a device that took
-    it gets it again, replacing it: same collapse id)."""
+    it gets it again, replacing it: same collapse id). `on_sent` is called once, as soon as a
+    device takes it, whatever happens with the rest."""
     answers: list[apns.Result] = []
     unavailable: apns.ApnsUnavailableError | None = None
     with apns.new_client() as client:
@@ -464,6 +469,9 @@ def deliver(
                 continue
             if answer.result is apns.Result.auth_failed:
                 return answer.result.value
+            if answer.result is apns.Result.sent and on_sent is not None:
+                on_sent()
+                on_sent = None
             if answer.result is apns.Result.unregistered:
                 _forget(session, device, token)
             answers.append(answer.result)
@@ -527,19 +535,19 @@ def _send_each(
     """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
     even when one can't be reached (then this raises, and the retry sends both again); Apple
     refusing the key stops it. With `note_sent` (a new activity's, not a sample), each kind
-    Apple took is noted as the user's last of that kind (`KIND_SENT`)."""
+    Apple took for any device is noted as the user's last of that kind (`KIND_SENT`), even if
+    another device then couldn't be reached."""
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
     for notification in built:
+        noted = partial(_note_sent, session, user_id, notification.category) if note_sent else None
         try:
             result = deliver(
-                session, redis, devices, notification.payload, notification.collapse_id
+                session, redis, devices, notification.payload, notification.collapse_id, noted
             )
         except apns.ApnsUnavailableError as e:
             unavailable, result = e, "unavailable"
         results.append(result)
-        if note_sent and result == apns.Result.sent:
-            _note_sent(session, user_id, notification.category)
         log.info(
             event,
             user_id=str(user_id),

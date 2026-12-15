@@ -2800,7 +2800,7 @@ PUSH_ANSWERS: dict[str, tuple[str, str]] = {
         "error",
         "Not sent: the app on this phone reads only an older payload version (update the app)",
     ),
-    "off": ("muted", "Not sent: notifications are off or not set up"),
+    "off": ("muted", "Not sent: notifications (or that kind) are off, or not set up"),
     "no_activity": ("muted", "No sample sent: its owner has no activity of that sport"),
     "not_eligible": (
         "muted",
