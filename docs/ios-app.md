@@ -30,7 +30,9 @@ The server has more the app doesn't use yet: [logging in with a QR
 code](accounts.md#logging-in-with-a-qr-code) (`POST /auth/device-pair`), and adding a measurement
 by hand (`POST /apple-health/measurements`, which the app's API client has but no screen uses),
 with a `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)).
+([Sending one again safely](apple-health.md#sending-one-again-safely)). The QR code's login is in
+`tests/test_mobile_app.py` already, as the app will send it: the link read, then the code with
+the same device body as `/auth/device-login`, answered with the same tokens.
 
 How the app reads answers matters as much as the paths:
 

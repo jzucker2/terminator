@@ -646,9 +646,13 @@ def queue_push(
     return job is not None
 
 
+def push_test_job_id(device_id: uuid.UUID) -> str:
+    return f"push-test-{device_id}"
+
+
 def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> Enqueued:
     """Queue a test notification to a device, unless one for it is still pending."""
-    job_id = f"push-test-{device_id}"
+    job_id = push_test_job_id(device_id)
     created = (
         enqueue_unless_active(
             queue,
@@ -659,6 +663,48 @@ def queue_test_push(queue: Queue, user_id: uuid.UUID, device_id: uuid.UUID) -> E
             user_id=user_id,
             rate_limit=PUSH_LIMIT,
             retry=PUSH_RETRY,
+        )
+        is not None
+    )
+    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    return Enqueued(job.id, job.get_status().value, created=created)
+
+
+def apns_check_job_id(sandbox: bool) -> str:
+    return f"apns-check-{'sandbox' if sandbox else 'production'}"
+
+
+def check_apns(sandbox: bool) -> str:
+    """Whether Apple takes the APNs settings, without a phone (`apns.check`, from Admin > Push
+    notifications): `accepted`, or `auth_failed` (the key refused) or `refused` (the
+    notification refused), with Apple's reason in the job's meta; `off` if they aren't set.
+    Uses the worker's provider token, so it doesn't renew one too soon. Not retried: whoever
+    asked wants the answer now, and `unavailable` (raised) says to ask again."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        if not apns.configured():
+            return "off"
+        with apns.new_client() as client:
+            answer = apns.check(client, redis, sandbox=sandbox)
+        job = get_current_job()
+        if job is not None and answer.reason:
+            job.meta["reason"] = answer.reason  # one of Apple's fixed words
+            job.save_meta()  # type: ignore[no-untyped-call]
+        if answer.result in (apns.Result.unregistered, apns.Result.sent):
+            return "accepted"  # BadDeviceToken: the key was taken, the made-up phone not
+        return answer.result.value
+
+    return _counted("apns_check", run)
+
+
+def queue_apns_check(queue: Queue, user_id: uuid.UUID, sandbox: bool) -> Enqueued:
+    """Queue a check of the APNs key against production (or the sandbox), unless one is still
+    pending."""
+    job_id = apns_check_job_id(sandbox)
+    created = (
+        enqueue_unless_active(
+            queue, job_id, check_apns, sandbox, user_id=user_id, rate_limit=PUSH_LIMIT
         )
         is not None
     )

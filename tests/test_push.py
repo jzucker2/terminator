@@ -860,18 +860,26 @@ async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue
     await signup(client)
     make_superuser()
     page = (await client.get("/admin")).text
-    assert "No device can get notifications yet" in page
+    assert "No phone can get notifications yet" in page
     assert 'data-confirm="Turn push notifications off for everyone?"' in page
     _, device_id = await _phone(client, "runner@example.com", push_token=TOKEN)
 
     page = (await client.get("/admin")).text
-    assert (
-        "All 1 device</option>" in page and f'value="{device_id}">runner@example.com: Phone' in page
-    )
+    assert f'name="device" value="{device_id}"' in page
+    assert "<td>App Store or TestFlight</td>" in page
+    assert "Send a test to all" not in page  # one phone: its own button does that
+    await _phone(client, "other@example.com", push_token="cd" * 32, push_sandbox=True)
+    page = (await client.get("/admin")).text
+    assert "Send a test to all 2 phones</button>" in page and "<td>development</td>" in page
     for device in ("all", device_id):
         r = await client.post("/admin/push/test", data={"device": device, "csrf": csrf(client)})
         assert r.headers["location"] == "/admin?msg=push_test_queued#push"
-    assert len(fake_apns.requests) == 2
+    assert len(fake_apns.requests) == 3  # both, then the first again
+    # Its answer, beside the phone.
+    assert '<span class="answer ok">Sent</span>' in (await client.get("/admin")).text
+    fake_apns.answers = [(400, "TopicDisallowed")]
+    await client.post("/admin/push/test", data={"device": device_id, "csrf": csrf(client)})
+    assert "check APNS_TOPIC" in (await client.get("/admin")).text
     for device in ("not-an-id", str(uuid.uuid4())):
         r = await client.post("/admin/push/test", data={"device": device, "csrf": csrf(client)})
         assert r.headers["location"] == "/admin?msg=push_test_no_device#push"
@@ -881,10 +889,102 @@ async def test_admin_page_switch_and_test_notifications(client, fake_apns, queue
     assert r.headers["location"] == "/admin?msg=push_saved#push"
     page = (await client.get("/admin")).text
     assert "<strong>off</strong>" in page and ">Turn on</button>" in page
-    assert ">Send test</button>" in page and "disabled>Send test" in page
+    assert "disabled>Send test</button>" in page
     r = await client.post("/admin/push/test", data={"device": "all", "csrf": csrf(client)})
     assert r.headers["location"] == "/admin?msg=push_test_off#push"
     with sync_session() as s:
-        assert s.exec(select(Device)).one().push_token == TOKEN
+        assert {d.push_token for d in s.exec(select(Device))} == {TOKEN, "cd" * 32}
     r = await client.post("/admin/push", data={"enabled": "true", "csrf": csrf(client)})
     assert "<strong>on</strong>" in (await client.get("/admin")).text
+
+
+def _checks(queue, result: str) -> int:
+    return sum(
+        sample.value
+        for sample in counters.read(queue.connection).samples
+        if sample.counter is counters.APNS_CHECKS and sample.labels["result"] == result
+    )
+
+
+async def test_admin_checks_the_key_with_apple(client, fake_apns, queue):
+    await signup(client)
+    make_superuser()
+    # Apple's answer to a made-up phone once it takes the key.
+    fake_apns.answers = [(400, "BadDeviceToken")]
+    r = await client.post("/admin/push/check", data={"sandbox": "false", "csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=apns_check_queued#push"
+    (request,) = fake_apns.requests
+    assert str(request.url) == f"{apns.PRODUCTION}/3/device/{apns.CHECK_TOKEN}"
+    page = (await client.get("/admin")).text
+    assert 'Production: <span class="answer ok">Apple accepted the key</span>' in page
+    assert "Sandbox:" not in page  # not checked yet
+    assert _checks(queue, "accepted") == 1
+
+    # The sandbox, with a refused key: Apple's reason beside it. And while it's off, too.
+    await client.post("/admin/push", data={"enabled": "false", "csrf": csrf(client)})
+    fake_apns.answers = [(403, "InvalidProviderToken")]
+    await client.post("/admin/push/check", data={"sandbox": "true", "csrf": csrf(client)})
+    assert str(fake_apns.requests[-1].url).startswith(apns.SANDBOX)
+    page = (await client.get("/admin")).text
+    assert "Sandbox: <span" in page and "Apple refused the key" in page
+    assert "(InvalidProviderToken)" in page and _checks(queue, "auth_failed") == 1
+
+    # APNs out of reach: the job fails (not retried), and the page says so.
+    fake_apns.answers = [(503, "ServiceUnavailable")]
+    await client.post("/admin/push/check", data={"sandbox": "false", "csrf": csrf(client)})
+    assert "Failed: couldn&#39;t reach Apple" in (await client.get("/admin")).text
+    assert _checks(queue, "unavailable") == 1
+
+
+async def test_checking_the_key_needs_it_set(client, queue, monkeypatch):
+    await signup(client)
+    make_superuser()
+    assert "Nothing to check until" in (await client.get("/admin")).text
+    r = await client.post("/admin/push/check", data={"csrf": csrf(client)})
+    assert r.headers["location"] == "/admin?msg=apns_check_unconfigured#push"
+    # A job that finds them gone meanwhile says so.
+    assert followups.check_apns(False) == "off"
+
+
+async def test_checking_the_key_through_the_api(client, auth_headers, fake_apns, queue):
+    make_superuser()
+    fake_apns.answers = [(400, "BadDeviceToken")]
+    r = await client.post(f"{API}/admin/push/check", json={"sandbox": True}, headers=auth_headers)
+    assert r.status_code == 202, r.text
+    job = r.json()
+    assert job["job_id"] == "apns-check-sandbox"
+    status = await client.get(f"{API}/jobs/{job['job_id']}", headers=auth_headers)
+    assert status.json()["result"] == "accepted"
+    other_headers, _ = await _phone(client, "other@example.com")
+    r = await client.post(f"{API}/admin/push/check", json={}, headers=other_headers)
+    assert r.status_code == 403
+
+
+async def test_checking_the_key_through_the_api_needs_it_set(client, auth_headers, queue):
+    make_superuser()
+    r = await client.post(f"{API}/admin/push/check", json={}, headers=auth_headers)
+    assert r.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("status", "result", "reason", "tone", "words"),
+    [
+        ("finished", "sent", None, "ok", "Sent"),
+        ("finished", "accepted", None, "ok", "Apple accepted the key"),
+        ("finished", "auth_failed", "BadCertificate", "error", "(BadCertificate)"),
+        ("finished", "unregistered", None, "error", "doesn't know this phone's token"),
+        ("finished", "no_device", None, "muted", "no push token"),
+        ("finished", "off", None, "muted", "Not sent"),
+        ("failed", None, None, "error", "couldn't reach Apple"),
+        ("scheduled", None, None, "muted", "trying again shortly"),
+        ("queued", None, None, "muted", "reload the page"),
+        ("started", None, None, "muted", "reload the page"),
+    ],
+)
+def test_what_the_admin_page_says_of_a_job(status, result, reason, tone, words):
+    from app.services.jobs import LastRun
+    from app.web.routes import _push_answer
+
+    said = _push_answer(LastRun(status=status, result=result, reason=reason, ended_at=None))
+    assert said is not None and said[0] == tone and words in said[1]
+    assert _push_answer(None) is None

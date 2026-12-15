@@ -41,7 +41,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import create_token, hash_password
 from app.core.version import get_version
-from app.models import StravaAccount, StravaActivity, User
+from app.models import Device, StravaAccount, StravaActivity, User
 from app.models import apple_health as health_model
 from app.models import injury as injury_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
@@ -195,7 +195,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
-    "push_test_queued": ("ok", "Test notification queued: the Jobs page shows what Apple said."),
+    "push_test_queued": ("ok", "Test notification queued: its answer shows beside the phone."),
+    "apns_check_queued": ("ok", "Checking with Apple: the answer shows under the button."),
+    "apns_check_unconfigured": (
+        "error",
+        "Set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC first.",
+    ),
     "push_test_off": ("error", "This server isn't sending notifications, so no test was sent."),
     "push_test_no_device": (
         "error",
@@ -2734,13 +2739,71 @@ async def test_webhook(
 # --- Admin --------------------------------------------------------------------------
 
 
+# What a test notification's or a key check's job ended in (its result), for Admin > Push
+# notifications: a tone (ok, error, muted) and words.
+PUSH_ANSWERS: dict[str, tuple[str, str]] = {
+    "sent": ("ok", "Sent"),
+    "accepted": ("ok", "Apple accepted the key"),
+    "unregistered": (
+        "error",
+        "Apple doesn't know this phone's token: it was dropped, and the app sends a new one when "
+        "it next opens",
+    ),
+    "auth_failed": (
+        "error",
+        "Apple refused the key: check APNS_KEY, APNS_KEY_ID and APNS_TEAM_ID",
+    ),
+    "refused": ("error", "Apple refused the notification: check APNS_TOPIC (the app's bundle id)"),
+    "no_device": ("muted", "The phone had no push token any more"),
+    "off": ("muted", "Not sent: notifications are off or not set up"),
+}
+
+
+def _push_answer(run: job_service.LastRun | None) -> tuple[str, str] | None:
+    """A job's last run in words, or None if Redis no longer has it (or it never ran)."""
+    if run is None:
+        return None
+    if run.status == "finished":
+        tone, words = PUSH_ANSWERS.get(run.result or "", ("muted", run.result or "Done"))
+        return tone, f"{words} ({run.reason})" if run.reason and tone == "error" else words
+    if run.status == "failed":
+        return "error", "Failed: couldn't reach Apple, or something went wrong (Admin > Jobs)"
+    if run.status == "scheduled":
+        return "muted", "Apple couldn't be reached: trying again shortly"
+    return "muted", "Waiting for Apple's answer: reload the page"
+
+
+async def _push_runs(queue: Queue, push_devices: list[tuple[Device, str]]) -> dict[str, Any]:
+    """The last key checks and each phone's last test, in words, for Admin > Push
+    notifications."""
+    checks = {s: followups.apns_check_job_id(s) for s in (False, True)}
+    tests = {d.id: followups.push_test_job_id(d.id) for d, _ in push_devices}
+    runs = await run_in_threadpool(
+        job_service.last_runs, queue, [*checks.values(), *tests.values()]
+    )
+
+    def answer(job_id: str) -> dict[str, Any] | None:
+        run = runs.get(job_id)
+        said = _push_answer(run)
+        if said is None or run is None:
+            return None
+        return {"tone": said[0], "text": said[1], "at": run.ended_at}
+
+    return {
+        "apns_checks": {("sandbox" if s else "production"): answer(j) for s, j in checks.items()},
+        "push_tests": {device_id: answer(j) for device_id, j in tests.items()},
+    }
+
+
 async def _admin_page(
     request: Request,
     session: SessionDep,
     user: User,
+    queue: Queue,
     status_code: int = status.HTTP_200_OK,
     **context: Any,
 ) -> HTMLResponse:
+    push_devices = await devices.reachable(session)
     return render(
         request,
         "admin.html",
@@ -2752,7 +2815,8 @@ async def _admin_page(
         webhooks_on=await webhooks.aenabled(session),
         push_on=await push.aswitch(session),
         push_configured=apns.configured(),
-        push_devices=await devices.reachable(session),
+        push_devices=push_devices,
+        **await _push_runs(queue, push_devices),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
         trickle_hour=followups.TRICKLE_HOUR,
@@ -2763,8 +2827,10 @@ async def _admin_page(
 
 
 @router.get("/admin")
-async def admin_page(request: Request, session: SessionDep, user: WebSuperuser) -> Response:
-    return await _admin_page(request, session, user)
+async def admin_page(
+    request: Request, session: SessionDep, user: WebSuperuser, queue: QueueDep
+) -> Response:
+    return await _admin_page(request, session, user, queue)
 
 
 ADMIN_ACTIONS = {"activate": True, "deactivate": False}
@@ -2775,6 +2841,7 @@ async def admin_user_action(
     request: Request,
     session: SessionDep,
     user: WebSuperuser,
+    queue: QueueDep,
     user_id: uuid.UUID,
     action: Annotated[str, Form()],
 ) -> Response:
@@ -2792,7 +2859,7 @@ async def admin_user_action(
         await users.set_active(session, user, target, ADMIN_ACTIONS[action])
     except users.AdminError as error:
         return await _admin_page(
-            request, session, user, status.HTTP_409_CONFLICT, admin_error=str(error)
+            request, session, user, queue, status.HTTP_409_CONFLICT, admin_error=str(error)
         )
     log.info("web.admin_user_updated", by=str(user.id), user_id=str(target.id), action=action)
     return redirect("/admin", "user_updated")
@@ -2845,6 +2912,18 @@ async def admin_push_test(
     jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets)
     log.info("web.admin_push_test", by=str(user.id), devices=len(jobs))
     return redirect("/admin", "push_test_queued", _anchor="push")
+
+
+@router.post("/admin/push/check", dependencies=[CSRFChecked])
+async def admin_push_check(
+    user: WebSuperuser, queue: QueueDep, sandbox: Annotated[bool, Form()] = False
+) -> Response:
+    """Check that Apple takes the APNs key (production, or the sandbox), without a phone."""
+    if not apns.configured():
+        return redirect("/admin", "apns_check_unconfigured", _anchor="push")
+    await run_in_threadpool(followups.queue_apns_check, queue, user.id, sandbox)
+    log.info("web.admin_apns_check", by=str(user.id), sandbox=sandbox)
+    return redirect("/admin", "apns_check_queued", _anchor="push")
 
 
 @router.post("/admin/details-trickle", dependencies=[CSRFChecked])
@@ -2923,6 +3002,10 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "push_test": (
         "Test notifications",
         "A test notification to one phone, asked for by its app or a superuser (Admin).",
+    ),
+    "apns_check": (
+        "APNs key checks",
+        "Whether Apple takes the APNs key, without a phone, asked for on Admin.",
     ),
 }
 
@@ -3025,13 +3108,14 @@ async def admin_create_invite(
     request: Request,
     session: SessionDep,
     user: WebSuperuser,
+    queue: QueueDep,
     note: Annotated[str | None, Form()] = None,
     days: Annotated[int, Form(ge=1, le=90)] = 7,
 ) -> Response:
     invite, code = await users.create_invite(session, user, note, days)
     log.info("web.invite_created", by=str(user.id), invite_id=str(invite.id))
     # The code is shown in this response only (no redirect).
-    response = await _admin_page(request, session, user, new_code=code, new_note=invite.note)
+    response = await _admin_page(request, session, user, queue, new_code=code, new_note=invite.note)
     response.headers["Cache-Control"] = "no-store"
     return response
 

@@ -1253,6 +1253,7 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))
     collect(lambda: _apns(cloud))
     collect(lambda: cloud.run("apns.sh", "--remove"))
+    collect(lambda: cloud.run("apns.sh", "--check", "--sandbox"))
     collect(lambda: cloud.run("strava-webhook.sh"))
     collect(lambda: cloud.run("strava-webhook.sh", "--off"))
     collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))
@@ -1629,3 +1630,65 @@ def test_apns_on_another_deployment_with_its_env_file(cloud: Cloud) -> None:
     assert service["argv"][5] == "terminator-dev" and worker["argv"][5] == "terminator-dev-worker"
     assert "terminator-dev-apns-key" in cloud.secrets()
     assert "APNS_TOPIC=com.example.terminator.dev" in flag(service, "--update-env-vars")
+
+
+def _check_job(cloud: Cloud) -> tuple[Call, Call]:
+    (deployed,) = cloud.where("jobs", "deploy", "terminator-admin")
+    (executed,) = cloud.where("jobs", "execute", "terminator-admin")
+    return deployed, executed
+
+
+def test_apns_check_asks_apple_in_the_admin_job(cloud: Cloud) -> None:
+    """--check alone runs `app.cli apns-check` with the service's APNs settings and Redis."""
+    set_up(cloud)
+    deploy(cloud)
+    _apns(cloud)
+    done = cloud.run("apns.sh", "--check")
+    assert "Apple (production) accepts the key." in done.stdout
+    assert not cloud.where("update") and not cloud.where("secrets", "versions")  # changes nothing
+    deployed, executed = _check_job(cloud)
+    assert flag(deployed, "--command") == "python"
+    assert flag(deployed, "--args") == "-m,app.cli,apns-check"
+    assert flag(deployed, "--set-secrets").endswith(f",APNS_KEY={APNS}:latest")
+    assert "REDIS_URL=terminator-redis-url:latest" in flag(deployed, "--set-secrets")
+    assert flag(deployed, "--set-env-vars") == (
+        "ENVIRONMENT=production,APNS_KEY_ID=ABC123DEFG,APNS_TEAM_ID=TEAM123456,"
+        "APNS_TOPIC=com.example.terminator"
+    )
+    assert flag(deployed, "--vpc-egress") == "private-ranges-only"  # Redis is on the VPC
+    assert flag(deployed, "--max-retries") == "0"
+    assert "--wait" in executed["argv"]
+
+
+def test_apns_check_after_setting_it_up_and_in_the_sandbox(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = _apns(cloud, "--check", "--sandbox")
+    assert "Apple (the sandbox) accepts the key." in done.stdout
+    assert cloud.secrets()[APNS] == P8_ONE_LINE  # set up first
+    deployed, _ = _check_job(cloud)
+    assert flag(deployed, "--args") == "-m,app.cli,apns-check,--sandbox"
+
+
+def test_apns_check_says_where_to_look_when_apple_refuses(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    _apns(cloud)
+    done = cloud.run("apns.sh", "--check", check=False, FAKE_FAIL="execute terminator-admin")
+    assert done.returncode != 0
+    assert "refused the key, or couldn't be reached" in done.stderr
+    assert 'resource.labels.job_name="terminator-admin"' in done.stderr
+
+
+def test_apns_check_needs_it_set_up(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("apns.sh", "--check", check=False)
+    assert done.returncode != 0 and "aren't set up on terminator" in done.stderr
+    assert not cloud.where("jobs", "deploy", "terminator-admin")
+    for args, message in (
+        (["--sandbox"], "--sandbox goes with --check"),
+        (["--remove", "--check"], "--remove takes nothing else"),
+    ):
+        done = cloud.run("apns.sh", *args, check=False)
+        assert done.returncode != 0 and message in done.stderr, args

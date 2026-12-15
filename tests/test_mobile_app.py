@@ -12,6 +12,7 @@ import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from sqlmodel import select
@@ -19,7 +20,7 @@ from sqlmodel import select
 from app.core.db import sync_session
 from app.core.security import encrypt
 from app.models import StravaAccount, StravaActivity, StravaGear, User
-from app.services import apns, presets, push, strava
+from app.services import apns, pairing, presets, push, strava
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
 from tests.test_activities import _add, _user_id
@@ -370,6 +371,37 @@ async def test_a_wrong_password_and_a_bad_request(client, account):
     body = _device_body(platform="android")
     r = await client.post(f"{API}/auth/device-login", json=body)
     assert _decoded(r, VALIDATION_ERROR, 422)["detail"][0]["msg"]
+
+
+async def test_logging_in_with_a_qr_code(client, account, queue):
+    """Not in the app yet (docs: ios-app.md): what it will send. It reads the QR code's link
+    (accounts.md, "Logging in with a QR code"), refuses a `v` it doesn't know, and sends the code
+    as the link has it with the same device as `/auth/device-login`; the answer is the same."""
+    with sync_session() as s:
+        epoch = s.get(User, account).session_epoch
+    made = pairing.create(queue.connection, account, epoch, "https://terminator.example.com/")
+    link = urlparse(made.link)
+    assert (link.scheme, link.netloc) == ("terminator", "pair")
+    query = {k: v[0] for k, v in parse_qs(link.query).items()}
+    assert query["v"] == "1" and query["server"] == "https://terminator.example.com"
+
+    device = _device_body()["device"]
+    r = await client.post(f"{API}/auth/device-pair", json={"code": query["code"], "device": device})
+    tokens = _decoded(r, DEVICE_TOKENS, 201)
+    me = _decoded(await client.get(f"{API}/users/me", headers=_bearer(tokens)), USER)
+    assert me["email"] == EMAIL
+    (phone,) = _decoded(await client.get(f"{API}/devices", headers=_bearer(tokens)), [DEVICE])
+    assert (phone["id"], phone["current"], phone["push_sandbox"]) == (
+        tokens["device_id"],
+        True,
+        True,
+    )
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    _decoded(r, TOKENS)
+
+    # Used once: shown as the app shows any refusal, from `detail`.
+    r = await client.post(f"{API}/auth/device-pair", json={"code": query["code"], "device": device})
+    assert "show a new one on Settings" in _decoded(r, ERROR, 401)["detail"]
 
 
 async def test_activities_and_renaming(client, account, fake):

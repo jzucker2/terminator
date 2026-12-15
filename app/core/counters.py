@@ -77,9 +77,16 @@ WEBHOOK_DELIVERIES = Counter(
 )
 PUSH_NOTIFICATIONS = Counter(
     "push_notifications",
-    "Push notification job runs (new activities, and tests from the app), by result "
+    "Push notification job runs (new activities, and tests from the app or Admin), by result "
     "(auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, retried); "
     "retries count again",
+    ("result",),
+)
+APNS_CHECKS = Counter(
+    "apns_checks",
+    "Checks that Apple takes the APNs key (Admin > Push notifications), by result (accepted, "
+    "auth_failed: the key refused, refused: the notification refused, unavailable: APNs "
+    "couldn't be reached)",
     ("result",),
 )
 DETAILS_QUEUED = Counter(
@@ -143,6 +150,7 @@ COUNTERS = (
     CONDITIONS_LOOKUPS,
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
+    APNS_CHECKS,
     DETAILS_QUEUED,
     DETAILS_NO_SLOT,
     TRICKLE_STARTED,
@@ -220,6 +228,14 @@ FOLLOWUP_RESULTS["push_test"] = tuple(
     for r in FOLLOWUP_RESULTS["push"]
     if r not in ("nothing_missing", "not_eligible", "inactive", "gone")
 )
+FOLLOWUP_RESULTS["apns_check"] = (
+    "accepted",
+    "auth_failed",
+    "refused",
+    "off",
+    "unavailable",
+    "error",
+)
 # Each follow-up kind's counter, and its labels besides `result`.
 FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "details": (DETAILS_FETCHES, {}),
@@ -229,6 +245,7 @@ FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "webhook": (WEBHOOK_DELIVERIES, {}),
     "push": (PUSH_NOTIFICATIONS, {}),
     "push_test": (PUSH_NOTIFICATIONS, {}),
+    "apns_check": (APNS_CHECKS, {}),
 }
 
 
@@ -257,6 +274,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         CONDITIONS_LOOKUPS,
         WEBHOOK_DELIVERIES,
         PUSH_NOTIFICATIONS,
+        APNS_CHECKS,
     )
 } | {
     DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),

@@ -214,6 +214,9 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 .dev-banner { margin: 0; padding: 0.4rem 1rem; text-align: center; font-size: 0.9rem; background: var(--admin-bg); color: var(--text); border-bottom: 2px solid var(--admin); }
 .flash.ok { background: var(--ok-bg); color: var(--ok-text); }
 .flash.error { background: var(--error-bg); color: var(--error-text); }
+/* A job's answer in words (Admin › Push notifications): the words say it, colour helps. */
+.answer.ok { color: var(--ok-text); }
+.answer.error { color: var(--error-text); }
 .flash ul { margin: 0; padding-left: 1.2rem; }
 .page-flash { display: flex; align-items: center; justify-content: space-between; gap: 1rem; transition: opacity 0.4s; }
 .page-flash.leaving { opacity: 0; }

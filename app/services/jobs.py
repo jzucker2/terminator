@@ -90,6 +90,36 @@ def _info(job: Job) -> JobInfo:
     )
 
 
+@dataclass(frozen=True)
+class LastRun:
+    """Where a job with a known id is (its last run, while Redis keeps it): for pages that
+    show one job's answer, such as Admin > Push notifications' tests and checks."""
+
+    status: str  # RQ's: queued, started, finished, failed, scheduled (a retry waiting), ...
+    result: str | None  # what it returned, once finished
+    reason: str | None  # meta["reason"], if the job left one (Apple's word, for a check)
+    ended_at: datetime | None
+
+
+def last_runs(queue: Queue, job_ids: list[str]) -> dict[str, LastRun]:
+    """The jobs among `job_ids` that Redis still holds, by id."""
+    found: dict[str, LastRun] = {}
+    jobs = Job.fetch_many(job_ids, connection=queue.connection, serializer=queue.serializer)
+    for job_id, job in zip(job_ids, jobs, strict=True):
+        if job is None:
+            continue
+        status = job.get_status(refresh=False)
+        value = job.return_value() if status is not None and status.value == "finished" else None
+        ended = job.ended_at
+        found[job_id] = LastRun(
+            status=status.value if status is not None else "unknown",
+            result=value if isinstance(value, str) else None,
+            reason=job.meta.get("reason"),
+            ended_at=ended.replace(tzinfo=UTC) if ended and ended.tzinfo is None else ended,
+        )
+    return found
+
+
 def _matches(info: JobInfo, f: JobFilters, since: datetime | None) -> bool:
     return (
         (f.user_id is None or info.user_id == f.user_id)

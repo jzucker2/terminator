@@ -19,6 +19,7 @@ from app.models.job import (
     RetryResult,
 )
 from app.models.server_setting import (
+    ApnsCheck,
     ConditionsSwitches,
     ConditionsSwitchesUpdate,
     DetailsTrickle,
@@ -168,6 +169,20 @@ async def set_push_switch(body: PushSwitch, session: SessionDep, admin: SuperUse
     Users keep their choices."""
     on = await push.set_switch(session, admin.id, body.enabled)
     return PushState(enabled=on, configured=apns.configured())
+
+
+@router.post("/push/check", status_code=status.HTTP_202_ACCEPTED)
+async def check_apns(body: ApnsCheck, admin: SuperUser, queue: QueueDep) -> JobAccepted:
+    """Check that Apple takes the APNs key, key id, team id and topic, without a phone: a job
+    sends to a made-up device token, against production or (`sandbox`) the sandbox. Its result
+    (`GET /jobs/{job_id}`) is `accepted`, `auth_failed` (the key refused), `refused` (the
+    notification refused, e.g. the topic) or `off`; a failed job means APNs couldn't be
+    reached. 503 while APNs isn't set up."""
+    if not apns.configured():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "APNs isn't set up.")
+    job = await run_in_threadpool(followups.queue_apns_check, queue, admin.id, body.sandbox)
+    log.info("admin.apns_check", by=str(admin.id), sandbox=body.sandbox)
+    return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
 
 
 @router.post("/push/test", status_code=status.HTTP_202_ACCEPTED)

@@ -64,6 +64,12 @@ class PushSwitch(SQLModel):
     enabled: bool  # on by default; off: nothing is queued or sent, tests included
 
 
+class ApnsCheck(SQLModel):
+    """A check that Apple takes the APNs key (POST /admin/push/check)."""
+
+    sandbox: bool = False  # the sandbox (development builds) rather than production
+
+
 class PushTest(SQLModel):
     """A test notification from a superuser (POST /admin/push/test)."""
 
