@@ -315,6 +315,14 @@ def _devices(session: Session, user_id: uuid.UUID, only: uuid.UUID | None = None
     return list(session.exec(query))
 
 
+def reads_payload(device: Device) -> bool:
+    """Whether the phone's app reads the payload the server sends (PAYLOAD_VERSION): yes,
+    unless it said it reads only an older one. Saying is opt in: a phone that never said
+    (`push_payload_version` None) is sent everything, as before."""
+    version = device.push_payload_version
+    return version is None or version >= PAYLOAD_VERSION
+
+
 def _forget(session: Session, device: Device, token: str) -> None:
     """Apple doesn't know the token: drop it, unless the app sent a new one meanwhile."""
     session.exec(
@@ -401,6 +409,12 @@ def notify_new_activity(
     devices = _devices(session, user.id)
     if not devices:
         return "no_device"
+    held_back = [d for d in devices if not reads_payload(d)]
+    devices = [d for d in devices if reads_payload(d)]
+    if held_back:
+        log.info("push.held_back", user_id=str(user.id), devices=len(held_back))
+    if not devices:
+        return "old_app"  # every phone's app reads only an older payload: update the app
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
     # Each, even when one can't be reached (the retry sends both again); a refused key stops it.
@@ -466,4 +480,6 @@ def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uui
     devices = _devices(session, user_id, only=device_id)
     if not devices:
         return "no_device"
+    if not reads_payload(devices[0]):
+        return "old_app"
     return deliver(session, redis, devices, hello_payload(), None)

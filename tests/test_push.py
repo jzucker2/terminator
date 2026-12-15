@@ -536,6 +536,96 @@ async def test_a_new_run_notifies_the_phone(auth_headers, fake_apns, in_worker, 
     assert _count(queue, "sent") == 1  # one job, counted once
 
 
+def _report_version(version: int | None) -> None:
+    with sync_session() as s:
+        device = s.exec(select(Device)).one()
+        device.push_payload_version = version
+        s.add(device)
+        s.commit()
+
+
+@pytest.mark.parametrize(
+    ("version", "sent"),
+    [
+        (None, True),  # never said (every app before it could): sent, as before
+        (push.PAYLOAD_VERSION, True),
+        (push.PAYLOAD_VERSION + 1, True),  # a newer app reads this one too
+        (push.PAYLOAD_VERSION - 1, False),  # reads only an older one: held back
+    ],
+)
+async def test_a_phone_that_reads_only_an_older_payload_is_held_back(
+    auth_headers, fake_apns, in_worker, queue, version, sent
+):
+    _setup()
+    _report_version(version)
+    _new(sport_type="Run", name="Morning Run")
+    assert len(fake_apns.requests) == (2 if sent else 0)
+    assert _count(queue, "sent" if sent else "old_app") == 1
+
+
+async def test_held_back_from_one_phone_not_the_others(auth_headers, fake_apns, in_worker, queue):
+    user_id = _setup()
+    _report_version(push.PAYLOAD_VERSION - 1)
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=user_id,
+                name="New phone",
+                platform="ios",
+                push_token="cd" * 32,
+                push_payload_version=push.PAYLOAD_VERSION,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+    _new(sport_type="Run", name="Morning Run")
+    assert {r.url.path.rsplit("/", 1)[1] for r in fake_apns.requests} == {"cd" * 32}
+    assert _count(queue, "sent") == 1
+
+
+async def test_a_test_notification_is_held_back_too(client, auth_headers, fake_apns, queue):
+    headers, _ = await _phone(
+        client, "runner@example.com", push_token=TOKEN, push_payload_version=1
+    )
+    r = await client.post(f"{API}/devices/current/test-push", headers=headers)
+    job = (await client.get(f"{API}/jobs/{r.json()['job_id']}", headers=headers)).json()
+    assert job["result"] == "old_app" and not fake_apns.requests
+
+
+async def test_the_app_says_which_payload_it_reads(client, auth_headers):
+    """Opt in: left out, it's unknown (null); the app sends it at login and after an update."""
+    headers, _ = await _phone(client, "runner@example.com", push_token=TOKEN)
+    (device,) = (await client.get(f"{API}/devices", headers=headers)).json()
+    assert device["push_payload_version"] is None
+    r = await client.patch(
+        f"{API}/devices/current", json={"push_payload_version": 2}, headers=headers
+    )
+    assert r.status_code == 200 and r.json()["push_payload_version"] == 2
+    r = await client.patch(f"{API}/devices/current", json={"name": "Renamed"}, headers=headers)
+    assert r.json()["push_payload_version"] == 2  # left out: kept
+    for bad in (0, -1, "two"):
+        r = await client.patch(
+            f"{API}/devices/current", json={"push_payload_version": bad}, headers=headers
+        )
+        assert r.status_code == 422, bad
+    headers, _ = await _phone(client, "other@example.com", push_payload_version=3)
+    (device,) = (await client.get(f"{API}/devices", headers=headers)).json()
+    assert device["push_payload_version"] == 3  # from the login
+
+
+async def test_admin_shows_each_phones_payload_version(client, fake_apns, queue):
+    await signup(client)
+    make_superuser()
+    await _phone(client, "runner@example.com", push_token=TOKEN)
+    await _phone(client, "old@example.com", push_token="cd" * 32, push_payload_version=1)
+    await _phone(client, "new@example.com", push_token="ef" * 32, push_payload_version=2)
+    page = (await client.get("/admin")).text
+    page = page[page.index('id="push"') : page.index('id="phone-app"')]
+    assert '<span class="muted nowrap">not said</span>' in page
+    assert 'v1 <span class="answer error nowrap">(older: held back)</span>' in page
+    assert "<td>v2</td>" in page and "the server sends v2" in page
+
+
 async def test_a_notification_waits_for_the_activitys_details(auth_headers, fake_apns, monkeypatch):
     """Full details bring the device, which Garmin's attribution needs."""
     _setup()

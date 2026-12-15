@@ -10,15 +10,11 @@ priority; **Done** is newest release first, each with the release it shipped in.
 Work in [terminator-iOS](https://github.com/jzucker2/terminator-iOS), for the server's side to be
 used fully ([The iOS app](ios-app.md)).
 
-- [ ] **Payload version 2**: the app reads only version 1 and its single `terminator.run`
-  category, so it ignores taps and actions on today's notifications. It needs to accept `v: 2`
-  and register `terminator.run.shoes` and `terminator.run.rename`
-  ([Notifications: payload versions](ios-app.md#notifications-payload-versions);
-  [terminator-iOS#5](https://github.com/jzucker2/terminator-iOS/issues/5)).
-- [ ] **Shoes and presets from a notification**: a notification content extension that builds
-  the actions from the payload, as [Actions](push-notifications.md#actions) describes.
-- [ ] **Logging in with a QR code** (`POST /auth/device-pair`), and adding measurements by hand
-  with a `client_id` (so a retry can't add one twice), which the server already takes.
+- [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
+  which the server already takes (`POST /apple-health/measurements`).
+- [ ] **Send its payload version**: `push_payload_version` (2) with the device at login and on
+  `PATCH /devices/current`, so the server can hold back a newer version from phones still on
+  this app ([Payload versions per phone](push-notifications.md#payload-versions-per-phone)).
 - [ ] **The server's feature switches**: read `GET /client-config` at launch, as defaults for
   the switches in Settings › Developer
   ([The server's feature switches](ios-app.md#the-servers-feature-switches)).
@@ -147,6 +143,21 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Each phone's payload version** (0.46.0): a phone can say the newest notification
+  payload version its app reads (`push_payload_version` with its device, optional), Admin › Push
+  notifications shows it, and a phone that reads only an older one is held back (`old_app`)
+  rather than sent what it would ignore. A phone that doesn't say gets everything, as before
+  ([Payload versions per phone](push-notifications.md#payload-versions-per-phone);
+  [#54](https://github.com/jzucker2/terminator/issues/54)).
+- [x] **Payload version 2 in the iOS app** (0.46.0, the app's 0.3.0): the app reads version 2
+  and registers `terminator.run.shoes` and `terminator.run.rename`, so taps and actions work on
+  today's notifications ([Notifications: payload versions](ios-app.md#notifications-payload-versions)).
+- [x] **Shoes and presets from a notification** (0.46.0, the app's 0.3.0): the app's
+  notification content extension builds the shoe and preset buttons from the payload, as
+  [Actions](push-notifications.md#actions) describes.
+- [x] **The iOS app logs in with a QR code and edits activities** (0.46.0, the app's 0.3.0):
+  `POST /auth/device-pair`, and `PATCH /activities/{id}` with `GET /gear` to pick from; the
+  app's contract test sends both as the app does.
 - [x] **The phone app's features from the server** (0.46.0): `GET /client-config` gives the app
   its features (Apple Health sync, background refresh, notification actions, verbose logging),
   each on or off for everyone, which superusers change on Admin › Phone app or with

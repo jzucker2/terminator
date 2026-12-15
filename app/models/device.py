@@ -37,6 +37,10 @@ class Device(UUIDPrimaryKey, Timestamps, table=True):
     )
     # APNs keeps development builds (sandbox) apart from App Store ones.
     push_sandbox: bool = False
+    # The newest push payload version the app says it reads (PAYLOAD_VERSION in
+    # services/push.py), if it says (opt in: None, unknown, is sent everything as before). A
+    # phone that reads only an older one gets no notifications until the app is updated.
+    push_payload_version: int | None = None
     # Last login or token refresh from it.
     last_seen_at: datetime = Field(sa_type=DateTime(timezone=True))
 
@@ -49,6 +53,8 @@ class DeviceInfo(SQLModel):
     app_version: str | None = Field(default=None, max_length=50)
     push_token: str | None = Field(default=None, min_length=1, max_length=512)
     push_sandbox: bool = False
+    # The newest push payload version it reads; optional (left out: unknown, sent as before).
+    push_payload_version: int | None = Field(default=None, ge=1, le=1000)
 
 
 class DeviceLogin(SQLModel):
@@ -77,6 +83,8 @@ class DeviceUpdate(SQLModel):
     app_version: str | None = Field(default=None, max_length=50)
     push_token: str | None = Field(default=None, min_length=1, max_length=512)
     push_sandbox: bool | None = None
+    # The newest push payload version it reads (after an app update); null: unknown.
+    push_payload_version: int | None = Field(default=None, ge=1, le=1000)
 
 
 class DevicePublic(SQLModel):
@@ -86,6 +94,7 @@ class DevicePublic(SQLModel):
     app_version: str | None
     has_push_token: bool  # the token itself is never shown
     push_sandbox: bool
+    push_payload_version: int | None  # the newest push payload version it reads, if it said
     created_at: datetime
     last_seen_at: datetime
     current: bool  # the device this request's login belongs to

@@ -3,9 +3,9 @@
 This server is built to work with an iPhone and iPad app,
 [terminator-iOS](https://github.com/jzucker2/terminator-iOS). The app logs in as a
 [device](accounts.md#phone-app-devices), shows your activities and Apple Health data (and keeps
-them for offline use), renames activities, sends Apple Health measurements and daily totals in
-the background, and gets the server's [push notifications](push-notifications.md) for new
-activities. Its README says how to build it and point it at a server, a local one included
+them for offline use), renames and edits activities, sends Apple Health measurements and daily
+totals in the background, and gets the server's [push notifications](push-notifications.md) for
+new activities, with their actions (shoes, presets, a name). Its README says how to build it and point it at a server, a local one included
 (`make up`, then log in to `http://localhost:8847`).
 
 The app uses only the public API ([API](api.md)); there are no app-only endpoints. This page
@@ -17,22 +17,21 @@ Paths are under `/api/v1` unless they start with `/version`.
 
 | What | Endpoints |
 | --- | --- |
-| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token and `push_sandbox`), `POST /auth/refresh` after any `401` |
+| Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token and `push_sandbox`), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body; `POST /auth/refresh` after any `401` |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | About and bug reports | `GET /version`, no login needed |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
 | Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
-| Activities | `GET /activities?limit=&offset=`, `POST /activities/{id}/rename` (`strava`, `preset`) |
+| Activities | `GET /activities?limit=&offset=`, `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
+| Gear | `GET /gear`, to pick an activity's gear |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
-| Notification actions | `POST /activities/{id}/rename` with the typed name; picking shoes (`PATCH /activities/{id}` with `gear_id`) and presets come with the content extension ([Actions](push-notifications.md#actions)) |
+| Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
-The server has more the app doesn't use yet: [logging in with a QR
-code](accounts.md#logging-in-with-a-qr-code) (`POST /auth/device-pair`), and adding a measurement
-by hand (`POST /apple-health/measurements`, which the app's API client has but no screen uses),
-with a `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)). The QR code's login is in
-`tests/test_mobile_app.py` already, as the app will send it: the link read, then the code with
-the same device body as `/auth/device-login`, answered with the same tokens.
+The server has more the app doesn't use yet: adding a measurement by hand
+(`POST /apple-health/measurements`, which the app's API client has but no screen uses), with a
+`client_id` so a retry can't add it twice
+([Sending one again safely](apple-health.md#sending-one-again-safely)), and its feature switches
+(below).
 
 How the app reads answers matters as much as the paths:
 
@@ -78,11 +77,14 @@ The notification payload is the app's contract, specified in
 [Push notifications](push-notifications.md#the-payload), with a version (`terminator.v`) that
 goes up only for changes that could break the app.
 
-```{note}
 The server sends version 2 (since 0.43.0), which split a run's notification into
-`terminator.run.shoes` and `terminator.run.rename`. The app's current build reads only version
-1, with the single `terminator.run` category. iOS still shows every notification, but the app
-ignores taps and actions on them (yoga's rename included), and a run's has no rename action.
-The app needs to accept version 2 and register the two run categories (see the
-[roadmap](roadmap.md#the-ios-app)).
-```
+`terminator.run.shoes` and `terminator.run.rename`. The app reads version 2 since its 0.3.0, and
+registers all five categories: `terminator.run.shoes` and `terminator.workout` are shown by its
+notification content extension, which builds the shoe and preset buttons from the payload;
+`terminator.run.rename` and `terminator.yoga` have the one `rename` text action; and
+`terminator.test` has none. It clears a run's other notification by its collapse id
+(`<activity id>:shoes`, `<activity id>:rename`). It ignores a payload of any other version, so
+the server going to a version 3 needs a new app first. The app can tell the server which version
+it reads (`push_payload_version` with its device, optional), and then the server holds a newer
+one back from that phone instead of sending what it would ignore
+([Payload versions per phone](push-notifications.md#payload-versions-per-phone)).

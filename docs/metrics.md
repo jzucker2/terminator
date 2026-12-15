@@ -95,7 +95,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       to the phone app, for new activities and test notifications (the app's own, and
       superusers' from Admin). `sent` (to at least one
       device), `nothing_missing`, `not_eligible` (a sport without them, or too old),
-      `no_device`, `off` (APNs not set up, turned off, or the user's off), `inactive`, `gone`,
+      `no_device`, `old_app` (every phone's app reads only an older payload version, since
+      0.46.0), `off` (APNs not set up, turned off, or the user's off), `inactive`, `gone`,
       `unregistered` (Apple doesn't know the device's token, which is dropped), `refused`
       (Apple refused the payload), `auth_failed` (Apple refused the APNs key: alert on it),
       `unavailable` (APNs couldn't be reached; retried) or `error`.

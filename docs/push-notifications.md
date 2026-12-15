@@ -6,8 +6,8 @@ pick one of your name presets. For yoga you rename it. They go through Apple's p
 [phone app devices](accounts.md#phone-app-devices) of users who turn them on.
 
 The phone app is [terminator-iOS](ios-app.md), and [For the phone app](#for-the-phone-app) is
-the spec it's built against. Its current build reads only payload version 1: see
-[Notifications: payload versions](ios-app.md#notifications-payload-versions).
+the spec it's built against: it reads payload version 2 since its 0.3.0 (see
+[Notifications: payload versions](ios-app.md#notifications-payload-versions)).
 
 ## Setting it up
 
@@ -137,6 +137,22 @@ the phone that asks. It answers `202` with a job; `GET /jobs/{job_id}` then give
 `sent`, or what Apple said (while APNs can't be reached it waits for a retry, as below). It
 answers `409` without a push token, and `503` while the server can't send notifications.
 
+### Payload versions per phone
+
+The app can say which payload version it reads: `push_payload_version` in the device at
+`POST /auth/device-login` (or `/auth/device-pair`), and again with `PATCH /devices/current` after
+an update. It's optional, so nothing changes for an app that doesn't send it:
+
+- Not said (`null`, every app before this): sent everything, as before.
+- The server's version (today 2) or newer: sent everything.
+- Older than the server's: held back. That phone gets no notifications, tests included, until
+  its app is updated and says a newer version, rather than ones it can't read. If none of the
+  user's phones reads it, the job's result is `old_app`.
+
+Admin › Push notifications shows each phone's version ("not said" for one that didn't). So a
+new payload version can go out without breaking phones still on an old app: once the app sends
+its version, the server holds the new one back from those that don't read it yet.
+
 ### The payload
 
 A new run with no shoes and Strava's name gets these two, the shoes first. The shoes:
@@ -261,6 +277,7 @@ at once across all users.
 | Apple refused the key (for any device, either of a run's two) | `auth_failed` | Not retried, even if a device couldn't be reached, and nothing more is sent in that job (other devices, a run's second): sending on would make a new provider token on the spot, which Apple limits. Fix the settings (`make apns-check`). It fires the `TerminatorPushKeyRefused` alert |
 | Apple refused the payload | `refused` | Not retried; logged with Apple's reason |
 | APNs can't be reached, is rate limiting, or answered 5xx | `unavailable` | Retried after 1, 5 and 30 minutes. Each of a run's two is tried before that, and the retry sends both again: a device that already had one gets it again, replacing it |
+| Every phone's app reads only an older payload version ([Payload versions per phone](#payload-versions-per-phone)) | `old_app` | Done: nothing is sent until the app is updated |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
 
 Requests are signed in with a provider token made from the key. Apple wants it renewed no more

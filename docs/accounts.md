@@ -140,13 +140,15 @@ go.
   `{"email": ..., "password": ..., "device": {"name": "Ada's iPhone", "platform": "ios",
   "app_version": "1.0", "push_token": "<APNs token>", "push_sandbox": false}}`. It gets the
   usual access and refresh tokens plus a `device_id`, with the same rate limits as `/auth/login`.
-  `push_token` can wait: send it later with `PATCH /devices/current`.
+  `push_token` can wait: send it later with `PATCH /devices/current`. The device can also say
+  the newest notification payload version its app reads (`push_payload_version`, optional:
+  see [Payload versions per phone](push-notifications.md#payload-versions-per-phone)).
 - Those tokens carry the device's id and work only while the device exists. Removing it logs
   that phone out at once, and its push token goes with it. Refreshing records when it was
   last seen.
 - `GET /devices` lists yours (push tokens are never shown, only whether there is one);
-  `PATCH /devices/current` sets the app's push token, name or version (`push_token: null`
-  stops notifications); `DELETE /devices/current` logs the phone out from the app; and
+  `PATCH /devices/current` sets the app's push token, name, version or
+  `push_payload_version` (`push_token: null` stops notifications); `DELETE /devices/current` logs the phone out from the app; and
   `DELETE /devices/{id}` removes one from any login (a lost phone). Settings › Logins lists
   them with a Remove button.
 - Log out everywhere, and changing your password, remove every device.

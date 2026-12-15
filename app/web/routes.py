@@ -2760,6 +2760,10 @@ PUSH_ANSWERS: dict[str, tuple[str, str]] = {
     ),
     "refused": ("error", "Apple refused the notification: check APNS_TOPIC (the app's bundle id)"),
     "no_device": ("muted", "The phone had no push token any more"),
+    "old_app": (
+        "error",
+        "Not sent: the app on this phone reads only an older payload version (update the app)",
+    ),
     "off": ("muted", "Not sent: notifications are off or not set up"),
 }
 
@@ -2835,6 +2839,7 @@ async def _admin_page(
         push_on=await push.aswitch(session),
         push_configured=apns.configured(),
         push_devices=push_devices,
+        payload_version=push.PAYLOAD_VERSION,
         client_features=await client_config.features(session),
         **await _push_runs(queue, push_devices, await devices.without_token(session)),
         details_per_night=await server_settings.adetails_per_night(session),
