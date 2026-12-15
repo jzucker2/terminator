@@ -2,6 +2,8 @@
 
 import unicodedata
 
+from sqlalchemy import ColumnElement, func
+
 BLACK_FLAG = "\U0001f3f4"  # starts a subdivision flag (Scotland's, Wales's): then tag characters
 VARIATION_SELECTOR = "\ufe0f"  # "show as emoji", sometimes between the black flag and its tags
 
@@ -50,3 +52,31 @@ def tidy(name: str) -> str:
         else:
             break
     return tidied[start:end]
+
+
+# tidy's character classes, for SQL (`sql_tidy`), as a regex bracket's contents in Postgres's
+# syntax: control characters (`_control`), whitespace (`str.isspace`) and what's invisible at
+# an end (`_invisible`, less a flag's tag characters, which SQL keeps: tidy drops only tags that
+# follow no flag, which nobody types). Written out from Python's Unicode tables, since building
+# them takes most of a second; tests/test_names.py builds them again and fails if they differ
+# (a newer Python's Unicode), printing the new ones.
+SQL_CONTROL = r"\u0000-\u0008\u000E-\u001B\u007F-\u0084\u0086-\u009F"
+SQL_SPACE = (
+    r"\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028-\u2029\u202F"
+    r"\u205F\u3000"
+)
+SQL_INVISIBLE = (
+    r"\u0009-\u000D\u001C-\u0020\u0085\u00A0\u00AD\u0600-\u0605\u061C\u06DD\u070F"
+    r"\u0890-\u0891\u08E2\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u2064"
+    r"\u2066-\u206F\u3000\uFEFF\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F"
+    r"\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0001"
+)
+
+
+def sql_tidy(name: ColumnElement[str]) -> ColumnElement[str]:
+    """`tidy` in SQL, for comparing stored names (an activity's, from Strava) with tidied ones
+    in a query: no control characters, single spaces, nothing invisible at either end. The
+    same character classes, from Python's Unicode tables; tests check the two agree."""
+    kept = func.regexp_replace(name, f"[{SQL_CONTROL}]", "", "g")
+    spaced = func.regexp_replace(kept, f"[{SQL_SPACE}]+", " ", "g")
+    return func.regexp_replace(spaced, f"^[{SQL_INVISIBLE}]+|[{SQL_INVISIBLE}]+$", "", "g")

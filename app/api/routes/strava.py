@@ -200,6 +200,7 @@ async def _link(
             )
         )
         account.last_synced_at = None
+        account.last_event_at = None  # heard about another athlete
         # Another athlete's place, or the same athlete's first backfill, which starts over.
         account.backfill_before = account.backfill_started_at = None
     account.athlete_id = athlete.id  # type: ignore[assignment]

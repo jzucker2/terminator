@@ -12,13 +12,9 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Sending `client_id` for injuries, check-ins and its device**: the server takes one
-  (0.49.0) so a retry after a lost answer can't add a second injury, check-in or device; the
-  app's outbox and login send none yet.
 - [ ] **The Home tab's "needs doing" and "nothing today yet"** from the server: `missing=` on
   `GET /activities` for the list beyond its cache, and `GET /strava/account`'s `last_event_at`
-  and `webhook` to say why there's nothing today (0.50.0); and the QR code retry, which needs its
-  `client_id` sent with the device.
+  and `webhook` to say why there's nothing today (0.50.0).
 - [ ] **Samples of notifications from the app**: a "Send a sample run / workout / yoga" in its
   notification settings (`POST /devices/current/test-push` with a `kind`), maybe saying it's a
   sample from the payload's `sample: true`
@@ -164,6 +160,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app's 0.7.0** (0.50.0, the app's 0.7.0,
+  [terminator-iOS#9](https://github.com/jzucker2/terminator-iOS/pull/9)): a Profile tab with
+  its gear settings (`PATCH /gear/{id}`, `POST /gear/{id}/refresh`), injuries and check-ins,
+  queued offline, and `client_id` sent for new injuries, check-ins and with its device at login
+  and pairing, so a retry after a lost answer stores one copy (and a pairing can be sent again).
+  The app contract test and [The iOS app](ios-app.md) follow it
+  ([#62](https://github.com/jzucker2/terminator/issues/62)).
 - [x] **A `missing` filter** (0.50.0): `GET /activities?missing=shoes` (`name`, `preset`;
   repeat for any of several), on `/count` and `/totals` too, for a "needs doing" list longer
   than the app's cache. The same rules as each activity's `missing`, in SQL, with a test that

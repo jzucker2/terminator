@@ -616,3 +616,20 @@ async def test_when_the_server_last_heard_from_strava(
     monkeypatch.setattr(get_settings(), "strava_webhook_enabled", False)
     account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
     assert account["webhook"] is False
+
+
+async def test_linking_another_athlete_forgets_the_last_event(client, auth_headers, fake, clock):
+    """Bugbot on #63: `last_event_at` was the old athlete's after linking a different one. The
+    same athlete linked again (new consent) keeps it."""
+    from app.worker import jobs
+
+    await _link(client, auth_headers, fake)
+    clock(datetime(2026, 12, 15, 9, 30, tzinfo=UTC))
+    jobs.handle_strava_event(_event(aspect_type="create", object_id=555))
+    await _link(client, auth_headers, fake)  # the same athlete again
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert account["last_event_at"] is not None
+    fake.athlete_id = 111
+    await _link(client, auth_headers, fake)
+    account = (await client.get("/api/v1/strava/account", headers=auth_headers)).json()
+    assert (account["athlete_id"], account["last_event_at"]) == (111, None)

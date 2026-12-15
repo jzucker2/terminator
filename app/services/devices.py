@@ -37,6 +37,12 @@ async def _by_client_id(session: AsyncSession, user_id: uuid.UUID, client_id: st
     return (await session.exec(query)).first()
 
 
+async def has_client(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> bool:
+    """Whether the user has a device with this `client_id` (a pairing retry's, still there)."""
+    query = select(Device.id).where(Device.user_id == user_id, Device.client_id == client_id)
+    return (await session.exec(query)).first() is not None
+
+
 async def register(session: AsyncSession, user: User, info: DeviceInfo) -> Device:
     """A device for this login: a new one, or with a `client_id` the user already has a device
     with, that one (its old logins keep working), updated with only the fields this request

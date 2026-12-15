@@ -115,6 +115,9 @@ CASES = [
     {"sport_type": "Workout", "name": "Gym", "preset_name": "Leg Day"},
     {"sport_type": "Workout", "name": "Gym", "local_name": "Planks & Abs"},
     {"sport_type": "WeightTraining", "name": "Lift"},
+    {"sport_type": "Workout", "name": "\u200bLeg Day\u200f"},  # invisible at the ends
+    {"sport_type": "Workout", "name": "Leg\u00a0Day\ufeff"},
+    {"sport_type": "Workout", "name": "Leg\u200bDay"},  # inside: not the preset
     {"sport_type": "Workout", "name": None},
     {"sport_type": "Yoga", "name": "Morning Yoga"},
     {"sport_type": "Yoga", "name": "Sun salutations"},

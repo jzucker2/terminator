@@ -96,6 +96,9 @@ def _text(value: bytes | str) -> str:
 class Claim:
     user_id: uuid.UUID
     session_epoch: int
+    # A used code sent again by the phone that used it: good only while the device that first
+    # use made still exists (POST /auth/device-pair checks), so removing it ends the retry.
+    retry: bool = False
 
 
 def redeem(redis: Redis, code: str, client_id: str | None = None) -> Claim | None:
@@ -137,7 +140,7 @@ def _retried(redis: Redis, key: str, client_id: str | None) -> Claim | None:
     used = json.loads(raw)
     if not secrets.compare_digest(used["client"], _hashed(client_id)):
         return None
-    return Claim(user_id=uuid.UUID(used["user_id"]), session_epoch=int(used["epoch"]))
+    return Claim(user_id=uuid.UUID(used["user_id"]), session_epoch=int(used["epoch"]), retry=True)
 
 
 def qr_svg(link: str) -> Markup:

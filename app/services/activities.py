@@ -27,8 +27,8 @@ from app.models.strava import (
     garmin_attribution,
 )
 from app.models.user import User, WeekStart
+from app.services import names, push
 from app.services import presets as preset_service
-from app.services import push
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
 
@@ -97,7 +97,8 @@ def missing_clause(
     - shoes: a run with no gear, or the user's default gear (`push.default_gear`);
     - name: a run or yoga still named as Strava names new ones;
     - preset: a workout not renamed with a preset (`preset_name`) nor named like one of
-      `known_presets` (case and spacing don't count, as `presets.key`).
+      `known_presets` (case and spacing don't count, as `presets.key`), the name tidied first
+      as `presets.find` does (`names.sql_tidy`).
     """
     sport = col(StravaActivity.sport_type)
     generic = _shown_name().regexp_match(GENERIC_NAME_PATTERN)
@@ -111,7 +112,7 @@ def missing_clause(
     if push.Missing.name in gaps:
         found.append(sport.in_(push.RUN_SPORTS | push.YOGA_SPORTS) & generic)
     if push.Missing.preset in gaps:
-        key = func.lower(func.btrim(func.regexp_replace(_shown_name(), r"\s+", " ", "g")))
+        key = func.lower(names.sql_tidy(_shown_name()))
         keys = {preset_service.key(p) for p in known_presets} - {""}
         named = key.in_(keys) if keys else literal(False)
         found.append(

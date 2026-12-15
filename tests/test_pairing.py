@@ -232,3 +232,16 @@ async def test_logging_out_everywhere_ends_a_retry(client):
     assert (await _pair_from(client, code)).status_code == 201
     await client.post("/settings/logout-all", data={"csrf": csrf(client)})
     assert (await _pair_from(client, code)).status_code == 401
+
+
+async def test_a_removed_device_isnt_made_again_by_a_retry(client):
+    """Bugbot on #63: removing the paired phone (from Settings: lost, or not mine) left the
+    retry open, which made the device again with new tokens. A retry only gets back the device
+    the code made, while it exists."""
+    await signup(client)
+    code = await _code(client)
+    first = (await _pair_from(client, code)).json()
+    headers = {"Authorization": f"Bearer {first['access_token']}"}
+    r = await client.delete(f"{API}/devices/{first['device_id']}", headers=headers)
+    assert r.status_code == 204
+    assert (await _pair_from(client, code)).status_code == 401
