@@ -183,8 +183,9 @@ do. The code:
   so don't share it or leave it on screen;
 - stops working when you log out everywhere or change your password, and when you show a new
   one (one at a time);
-- is kept only as a hash, in Redis, until it's used or runs out; the page showing it isn't
-  cached.
+- is kept only as a hash, in Redis, until it's used or runs out (once used by a phone that
+  sent its `client_id`, 2 minutes more, with a hash of that id, for a retry: below); the page
+  showing it isn't cached.
 
 The QR code sends the phone to the address you opened Settings at, so open it at one the phone
 can reach too: on a development stack, the computer's address on your network
