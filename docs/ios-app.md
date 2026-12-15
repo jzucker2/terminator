@@ -31,7 +31,15 @@ Paths are under `/api/v1` unless they start with `/version`.
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client has but no screen uses), with a
 `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)).
+([Sending one again safely](apple-health.md#sending-one-again-safely)); injuries and check-ins,
+which the app's next release adds with its gear settings (`GET/POST /injuries`,
+`PATCH/DELETE /injuries/{id}`, `POST /injuries/{id}/check-ins`, `PATCH /gear/{id}`,
+`POST /gear/{id}/refresh`; already in the contract test), with a `client_id` likewise
+([Injuries](injuries.md#sending-one-again-safely)); a `client_id` in the device at login, so
+a retried login doesn't make a second device ([Phone app devices](accounts.md#phone-app-devices));
+and [samples](push-notifications.md#samples)
+of a run's, workout's or yoga session's notifications (`POST /devices/current/test-push` with a
+`kind`), to check its buttons.
 
 How the app reads answers matters as much as the paths:
 

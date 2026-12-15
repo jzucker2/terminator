@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Admin{% endblock %}
 {% block content %}
+{% macro sample_kinds() %}<select name="kind" class="small" aria-label="What to send">
+            <option value="">Test</option>
+            <option value="run">Sample run</option>
+            <option value="workout">Sample workout</option>
+            <option value="yoga">Sample yoga</option>
+          </select>{% endmacro %}
 <h1>Admin <a class="docs-link" href="{{ docs_url('admin') }}" target="_blank" rel="noopener" title="More about administering the server in the docs (opens in a new tab)">Docs</a></h1>
 {% include "_admin_tabs.html" %}
 {% if admin_error %}<p class="flash error">{{ admin_error }}</p>{% endif %}
@@ -117,7 +123,8 @@
         <form method="post" action="/admin/push/test">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
           <input type="hidden" name="device" value="{{ d.id }}">
-          <button type="submit" class="small secondary-btn"{% if not can_send %} disabled{% endif %}>Send test</button>
+          {{ sample_kinds() }}
+          <button type="submit" class="small secondary-btn"{% if not can_send %} disabled{% endif %}>Send</button>
         </form>
         {% else %}<span class="muted nowrap">No push token</span>{% endif %}
       </td>
@@ -130,10 +137,11 @@
   <form method="post" action="/admin/push/test" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <input type="hidden" name="device" value="all">
-    <button type="submit" class="secondary-btn"{% if not can_send %} disabled{% endif %}>Send a test to all {{ push_devices | length }} phones</button>
+    {{ sample_kinds() }}
+    <button type="submit" class="secondary-btn"{% if not can_send %} disabled{% endif %}>Send to all {{ push_devices | length }} phones</button>
   </form>
   {% endif %}
-  <p class="hint muted">Phones that can get notifications: logged in to the phone app with notifications allowed, their owner active. A test ("Notifications work") goes to the phone app on that phone, anyone's; its answer shows here (reload the page for it), and in Admin › Jobs. A phone whose token a test dropped (Apple didn't know it) stays listed with that answer, until the app sends a new token or the answer expires. Payload: the newest notification version the phone's app says it reads; the server sends v{{ payload_version }}, and holds notifications back from a phone that reads only an older one (one that doesn't say gets them all){% if not can_send %}. Sending needs push notifications set up and on{% endif %}.</p>
+  <p class="hint muted">Phones that can get notifications: logged in to the phone app with notifications allowed, their owner active. A test ("Notifications work") goes to the phone app on that phone, anyone's. A sample run, workout or yoga is a real notification with its buttons, built from the owner's newest activity of that sport ("Sample: " before its title): its buttons change that activity, as a real one's do. The answer shows here (reload the page for it), and in Admin › Jobs. A phone whose token a test dropped (Apple didn't know it) stays listed with that answer, until the app sends a new token or the answer expires. Payload: the newest notification version the phone's app says it reads; the server sends v{{ payload_version }}, and holds notifications back from a phone that reads only an older one (one that doesn't say gets them all){% if not can_send %}. Sending needs push notifications set up and on{% endif %}.</p>
   {% else %}
   <p class="hint muted">No phone can get notifications yet: none has logged in to the phone app with notifications allowed.</p>
   {% endif %}

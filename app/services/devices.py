@@ -27,10 +27,28 @@ async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | Non
     )
 
 
+async def _by_client_id(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> Device | None:
+    """The user's device with this `client_id`, after taking a transaction-scoped lock on the
+    pair, so two logins sending it at once take turns: the later one finds the earlier's device
+    instead of hitting the unique constraint."""
+    key = f"device:{user_id}:{client_id}"
+    await session.exec(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+    query = select(Device).where(Device.user_id == user_id, Device.client_id == client_id)
+    return (await session.exec(query)).first()
+
+
 async def register(session: AsyncSession, user: User, info: DeviceInfo) -> Device:
-    device = Device(
-        id=uuid.uuid4(), user_id=user.id, last_seen_at=datetime.now(UTC), **info.model_dump()
-    )
+    """A device for this login: a new one, or with a `client_id` the user already has a device
+    with, that one, updated with what the app says now (its old logins keep working)."""
+    now = datetime.now(UTC)
+    found = await _by_client_id(session, user.id, info.client_id) if info.client_id else None
+    if found is not None:
+        device = found
+        for field, value in info.model_dump().items():
+            setattr(device, field, value)
+        device.last_seen_at = now
+    else:
+        device = Device(id=uuid.uuid4(), user_id=user.id, last_seen_at=now, **info.model_dump())
     if info.push_token:
         await _release(session, info.push_token, device.id)
     session.add(device)

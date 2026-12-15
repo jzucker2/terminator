@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps
+from app.models.device import SampleKind
 
 
 class ServerSetting(Timestamps, table=True):
@@ -102,6 +103,9 @@ class PushTest(SQLModel):
 
     # One device, by its id (any user's, with a push token); every such device if left out.
     device_id: uuid.UUID | None = None
+    # A sample of its owner's newest activity of this sport (as POST /devices/current/test-push
+    # takes it); the plain test if left out.
+    kind: SampleKind | None = None
 
 
 class PushState(PushSwitch):

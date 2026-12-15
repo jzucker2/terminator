@@ -43,6 +43,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core import time as server_time
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
+from app.models.device import SampleKind
 from app.models.strava import garmin_attribution, is_generic_name
 from app.services import apns, conditions, devices, presets, server_settings, strava
 from app.services.gear import ACTIVE, DEFAULT, RUNNING
@@ -216,18 +217,25 @@ BODIES = {
 
 
 def build(
-    session: Session, user: User, activity: StravaActivity, *, can_write: bool
+    session: Session,
+    user: User,
+    activity: StravaActivity,
+    *,
+    can_write: bool,
+    sample: bool = False,
 ) -> list[Notification] | str:
     """The notifications for a new activity (a run's shoes and name come in one each), or why
     there's none: `not_eligible` (a sport without them, or nothing to offer), `nothing_missing`
-    (and the owner wants them only then)."""
+    (and the owner wants them only then). A `sample` (`send_sample`) offers everything, as with
+    `notify_always`, and says it's a sample."""
     sport = sport_for(activity.sport_type)
     if sport is None:
         return "not_eligible"
     gaps = missing(session, user, activity)
-    if not gaps and not user.notify_always:
+    everything = user.notify_always or sample
+    if not gaps and not everything:
         return "nothing_missing"
-    wanted = set(gaps) if not user.notify_always else set(Missing)
+    wanted = set(gaps) if not everything else set(Missing)
     offers: list[tuple[Category, dict[str, Any]]] = []
     if sport is Sport.run:
         shoes = _offered(_shoes(session, user.id), activity.gear_id) if can_write else []
@@ -249,6 +257,9 @@ def build(
     built = []
     for category, offer in offers:
         payload = _payload(activity, category, gaps, offer, can_write=can_write)
+        if sample:
+            payload["aps"]["alert"]["title"] = SAMPLE_TITLE + payload["aps"]["alert"]["title"]
+            payload["terminator"]["sample"] = True
         _fit(payload)
         collapse = str(activity.id)
         if category in (Category.run_shoes, Category.run_rename):
@@ -307,6 +318,35 @@ def _fit(payload: dict[str, Any]) -> None:
             alert = payload["aps"]["alert"]
             alert["title"] = alert["title"][:100]
             return
+
+
+SAMPLE_TITLE = "Sample: "  # before a sample's title (send_sample)
+
+
+SAMPLE_SPORTS = {
+    SampleKind.run: RUN_SPORTS,
+    SampleKind.workout: WORKOUT_SPORTS,
+    SampleKind.yoga: YOGA_SPORTS,
+}
+
+
+def _newest_query(user_id: uuid.UUID, kind: SampleKind) -> SelectOfScalar[StravaActivity]:
+    return (
+        select(StravaActivity)
+        .where(
+            col(StravaActivity.user_id) == user_id,
+            col(StravaActivity.sport_type).in_(SAMPLE_SPORTS[kind]),
+        )
+        .order_by(col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id))
+        .limit(1)
+    )
+
+
+async def anewest(
+    session: AsyncSession, user_id: uuid.UUID, kind: SampleKind
+) -> StravaActivity | None:
+    """The user's newest activity of `kind`'s sport, which a sample is built from."""
+    return (await session.exec(_newest_query(user_id, kind))).first()
 
 
 def hello_payload() -> dict[str, Any]:
@@ -487,9 +527,15 @@ async def test_targets(session: AsyncSession, device_id: uuid.UUID | None) -> li
     return [device for device, _ in found]
 
 
-def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uuid.UUID) -> str:
+def send_test(
+    session: Session,
+    redis: Redis,
+    user_id: uuid.UUID,
+    device_id: uuid.UUID,
+    kind: SampleKind | None = None,
+) -> str:
     """A test notification to one of the user's devices (from the app's settings, or a
-    superuser's from Admin)."""
+    superuser's from Admin), or with a `kind` a sample (`send_sample`)."""
     if not enabled(session):
         return "off"
     devices = _devices(session, user_id, only=device_id)
@@ -497,4 +543,34 @@ def send_test(session: Session, redis: Redis, user_id: uuid.UUID, device_id: uui
         return "no_device"
     if not reads_payload(devices[0]):
         return "old_app"
+    if kind is not None:
+        return send_sample(session, redis, user_id, devices, kind)
     return deliver(session, redis, devices, hello_payload(), None)
+
+
+def send_sample(
+    session: Session, redis: Redis, user_id: uuid.UUID, devices: list[Device], kind: SampleKind
+) -> str:
+    """A sample of a real activity's notifications (#58), to check the app's buttons: built by
+    `build` from the user's newest activity of `kind`'s sport, as a new one's would be, with
+    everything offered (as `notify_always`), "Sample: " before the title and `sample: true`.
+    Its buttons act on that activity, as a real one's do, and it replaces that activity's own
+    notification on the phone (the same collapse ids). `no_activity` without one of the sport,
+    `not_eligible` with nothing to offer (a workout, with no presets for its sport type)."""
+    user = session.get(User, user_id)
+    activity = session.exec(_newest_query(user_id, kind)).first()
+    if user is None or activity is None:
+        return "no_activity"
+    account = session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id)).first()
+    can_write = account is not None and strava.can_write(account)
+    built = build(session, user, activity, can_write=can_write, sample=True)
+    if isinstance(built, str):
+        return built
+    results = []
+    for notification in built:
+        result = deliver(session, redis, devices, notification.payload, notification.collapse_id)
+        if result == apns.Result.auth_failed:
+            return result  # no more: the next would make a new provider token on the spot
+        results.append(result)
+    log.info("push.sample_sent", user_id=str(user_id), kind=kind.value, result=_overall(results))
+    return _overall(results)

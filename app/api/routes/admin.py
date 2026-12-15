@@ -220,7 +220,11 @@ async def test_push(
     """Send a test notification (category `terminator.test`) to one device, any user's, or to
     every device that can get one (a push token, an active owner) when `device_id` is left out:
     a job each, as the app's own test (`GET /jobs/{job_id}` gives what Apple said). 404 without
-    such a device; 503 while the server can't send notifications."""
+    such a device; 503 while the server can't send notifications.
+
+    With `kind` (`run`, `workout`, `yoga`), a sample of each owner's newest activity of that
+    sport instead (as `POST /devices/current/test-push` sends): 404 for one device whose owner
+    has none; with every device, one whose owner has none ends `no_activity`."""
     try:
         targets = await push.test_targets(session, body.device_id)
     except push.PushTestError as error:
@@ -229,7 +233,15 @@ async def test_push(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "This server isn't sending notifications."
             ) from None
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No device with a push token.") from None
-    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets)
+    if (
+        body.kind is not None
+        and body.device_id is not None
+        and await push.anewest(session, targets[0].user_id, body.kind) is None
+    ):
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"Its owner has no {body.kind.value} to send a sample of."
+        )
+    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets, body.kind)
     log.info("admin.push_test", by=str(admin.id), devices=len(jobs))
     return [
         JobAccepted(job_id=j.job_id, status=j.status, already_queued=not j.created) for j in jobs

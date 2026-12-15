@@ -143,6 +143,14 @@ go.
   `push_token` can wait: send it later with `PATCH /devices/current`. The device can also say
   the newest notification payload version its app reads (`push_payload_version`, optional:
   see [Payload versions per phone](push-notifications.md#payload-versions-per-phone)).
+- The device can carry the app's own id for its install, `client_id` (up to 100 characters: a
+  UUID the app keeps), optional. A login whose answer was lost (a timeout, a dropped
+  connection) can then be sent again safely: if you already have a device with that
+  `client_id`, that device comes back (the same `device_id`, `201` as ever), updated with the
+  rest of the request, rather than a second one. Its earlier login keeps working. Logging in
+  with a QR code does the same. Ids are each user's own; a removed device frees its id, so the
+  next login from that install makes a new one. Without `client_id`, each login is a new
+  device. `GET /devices` shows each one's `client_id`.
 - Those tokens carry the device's id and work only while the device exists. Removing it logs
   that phone out at once, and its push token goes with it. Refreshing records when it was
   last seen.
@@ -157,7 +165,8 @@ go.
   notifications.
 - Devices log in with the user's password, or a QR code's pairing code (below), never with
   API keys, which stay machine-only.
-- `POST /devices/current/test-push` sends the phone a test notification (see
+- `POST /devices/current/test-push` sends the phone a test notification, or a
+  [sample](push-notifications.md#samples) of a real activity's (see
   [Push notifications](push-notifications.md#registering)). A push token Apple says it doesn't
   know is dropped, so the app sends its token again on each launch.
 

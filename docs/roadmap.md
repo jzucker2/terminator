@@ -12,6 +12,13 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
+- [ ] **Sending `client_id` for injuries, check-ins and its device**: the server takes one
+  (0.49.0) so a retry after a lost answer can't add a second injury, check-in or device; the
+  app's outbox and login send none yet.
+- [ ] **Samples of notifications from the app**: a "Send a sample run / workout / yoga" in its
+  notification settings (`POST /devices/current/test-push` with a `kind`), maybe saying it's a
+  sample from the payload's `sample: true`
+  ([#58](https://github.com/jzucker2/terminator/issues/58)).
 
 ### For the iOS app
 
@@ -142,6 +149,15 @@ a test that should have run in the check that decides merges.
 
 Loose ends of features that are done.
 
+- [ ] **A QR code login retried after a lost answer**: a pairing code works once, so if its
+  answer is lost the retry gets `401` and the phone must show a new code. Keeping a used code's
+  device for a minute or two, keyed by the install's `client_id`, would let the same request
+  log in again; it hands out login tokens, so it needs care (only the same install, a short
+  window, still counted in the limits).
+- [ ] **Webhooks and API keys added twice on a retry**: `POST /webhooks` and `POST /api-keys`
+  make a second one if a client sends the request again after losing the answer. Both come from
+  the web app or machines, not the phone, so a `client_id` there waits until someone needs it.
+
 - [ ] **AirNow's history for older activities**: AirNow's daily historical endpoint could
   look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
   a real key), which would need an age limit of its own (see
@@ -155,6 +171,25 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Logging in again from the same phone** (0.49.0): the device at `POST /auth/device-login`
+  (and `/auth/device-pair`) takes the app's id for its install, `client_id`, so a login retried
+  after a lost answer gets the same device back rather than a second
+  ([Phone app devices](accounts.md#phone-app-devices)).
+- [x] **The app's gear settings in the contract test** (0.49.0): `PATCH /gear/{id}` one field at
+  a time, with explicit nulls to follow Strava again, and `POST /gear/{id}/refresh`, as the app's
+  Profile tab sends them, and every field its `GearDTO` reads.
+- [x] **Samples of an activity's notifications** (0.49.0): `POST /devices/current/test-push`
+  with `{"kind": "run"}` (`workout`, `yoga`) sends this phone the notifications of the user's
+  newest such activity, built as a new one's would be, with everything offered, "Sample: "
+  before the title and `sample: true`; its buttons change that activity. Superusers send them
+  from Admin › Push notifications too (`POST /admin/push/test` with a `kind`), to one phone or
+  all ([Samples](push-notifications.md#samples);
+  [#58](https://github.com/jzucker2/terminator/issues/58)).
+- [x] **Injuries and check-ins sent again safely** (0.49.0): `POST /injuries` and
+  `POST /injuries/{id}/check-ins` take a `client_id`, as measurements do, so the phone app
+  retrying after a lost answer gets the same one back (`200`) instead of a second
+  ([Injuries](injuries.md#sending-one-again-safely);
+  [#60](https://github.com/jzucker2/terminator/issues/60)).
 - [x] **The Google Cloud script tests in parallel** (0.48.0): marked `no_database`, they start
   no Postgres and run with pytest-xdist (`make test-scripts`), in a CI job of their own beside
   the rest; `make test` runs both. Locally they take 1 minute instead of 6, and `make check`

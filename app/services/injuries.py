@@ -11,7 +11,7 @@ never sent on (outbound webhooks carry activities only) and never in metrics.
 import uuid
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -119,28 +119,62 @@ async def detail(session: AsyncSession, injury: Injury) -> InjuryDetail:
     )
 
 
-async def create(session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate) -> Injury:
-    """Raises InjuryError."""
+async def _injury_by_client_id(
+    session: AsyncSession, user_id: uuid.UUID, client_id: str | None
+) -> Injury | None:
+    if client_id is None:
+        return None
+    query = select(Injury).where(Injury.user_id == user_id, Injury.client_id == client_id)
+    return (await session.exec(query)).first()
+
+
+async def create(
+    session: AsyncSession, user_id: uuid.UUID, new: InjuryCreate
+) -> tuple[Injury, bool]:
+    """Add an injury: the row, and whether it's new. With a `client_id` the user has stored
+    already (a retry whose answer was lost), that injury is returned as it is, whatever the rest
+    of the request says, and nothing is stored. Raises InjuryError."""
+    if found := await _injury_by_client_id(session, user_id, new.client_id):
+        return found, False
     name = blank_to_none(new.name)
     if name is None:
         raise InjuryError("Say what it is.")
     _check_dates(new.started_on, new.ended_on)
     count = (await session.exec(select(func.count()).where(col(Injury.user_id) == user_id))).one()
     if count >= MAX_PER_USER:
+        # A copy sent at the same moment may have been stored since the look above, and be
+        # what's counted: a retry gets it back, never a refusal.
+        if found := await _injury_by_client_id(session, user_id, new.client_id):
+            return found, False
         raise InjuryError(f"You already have {MAX_PER_USER} injuries: delete an old one first.")
-    injury = Injury(
-        user_id=user_id,
-        name=name,
-        body_part=blank_to_none(new.body_part),
-        side=new.side.value if new.side else None,
-        started_on=new.started_on,
-        ended_on=new.ended_on,
-        note=blank_to_none(new.note),
+    values = {
+        "id": uuid.uuid4(),
+        "user_id": user_id,
+        "name": name,
+        "body_part": blank_to_none(new.body_part),
+        "side": new.side.value if new.side else None,
+        "started_on": new.started_on,
+        "ended_on": new.ended_on,
+        "note": blank_to_none(new.note),
+        "client_id": new.client_id,
+    }
+    # Two copies of one request at once: the unique (user_id, client_id) lets one in, and the
+    # other finds it.
+    insert_row = (
+        insert(Injury)
+        .values(**values)
+        .on_conflict_do_nothing(constraint="uq_injuries_client")
+        .returning(col(Injury.id))
     )
-    session.add(injury)
+    inserted = (await session.exec(insert_row)).first()
     await session.commit()
-    await session.refresh(injury)
-    return injury
+    if inserted is None:
+        found = await _injury_by_client_id(session, user_id, new.client_id)
+        assert found is not None  # only a client id can clash
+        return found, False
+    injury = await session.get(Injury, inserted[0])
+    assert injury is not None
+    return injury, True
 
 
 async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -> Injury:
@@ -189,8 +223,24 @@ async def delete(session: AsyncSession, injury: Injury) -> None:
     await session.commit()
 
 
-async def add_check_in(session: AsyncSession, injury: Injury, new: CheckInCreate) -> InjuryCheckIn:
-    """Raises InjuryError."""
+async def _check_in_by_client_id(
+    session: AsyncSession, injury: Injury, client_id: str | None
+) -> InjuryCheckIn | None:
+    if client_id is None:
+        return None
+    query = select(InjuryCheckIn).where(
+        InjuryCheckIn.injury_id == injury.id, InjuryCheckIn.client_id == client_id
+    )
+    return (await session.exec(query)).first()
+
+
+async def add_check_in(
+    session: AsyncSession, injury: Injury, new: CheckInCreate
+) -> tuple[InjuryCheckIn, bool]:
+    """Add a check-in: the row, and whether it's new. With a `client_id` the injury has already
+    (a retry), that check-in is returned as it is and nothing is stored. Raises InjuryError."""
+    if found := await _check_in_by_client_id(session, injury, new.client_id):
+        return found, False
     on = new.checked_on or server_time.today()
     if on > server_time.today():
         raise InjuryError("A check-in can't be after today.")
@@ -200,18 +250,33 @@ async def add_check_in(session: AsyncSession, injury: Injury, new: CheckInCreate
         await session.exec(select(func.count()).where(col(InjuryCheckIn.injury_id) == injury.id))
     ).one()
     if count >= MAX_CHECK_INS:
+        if found := await _check_in_by_client_id(session, injury, new.client_id):
+            return found, False  # a copy sent at the same moment, stored since the look above
         raise InjuryError(f"This injury already has {MAX_CHECK_INS} check-ins.")
-    check_in = InjuryCheckIn(
-        injury_id=injury.id,
-        checked_on=on,
-        pain=new.pain,
-        feeling=new.feeling.value if new.feeling else None,
-        note=blank_to_none(new.note),
+    values = {
+        "id": uuid.uuid4(),
+        "injury_id": injury.id,
+        "checked_on": on,
+        "pain": new.pain,
+        "feeling": new.feeling.value if new.feeling else None,
+        "note": blank_to_none(new.note),
+        "client_id": new.client_id,
+    }
+    insert_row = (
+        insert(InjuryCheckIn)
+        .values(**values)
+        .on_conflict_do_nothing(constraint="uq_injury_check_ins_client")
+        .returning(col(InjuryCheckIn.id))
     )
-    session.add(check_in)
+    inserted = (await session.exec(insert_row)).first()
     await session.commit()
-    await session.refresh(check_in)
-    return check_in
+    if inserted is None:
+        found = await _check_in_by_client_id(session, injury, new.client_id)
+        assert found is not None  # only a client id can clash
+        return found, False
+    check_in = await session.get(InjuryCheckIn, inserted[0])
+    assert check_in is not None
+    return check_in, True
 
 
 async def delete_check_in(session: AsyncSession, injury: Injury, check_in_id: uuid.UUID) -> bool:

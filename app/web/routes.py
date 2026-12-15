@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import structlog
@@ -46,6 +46,7 @@ from app.models import apple_health as health_model
 from app.models import injury as injury_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementKind
+from app.models.device import SampleKind
 from app.models.injury import (
     CheckInCreate,
     Feeling,
@@ -202,6 +203,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "Phone app features saved: phones see them when the app next opens.",
     ),
     "push_test_queued": ("ok", "Test notification queued: its answer shows beside the phone."),
+    "push_sample_queued": ("ok", "Sample notification queued: its answer shows beside the phone."),
+    "push_sample_no_activity": (
+        "error",
+        "No sample sent: that phone's owner has no activity of that sport to send one of.",
+    ),
     "apns_check_queued": ("ok", "Checking with Apple: the answer shows under the button."),
     "apns_check_unconfigured": (
         "error",
@@ -1437,7 +1443,7 @@ async def add_injury(
             )
         except ValidationError as exc:
             raise _invalid(exc) from None
-        injury = await injuries.create(session, user.id, body)
+        injury, _ = await injuries.create(session, user.id, body)
     except injuries.InjuryError as error:
         return await _injuries_page(request, session, user, str(error), form)
     return redirect(f"/injuries/{injury.id}", "injury_added")
@@ -2766,6 +2772,11 @@ PUSH_ANSWERS: dict[str, tuple[str, str]] = {
         "Not sent: the app on this phone reads only an older payload version (update the app)",
     ),
     "off": ("muted", "Not sent: notifications are off or not set up"),
+    "no_activity": ("muted", "No sample sent: its owner has no activity of that sport"),
+    "not_eligible": (
+        "muted",
+        "No sample sent: nothing to offer (a workout, with no name presets for its sport type)",
+    ),
 }
 
 
@@ -2944,10 +2955,15 @@ async def admin_client_config(
 
 @router.post("/admin/push/test", dependencies=[CSRFChecked])
 async def admin_push_test(
-    session: SessionDep, user: WebSuperuser, queue: QueueDep, device: Annotated[str, Form()]
+    session: SessionDep,
+    user: WebSuperuser,
+    queue: QueueDep,
+    device: Annotated[str, Form()],
+    kind: Annotated[SampleKind | Literal[""], Form()] = "",
 ) -> Response:
     """A test notification to one device (any user's) or, with `all`, to every device that can
-    get one."""
+    get one; with a `kind` (run, workout, yoga), a sample of each owner's newest activity of
+    that sport (#58)."""
     try:
         device_id = None if device == "all" else uuid.UUID(device)
     except ValueError:
@@ -2956,9 +2972,14 @@ async def admin_push_test(
         targets = await push.test_targets(session, device_id)
     except push.PushTestError as error:
         return redirect("/admin", f"push_test_{error.reason}", _anchor="push")
-    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets)
-    log.info("web.admin_push_test", by=str(user.id), devices=len(jobs))
-    return redirect("/admin", "push_test_queued", _anchor="push")
+    sample = kind or None
+    if sample and device_id and await push.anewest(session, targets[0].user_id, sample) is None:
+        return redirect("/admin", "push_sample_no_activity", _anchor="push")
+    jobs = await run_in_threadpool(followups.queue_test_pushes, queue, targets, sample)
+    log.info("web.admin_push_test", by=str(user.id), devices=len(jobs), kind=kind or "test")
+    return redirect(
+        "/admin", "push_sample_queued" if sample else "push_test_queued", _anchor="push"
+    )
 
 
 @router.post("/admin/push/check", dependencies=[CSRFChecked])

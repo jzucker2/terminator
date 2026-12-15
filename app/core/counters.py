@@ -223,11 +223,11 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
         "error",
     ),
 }
-# A test notification can end in fewer ways, all of them push's.
-FOLLOWUP_RESULTS["push_test"] = tuple(
-    r
-    for r in FOLLOWUP_RESULTS["push"]
-    if r not in ("nothing_missing", "not_eligible", "inactive", "gone")
+# A test notification can end in fewer ways, nearly all of them push's; a sample (#58) can
+# also find no activity of its sport (`no_activity`) or nothing to offer (`not_eligible`).
+FOLLOWUP_RESULTS["push_test"] = (
+    *(r for r in FOLLOWUP_RESULTS["push"] if r not in ("nothing_missing", "inactive", "gone")),
+    "no_activity",
 )
 FOLLOWUP_RESULTS["apns_check"] = (
     "accepted",

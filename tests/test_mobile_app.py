@@ -22,7 +22,7 @@ from app.core.security import encrypt
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
 from app.services import apns, names, pairing, presets, push, strava
 from app.worker import followups
-from tests.fakes import ATHLETE_ID, FakeStrava, make_activity
+from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
@@ -102,10 +102,45 @@ GEAR = {  # GearDTO
     "name": Opt(str),
     "brand_name": Opt(str),
     "model_name": Opt(str),
-    "active": bool,
-    "default": bool,
+    "active": bool,  # required by its 0.6.0; read as optional since its 0.7.0
+    "default": bool,  # likewise
+    # Since its 0.7.0 (the Profile tab's gear, terminator-iOS#9), all optional:
+    "description": Opt(str),
+    "primary": Opt(bool),
+    "retired": Opt(bool),
+    "distance_m": Opt(float),
+    "deleted_in_strava": Opt(bool),
+    "is_active": Opt(bool),
+    "is_running": Opt(bool),
+    "local_default": Opt(bool),
+    "activity_count": Opt(int),
+    "activity_distance_m": Opt(float),
+    "first_used_at": Opt(DATE),
+    "last_used_at": Opt(DATE),
+    "running": Opt(bool),
 }
+GEAR_REFRESH = {"queued": int}  # GearRefresh
 PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
+CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
+    "id": UUID,
+    "checked_on": DAY,
+    "pain": Opt(int),
+    "feeling": Opt(str),
+    "note": Opt(str),
+    "created_at": DATE,
+}
+INJURY = {  # InjuryDTO
+    "id": UUID,
+    "name": str,
+    "body_part": Opt(str),
+    "side": Opt(str),
+    "started_on": DAY,
+    "ended_on": Opt(DAY),
+    "note": Opt(str),
+    "created_at": DATE,
+    "last_check_in": Opt(CHECK_IN),
+    "check_ins": Opt([CHECK_IN]),  # only in one injury's answer
+}
 MEASUREMENT = {  # MeasurementDTO
     "id": UUID,
     "kind": str,
@@ -434,6 +469,25 @@ async def test_a_wrong_password_and_a_bad_request(client, account):
     assert _decoded(r, VALIDATION_ERROR, 422)["detail"][0]["msg"]
 
 
+async def test_a_login_retried_after_a_lost_answer(client, account, queue):
+    """With the install's own id (`client_id`, a UUID the app keeps; once the app sends one), a
+    login sent again after its answer was lost gets the same device, not a second one."""
+    install = str(uuid.uuid4()).upper()  # as Swift's UUID().uuidString
+    first = await _log_in(client, client_id=install)
+    again = await _log_in(client, client_id=install, push_token=NEW_TOKEN)
+    assert again["device_id"] == first["device_id"]
+    (device,) = _decoded(await client.get(f"{API}/devices", headers=_bearer(again)), [DEVICE])
+    assert device["id"] == first["device_id"] and device["has_push_token"] is True
+    # The same device body through a QR code's pairing: that install's device again.
+    with sync_session() as s:
+        epoch = s.get(User, account).session_epoch
+    made = pairing.create(queue.connection, account, epoch, "https://terminator.example.com/")
+    code = parse_qs(urlparse(made.link).query)["code"][0]
+    body = {"code": code, "device": _device_body(client_id=install)["device"]}
+    paired = _decoded(await client.post(f"{API}/auth/device-pair", json=body), DEVICE_TOKENS, 201)
+    assert paired["device_id"] == first["device_id"]
+
+
 async def test_logging_in_with_a_qr_code(client, account, queue):
     """The app (since its 0.3.0) reads the QR code's link (accounts.md, "Logging in with a QR
     code"), refuses a `v` it doesn't know, and sends the code as the link has it with the same
@@ -607,6 +661,45 @@ async def test_editing_an_activity_and_its_gear(client, account, fake):
     assert len([c for c in fake.calls if c[0] == "update_activity"]) == 2
 
 
+async def test_the_profile_tabs_gear(client, account, fake, queue):
+    """The app's Profile tab (its 0.7.0, terminator-iOS#9) changes the user's own settings for
+    an item of gear, one field at a time, with an explicit null to follow Strava again
+    (GearUpdateBody), and asks for one to be fetched from Strava again."""
+    _add(account, 3, START, name="Morning Run", gear_id="g1", distance_m=10000.0)
+    headers = _bearer(await _log_in(client))
+    url = f"{API}/gear/g2"
+
+    async def change(body: dict) -> dict:
+        return _decoded(await client.patch(url, json=body, headers=headers), GEAR)
+
+    async def gear_by_id() -> dict[str, dict]:
+        listed = _decoded(await client.get(f"{API}/gear", headers=headers), [GEAR])
+        return {g["strava_id"]: g for g in listed}
+
+    retired = await change({"is_active": False})
+    assert (retired["is_active"], retired["active"]) == (False, False)
+    back = await change({"is_active": None})  # follows Strava again
+    assert (back["is_active"], back["active"]) == (None, True)
+    assert (await change({"is_running": False}))["running"] is False
+    assert (await change({"is_running": None}))["running"] is True  # shoes are
+    assert (await change({"local_default": True}))["default"] is True
+    gear = await gear_by_id()
+    assert (gear["g1"]["default"], gear["g2"]["default"]) == (False, True)
+    assert (gear["g1"]["activity_count"], gear["g1"]["activity_distance_m"]) == (1, 10000.0)
+    assert (await change({"local_default": False}))["default"] is False
+    r = await client.patch(f"{API}/gear/g999", json={"is_active": False}, headers=headers)
+    assert _decoded(r, ERROR, 404)["detail"]
+
+    # Fetched again (the job runs at once here): Strava's name and total.
+    fake.gear = {"g2": make_gear("g2", name="Vaporfly 3 (old)", distance=420000.0)}
+    r = await client.post(f"{API}/gear/g2/refresh", headers=headers)
+    assert _decoded(r, GEAR_REFRESH, 202)["queued"] == 1
+    gear = await gear_by_id()
+    assert (gear["g2"]["name"], gear["g2"]["distance_m"]) == ("Vaporfly 3 (old)", 420000.0)
+    r = await client.post(f"{API}/gear/g999/refresh", headers=headers)
+    assert _decoded(r, ERROR, 404)["detail"]
+
+
 async def test_renaming_on_strava_without_write_permission_is_refused(client, account, fake):
     with sync_session() as s:
         linked = s.exec(select(StravaAccount)).one()
@@ -766,6 +859,59 @@ async def test_an_upload_of_the_apps_largest_batch(client, account):
         headers=headers,
     )
     assert r.status_code == 422
+
+
+def _injury_fields(**fields: Any) -> dict:
+    """InjuryFields as the app encodes it: every field, with explicit nulls (a null clears a
+    field in PATCH), and its local id as `client_id` when adding (#60)."""
+    return {
+        "name": "Sprained ankle",
+        "body_part": None,
+        "side": None,
+        "started_on": "2026-12-01",
+        "ended_on": None,
+        "note": None,
+        **fields,
+    }
+
+
+async def test_injuries_and_check_ins_added_offline(client, account, clock):
+    """The app's 0.7.0 adds injuries and check-ins offline and sends them from its outbox, each
+    with its local id as `client_id`: sent again after a lost answer, the first comes back
+    (200), never a second copy."""
+    clock(datetime(2026, 12, 9, 12, tzinfo=NOW.tzinfo))
+    headers = _bearer(await _log_in(client))
+    local_id = "6B1F0C9E-2D7A-4E5B-8C3D-9A0B1C2D3E4F"
+    body = _injury_fields(body_part="Ankle", side="left", client_id=local_id)
+    first = _decoded(await client.post(f"{API}/injuries", json=body, headers=headers), INJURY, 201)
+    again = _decoded(await client.post(f"{API}/injuries", json=body, headers=headers), INJURY)
+    assert again["id"] == first["id"]
+    injury = first["id"]
+
+    check_in = {"checked_on": "2026-12-08", "pain": 4, "feeling": "better", "note": None}
+    url = f"{API}/injuries/{injury}/check-ins"
+    sent = {**check_in, "client_id": "0D1C2B3A-4F5E-6D7C-8B9A-0F1E2D3C4B5A"}
+    added = _decoded(await client.post(url, json=sent, headers=headers), CHECK_IN, 201)
+    assert (
+        _decoded(await client.post(url, json=sent, headers=headers), CHECK_IN)["id"] == added["id"]
+    )
+
+    # Changed whole, with explicit nulls: `ended_on` set ends it, the side cleared.
+    r = await client.patch(
+        f"{API}/injuries/{injury}",
+        json=_injury_fields(body_part="Ankle", ended_on="2026-12-09"),
+        headers=headers,
+    )
+    changed = _decoded(r, INJURY)
+    assert (changed["side"], changed["ended_on"]) == (None, "2026-12-09")
+    (listed,) = _decoded(await client.get(f"{API}/injuries", headers=headers), [INJURY])
+    assert listed["last_check_in"]["id"] == added["id"]
+    one = _decoded(await client.get(f"{API}/injuries/{injury}", headers=headers), INJURY)
+    assert [c["id"] for c in one["check_ins"]] == [added["id"]]
+
+    assert (await client.delete(f"{url}/{added['id']}", headers=headers)).status_code == 204
+    assert (await client.delete(f"{API}/injuries/{injury}", headers=headers)).status_code == 204
+    assert _decoded(await client.get(f"{API}/injuries", headers=headers), [INJURY]) == []
 
 
 async def test_devices_and_logging_out(client, account):
