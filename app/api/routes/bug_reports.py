@@ -24,9 +24,9 @@ async def send_bug_report(
     user: CurrentUser,
 ) -> BugReportPublic:
     """Send a bug report for this server's superusers to read: `summary` (what happened, in
-    the user's words, up to 4000 characters), `report` (the app's report as plain text, facts and
-    logs, redacted on the phone; up to 500,000 characters) and `app_version`. Secrets that slipped
-    through (API keys, login and push tokens) are hidden again before it's stored.
+    the user's words, up to 4000 characters), `report` (the app's report as plain text, facts
+    and logs, redacted on the phone; up to 400,000 bytes in UTF-8) and `app_version`. Secrets
+    that slipped through (API keys, login and push tokens) are hidden again before it's stored.
 
     It's kept until a superuser deletes it, or the account is deleted. At most 10 a day (429,
     with `Retry-After`) and 20 stored at once (409).

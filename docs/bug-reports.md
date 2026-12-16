@@ -23,9 +23,11 @@ report made on the login screen (logging in failing, say) can only be shared, as
 ```
 
 - `summary`: what happened, in the user's words (may be empty), up to 4,000 characters.
-- `report`: the app's report as text, its facts and logs, up to 500,000 characters, which
-  keeps a request well inside the [reverse proxies'](deploy/reverse-proxy.md) 1 MB limit. A
-  report longer than that is refused (`422`): leave out the oldest logs first.
+- `report`: the app's report as text, its facts and logs, up to 400,000 bytes in UTF-8 (an
+  emoji is 4 bytes, most log text 1 a character). JSON escaping can at most double plain text
+  (quotes, backslashes, slashes, newlines), so a request stays inside the
+  [reverse proxies'](deploy/reverse-proxy.md) 1 MB limit. A report longer than that is refused
+  (`422`): leave out the oldest logs first.
 - `app_version`: optional, up to 50 characters, shown in Admin's list.
 
 It answers `201` with the report's `id`, `created_at`, `summary`, `app_version` and
@@ -36,7 +38,8 @@ headers and push tokens (64 hex digits) become `<api key>`, `<token>`, `Bearer <
 
 **Limits:** 10 reports a user a day (`429`, with `Retry-After` in seconds; the day starts at
 the first one) and 20 stored at once (`409`, until a superuser deletes some). A retry of one
-already stored (below) counts against neither.
+already stored (below) counts against neither. A user's reports are stored one at a time, so
+reports sent at once can't get past the 20 together.
 
 ### Sending one again safely
 
@@ -48,8 +51,8 @@ characters, the same on every retry.
 - **New**: stored, `201`.
 - **Seen before** (you sent a report with that `client_id`): that one comes back as it is,
   with `200`, and nothing is stored, whatever the rest of the request says. The limits aren't
-  checked again, so a retry always gets its answer. Two copies sent at the same moment store
-  one.
+  checked again, so a retry always gets its answer, even one sent while the first copy is
+  still being stored (it waits for it). Two copies sent at the same moment store one.
 - Ids are each user's own. Once a superuser deletes the report, its id is free again.
 - Without `client_id`, each request stores one.
 

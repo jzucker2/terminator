@@ -18,7 +18,12 @@ from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import BugReport, User
-from app.models.bug_report import AdminBugReport, AdminBugReportDetail, BugReportCreate
+from app.models.bug_report import (
+    SUMMARY_MAX,
+    AdminBugReport,
+    AdminBugReportDetail,
+    BugReportCreate,
+)
 from app.services import rate_limit
 
 log = structlog.get_logger(__name__)
@@ -77,7 +82,26 @@ async def create(
 ) -> tuple[BugReport, bool]:
     """Store a report: the row, and whether it's new. With a `client_id` the user has stored
     already (a retry whose answer was lost), that report comes back as it is and nothing is
-    stored or counted against the limits. Raises BugReportError."""
+    stored or counted against the limits. Raises BugReportError.
+
+    A user's reports are stored one at a time, under a lock on the user (held until the
+    transaction ends): a retry sent while the first copy is still being stored waits for it and
+    gets it back rather than a refusal, and requests at once can't both find room under
+    MAX_STORED."""
+    lock = func.pg_advisory_xact_lock(func.hashtext(f"bug-reports:{user_id}"))
+    await session.exec(select(lock))
+    try:
+        result = await _create_locked(session, redis, user_id, new)
+    except BaseException:
+        await session.rollback()
+        raise
+    await session.commit()  # lets go of the lock (nothing to write if it found one)
+    return result
+
+
+async def _create_locked(
+    session: AsyncSession, redis: Redis, user_id: uuid.UUID, new: BugReportCreate
+) -> tuple[BugReport, bool]:
     if found := await _by_client_id(session, user_id, new.client_id):
         return found, False
     limits = [daily_limit(user_id)]
@@ -97,7 +121,8 @@ async def create(
     values = {
         "id": uuid.uuid4(),
         "user_id": user_id,
-        "summary": redact(new.summary.strip()),
+        # Redacting can lengthen it ("Bearer x" becomes "Bearer <token>"): cut it to fit again.
+        "summary": redact(new.summary.strip())[:SUMMARY_MAX],
         "report": redact(new.report),
         "app_version": (new.app_version or "").strip() or None,
         "client_id": new.client_id,

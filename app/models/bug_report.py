@@ -5,15 +5,17 @@ Deleted with the account, or by a superuser; never sent on and never in metrics.
 import datetime as dt
 import uuid
 
+from pydantic import field_validator
 from sqlalchemy import Column, DateTime, ForeignKey, Text, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
 from app.models.base import UUIDPrimaryKey, utcnow
 
 SUMMARY_MAX = 4000
-# The whole report (facts and logs) as text. Kept well inside the reverse proxies' 1 MB
-# request limit (docs/deploy/reverse-proxy.md), JSON escaping included.
-REPORT_MAX = 500_000
+# The whole report (facts and logs) as text, at most this many bytes in UTF-8. JSON escaping
+# can at most double plain text (quotes, backslashes, slashes, newlines), so a request stays
+# inside the reverse proxies' 1 MB limit (docs/deploy/reverse-proxy.md).
+REPORT_MAX_BYTES = 400_000
 APP_VERSION_MAX = 50
 CLIENT_ID_MAX = 100  # as for injuries
 
@@ -41,11 +43,20 @@ class BugReport(UUIDPrimaryKey, table=True):
 class BugReportCreate(SQLModel):
     # What happened and what was expected, as the user wrote it (may be empty).
     summary: str = Field(default="", max_length=SUMMARY_MAX)
-    # The report the app made, as plain text: its facts and logs, redacted on the phone.
-    report: str = Field(min_length=1, max_length=REPORT_MAX)
+    # The report the app made, as plain text: its facts and logs, redacted on the phone. At
+    # most 400,000 bytes in UTF-8.
+    report: str = Field(min_length=1, max_length=REPORT_MAX_BYTES)
     app_version: str | None = Field(default=None, max_length=APP_VERSION_MAX)  # "1.4.0 (12)"
     # Your own id for it, so it's safe to send again: a second send with it gets the first back.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
+
+    @field_validator("report")
+    @classmethod
+    def _fits(cls, report: str) -> str:
+        # Characters can take up to 4 bytes each: what the proxies count is bytes.
+        if len(report.encode()) > REPORT_MAX_BYTES:
+            raise ValueError(f"A report can be at most {REPORT_MAX_BYTES:,} bytes (UTF-8).")
+        return report
 
 
 class BugReportPublic(SQLModel):

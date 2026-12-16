@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from app.core.db import sync_session
 from app.models import BugReport, User
-from app.models.bug_report import REPORT_MAX
+from app.models.bug_report import REPORT_MAX_BYTES, SUMMARY_MAX, BugReportCreate
 from app.services import bug_reports
 from tests.test_web import csrf, make_superuser, other_client, signup
 
@@ -58,7 +58,7 @@ async def test_a_login_is_needed(client):
     "body",
     [
         {"report": ""},
-        {"report": "x" * (REPORT_MAX + 1)},
+        {"report": "x" * (REPORT_MAX_BYTES + 1)},
         {"report": "x", "summary": "x" * 4001},
         {"report": "x", "app_version": "x" * 51},
         {"report": "x", "client_id": ""},
@@ -215,3 +215,71 @@ async def test_admin_page_escapes_what_users_wrote(client):
         page = (await client.get(url)).text
         assert "<script>alert(1)</script>" not in page
         assert "&lt;script&gt;" in page
+
+
+async def test_the_limit_is_in_bytes(client, auth_headers):
+    """What the proxies count: 4-byte characters fill it four times as fast."""
+    fits = "🏃" * (REPORT_MAX_BYTES // 4)
+    assert (await _send(client, auth_headers, report=fits)).status_code == 201
+    r = await _send(client, auth_headers, report=fits + "🏃")
+    assert r.status_code == 422 and "400,000 bytes" in r.text
+
+
+async def test_a_summary_lengthened_by_redacting_still_fits(client, auth_headers):
+    summary = ("Bearer x " * 500)[:SUMMARY_MAX]
+    assert (await _send(client, auth_headers, summary=summary)).status_code == 201
+    [stored] = _stored()
+    assert len(stored.summary) == SUMMARY_MAX and stored.summary.startswith("Bearer <token> ")
+
+
+async def _at_once(first: BugReportCreate, second: BugReportCreate) -> list[object]:
+    """Store two reports from the same user in two sessions, the second starting while the
+    first has inserted its row but not yet committed it (its commit is slowed). Returns what
+    each gave: (report, new) or the BugReportError."""
+    import asyncio
+
+    import fakeredis
+
+    from app.core.db import _async_sessionmaker
+
+    with sync_session() as s:
+        user_id = s.exec(select(User.id).where(User.email == "runner@example.com")).one()
+    redis = fakeredis.FakeRedis()
+    make = _async_sessionmaker()
+
+    async def store(new: BugReportCreate, slow: bool) -> object:
+        async with make() as session:
+            if slow:
+                commit = session.commit
+
+                async def slow_commit() -> None:
+                    await asyncio.sleep(0.5)
+                    await commit()
+
+                session.commit = slow_commit  # type: ignore[method-assign]
+            else:
+                await asyncio.sleep(0.2)  # the first has inserted by now
+            try:
+                return await bug_reports.create(session, redis, user_id, new)
+            except bug_reports.BugReportError as error:
+                return error
+
+    return list(await asyncio.gather(store(first, True), store(second, False)))
+
+
+async def test_a_retry_while_the_first_is_being_stored_waits_for_it(auth_headers, monkeypatch):
+    """A retry arriving before the first copy is committed waits for it (a lock on the user)
+    and gets it back, rather than a refusal at the day's limit."""
+    monkeypatch.setattr(bug_reports, "PER_DAY", 1)
+    copy = BugReportCreate(report=REPORT, client_id=CLIENT_ID)
+    (first, new), (again, again_new) = await _at_once(copy, copy)  # type: ignore[misc]
+    assert (new, again_new) == (True, False) and again.id == first.id
+    assert len(_stored()) == 1
+
+
+async def test_reports_at_once_stay_within_the_most_stored(auth_headers, monkeypatch):
+    monkeypatch.setattr(bug_reports, "MAX_STORED", 1)
+    stored, refused = await _at_once(BugReportCreate(report=REPORT), BugReportCreate(report=REPORT))
+    assert isinstance(stored, tuple) and stored[1] is True
+    assert isinstance(refused, bug_reports.BugReportError) and refused.kind == "full"
+    assert len(_stored()) == 1
