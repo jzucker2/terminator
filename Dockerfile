@@ -21,7 +21,12 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:$PATH"
 # Debian's security fixes, which the python image gets only when it's rebuilt (make
 # image-scan fails on fixable ones). And no pip: the app never uses it (uv installs into
 # /app/.venv above), and its vendored copies of other packages would be scanned as installed.
-RUN apt-get update \
+# APT_REFRESH is new on every build (CI and make image-scan pass the time), so this layer never
+# comes from the build cache: a cached one keeps the fixes of the day it was first built, and
+# rebuilding a release would ship the same vulnerable packages again.
+ARG APT_REFRESH=""
+RUN echo "Debian packages as of ${APT_REFRESH:-the build cache}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \

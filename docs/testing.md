@@ -141,3 +141,10 @@ From bugs in the tests themselves:
 - **Inline jobs aren't scheduled jobs.** The test queue runs a job with a time (`at=`) at once;
   to check scheduling, use a real RQ queue and its `ScheduledJobRegistry`, as the stretch
   reminder's test does.
+
+From the checks around the tests:
+
+- **A cached step can hide a fix.** 0.57.0's image scan found a Debian vulnerability that
+  Debian had fixed, and a rebuild wouldn't have helped: the image's `apt-get upgrade` came from
+  the build cache. It now runs on every build (`APT_REFRESH`), and `tests/test_image_build.py`
+  fails if the step or either build that passes it (CI's, `make image-scan`) loses it.
