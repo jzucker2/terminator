@@ -640,8 +640,17 @@ async def test_a_notification_waits_for_the_activitys_details(auth_headers, fake
     monkeypatch.setattr(
         followups, "queue_push", lambda q, a, u, after=None: queued.append((a, after))
     )
-    activity_id = _new(sport_type="Run", name="Morning Run")
-    assert queued == [(activity_id, [followups.details_job_id(activity_id)])]
+    # Whichever of its details ids is pending: the usual one, or the one a job moved to while
+    # it waits for Strava's daily reads.
+    for strava_id, pending in ((1, "usual"), (2, "later")):
+        monkeypatch.setattr(
+            followups,
+            "active_ids",
+            lambda q, ids, p=pending: {i for i in ids if i.endswith("-later") == (p == "later")},
+        )
+        activity_id = _new(sport_type="Run", name="Morning Run", strava_id=strava_id)
+        usual, later = followups.details_job_ids(activity_id)
+        assert queued.pop() == (activity_id, [usual if pending == "usual" else later])
 
 
 async def test_test_notifications_are_retried_like_the_rest(auth_headers, queue, monkeypatch):

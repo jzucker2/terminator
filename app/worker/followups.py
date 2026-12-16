@@ -38,6 +38,7 @@ brings an activity whose gear needs fetching, after an edit moves an activity be
 leave most of Strava's rate limit to syncs.
 """
 
+import contextlib
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -45,7 +46,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from redis import Redis
-from redis.exceptions import WatchError
+from redis.exceptions import LockError, LockNotOwnedError, WatchError
 from rq import Queue, RateLimit, Retry, get_current_job
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
@@ -61,6 +62,8 @@ from app.models.device import SampleKind
 from app.services import apns, conditions, push, server_settings, strava, strava_metrics, webhooks
 from app.worker.queue import (
     ACTIVE_STATUSES,
+    LOCK_TIMEOUT_S,
+    LOCK_WAIT_S,
     Enqueued,
     active_ids,
     enqueue,
@@ -266,6 +269,10 @@ def details_job_id(activity_id: uuid.UUID) -> str:
     return f"details-{activity_id}"
 
 
+# queue_details' lock on an activity's two details ids, held only while it checks and queues.
+DETAILS_LOCK = "terminator:details-lock:"
+
+
 def details_job_ids(activity_id: uuid.UUID) -> tuple[str, str]:
     """Both ids an activity's details job can have: its usual one, and the one a job moves to
     when it waits for Strava's daily reads (_defer_details). The two take turns, so a running
@@ -323,23 +330,37 @@ def queue_details(
     """Queue an activity's details job (skipped while one is pending under either of its ids),
     now or at `at`; one with a start time (`at`) checks Strava's daily reads when it runs
     (fetch_details' `spaced`). `job_id` (one of details_job_ids) takes over a failed job's id.
-    Returns whether it was queued."""
+    Returns whether it was queued.
+
+    The check of the other id and the enqueue happen under one lock per activity
+    (DETAILS_LOCK), as enqueue_unless_active's own lock is per id: otherwise a retry under one
+    id and a backfill under the other could both find none and both queue. (A job moving
+    itself to its other id, _defer_details, needs none: it's running, so both refuse.)"""
     usual, later = details_job_ids(activity_id)
     job_id = job_id or usual
-    if active_ids(queue, [i for i in (usual, later) if i != job_id]):
-        return False
-    job = enqueue_unless_active(
-        queue,
-        job_id,
-        fetch_details,
-        str(activity_id),
-        only_missing,
-        at is not None,
-        user_id=user_id,
-        rate_limit=DETAILS_LIMIT,
-        retry=DETAILS_RETRY,
-        at=at,
+    lock = queue.connection.lock(
+        f"{DETAILS_LOCK}{activity_id}", timeout=LOCK_TIMEOUT_S, blocking_timeout=LOCK_WAIT_S
     )
+    if not lock.acquire():
+        raise LockError(f"Couldn't lock {activity_id}'s details jobs to queue one")
+    try:
+        if active_ids(queue, [i for i in (usual, later) if i != job_id]):
+            return False
+        job = enqueue_unless_active(
+            queue,
+            job_id,
+            fetch_details,
+            str(activity_id),
+            only_missing,
+            at is not None,
+            user_id=user_id,
+            rate_limit=DETAILS_LIMIT,
+            retry=DETAILS_RETRY,
+            at=at,
+        )
+    finally:
+        with contextlib.suppress(LockNotOwnedError):
+            lock.release()
     return job is not None
 
 
@@ -781,7 +802,8 @@ def send_stretch_reminder(activity_id: str, waited: bool = False) -> str:
 
     def run() -> str:
         run_id = uuid.UUID(activity_id)
-        if not waited and active_ids(queue, [details_job_id(run_id)]):
+        details = active_ids(queue, list(details_job_ids(run_id)))  # either id: it may have moved
+        if not waited and details:
             current = get_current_job()
             owner = current.meta.get("user_id") if current is not None else None
             enqueue_unless_active(
@@ -793,7 +815,7 @@ def send_stretch_reminder(activity_id: str, waited: bool = False) -> str:
                 user_id=owner,
                 rate_limit=PUSH_LIMIT,
                 retry=PUSH_RETRY,
-                after=[details_job_id(run_id)],
+                after=sorted(details),
             )
             return "waiting"
         with sync_session() as session:
@@ -988,7 +1010,8 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         pending: list[str] = []
         if activity_id in no_details:
             queue_details(queue, activity_id, user_id)
-            pending.append(details_job_id(activity_id))
+            # Whichever of its ids is pending: one may have moved to its other id (deferred).
+            pending += sorted(active_ids(queue, list(details_job_ids(activity_id))))
         if activity_id in notified:
             # After its details (the device, for Garmin's attribution), not its lookups.
             queue_push(queue, activity_id, user_id, after=list(pending))

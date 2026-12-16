@@ -363,6 +363,23 @@ async def test_it_waits_for_the_runs_details(auth_headers, fake_apns, async_queu
     assert followups.send_stretch_reminder(str(run), True) == "sent"
 
 
+async def test_it_waits_for_details_that_moved_to_their_other_id(
+    auth_headers, fake_apns, async_queue, in_worker
+):
+    """A details job that waited for Strava's daily reads continues as `details-<id>-later`:
+    the reminder waits for that one."""
+    _setup()
+    run = _run(start=NOW - timedelta(minutes=70), device_name=None)
+    later = followups.details_job_ids(run)[1]
+    assert followups.queue_details(async_queue, run, _user_id(), job_id=later)
+    assert followups.send_stretch_reminder(str(run)) == "waiting"
+    waiting = Job.fetch(
+        followups.stretch_after_details_job_id(run), connection=async_queue.connection
+    )
+    assert waiting.dependency_ids == [later]
+    assert fake_apns.requests == []
+
+
 async def test_a_runs_own_notifications_dont_go_for_a_stretch_alone(auth_headers, fake_apns):
     """Shoes and a name: only the stretch is missing, and that's the reminder's, not theirs."""
     _setup()

@@ -762,3 +762,29 @@ def test_the_trickle_leaves_the_rest_of_its_day(monkeypatch):
     monkeypatch.setattr(get_settings(), "strava_details_trickle_percent", 0)
     assert followups.trickle_per_day() == 0
     assert followups.reserve_slots(redis, 1, now=noon, per_day=0, today_only=True) == []
+
+
+async def test_its_two_ids_cant_both_be_queued_at_once(linked, async_queue, monkeypatch):
+    """A retry under one id and a backfill under the other, at the same moment: the second
+    waits for the first's lock (here, gives up at once), so only one is queued."""
+    from redis.exceptions import LockError
+
+    monkeypatch.setattr(followups, "LOCK_WAIT_S", 0.05)
+    activity, uid = _activity(10), _user_id()
+    usual, later = followups.details_job_ids(activity.id)
+    real = followups.active_ids
+    raced: list[object] = []
+
+    def racing(queue, ids):
+        found = real(queue, ids)  # checked: none pending yet
+        if not raced:  # and before it queues, the other id is queued
+            try:
+                raced.append(followups.queue_details(async_queue, activity.id, uid, job_id=later))
+            except LockError:
+                raced.append("locked out")
+        return found
+
+    monkeypatch.setattr(followups, "active_ids", racing)
+    assert followups.queue_details(async_queue, activity.id, uid)
+    assert raced == ["locked out"]
+    assert real(async_queue, [usual, later]) == {usual}
