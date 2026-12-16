@@ -501,3 +501,68 @@ async def test_rename_never_returns_to_another_site(linked, fake, evil):
     assert r.headers["location"] == f"/activities/{activity.id}?msg=renamed_here"
     r = await linked.get(f"/activities/{activity.id}/rename?next={evil}")
     assert "evil.example" not in r.text
+
+
+# --- Dry runs (a sample notification's buttons, #66) -------------------------------------------
+
+
+def _strava_calls(fake: FakeStrava) -> list[str]:
+    return [c[0] for c in fake.calls if c[0] in ("get_activity", "update_activity")]
+
+
+async def test_a_dry_run_rename_answers_as_it_would_and_changes_nothing(client, auth_headers, fake):
+    await _api_link(client, auth_headers)
+    _allow_edits()
+    before = _activity(2)
+    url = f"/api/v1/activities/{before.id}/rename?dry_run=true"
+    asked = len(_strava_calls(fake))  # linking fetched full details
+
+    r = await client.post(url, json={"name": "  Tempo​ "}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["name"], body["local_name"], body["preset_name"]) == ("Tempo", None, None)
+    assert body["description"] == f"Updated by terminator v{get_version()}"
+    assert "name" not in body["missing"] and body["generic_name"] is False  # worked out again
+
+    # Here only: no Strava permission needed (but it was given), and nothing kept.
+    r = await client.post(url, json={"name": "Here", "strava": False}, headers=auth_headers)
+    assert (r.json()["name"], r.json()["local_name"]) == ("Morning Run", "Here")
+
+    # A preset, on a workout: linked to it, as the real one would be.
+    workout = _activity(1)
+    r = await client.post(
+        f"/api/v1/activities/{workout.id}/rename?dry_run=true",
+        json={"name": "leg  day", "preset": True},
+        headers=auth_headers,
+    )
+    assert (r.json()["name"], r.json()["preset_name"]) == ("Leg Day", "Leg Day")
+    assert r.json()["missing"] == []
+
+    # Nothing changed, and Strava was never asked.
+    after, after_workout = _activity(2), _activity(1)
+    assert (after.name, after.local_name, after.description) == ("Morning Run", None, None)
+    assert (after_workout.name, after_workout.preset_name) == ("Workout", None)
+    assert len(_strava_calls(fake)) == asked
+
+
+async def test_a_dry_run_rename_refuses_as_the_real_one(client, auth_headers, fake):
+    await _api_link(client, auth_headers)
+    url = f"/api/v1/activities/{_activity(2).id}/rename?dry_run=true"
+    asked = len(_strava_calls(fake))
+    # No write permission yet: the same 403.
+    r = await client.post(url, json={"name": "Both"}, headers=auth_headers)
+    assert r.status_code == 403 and "activity:write" in r.json()["detail"]
+    _allow_edits()
+    assert (await client.post(url, json={"name": " ​ "}, headers=auth_headers)).status_code == (422)
+    r = await client.post(url, json={"name": "Not one", "preset": True}, headers=auth_headers)
+    assert r.status_code == 422 and "presets" in r.json()["detail"]
+    # Someone else's activity: 404, as for the real one.
+    await client.post(
+        "/api/v1/auth/register", json={"email": "b@example.com", "password": "hunter2hunter2"}
+    )
+    r = await client.post(
+        "/api/v1/auth/login", data={"username": "b@example.com", "password": "hunter2hunter2"}
+    )
+    other = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.post(url, json={"name": "X"}, headers=other)).status_code == 404
+    assert len(_strava_calls(fake)) == asked

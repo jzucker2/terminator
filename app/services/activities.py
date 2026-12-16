@@ -12,7 +12,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import get_settings
 from app.core.time import with_server_tz
-from app.models import StravaActivity, StravaGear
+from app.core.version import get_version
+from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import (
     GARMIN,
     GENERIC_NAME_PATTERN,
@@ -217,6 +218,62 @@ async def detail(session: AsyncSession, user: User, activity: StravaActivity) ->
     shown = ActivityDetail.model_validate(activity)
     await fill_missing(session, user, [shown])
     return shown
+
+
+# --- Dry runs (a sample notification's buttons, #66) ----------------------------------------
+
+
+async def edit_refusal(session: AsyncSession, user_id: uuid.UUID) -> str | None:
+    """Why an edit on Strava would be refused before Strava is asked (`strava.EditError`'s
+    code, as `strava._write` checks it), or None: for dry runs, which never call Strava."""
+    account = (
+        await session.exec(select(StravaAccount).where(col(StravaAccount.user_id) == user_id))
+    ).first()
+    if account is None:
+        return "not_linked"
+    if not strava_service.can_write(account):
+        return "edit_scope"
+    return None
+
+
+async def preview(
+    session: AsyncSession, user: User, activity: StravaActivity, changes: dict[str, Any]
+) -> ActivityDetail:
+    """The activity as the API would return it with `changes` (its fields) applied, and its
+    `missing` worked out again, without changing anything: for dry runs."""
+    shown = ActivityDetail.model_validate(activity).model_copy(update=changes)
+    await fill_missing(session, user, [shown])
+    return shown
+
+
+def renamed(
+    activity: StravaActivity, name: str, *, preset: bool, on_strava: bool
+) -> dict[str, Any]:
+    """The fields a rename would change (`strava.rename_activity`, or `rename_locally`). On
+    Strava, the description gets our note, added to the stored description (Strava's own may be
+    newer: a dry run doesn't ask)."""
+    link = name if preset else None
+    if not on_strava:
+        return {"local_name": None if name == activity.name else name, "preset_name": link}
+    note = strava_service.with_note(activity.description, get_version())
+    return {"name": name, "local_name": None, "preset_name": link, "description": note}
+
+
+def edited(activity: StravaActivity, changes: ActivityChanges) -> dict[str, Any]:
+    """The fields an edit would change (`strava.edit_activity`), with our note on the
+    description, as above."""
+    out: dict[str, Any] = {}
+    if changes.sport_type is not None:
+        out["sport_type"] = changes.sport_type
+    if changes.gear_id is not None:
+        out["gear_id"] = None if changes.gear_id == strava_service.NO_GEAR else changes.gear_id
+    for flag in ("commute", "trainer"):
+        value = getattr(changes, flag)
+        if value is not None:
+            out[flag] = value
+    text = activity.description if changes.description is None else changes.description
+    out["description"] = strava_service.with_note(text, get_version())
+    return out
 
 
 async def count_missing_details(session: AsyncSession, user_id: uuid.UUID | None) -> int:

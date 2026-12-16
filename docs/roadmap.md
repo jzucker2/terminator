@@ -22,6 +22,9 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Each kind of notification on its own** in its notification settings: the four
   switches in `PATCH /users/me/preferences` (`notify_run_shoes`, `notify_run_rename`,
   `notify_workout`, `notify_yoga`) and when each was last sent, from `GET /users/me` (0.51.0).
+- [ ] **A sample's buttons as dry runs**: `?dry_run=true` on the rename and edit its buttons
+  send, showing what they would have done (0.51.0,
+  [#66](https://github.com/jzucker2/terminator/issues/66)).
 
 ### For the iOS app
 
@@ -168,6 +171,11 @@ Loose ends of features that are done.
   sent, in Settings › Notifications and the API; Settings says when a run's shoes can't be
   offered for want of Strava's edit permission
   ([Turning them on](push-notifications.md#turning-them-on)).
+- [x] **Dry runs for a notification's buttons** (0.51.0): `?dry_run=true` on
+  `POST /activities/{id}/rename` and `PATCH /activities/{id}` checks everything and answers
+  with the activity as it would be, changing nothing, so a sample's buttons can be tried
+  ([Samples](push-notifications.md#samples);
+  [#66](https://github.com/jzucker2/terminator/issues/66)).
 - [x] **An "Active" column on the Gear page** (0.51.0), beside "Running", each saying when it
   follows Strava ("(auto)").
 - [x] **The iOS app's 0.7.0** (0.50.0, the app's 0.7.0,

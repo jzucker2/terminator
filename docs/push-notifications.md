@@ -171,7 +171,12 @@ for a new one, and sends them to this phone:
   the last one sent.
 - The title starts with "Sample: ", and the payload has `"sample": true` in `terminator`.
 - It carries the activity's real id, so its buttons change that activity (picking shoes sets
-  them; a rename renames it, on Strava too if `rename_on_strava`). It has the activity's
+  them; a rename renames it, on Strava too if `rename_on_strava`), unless the app sends them
+  as a dry run: `?dry_run=true` on `PATCH /activities/{id}` and
+  `POST /activities/{id}/rename` runs every check the real request runs (the activity is
+  yours, the gear exists, the name's tidying and limits, the preset, Strava's write
+  permission) and answers as it would, but stores nothing and sends nothing to Strava. Only
+  what Strava itself would refuse isn't checked. It has the activity's
   collapse ids too, so it replaces that activity's own notification on the phone, if one is
   still showing.
 - It answers `404` ("No run to send a sample of.") if the user has no such activity. The job's

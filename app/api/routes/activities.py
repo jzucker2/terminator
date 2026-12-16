@@ -287,9 +287,27 @@ async def queue_details(
     )
 
 
+DryRun = Annotated[
+    bool,
+    Query(
+        description="Check everything and answer as it would, changing nothing: nothing "
+        "stored, nothing sent to Strava (for a sample notification's buttons)."
+    ),
+]
+
+
+def _refused(code: str) -> HTTPException:
+    status_code, detail = strava.EDIT_ERROR_STATUS[code]
+    return HTTPException(status_code, detail)
+
+
 @router.post("/{activity_id}/rename")
 async def rename_activity(
-    activity_id: uuid.UUID, body: ActivityRename, session: SessionDep, user: CurrentUser
+    activity_id: uuid.UUID,
+    body: ActivityRename,
+    session: SessionDep,
+    user: CurrentUser,
+    dry_run: DryRun = False,
 ) -> ActivityDetail:
     """Rename an activity, on Strava and here (`strava: true`, the default) or here only.
 
@@ -305,6 +323,12 @@ async def rename_activity(
     The name is tidied first: single spaces, no line breaks or control characters, and no
     whitespace or invisible characters (zero-width spaces, bidi marks) at either end. 422 if
     nothing is left.
+
+    With `dry_run=true` every check runs (the activity, the name, the preset, a linked Strava
+    account with the write permission) and the answer is the activity as it would be, or the
+    same error, but nothing changes: nothing is stored or sent to Strava. Strava itself isn't
+    asked, so what only Strava can refuse (the activity deleted there) isn't checked, and the
+    description shown has the note added to the one stored here.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
@@ -319,6 +343,11 @@ async def rename_activity(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "That isn't one of your name presets."
             )
         name = preset
+    if dry_run:
+        if body.strava and (refusal := await activities.edit_refusal(session, user.id)):
+            raise _refused(refusal)
+        changes = activities.renamed(activity, name, preset=body.preset, on_strava=body.strava)
+        return await activities.preview(session, user, activity, changes)
     if not body.strava:
         await activities.rename_locally(session, activity, name, body.preset)
     else:
@@ -341,6 +370,7 @@ async def edit_activity(
     session: SessionDep,
     user: CurrentUser,
     queue: QueueDep,
+    dry_run: DryRun = False,
 ) -> ActivityDetail:
     """Change an activity on Strava: sport type, gear, description, commute or trainer.
     Leave out what you don't change. (Rename with `POST /{activity_id}/rename`.)
@@ -351,6 +381,10 @@ async def edit_activity(
     Like renaming, it needs the `activity:write` permission (403 without it), adds
     `Updated by terminator v<version>` to the end of the description, and stores what Strava
     returns. If Strava refuses, nothing changes here. 422 for an unknown sport type or gear.
+
+    With `dry_run=true` every check runs (as for a rename's) and the answer is the activity as
+    it would be, or the same error, but nothing changes or is sent to Strava, and no gear is
+    fetched again.
     """
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
@@ -374,6 +408,12 @@ async def edit_activity(
             else status.HTTP_422_UNPROCESSABLE_CONTENT
         )
         raise HTTPException(code, problem)
+    if dry_run:
+        if refusal := await activities.edit_refusal(session, user.id):
+            raise _refused(refusal)
+        return await activities.preview(
+            session, user, activity, activities.edited(activity, changes)
+        )
     try:
         moved = await run_in_threadpool(
             strava.edit_activity_now, user.id, activity.strava_id, changes
