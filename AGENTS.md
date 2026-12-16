@@ -21,7 +21,7 @@ Use the Makefile. Run `make help` for the full list.
 | Install deps | `make install` (uses `uv sync --locked`, and turns on the git hooks) |
 | Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
 | Auto-fix | `make fmt` |
-| Tests | `make test` (needs Docker: testcontainers starts Postgres), `make test-scripts` (the Google Cloud script tests only, in parallel) |
+| Tests | `make test` (needs Docker: testcontainers starts a Postgres per worker; both halves run in parallel), `make test-scripts` (the tests needing no database only) |
 | Lint + tests | `make check` |
 | Alert rules | `make alerts-check` (promtool via Docker; CI runs it too) |
 | Shell scripts | `make scripts-check` (shellcheck via Docker; CI runs it too) |
@@ -270,7 +270,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   the table in docs/ios-app.md, and keep the page's notes on what the app supports true. The app
   tidies names as `names.tidy` does (its `ActivityName`) before sending them, and sends the
   payload version it reads (`APP_PAYLOAD_VERSION` in the test): a change to either needs the app
-  changed too.
+  changed too. How names are tidied is written down case by case in `tests/name_cases.json`,
+  which `tests/test_rename.py` checks the server against and the app copies into its tests: a
+  change to `names.tidy` adds its cases there (never only in a test), and an issue on the app to
+  copy the file again.
 - **Safe to send again (`client_id`)**: the app queues changes offline and retries any whose
   answer was lost (a timeout, a dropped connection), so an endpoint the app uses to add
   something must not add it twice. Uploads with their own natural key use it (Apple Health
@@ -669,13 +672,49 @@ pages, not the README.
 
 ## Tests
 
-- Real Postgres with migrations applied (testcontainers, or `TEST_DATABASE_URL`).
-- Tests that need no database (the Google Cloud script tests) are marked `no_database`: they
-  start no Postgres and run in parallel (`make test-scripts`, pytest-xdist). Mark only tests
-  that never touch the database; the rest run one at a time, since tests truncate the tables.
-- Redis is fakeredis with a synchronous RQ queue, so enqueued jobs run inline.
+docs/testing.md says how the tests run, how long they take, and what's been tried to change
+that.
+
+- Real Postgres with migrations applied (testcontainers, or `TEST_DATABASE_URL`). The database
+  tests run in parallel (pytest-xdist, `DB_WORKERS` in the Makefile), each worker with a
+  Postgres of its own (or a database of its own on `TEST_DATABASE_URL`'s server), since
+  tables are truncated after each test.
+- Tests that need no database (the Google Cloud script tests, name tidying) are marked
+  `no_database`: they start no Postgres and run in a parallel run of their own
+  (`make test-scripts`). Mark only tests that never touch the database.
+- Redis is fakeredis with a synchronous RQ queue, so enqueued jobs run inline, and a job queued
+  for later (`at=`) runs at once; check scheduling against a real RQ queue's
+  `ScheduledJobRegistry` (as `tests/test_stretch.py` does).
 - Never hit Strava. Monkeypatch `app.services.strava.new_client` with `FakeStrava`.
-- Tables are truncated after each test.
+
+### Keeping tests fast and reliable
+
+- **Nothing waits for real time.** No `sleep`, no waiting out a lease, a retry interval or a
+  timeout: patch the timing (the constant, `app.core.time.now` through the `clock` fixture, the
+  job's own expiry) so a test of a 30-second limit takes milliseconds. Calendar logic pins the
+  day with `clock`.
+- **Every test stands alone**, whatever runs before it and on whichever worker: no shared files
+  (use `tmp_path`), fixed ports, global state left changed (use `monkeypatch`), or data another
+  test made. A test that passes alone and fails in the suite (or the other way round) is a bug.
+- **No flaky tests.** A test that sometimes fails is a bug in the test or the code: find out
+  which and fix it, or raise it with the user if you can't. Never rerun until it passes, add a
+  rerun plugin, loosen an assertion until it can't fail, or skip it to get a check through. A
+  test of concurrency or a failure path must fail without the fix it proves (check that, by
+  undoing the fix once).
+- **Watch the time a change adds.** The numbers in docs/testing.md ("How long they take") are
+  the budget. Before opening a pull request that adds slow tests (anything over a second or two,
+  or many cases), compare `make test` (or `pytest --durations=20`) before and after. A pull
+  request that makes the tests noticeably slower (10% or more, or a test over 5 seconds) needs
+  a reason worth it, said in the pull request, and is raised with the user as a topic of
+  discussion before it's merged: never let the suite grow slower silently. Prefer making the
+  test cheaper (fewer cases that still prove the point, a patched timing, no database when none
+  is needed: `no_database`).
+- **Changing how tests run** (parallelism, workers, CI jobs, caching, plugins, fixtures that
+  set up the database) is an experiment: measure before and after, and add an entry to
+  docs/testing.md's "What we've tried" with the numbers and whether it was kept, including
+  attempts that didn't help, so nobody tries them again blind. Update its "How long they take"
+  table when the numbers move, and add to "What we've learned" when a bug in a test teaches
+  something.
 
 ## Adding a new data source
 

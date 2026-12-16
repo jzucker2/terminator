@@ -4,8 +4,10 @@ Uses a real Postgres (testcontainers, or TEST_DATABASE_URL if set, e.g. in CI)
 with migrations applied, and fakeredis with a synchronous RQ queue so jobs run
 inline. Strava is never called: tests swap `strava.new_client` for a fake.
 
-Tests marked `no_database` (the Google Cloud script tests) start no Postgres, so they can run
-in parallel (`make test-scripts`, pytest-xdist) without a database per worker.
+The database tests run in parallel (pytest-xdist, `make test`): each worker has a Postgres of
+its own (`database_url`), since tests empty the tables after each one. Tests marked
+`no_database` (the Google Cloud script tests, name tidying) start no Postgres, and run in a
+parallel run of their own (`make test-scripts`). docs/testing.md has how long each takes.
 """
 
 import os
@@ -32,14 +34,32 @@ Settings.model_config["env_file"] = None
 
 
 @pytest.fixture(scope="session")
-def database_url() -> Iterator[str]:
+def database_url(worker_id: str) -> Iterator[str]:
+    """A database of this process's own: tests empty the tables after each one, so parallel
+    workers (pytest-xdist's `-n`) can't share one. Each worker starts its own Postgres
+    (testcontainers); with TEST_DATABASE_URL, each gets a database of its own on that server
+    (its name plus `_gw0`, ...), made fresh."""
     if url := os.environ.get("TEST_DATABASE_URL"):
-        yield url
+        yield url if worker_id == "master" else _worker_database(url, worker_id)
         return
     from testcontainers.community.postgres import PostgresContainer
 
     with PostgresContainer("postgres:17-alpine", driver="psycopg") as pg:
         yield pg.get_connection_url()
+
+
+def _worker_database(url: str, worker_id: str) -> str:
+    """A fresh database for one xdist worker on TEST_DATABASE_URL's server."""
+    from sqlalchemy import create_engine, make_url, text
+
+    base = make_url(url)
+    name = f"{base.database}_{worker_id}"
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    admin.dispose()
+    return base.set(database=name).render_as_string(hide_password=False)
 
 
 @pytest.fixture(scope="session")

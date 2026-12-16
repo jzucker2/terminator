@@ -1,5 +1,7 @@
 """Renaming activities from the GUI (on Strava and here, or here only) and name presets."""
 
+import json
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -194,30 +196,30 @@ SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e00
 SCOTLAND_VS = SCOTLAND.replace("\U0001f3f4", "\U0001f3f4\ufe0f")
 
 
-@pytest.mark.parametrize(
-    ("given", "tidied"),
-    [
-        ("  Morning   Run  ", "Morning Run"),
-        ("Morning Run\n", "Morning Run"),
-        ("Tempo\t\tintervals", "Tempo intervals"),
-        ("\ufeffLong run\u200b", "Long run"),  # a BOM and a zero-width space at the ends
-        ("Run \u200b ", "Run"),
-        ("Hill\x00 repeats\x07", "Hill repeats"),  # control characters, anywhere
-        (f"{FAMILY} Park run", f"{FAMILY} Park run"),  # joiners inside are kept
-        (f"Park run {SCOTLAND}", f"Park run {SCOTLAND}"),  # a flag ending in tag characters
-        (f"Park run {SCOTLAND}\u200b ", f"Park run {SCOTLAND}"),
-        (f"Run {SCOTLAND_VS}", f"Run {SCOTLAND_VS}"),  # a variation selector before the tags
-        (f"{SCOTLAND}", f"{SCOTLAND}"),  # the flag alone is a name
-        ("Run \u2764\ufe0f\U000e0067\U000e007f", "Run \u2764\ufe0f"),  # tags after a heart
-        ("Easy run\u202c\u2069\u200f", "Easy run"),  # bidi marks at the end
-        ("\u2067Easy run", "Easy run"),
-        ("Easy run \U000e0067\U000e007f", "Easy run"),  # tags, but no flag before them
-        ("\U000e0067\U000e007fEasy run", "Easy run"),
-        *((name, "") for name in BLANK_NAMES),
-    ],
-)
-def test_tidy_name(given, tidied):
-    assert names.tidy(given) == tidied
+# How names are tidied, case by case: shared with the iOS app, which copies the file into its
+# tests (its ActivityName.tidy ports names.tidy). Add cases there, not here.
+NAME_CASES_FILE = Path(__file__).with_name("name_cases.json")
+NAME_CASES = json.loads(NAME_CASES_FILE.read_text())["cases"]
+
+
+@pytest.mark.no_database
+@pytest.mark.parametrize("case", NAME_CASES, ids=lambda c: repr(c["name"])[:40])
+def test_tidy_name(case):
+    assert names.tidy(case["name"]) == case["tidied"]
+
+
+@pytest.mark.no_database
+def test_the_shared_cases_file():
+    """ASCII (escapes only, so it copies into the app unchanged), each name once, every blank
+    name here among them, and each tidied name tidy already."""
+    raw = NAME_CASES_FILE.read_bytes()
+    assert raw.isascii()
+    given = [c["name"] for c in NAME_CASES]
+    assert len(given) == len(set(given))
+    assert set(BLANK_NAMES) <= set(given)
+    for case in NAME_CASES:
+        assert set(case) <= {"name", "tidied", "note"}
+        assert names.tidy(case["tidied"]) == case["tidied"]
 
 
 async def test_rename_validation_and_ownership(linked, fake, app):

@@ -1,0 +1,222 @@
+{
+  "about": "How names.tidy (app/services/names.py) tidies names people type: each name, and what it becomes (\"\" is refused as blank). tests/test_rename.py checks the server against every case; the iOS app copies this file into its tests to check its ActivityName.tidy. Add a case here when either side changes how it tidies, and copy the file to the app.",
+  "cases": [
+    {
+      "name": "  Morning   Run  ",
+      "tidied": "Morning Run"
+    },
+    {
+      "name": "Morning Run\n",
+      "tidied": "Morning Run"
+    },
+    {
+      "name": "Tempo\t\tintervals",
+      "tidied": "Tempo intervals"
+    },
+    {
+      "name": "\ufeffLong run\u200b",
+      "tidied": "Long run",
+      "note": "a BOM and a zero-width space at the ends"
+    },
+    {
+      "name": "Run \u200b ",
+      "tidied": "Run"
+    },
+    {
+      "name": "Hill\u0000 repeats\u0007",
+      "tidied": "Hill repeats",
+      "note": "control characters, anywhere"
+    },
+    {
+      "name": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 Park run",
+      "tidied": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 Park run",
+      "note": "joiners inside are kept"
+    },
+    {
+      "name": "Park run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "tidied": "Park run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "note": "a flag ending in tag characters"
+    },
+    {
+      "name": "Park run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f\u200b ",
+      "tidied": "Park run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+    },
+    {
+      "name": "Run \ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "tidied": "Run \ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "note": "a variation selector before the tags"
+    },
+    {
+      "name": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "tidied": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "note": "the flag alone is a name"
+    },
+    {
+      "name": "Run \u2764\ufe0f\udb40\udc67\udb40\udc7f",
+      "tidied": "Run \u2764\ufe0f",
+      "note": "tags after a heart"
+    },
+    {
+      "name": "Easy run\u202c\u2069\u200f",
+      "tidied": "Easy run",
+      "note": "bidi marks at the end"
+    },
+    {
+      "name": "\u2067Easy run",
+      "tidied": "Easy run"
+    },
+    {
+      "name": "Easy run \udb40\udc67\udb40\udc7f",
+      "tidied": "Easy run",
+      "note": "tags, but no flag before them"
+    },
+    {
+      "name": "\udb40\udc67\udb40\udc7fEasy run",
+      "tidied": "Easy run"
+    },
+    {
+      "name": "",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "   ",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\t\n",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\u200b",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\ufeff \u200b",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\u200b\u2060\u0000",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\u202e\u2066\u061c",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "\udb40\udc67\udb40\udc7f",
+      "tidied": "",
+      "note": "nothing visible: refused as blank"
+    },
+    {
+      "name": "Hill repeats",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "  Hill   repeats \n",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "Hill\trepeats",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "Hill\u00a0repeats\u2003",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "\ufeff",
+      "tidied": ""
+    },
+    {
+      "name": "\u200b\u200b ",
+      "tidied": ""
+    },
+    {
+      "name": " \u200bHill\u200b ",
+      "tidied": "Hill"
+    },
+    {
+      "name": "\ufeffHill repeats\ufeff",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "Hill\u0000 re\u0007peats\u007f",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "\u001cHill\u001drepeats\u001f",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "Hill\u0085repeats",
+      "tidied": "Hill repeats"
+    },
+    {
+      "name": "Family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+      "tidied": "Family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+    },
+    {
+      "name": "\ud83d\udc68\u200d\ud83d\udc69\u200d",
+      "tidied": "\ud83d\udc68\u200d\ud83d\udc69"
+    },
+    {
+      "name": "Run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "tidied": "Run \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+    },
+    {
+      "name": "Run \udb40\udc67\udb40\udc62\udb40\udc7f",
+      "tidied": "Run"
+    },
+    {
+      "name": "Run \ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f",
+      "tidied": "Run \ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f"
+    },
+    {
+      "name": "\ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc7f",
+      "tidied": "\ud83c\udff4\ufe0f\udb40\udc67\udb40\udc62\udb40\udc7f"
+    },
+    {
+      "name": "Run \ufe0f\udb40\udc67\udb40\udc7f",
+      "tidied": "Run \ufe0f"
+    },
+    {
+      "name": "Run \ud83c\udff4\ufe0f",
+      "tidied": "Run \ud83c\udff4\ufe0f"
+    },
+    {
+      "name": "Run \ud83c\udff4\ufe0f\ufe0f\udb40\udc67\udb40\udc7f",
+      "tidied": "Run \ud83c\udff4\ufe0f\ufe0f"
+    },
+    {
+      "name": "\u202eRun\u202c",
+      "tidied": "Run"
+    },
+    {
+      "name": "Run\u200e",
+      "tidied": "Run"
+    },
+    {
+      "name": "a\u200bb",
+      "tidied": "a\u200bb"
+    },
+    {
+      "name": "Caf\u00e9 run",
+      "tidied": "Caf\u00e9 run"
+    },
+    {
+      "name": "Cafe\u0301 run",
+      "tidied": "Cafe\u0301 run"
+    },
+    {
+      "name": "\ud83c\udfc3 Long run \ud83d\udd25",
+      "tidied": "\ud83c\udfc3 Long run \ud83d\udd25"
+    }
+  ]
+}

@@ -46,18 +46,22 @@ fmt: ## Auto-fix lint issues and format
 	$(RUN) ruff check --fix .
 	$(RUN) ruff format .
 
+# Database tests in parallel: one worker per CPU, at most 8, each with a Postgres of its own
+# (docs/testing.md has the timings that chose these numbers).
+DB_WORKERS = -n auto --maxprocesses 8
+
 .PHONY: test
-test: ## Run tests: those needing Postgres (a throwaway one via testcontainers; needs Docker), then the script tests in parallel
-	$(RUN) pytest -m "not no_database"
+test: ## Run tests: those needing Postgres (a throwaway one per worker via testcontainers; needs Docker), then those needing none, each in parallel
+	$(RUN) pytest -m "not no_database" $(DB_WORKERS)
 	$(RUN) pytest -m no_database -n auto
 
 .PHONY: test-scripts
-test-scripts: ## Run only the Google Cloud script tests, in parallel (no database needed)
+test-scripts: ## Run only the tests needing no database (the Google Cloud scripts, name tidying), in parallel
 	$(RUN) pytest -m no_database -n auto
 
 .PHONY: test-cov
-test-cov: ## Run the tests needing Postgres, with coverage of app/ (the script tests cover none of it)
-	$(RUN) pytest -m "not no_database" --cov=app --cov-report=term-missing
+test-cov: ## Run the tests needing Postgres, in parallel, with coverage of app/ (the others cover none of it)
+	$(RUN) pytest -m "not no_database" $(DB_WORKERS) --cov=app --cov-report=term-missing
 
 .PHONY: check
 check: lint test ## Lint and tests (CI also runs alerts-check)
