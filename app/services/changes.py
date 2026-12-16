@@ -29,7 +29,14 @@ from sqlmodel import Session, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import counters
-from app.models import AppleHealthDaily, AppleHealthMeasurement, StravaActivity, User
+from app.models import (
+    AppleHealthDaily,
+    AppleHealthMeasurement,
+    Injury,
+    InjuryCheckIn,
+    StravaActivity,
+    User,
+)
 from app.models.changes import Changes, Deleted, Deletion
 from app.models.strava import ActivityPublic
 from app.services import activities, apple_health, gear, injuries, presets, push
@@ -93,6 +100,19 @@ async def _basis(session: AsyncSession, user: User) -> str:
     return _hash({"presets": presets.presets(user), "default_gear": defaults})
 
 
+async def _check_in_ids(session: AsyncSession, user: User) -> list[str]:
+    """Every check-in of the user's, by id: in the injuries' hash, so adding or deleting any
+    one (not only the latest, which the list shows) sends the list, and the app fetches the
+    check-ins it needs again."""
+    rows = await session.exec(
+        select(InjuryCheckIn.id)
+        .join(Injury, col(Injury.id) == col(InjuryCheckIn.injury_id))
+        .where(col(Injury.user_id) == user.id)
+        .order_by(col(InjuryCheckIn.id))
+    )
+    return [str(r) for r in rows]
+
+
 async def changes(session: AsyncSession, user: User, since: str | None) -> Changes:
     now: datetime = (await session.exec(select(func.now()))).one()
     gear_list = await gear.list_gear(session, user.id)
@@ -101,7 +121,12 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
         at=now,
         basis=await _basis(session, user),
         gear=_hash([g.model_dump(mode="json") for g in gear_list]),
-        injuries=_hash([i.model_dump(mode="json") for i in injury_list]),
+        injuries=_hash(
+            {
+                "list": [i.model_dump(mode="json") for i in injury_list],
+                "check_ins": await _check_in_ids(session, user),
+            }
+        ),
     )
     cursor = current.encode()
     last = Cursor.decode(since) if since else None

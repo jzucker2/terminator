@@ -193,6 +193,18 @@ async def test_gear_and_injuries_whole_when_changed(client, auth_headers):
     )
     got = await _pull(client, auth_headers, later)
     assert got["gear"] is None and got["injuries"][0]["last_check_in"]["pain"] == 3
+    # Deleting a check-in that isn't the latest leaves the list as it was, but still sends it,
+    # so the app fetches that injury's check-ins again.
+    first = got["injuries"][0]["last_check_in"]["id"]
+    later = got["cursor"]
+    await client.post(
+        f"/api/v1/injuries/{injury}/check-ins", headers=auth_headers, json={"pain": 1}
+    )
+    later = (await _pull(client, auth_headers, later))["cursor"]
+    r = await client.delete(f"/api/v1/injuries/{injury}/check-ins/{first}", headers=auth_headers)
+    assert r.status_code == 204
+    got = await _pull(client, auth_headers, later)
+    assert got["injuries"] is not None and got["injuries"][0]["last_check_in"]["pain"] == 1
     later = got["cursor"]
     await client.delete(f"/api/v1/injuries/{injury}", headers=auth_headers)
     assert (await _pull(client, auth_headers, later))["injuries"] == []

@@ -31,8 +31,8 @@ gear and injuries) is slow on a phone connection and mostly sends what it alread
   a day deleted and sent again since is in both.
 - `gear` and `injuries`: the whole list, as `GET /gear` and `GET /injuries` give it, if
   anything in it changed since; otherwise `null`. Replace yours with it: what isn't in it was
-  deleted. (An injury's check-ins come as before, `GET /injuries/{id}`, for those whose latest
-  check-in changed.)
+  deleted. Adding or deleting any check-in counts as a change to `injuries`; an injury's
+  check-ins come as before (`GET /injuries/{id}`) for those the app needs.
 - `cursor`: keep it, once everything here is stored, and send it as `since` next time. It's
   opaque: don't read anything into it.
 
