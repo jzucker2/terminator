@@ -194,7 +194,7 @@ async def status(
     session: AsyncSession, user: User, today: date | None = None, tz: tzinfo | None = None
 ) -> RotationStatus:
     """The rotation's yesterday, today and tomorrow, with days in `tz` (the server's TIMEZONE
-    unless given: GET /home passes the phone's)."""
+    unless given: GET /rotation and GET /home pass the caller's `tz`)."""
     tz = tz or get_settings().timezone
     today = today or server_time.now().astimezone(tz).date()
     current = rules(user)

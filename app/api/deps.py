@@ -1,8 +1,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import tzinfo
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from redis import Redis
 from rq import Queue
@@ -79,6 +81,30 @@ async def get_current_superuser(user: CurrentUser) -> User:
 
 
 SuperUser = Annotated[User, Depends(get_current_superuser)]
+
+
+def get_time_zone(
+    tz: Annotated[
+        str | None,
+        Query(
+            max_length=64,
+            description="Your time zone (IANA, e.g. America/New_York), for what's today and "
+            "which day each activity falls on; the server's TIMEZONE without it.",
+        ),
+    ] = None,
+) -> tzinfo | None:
+    """The `tz` query parameter as a time zone, or None without one (callers then use the
+    server's TIMEZONE). 422 for one the server doesn't know."""
+    if not tz:
+        return None
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown time zone") from None
+
+
+# A route's dates in the caller's time zone (`?tz=`), as GET /home and GET /rotation take it.
+TimeZoneDep = Annotated[tzinfo | None, Depends(get_time_zone)]
 
 
 def require_api_key(scope: ApiKeyScope) -> Callable[..., Awaitable[ApiKey]]:

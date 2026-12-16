@@ -56,7 +56,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /gear` | Your Strava gear (shoes, bikes) with usage from your synced activities (`kind`) |
 | `GET /gear/{gear_id}` | One item of gear by its Strava id, e.g. `g28416614` |
 | `POST /gear/refresh`, `POST /gear/{gear_id}/refresh` | Fetch all your gear, or one item, from Strava again now (202): a gear job each, one Strava call each; gear with one waiting to run isn't asked for twice (one running gets another after it, since it may have asked Strava already). 409 without Strava linked |
-| `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
+| `GET /rotation` | Your workout rotation: yesterday, today and tomorrow, in your time zone (`tz`; see [Workout rotation](#workout-rotation)) |
 | `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
 | `POST /bug-reports` | Send a bug report from the phone app, for superusers to read (an optional `client_id` so a retry can't send one twice; see [Bug reports](bug-reports.md)) |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins (an optional `client_id` so a retry can't add one twice), and each one's course beside your activities (see [Injuries](injuries.md)) |
@@ -219,13 +219,16 @@ and the web app's home page already work out:
 | `needs_doing` | Activities from the last 7 days still missing something (shoes, a name, a preset), newest first, at most 50 |
 | `strava` | The linked account as `GET /strava/account` gives it (`last_synced_at`, `last_event_at`, `webhook`), or null |
 | `current_injuries` | Injuries not over yet, as `GET /injuries` gives them |
-| `rotation` | The workout rotation as `GET /rotation` gives it, when one is set up and shown on Home; null otherwise |
+| `rotation` | The workout rotation as `GET /rotation` gives it for the same `tz`, when one is set up and shown on Home; null otherwise |
 
-Send the phone's time zone as `tz` (an IANA name, such as `Asia/Tokyo`), and today and this
-week follow the phone's calendar: on Sunday evening in New York it's already Monday in Tokyo,
-a new week there. Without it they're in the server's `TIMEZONE`, as on the web app's home page,
-and today's steps are the phone's today as near as the server can tell (tomorrow's, once the
-phone has sent them). An unknown time zone is `422`.
+Send the phone's time zone as `tz` (an IANA name, such as `Asia/Tokyo`), and today, this
+week and the rotation's yesterday, today and tomorrow follow the phone's calendar: on Sunday
+evening in New York it's already Monday in Tokyo, a new week there. Without it they're in the
+server's `TIMEZONE`, as on the web app's home page, and today's steps are the phone's today as
+near as the server can tell (tomorrow's, once the phone has sent them). A client that labels
+dates from its own calendar (Today, Yesterday) should always send `tz`: near midnight, or in
+another zone, the server's today can be the phone's yesterday or tomorrow. An unknown time
+zone is `422`.
 
 ## Workout rotation
 
@@ -264,7 +267,11 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   replaces the rules whole, so leaving `paused` out turns every workout back on.
 - Two to 7 days, at most 10 workouts a day, and each workout in only one day.
   `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
-  rotation. Dates are in `TIMEZONE`, as for weekly totals.
+  rotation.
+- Dates (which day is today, and which day each activity falls on) are in the time zone you
+  send as `tz` (`GET /rotation?tz=Asia/Tokyo`), as on [Home](#home); without it, in the
+  server's `TIMEZONE`, as for weekly totals and on the web app's pages. Send it if you label
+  the days from your own calendar. An unknown time zone is `422`.
 
 ## Gear
 
