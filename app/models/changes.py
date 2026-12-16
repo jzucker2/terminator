@@ -17,9 +17,10 @@ class Deletion(SQLModel, table=True):
     """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`)
     and its id (an activity's or measurement's, or a day as YYYY-MM-DD). Ids only, never what
     it was, except an activity's start (`at`): runs before it may have lost their post-run
-    stretch, so GET /changes sends them again. Written by triggers on the tables, whatever
-    deleted the row; deleted with the account (a user's own deletions while their account goes
-    aren't recorded)."""
+    stretch, so GET /changes sends them again. An activity whose start changed is recorded
+    too (`moved`, with its old start), for the same reason; it isn't a deletion. Written by
+    triggers on the tables, whatever deleted the row; deleted with the account (a user's own
+    deletions while their account goes aren't recorded)."""
 
     __tablename__ = "deletions"
     __table_args__ = (
@@ -65,7 +66,7 @@ class Changes(SQLModel):
     # the usual way. `activities` still has the ones that changed themselves.
     refetch_activities: bool = False
     # As GET /activities: those that changed, and runs whose post-run stretch may have (a
-    # workout near them changed or was deleted).
+    # workout near them changed, was deleted or moved).
     activities: list[ActivityPublic] = Field(default_factory=list)
     measurements: list[MeasurementPublic] = Field(default_factory=list)
     days: list[DayPublic] = Field(default_factory=list)  # each changed day, whole

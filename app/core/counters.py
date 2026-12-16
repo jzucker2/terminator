@@ -84,7 +84,8 @@ PUSH_NOTIFICATIONS = Counter(
 )
 STRETCH_REMINDERS = Counter(
     "stretch_reminders",
-    "Post-run stretch reminder job runs, by result (stretched: there was a stretch by then; "
+    "Post-run stretch reminder job runs, by result (waiting: handed over to wait for the run's "
+    "details; stretched: there was a stretch by then; "
     "too_late: its window had passed; auth_failed: Apple refused the APNs key; unavailable: "
     "APNs couldn't be reached, retried); retries count again",
     ("result",),
@@ -245,6 +246,7 @@ FOLLOWUP_RESULTS["push_test"] = (
 )
 FOLLOWUP_RESULTS["stretch"] = (
     "sent",
+    "waiting",
     "stretched",
     "too_late",
     "not_eligible",

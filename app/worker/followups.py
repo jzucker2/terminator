@@ -658,19 +658,43 @@ def queue_push(
     return job is not None
 
 
-def send_stretch_reminder(activity_id: str) -> str:
-    """A run's post-run stretch reminder (push.remind_stretch), queued for when it's due."""
-    redis: Redis = get_queue().connection
+def send_stretch_reminder(activity_id: str, waited: bool = False) -> str:
+    """A run's post-run stretch reminder (push.remind_stretch), queued for when it's due. If
+    the run's details job is still queued or running then (the details name the device, for
+    Garmin's attribution), it hands over to one that waits for it (`waiting`): RQ's scheduler
+    queues a scheduled job without its dependencies, so this one can't wait itself."""
+    queue = get_queue()
+    redis: Redis = queue.connection
 
     def run() -> str:
+        run_id = uuid.UUID(activity_id)
+        if not waited and active_ids(queue, [details_job_id(run_id)]):
+            current = get_current_job()
+            owner = current.meta.get("user_id") if current is not None else None
+            enqueue_unless_active(
+                queue,
+                stretch_after_details_job_id(run_id),
+                send_stretch_reminder,
+                activity_id,
+                True,
+                user_id=owner,
+                rate_limit=PUSH_LIMIT,
+                retry=PUSH_RETRY,
+                after=[details_job_id(run_id)],
+            )
+            return "waiting"
         with sync_session() as session:
-            return push.remind_stretch(session, redis, uuid.UUID(activity_id))
+            return push.remind_stretch(session, redis, run_id)
 
     return _counted("stretch", run)
 
 
 def stretch_job_id(activity_id: uuid.UUID) -> str:
     return f"push-stretch-{activity_id}"
+
+
+def stretch_after_details_job_id(activity_id: uuid.UUID) -> str:
+    return f"push-stretch-{activity_id}-details"
 
 
 def queue_stretch_reminder(

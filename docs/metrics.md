@@ -102,7 +102,8 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `unavailable` (APNs couldn't be reached; retried), `no_activity` (a sample whose
       activity is gone, since 0.49.0) or `error`.
     - `terminator_stretch_reminders_total{result}`: [post-run stretch](post-run-stretch.md)
-      reminders (since 0.56.0). `sent`, `stretched` (there was a stretch by then), `too_late`
+      reminders (since 0.56.0). `sent`, `waiting` (handed over to wait for the run's full
+      details), `stretched` (there was a stretch by then), `too_late`
       (its window had passed), `not_eligible`, `no_device`, `old_app`, `off`, `inactive`,
       `gone`, `unregistered`, `refused`, `auth_failed`, `unavailable` or `error`, as for push
       notifications. `auth_failed` fires `TerminatorPushKeyRefused`, as the push notifications'

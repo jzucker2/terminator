@@ -53,12 +53,15 @@ no actions: tapping it opens the app. Its collapse id is `<activity_id>:stretch`
 Each run's reminder is a job (`push-stretch-<activity id>`), queued when a sync or a Strava
 webhook event stores the run, and scheduled for when it's due (status `scheduled` until then).
 When it runs it checks everything again: the switches, the window, whether there's a stretch
-now. It shares the push notifications' limit (at most 4 at once across all users) and retries
+now. If the run's [full details](full-details.md) job is still queued or running then (the
+details name the device, for Garmin's attribution), it hands over to a job that waits for it
+(`push-stretch-<activity id>-details`), as the run's own notifications wait. It shares the push notifications' limit (at most 4 at once across all users) and retries
 (after 1, 5 and 30 minutes).
 
 | What happens | Result |
 | --- | --- |
 | Apple took it on at least one device | `sent` |
+| The run's details job is still queued or running: handed over to a job that waits for it | `waiting` |
 | There's a stretch now | `stretched` |
 | The window passed before it could go (a run that reached the server late, or a retry) | `too_late` |
 | Notifications, or the stretch, turned off (by the user, or for everyone) | `off` |

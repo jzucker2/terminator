@@ -7,6 +7,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from rq.job import Job
 from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, delete, select
 
@@ -342,6 +343,26 @@ async def test_on_a_real_queue_its_scheduled_and_waits(auth_headers, fake_apns, 
     assert followups.queue_stretch_reminder(async_queue, run, _user_id(), NOW) is False
 
 
+async def test_it_waits_for_the_runs_details(auth_headers, fake_apns, async_queue, in_worker):
+    """Due while the run's details job (the device, for Garmin's attribution) is still queued:
+    handed over to a job that waits for it, as the run's own notification does."""
+    _setup()
+    run = _run(start=NOW - timedelta(minutes=70), device_name=None)
+    followups.new_activities(_user_id(), [run])
+    details = followups.details_job_id(run)
+    assert Job.fetch(details, connection=async_queue.connection).get_status() == "queued"
+    assert followups.send_stretch_reminder(str(run)) == "waiting"
+    waiting = Job.fetch(
+        followups.stretch_after_details_job_id(run), connection=async_queue.connection
+    )
+    assert waiting.get_status() == "deferred" and waiting.dependency_ids == [details]
+    assert waiting.args == (str(run), True)
+    assert fake_apns.requests == []
+    assert count(async_queue.connection, counters.STRETCH_REMINDERS, result="waiting") == 1
+    # Once it has waited, it sends (with the details job still there, it doesn't wait again).
+    assert followups.send_stretch_reminder(str(run), True) == "sent"
+
+
 async def test_a_runs_own_notifications_dont_go_for_a_stretch_alone(auth_headers, fake_apns):
     """Shoes and a name: only the stretch is missing, and that's the reminder's, not theirs."""
     _setup()
@@ -417,6 +438,32 @@ async def test_changes_sends_a_run_again_when_a_workout_near_it_changes(client, 
     got = await _pull(client, auth_headers, cursor)
     assert [(a["id"], a["missing"]) for a in got["activities"]] == [(str(run), ["stretch"])]
     assert got["deleted"]["activities"] == [str(stretch)]
+
+
+async def test_changes_sends_a_run_again_when_its_stretch_moves_away(client, auth_headers):
+    """Strava moved the stretch's start out of the run's window: only its old start says which
+    run lost it (a `moved` record, not a deletion)."""
+    _setup()
+    run = _run(start=RUN_START)
+    stretch = _add(_user_id(), 3, RUN_END + timedelta(minutes=5), sport_type="Workout", name="S")
+    with sync_session() as s:
+        s.get(StravaActivity, stretch).local_name = "Stretch"
+        s.commit()
+    cursor = await _cursor(client, auth_headers)
+    with sync_session() as s:
+        s.get(StravaActivity, stretch).start_date = RUN_END + timedelta(days=2)
+        s.commit()
+        (moved,) = s.exec(select(Deletion).where(Deletion.kind == "moved"))
+        assert (moved.item, moved.at) == (str(stretch), RUN_END + timedelta(minutes=5))
+    got = await _pull(client, auth_headers, cursor)
+    sent = {a["id"]: a["missing"] for a in got["activities"]}
+    assert sent == {str(run): ["stretch"], str(stretch): ["preset"]}
+    assert got["deleted"]["activities"] == []  # moved, not deleted
+    # An edit that leaves the start alone records nothing.
+    with sync_session() as s:
+        s.get(StravaActivity, stretch).name = "Still a stretch"
+        s.commit()
+        assert len(list(s.exec(select(Deletion).where(Deletion.kind == "moved")))) == 1
 
 
 async def test_changes_refetches_when_the_window_or_switch_changes(client, auth_headers):

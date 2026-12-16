@@ -1,5 +1,5 @@
-"""post-run stretch: the user's switch and window, its last reminder, and deleted activities'
-starts (so GET /changes can send the runs before them again)
+"""post-run stretch: the user's switch and window, its last reminder, and deleted or moved
+activities' starts (so GET /changes can send the runs before them again)
 
 Revision ID: e7a1c4d9b2f6
 Revises: d5f2b8c7a3e1
@@ -51,9 +51,29 @@ def upgrade() -> None:
         "REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT "
         "EXECUTE FUNCTION record_deleted_activities('activity')"
     )
+    # An activity whose start changed: its old start (`moved`), so a run it was a stretch for
+    # is sent again too. Rare (an edit of the start on Strava), so once per row.
+    op.execute(
+        """
+        CREATE FUNCTION record_moved_activity() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO deletions (user_id, kind, item, at)
+          VALUES (OLD.user_id, 'moved', OLD.id::text, OLD.start_date);
+          RETURN NULL;
+        END $$
+        """
+    )
+    op.execute(
+        "CREATE TRIGGER strava_activities_moved AFTER UPDATE OF start_date ON strava_activities "
+        "FOR EACH ROW WHEN (OLD.start_date IS DISTINCT FROM NEW.start_date "
+        "AND OLD.start_date IS NOT NULL) EXECUTE FUNCTION record_moved_activity()"
+    )
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER strava_activities_moved ON strava_activities")
+    op.execute("DROP FUNCTION record_moved_activity()")
+    op.execute("DELETE FROM deletions WHERE kind = 'moved'")
     op.execute("DROP TRIGGER strava_activities_deleted ON strava_activities")
     op.execute(
         "CREATE TRIGGER strava_activities_deleted AFTER DELETE ON strava_activities "

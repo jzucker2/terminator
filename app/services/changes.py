@@ -9,7 +9,7 @@
 - `missing` on activities depends on the user's name presets, default gear and post-run
   stretch settings, not only on the activity: the cursor holds a hash of those too, and if it
   differs, `refetch_activities`. A run's `stretch` also depends on the workouts after it: runs
-  whose stretch window holds an activity that changed or was deleted since (by its start,
+  whose stretch window holds an activity that changed, was deleted or moved since (by its start,
   which deletions record) are sent again too (`_near_changed`).
 
 More than MAX_ITEMS of a kind, a cursor older than KEEP (its deletions may be cleared) or one
@@ -113,8 +113,9 @@ async def _basis(session: AsyncSession, user: User) -> str:
 
 def _near_changed(user: User, after: datetime) -> ColumnElement[bool] | None:
     """Runs (StravaActivity rows) whose post-run stretch may have changed since `after`: an
-    activity of the user's that changed since, or one deleted since, starts after the run began
-    and within its stretch window (as `push.stretched` looks). Any activity, not only stretches:
+    activity of the user's that changed since, or one deleted or moved since (by the start it
+    had: `deletions` kinds `activity` and `moved`), starts after the run began and within its
+    stretch window (as `push.stretched` looks). Any activity, not only stretches:
     a workout renamed away from "stretch" no longer shows its old name. None with the stretch
     off (no run misses one)."""
     window_h = push.stretch_window(user)
@@ -138,7 +139,7 @@ def _near_changed(user: User, after: datetime) -> ColumnElement[bool] | None:
         select(Deletion.id)
         .where(
             col(Deletion.user_id) == user.id,
-            col(Deletion.kind) == "activity",
+            col(Deletion.kind).in_(("activity", "moved")),
             col(Deletion.deleted_at) > after,
             col(Deletion.at) > start,
             col(Deletion.at) <= deadline,
@@ -240,6 +241,7 @@ async def _rows(
         await session.exec(
             select(Deletion.kind, Deletion.item)
             .where(col(Deletion.user_id) == user.id)
+            .where(col(Deletion.kind).in_(("activity", "measurement", "day")))
             .where(col(Deletion.deleted_at) > after)
             .order_by(col(Deletion.id))
             .limit(3 * MAX_ITEMS + 1)

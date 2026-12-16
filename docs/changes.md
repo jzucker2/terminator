@@ -63,8 +63,9 @@ have, so `refetch_activities: true`: pull activities again the usual way (the re
 answer still applies).
 
 A run's `stretch` also depends on the workouts after it. So `activities` also has each run
-whose stretch window holds an activity that changed or was deleted since the cursor (the
-server records a deleted activity's start for this), even though the run itself didn't change.
+whose stretch window holds an activity that changed, was deleted or moved since the cursor (the
+server records a deleted activity's start, and a moved one's old start, for this), even though
+the run itself didn't change.
 Store it as any other changed activity.
 
 ## How long deletions are kept
@@ -72,7 +73,8 @@ Store it as any other changed activity.
 The server records each deletion of an activity, a measurement or a day of totals, whatever
 deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
 and when (and an activity's start time, for [runs' stretch](#activities-missing-refetch_activities)),
-never what it was. The database records them itself (triggers on the tables), so a
+never what it was. An activity whose start time changes gets a record of its old start too
+(not a deletion: it's never listed in `deleted`), kept the same way. The database records them itself (triggers on the tables), so a
 new way of deleting can't forget to. They're kept **30 days** and then cleared by the worker's
 maintenance, at most once an hour ([jobs](jobs.md)); a cursor older than that gets `reset`.
 They're deleted with your account. The [privacy page](privacy.md) says so.
