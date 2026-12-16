@@ -38,7 +38,8 @@ The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /devices/current/test-push` with a `kind`), to check its buttons; `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); when the server last heard from Strava
-(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `?dry_run=true` on
+(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `GET /home?tz=` for its Home tab in one request ([Home](api.md#home));
+`?dry_run=true` on
 `POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons
 ([Samples](push-notifications.md#samples)); and each kind of
 notification on its own, with when each was last sent (`notify_run_shoes`, ... and

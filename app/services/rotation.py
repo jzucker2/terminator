@@ -17,7 +17,7 @@ wins (the earlier day on a tie). Dates are in the server's TIMEZONE, as for week
 """
 
 from collections.abc import Iterable, Sequence
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -190,9 +190,13 @@ def _day(
     )
 
 
-async def status(session: AsyncSession, user: User, today: date | None = None) -> RotationStatus:
-    tz = get_settings().timezone
-    today = today or server_time.today()
+async def status(
+    session: AsyncSession, user: User, today: date | None = None, tz: tzinfo | None = None
+) -> RotationStatus:
+    """The rotation's yesterday, today and tomorrow, with days in `tz` (the server's TIMEZONE
+    unless given: GET /home passes the phone's)."""
+    tz = tz or get_settings().timezone
+    today = today or server_time.now().astimezone(tz).date()
     current = rules(user)
     days = current.days
     paused = {_key(name) for name in current.paused}

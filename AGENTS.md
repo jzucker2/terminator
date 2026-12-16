@@ -94,6 +94,8 @@ app/
   services/apple_health.py  Body measurements from Apple Health (uploads keyed by sample id)
                         or by hand, and daily totals (steps, ...: a value per kind and day);
                         health data like injuries. Kinds: models/apple_health.py
+  services/home.py      GET /home: the app's Home tab in one request, from the other services
+                        (steps, the week, needs doing, Strava, injuries, rotation), in `tz`
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
   services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
                         clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)
