@@ -55,7 +55,8 @@ class RotationDay(SQLModel):
 
 class RotationStatus(SQLModel):
     """What you did yesterday, what's on today (and how much of it is done) and what's next
-    tomorrow. Dates are in the server's TIMEZONE."""
+    tomorrow. Dates are in the time zone the caller asked for (`tz` on GET /rotation and GET
+    /home), or the server's TIMEZONE without one."""
 
     days: list[list[str]]
     paused: list[str]  # workouts left out for now (see RotationRules)

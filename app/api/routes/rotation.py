@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, SessionDep, TimeZoneDep
 from app.models.rotation import RotationRules, RotationStatus
 from app.services import rotation
 
@@ -8,15 +8,20 @@ router = APIRouter(prefix="/rotation", tags=["rotation"])
 
 
 @router.get("")
-async def read_status(session: SessionDep, user: CurrentUser) -> RotationStatus:
+async def read_status(session: SessionDep, user: CurrentUser, tz: TimeZoneDep) -> RotationStatus:
     """What you did yesterday, what's on today and what's next tomorrow.
 
     Follows what you did, not the calendar: activities count as workouts by name (ignoring case
     and spacing), and the rotation day after the last one you did is next, so a missed day
     shifts the rotation. Today shows its workouts `done` and `remaining`; until you do one of
-    today's, tomorrow assumes you will. Dates are in the server's TIMEZONE. With no rotation
-    set up, `rotation_day` is null and only the activities are listed."""
-    return await rotation.status(session, user)
+    today's, tomorrow assumes you will. With no rotation set up, `rotation_day` is null and only
+    the activities are listed.
+
+    Dates (which day is today, and which day each activity falls on) are in `tz`, the same as
+    GET /home's rotation for the same `tz`; without it, in the server's TIMEZONE. A client
+    that labels them from its own calendar (Yesterday, Today) should send its time zone. 422
+    for a time zone the server doesn't know."""
+    return await rotation.status(session, user, tz=tz)
 
 
 @router.get("/rules")

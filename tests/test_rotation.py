@@ -163,6 +163,34 @@ async def test_workouts_stay_when_their_preset_goes(client, auth_headers):
     assert r.status_code == 422  # once dropped, they're gone
 
 
+async def test_dates_follow_the_callers_time_zone(client, auth_headers):
+    """At 8pm on the server (UTC) it's already tomorrow morning in Tokyo, so a workout done at
+    10am the server's today was the phone's yesterday. GET /rotation and GET /home agree for the
+    same `tz` (#76: a client labelling the server's dates from its own calendar was off a day)."""
+    assert get_settings().timezone.key == "UTC"  # what the times below are written in
+    await _set(client, auth_headers, DAYS)
+    _add(0, "Back & Bis", hour=10)
+
+    server = (await client.get(API, headers=auth_headers)).json()
+    assert server["today"]["date"] == "2026-12-09"
+    assert server["today"]["done"] == ["Back & Bis"]
+
+    tokyo = (await client.get(API, params={"tz": "Asia/Tokyo"}, headers=auth_headers)).json()
+    assert (tokyo["yesterday"]["date"], tokyo["today"]["date"]) == ("2026-12-09", "2026-12-10")
+    assert tokyo["yesterday"]["done"] == ["Back & Bis"] and tokyo["today"]["done"] == []
+    # Day 1 was done yesterday there, so today is day 2; on the server's day, still day 1.
+    assert (tokyo["today"]["rotation_day"], server["today"]["rotation_day"]) == (2, 1)
+
+    home = await client.get("/api/v1/home", params={"tz": "Asia/Tokyo"}, headers=auth_headers)
+    assert home.json()["rotation"] == tokyo
+
+
+async def test_an_unknown_time_zone_is_refused(client, auth_headers):
+    for tz in ("Mars/Olympus", "../../etc/passwd", "x" * 65):
+        r = await client.get(API, params={"tz": tz}, headers=auth_headers)
+        assert r.status_code == 422, tz
+
+
 async def test_needs_a_login(client):
     assert (await client.get(API)).status_code == 401
 
