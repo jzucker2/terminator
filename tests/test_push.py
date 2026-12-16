@@ -1468,3 +1468,29 @@ async def test_a_kind_taken_by_one_phone_counts_as_sent(
     else:
         assert followups.send_push(str(yoga)) == "auth_failed"
     assert _sent_times()["yoga"] == NOW
+
+
+async def test_a_job_finishing_after_an_unlink_writes_no_time(
+    auth_headers, fake_apns, queue, monkeypatch
+):
+    """A notification sent while Strava was being unlinked: its time isn't written back."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def unlink_then_send(*args, **kwargs):
+        with sync_session() as s:
+            strava.unlink_and_forget(s, s.exec(select(StravaAccount)).one())
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        monkeypatch.setattr(apns, "send", unlink_then_send)
+        result = push._send_each(
+            s, fakeredis.FakeRedis(), user.id, devices, built, "test", note_for=yoga
+        )
+    assert result == "sent"
+    assert _sent_times() == dict.fromkeys(KINDS)

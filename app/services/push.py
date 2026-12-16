@@ -519,7 +519,9 @@ def notify_new_activity(
         log.info("push.held_back", user_id=str(user.id), devices=len(held_back))
     if not devices:
         return "old_app"  # every phone's app reads only an older payload: update the app
-    return _send_each(session, redis, user.id, devices, built, "push.activity_sent", note_sent=True)
+    return _send_each(
+        session, redis, user.id, devices, built, "push.activity_sent", note_for=activity.id
+    )
 
 
 def _send_each(
@@ -530,17 +532,21 @@ def _send_each(
     built: list[Notification],
     event: str,
     *,
-    note_sent: bool = False,
+    note_for: uuid.UUID | None = None,
 ) -> str:
     """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
     even when one can't be reached (then this raises, and the retry sends both again); Apple
-    refusing the key stops it. With `note_sent` (a new activity's, not a sample), each kind
+    refusing the key stops it. With `note_for` (a new activity's id, not a sample's), each kind
     Apple took for any device is noted as the user's last of that kind (`KIND_SENT`), even if
     another device then couldn't be reached."""
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
     for notification in built:
-        noted = partial(_note_sent, session, user_id, notification.category) if note_sent else None
+        noted = (
+            partial(_note_sent, session, user_id, note_for, notification.category)
+            if note_for is not None
+            else None
+        )
         try:
             result = deliver(
                 session, redis, devices, notification.payload, notification.collapse_id, noted
@@ -565,13 +571,28 @@ def _send_each(
     return _overall(results)
 
 
-def _note_sent(session: Session, user_id: uuid.UUID, category: Category) -> None:
-    """The user's last notification of this kind was sent now (only that column)."""
+def _note_sent(
+    session: Session, user_id: uuid.UUID, activity_id: uuid.UUID, category: Category
+) -> None:
+    """The user's last notification of this kind was sent now (only that column), unless
+    Strava was unlinked meanwhile: unlinking clears these times (`strava.unlink_and_forget`).
+    The account row is locked first, as unlink locks it, so an unlink either waits for this and
+    clears it after, or comes first and this finds no account, or no activity (a relink since),
+    and writes nothing."""
     column = KIND_SENT.get(category)
     if column is None:
         return
-    session.exec(update(User).where(col(User.id) == user_id).values({column: server_time.now()}))
-    session.commit()
+    linked = session.exec(
+        select(StravaAccount.id).where(col(StravaAccount.user_id) == user_id).with_for_update()
+    ).first()
+    still_there = session.exec(
+        select(StravaActivity.id).where(col(StravaActivity.id) == activity_id)
+    ).first()
+    if linked is not None and still_there is not None:
+        session.exec(
+            update(User).where(col(User.id) == user_id).values({column: server_time.now()})
+        )
+    session.commit()  # releases the lock
 
 
 def _overall(results: list[str]) -> str:
