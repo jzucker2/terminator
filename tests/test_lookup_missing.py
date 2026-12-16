@@ -212,6 +212,22 @@ def test_a_lock_left_by_a_dead_process_is_waited_out(monkeypatch):
     assert enqueue_unless_active(q, "push-a1", noop) is not None
 
 
+def test_a_lease_that_runs_out_mid_enqueue_doesnt_fail_it(monkeypatch):
+    """Redis slower than the lock's lease: the job queued stands, and letting go of a lock
+    that's already gone isn't an error."""
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    monkeypatch.setattr(queue_module, "LOCK_TIMEOUT_S", 0.1)
+    fetch = Job.fetch
+
+    def slow_fetch(cls, *args, **kwargs):
+        time.sleep(0.3)
+        return fetch(*args, **kwargs)
+
+    monkeypatch.setattr(Job, "fetch", classmethod(slow_fetch))
+    assert enqueue_unless_active(q, "push-a1", noop) is not None
+    assert q.count == 1
+
+
 def test_a_failed_lookup_runs_again_and_leaves_the_failed_list():
     q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
     enqueue_unless_active(q, "weather-a1", boom)
