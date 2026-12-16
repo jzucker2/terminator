@@ -14,6 +14,7 @@ from app.models import ActivityAirQuality, ActivityWeather
 from app.services import jobs as job_service
 from app.services import strava
 from app.worker import followups, jobs
+from app.worker import queue as queue_module
 from app.worker.queue import enqueue, enqueue_once, enqueue_unless_active, get_queue
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import (  # noqa: F401 (fixtures)
@@ -199,6 +200,16 @@ def test_two_requests_at_once_queue_one_job(monkeypatch):
         t.join()
     assert sorted(r is None for r in results) == [False, True]
     assert q.count == 1
+
+
+def test_a_lock_left_by_a_dead_process_is_waited_out(monkeypatch):
+    """A process that died holding the lock leaves it to expire; it expires before the next
+    caller stops waiting, so that caller queues the job rather than failing."""
+    assert queue_module.LOCK_TIMEOUT_S < queue_module.LOCK_WAIT_S
+    monkeypatch.setattr(queue_module, "LOCK_WAIT_S", 2)
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    q.connection.set(f"{queue_module.UNLESS_ACTIVE_LOCK}push-a1", "dead", px=300)
+    assert enqueue_unless_active(q, "push-a1", noop) is not None
 
 
 def test_a_failed_lookup_runs_again_and_leaves_the_failed_list():

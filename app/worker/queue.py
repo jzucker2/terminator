@@ -84,10 +84,11 @@ def enqueue(
 
 
 # enqueue_unless_active's lock on a job id, held only while it checks and enqueues (a few Redis
-# calls); a second caller waits up to LOCK_WAIT_S for it.
+# calls); a second caller waits up to LOCK_WAIT_S for it. It expires sooner than that, so one
+# left by a process that died holding it never makes the next caller fail.
 UNLESS_ACTIVE_LOCK = "terminator:unless-active:"
-LOCK_TIMEOUT_S = 30
-LOCK_WAIT_S = 10
+LOCK_TIMEOUT_S = 10
+LOCK_WAIT_S = 15
 
 
 def enqueue_unless_active(
