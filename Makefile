@@ -119,7 +119,8 @@ image-scan: ## Scan the Docker image for fixable high and critical vulnerabiliti
 	@if [ -n "$(image)" ]; then \
 		$(TRIVY) $(TRIVY_IMAGE) $(TRIVY_ARGS) "$(image)"; \
 	else \
-		docker build -q -t terminator:scan . >/dev/null && mkdir -p .image-scan && \
+		docker build -q --build-arg APT_REFRESH="$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+			-t terminator:scan . >/dev/null && mkdir -p .image-scan && \
 		docker save terminator:scan -o .image-scan/image.tar && \
 		$(TRIVY) -v "$(CURDIR)/.image-scan:/scan:ro" $(TRIVY_IMAGE) $(TRIVY_ARGS) \
 			--input /scan/image.tar; \

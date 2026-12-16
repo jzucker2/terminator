@@ -84,6 +84,7 @@ jobs:
           build-args: |
             BUILD_SHA=${{ steps.info.outputs.sha }}
             BUILD_DATE=${{ steps.info.outputs.date }}
+            APT_REFRESH=${{ steps.info.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

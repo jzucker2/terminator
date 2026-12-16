@@ -65,7 +65,10 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
 
   If a scan of a release finds something, a rebuild usually fixes it: Actions > Release > Run
   workflow (on `master`) rebuilds the current version's image (and scans it again), and the
-  Dockerfile installs Debian's security fixes as it builds. A fix in a Python package needs the
+  Dockerfile installs Debian's security fixes as it builds. That step never comes from the
+  build cache (`APT_REFRESH`, a new value each build): before 0.57.1 it did, so a rebuild kept
+  the packages of the day the layer was first made, and a fix Debian published since was
+  missed (CVE-2026-150246 in `shadow`, found in 0.57.0's image). A fix in a Python package needs the
   dependency updated (`uv lock --upgrade-package <name>`) and a new release.
 
   The runtime image has no `pip` (the app never uses it; uv installs everything), so its
