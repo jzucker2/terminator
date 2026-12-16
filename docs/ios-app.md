@@ -70,7 +70,11 @@ How the app reads answers matters as much as the paths:
   server tidies it (its `ActivityName`, a port of `services/names.py`'s `tidy`) and refused there
   if blank or over 255 characters, so nothing the server would refuse waits in its outbox, and
   the name the phone shows is the one the server keeps. A change to `names.tidy` needs the same
-  change in the app.
+  change in the app. The cases both are checked against are in
+  [`tests/name_cases.json`](https://github.com/jzucker2/terminator/blob/master/tests/name_cases.json)
+  (each name and what it becomes, `""` for blank, written with escapes only), which the server's
+  tests read and the app copies into its own: when the server's tidying changes, the file does
+  too, and the app copies it again.
 
 ### The server's feature switches
 

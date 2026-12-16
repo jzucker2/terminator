@@ -1,6 +1,6 @@
 [project]
 name = "terminator"
-version = "0.56.0"
+version = "0.57.0"
 description = "FastAPI service that syncs Strava data into Postgres"
 requires-python = ">=3.13"
 license = "MIT"
@@ -77,7 +77,7 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 addopts = "-ra --strict-markers"
 markers = [
-    "no_database: needs no Postgres (the Google Cloud script tests): none is started, and they run in parallel (make test-scripts)",
+    "no_database: needs no Postgres (the Google Cloud script tests, name tidying): none is started, and they run in their own parallel run (make test-scripts)",
 ]
 
 [tool.coverage.run]

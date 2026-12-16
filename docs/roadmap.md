@@ -36,6 +36,9 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
   (0.55.0, [Changes since a time](changes.md)): apply `deleted`, then the rest, keep `cursor`;
   a full pull on `reset`, and of activities on `refetch_activities`.
+- [ ] **The shared name tidying cases**: copy `tests/name_cases.json` into its tests in
+  place of the cases it copied by hand (`ServerNameTidyingTests`), and again whenever the server
+  changes it (0.57.0).
 - [ ] **The post-run stretch in the app** (0.56.0, [Post-run stretch](post-run-stretch.md)):
   `stretch` in its `ActivityGap` (until then a run missing only its stretch shows in "needs
   doing" with no reason), the `terminator.run.stretch` reminder (no actions), and a switch and
@@ -131,24 +134,12 @@ Server work that features on the app's roadmap wait for.
 
 ### CI and tests
 
-Since 0.48.0 the Google Cloud script tests (140, no database) run in parallel in a CI job of
-their own, beside the rest (about 1,360 tests against real Postgres, one at a time); locally
-`make check` takes about 3½ minutes (the database tests 2½, the script tests 1). Caching
-wouldn't help: uv's downloads are cached in every job that installs dependencies, and the image
-build uses GitHub's build cache.
+Both halves of the tests run in parallel (0.57.0): `make test` takes about 2¼ minutes locally.
+How they run, their times and everything tried so far are in [Testing](testing.md); nothing is
+planned here until they get slow again.
 
-- [ ] **Splitting the database tests across CI runners, or pytest-xdist for them**, only if the
-  test job gets too slow again: each runner or worker needs its own database, since tests
-  truncate the tables after each one.
-- [ ] **Name tidying cases shared with the iOS app**: the app ports `names.tidy` (its
-  `ActivityName`), and the two drifted once (a flag with a variation selector, fixed in the
-  app's 0.4.0). A file of cases (name in, name out) that `tests/test_rename.py` reads and the app
-  copies into its tests would catch a change on either side that the other misses.
-
-Left out on purpose: caching Trivy's vulnerability database (a stale one can pass an image with
-a known vulnerability, for 10 to 20 seconds saved), mypy's cache or the tool images (seconds
-each), and running only the tests a change affects (pytest-testmon and the like), which can skip
-a test that should have run in the check that decides merges.
+What's been left out on purpose (caching Trivy's database, mypy's cache, running only the tests
+a change affects) is in [Testing](testing.md#considered-and-left-out).
 
 ### Smaller follow-ups
 
@@ -170,6 +161,15 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The database tests in parallel** (0.57.0): pytest-xdist with a Postgres per worker (a
+  database per worker on `TEST_DATABASE_URL`), one worker per CPU up to 8. Locally the
+  database tests take 1 minute instead of 3 (1¼ instead of 4 with coverage), and `make test`
+  2¼ instead of 4. A new page, [Testing](testing.md), has the timings, the rules that keep the
+  tests fast and reliable, and a log of what's been tried, including what didn't help.
+- [x] **Name tidying cases shared with the iOS app** (0.57.0): `tests/name_cases.json`, the
+  server's cases and the ones the app had copied by hand (50), which `tests/test_rename.py`
+  checks and the app copies into its tests, so a change on either side the other misses fails
+  a test ([The iOS app](ios-app.md)).
 - [x] **A post-run stretch reminder** (0.56.0): a run with no workout named with "stretch"
   (such as the default "Post Run Stretch" preset) starting within the user's window of its end
   (3 hours by default, up to 12) is missing its stretch (`stretch` in `missing`, `?missing=`,
