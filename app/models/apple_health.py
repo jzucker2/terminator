@@ -125,6 +125,7 @@ class AppleHealthMeasurement(UUIDPrimaryKey, Timestamps, table=True):
         # A measurement added again with the same client id is the same one (a retry).
         UniqueConstraint("user_id", "client_id", name="uq_apple_health_measurements_client"),
         Index("ix_apple_health_measurements_kind", "user_id", "kind", "measured_at"),
+        Index("ix_apple_health_measurements_changed", "user_id", "updated_at"),  # GET /changes
     )
 
     user_id: uuid.UUID = Field(
@@ -283,6 +284,7 @@ class AppleHealthDaily(UUIDPrimaryKey, Timestamps, table=True):
     __table_args__ = (
         # A day's total sent again (later that day, or corrected) replaces itself.
         UniqueConstraint("user_id", "kind", "day", name="uq_apple_health_daily_day"),
+        Index("ix_apple_health_daily_changed", "user_id", "updated_at"),  # GET /changes
     )
 
     user_id: uuid.UUID = Field(

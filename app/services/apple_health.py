@@ -15,6 +15,7 @@ never sent on, and in metrics only as counts of samples received.
 
 import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -510,6 +511,13 @@ async def days(
             .limit(min(limit, DAILY_LIST_MAX))
         )
     )
+    return await days_of(session, user_id, wanted)
+
+
+async def days_of(
+    session: AsyncSession, user_id: uuid.UUID, wanted: Sequence[date]
+) -> list[DayPublic]:
+    """These days of the user's, in the order given."""
     if not wanted:
         return []
     values: dict[date, dict[DailyKind, float]] = {day: {} for day in wanted}

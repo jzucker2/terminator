@@ -40,6 +40,7 @@ deploy/google-cloud
 :maxdepth: 2
 
 api
+changes
 ios-app
 accounts
 follow-ups

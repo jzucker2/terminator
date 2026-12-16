@@ -46,10 +46,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.api.deps import QueueDep, SessionDep, require_api_key
-from app.core import apple_health_events, bug_report_events, counters
+from app.core import apple_health_events, bug_report_events, changes_events, counters
 from app.core.config import get_settings
 from app.models.api_key import ApiKeyScope
-from app.services import bug_reports, server_settings, strava_metrics, webhooks
+from app.services import bug_reports, changes, server_settings, strava_metrics, webhooks
 from app.services.activities import activity_counts
 from app.services.jobs import kind_counts
 from app.services.users import user_counts
@@ -74,6 +74,7 @@ LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
 APPLE_HEALTH_RESULTS = apple_health_events.RESULTS
 BUG_REPORT_RESULTS = bug_report_events.RESULTS
+CHANGES_RESULTS = changes_events.RESULTS
 # Requests that match no route (404s, scanners) are all labelled handler="none" by the
 # instrumentator; the raw path would make a new time series for every URL anyone tries.
 UNMATCHED = "none"
@@ -246,6 +247,23 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
+        # Recorded through app.core.changes_events.
+        self.changes_requests = Counter(
+            "changes_requests",
+            "GET /changes answers, by result (changes: what changed since the app's cursor; "
+            "reset: it has to pull everything)",
+            ["component", "result"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
+        self.deletions_kept = Gauge(
+            "deletions_kept",
+            "Deletion records kept for GET /changes (cleared after 30 days by the worker), at "
+            "scrape time",
+            ["component"],
+            namespace=NAMESPACE,
+            registry=self.registry,
+        )
         self.bug_reports_stored = Gauge(
             "bug_reports_stored",
             "Bug reports stored, waiting for a superuser to read and delete them, at scrape time",
@@ -356,6 +374,8 @@ class Metrics:
             self.apple_health_samples.labels(API, result)
         for result in BUG_REPORT_RESULTS:
             self.bug_reports.labels(API, result)
+        for result in CHANGES_RESULTS:
+            self.changes_requests.labels(API, result)
         # The Strava webhook's refusals too, so TerminatorStravaWebhookRefused sees the first.
         settings = get_settings()
         if settings.strava_webhook_enabled:
@@ -410,6 +430,7 @@ def metrics_router(metrics: Metrics) -> APIRouter:
         metrics.activities_missing_details.labels(API).set(activities["missing_details"])
         metrics.activities_unlisted.labels(API).set(activities["unlisted"])
         metrics.bug_reports_stored.labels(API).set(await bug_reports.stored_count(session))
+        metrics.deletions_kept.labels(API).set(await changes.kept_count(session))
         for state, n in (await webhooks.webhook_counts(session)).items():
             metrics.webhooks.labels(API, state).set(n)
         metrics.details_slots_per_day.labels(API).set(get_settings().strava_details_per_day)

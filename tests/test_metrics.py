@@ -734,3 +734,48 @@ async def test_bug_reports_are_counted_by_result(metrics_app, mclient, scrape_he
     )
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
     assert 'terminator_bug_reports_stored{component="api"} 2.0' in body
+
+
+async def test_changes_answers_and_deletions_kept(metrics_app, mclient, scrape_headers):
+    """GET /changes answers by result, every result from 0, and the deletion records kept,
+    read at each scrape."""
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    for result in ("changes", "reset"):
+        assert f'terminator_changes_requests_total{{component="api",result="{result}"}} 0.0' in body
+    assert 'terminator_deletions_kept{component="api"} 0.0' in body
+    from datetime import date
+
+    import fakeredis
+    from sqlmodel import delete, select
+
+    from app.core.db import sync_session
+    from app.models import AppleHealthDaily, User
+    from app.worker.queue import get_redis
+
+    redis = fakeredis.FakeRedis()
+    metrics_app.dependency_overrides[get_redis] = lambda: redis
+    await mclient.post(
+        "/api/v1/auth/register", json={"email": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    login = await mclient.post(
+        "/api/v1/auth/login", data={"username": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    cursor = (await mclient.get("/api/v1/changes", headers=headers)).json()["cursor"]
+    await mclient.get("/api/v1/changes", headers=headers, params={"since": cursor})
+    await mclient.get("/api/v1/changes", headers=headers, params={"since": cursor})
+    with sync_session() as s:
+        user = s.exec(select(User).where(User.email == "ada@example.com")).one()
+        s.add(AppleHealthDaily(user_id=user.id, kind="steps", day=date(2026, 12, 1), value=1))
+        s.commit()
+        s.exec(delete(AppleHealthDaily))
+        s.commit()
+
+    def count(result: str) -> float | None:
+        return _sample(
+            metrics_app, "terminator_changes_requests_total", component="api", result=result
+        )
+
+    assert (count("reset"), count("changes")) == (1, 2)
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'terminator_deletions_kept{component="api"} 1.0' in body

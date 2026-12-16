@@ -131,6 +131,11 @@ NIGHTLY_SYNCS_STARTED = Counter(
     "STRAVA_NIGHTLY_SYNCS is on and the Strava webhook off)",
     (),
 )
+DELETIONS_PURGED = Counter(
+    "deletions_purged",
+    "Deletion records (for GET /changes) cleared by the worker once over 30 days old",
+    (),
+)
 STRAVA_RESPONSES = Counter(
     "strava_responses",
     "Responses from Strava's API, by status code, endpoint (ids replaced by {id}) and what "
@@ -159,6 +164,7 @@ COUNTERS = (
     ACTIVITIES_NEW,
     ACTIVITIES_REMOVED,
     NIGHTLY_SYNCS_STARTED,
+    DELETIONS_PURGED,
     STRAVA_RESPONSES,
     STRAVA_RATE_LIMITED,
 )
@@ -298,6 +304,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
     ),
     ACTIVITIES_NEW.name: _worker([{}]),
     ACTIVITIES_REMOVED.name: _worker([{"by": "sync"}, {"by": "webhook"}]),
+    DELETIONS_PURGED.name: _worker([{}]),
     NIGHTLY_SYNCS_STARTED.name: _worker([{}]),
     STRAVA_RESPONSES.name: [],
     STRAVA_RATE_LIMITED.name: [

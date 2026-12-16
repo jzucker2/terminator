@@ -1,0 +1,68 @@
+"""What changed since a time (GET /changes, app/services/changes.py), for the phone app to
+pull only that. Deletions are recorded by the database itself (triggers, in the migration that
+made this table) as rows here, kept CHANGES_KEEP (30 days) and then cleared by the worker."""
+
+import datetime as dt
+import uuid
+
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, func
+from sqlmodel import Field, SQLModel
+
+from app.models.apple_health import DayPublic, MeasurementPublic
+from app.models.injury import InjuryPublic
+from app.models.strava import ActivityPublic, GearPublic
+
+
+class Deletion(SQLModel, table=True):
+    """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`)
+    and its id (an activity's or measurement's, or a day as YYYY-MM-DD). Ids only, never what
+    it was. Written by triggers on the tables, whatever deleted the row; deleted with the
+    account (a user's own deletions while their account goes aren't recorded)."""
+
+    __tablename__ = "deletions"
+    __table_args__ = (
+        Index("ix_deletions_user_deleted", "user_id", "deleted_at"),
+        Index("ix_deletions_deleted_at", "deleted_at"),
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, primary_key=True))
+    user_id: uuid.UUID = Field(
+        sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    )
+    kind: str = Field(max_length=20)
+    item: str = Field(max_length=40)
+    deleted_at: dt.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    )
+
+
+class Deleted(SQLModel):
+    """Ids deleted since the cursor (some may never have reached you: drop what you have)."""
+
+    activities: list[uuid.UUID] = Field(default_factory=list)
+    measurements: list[uuid.UUID] = Field(default_factory=list)
+    days: list[dt.date] = Field(default_factory=list)
+
+
+class Changes(SQLModel):
+    """What changed since `since`. Apply `deleted` first, then the rest (a day deleted and sent
+    again since is in both), and keep `cursor` for the next time."""
+
+    # Pass as `since` next time, once what's here is stored. Opaque: don't parse it.
+    cursor: str
+    # True: no `since`, one too old (over 30 days) or not this server's, or too much changed to
+    # send. Nothing else is filled in: pull everything the usual way (GET /activities, ...),
+    # then keep `cursor` (taken before that pull, so nothing is missed in between).
+    reset: bool = False
+    # True: what each activity's `missing` depends on changed (name presets, default gear), so
+    # every activity's may have: pull activities again the usual way. `activities` still has
+    # the ones that changed themselves.
+    refetch_activities: bool = False
+    activities: list[ActivityPublic] = Field(default_factory=list)  # as GET /activities
+    measurements: list[MeasurementPublic] = Field(default_factory=list)
+    days: list[DayPublic] = Field(default_factory=list)  # each changed day, whole
+    # The whole list, as GET /gear and GET /injuries give it, if anything in it changed; else
+    # null. Replace yours with it (what's missing from it was deleted).
+    gear: list[GearPublic] | None = None
+    injuries: list[InjuryPublic] | None = None
+    deleted: Deleted = Field(default_factory=Deleted)

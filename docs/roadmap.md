@@ -33,6 +33,9 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Sending its bug report to the server**: `POST /bug-reports` with the report it already
   makes, its summary, version and a `client_id` (0.54.0,
   [Bug reports](bug-reports.md)); logged in only, so the login screen's report stays share-only.
+- [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
+  (0.55.0, [Changes since a time](changes.md)): apply `deleted`, then the rest, keep `cursor`;
+  a full pull on `reset`, and of activities on `refetch_activities`.
 
 ### For the iOS app
 
@@ -47,10 +50,6 @@ Server work that features on the app's roadmap wait for.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
   OpenTelemetry Collector, or a collector behind an authenticating proxy, with nothing here.
   To decide with the app; never a secret built into it.
-- [ ] **Changes since a time**: let the app pull only what changed since its last pull
-  (activities and measurements updated since a time, and what was deleted) rather than the newest
-  few hundred each time. Deletions need a record of what went (tombstones, kept for a while),
-  which means a migration, and something that removes old ones.
 
 ### Apple Health
 
@@ -178,6 +177,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Changes since a time** (0.55.0): `GET /changes?since=` for the phone app: activities,
+  measurements and days changed since its cursor and what was deleted (recorded by database
+  triggers, kept 30 days, cleared by the worker's maintenance), gear and injuries whole when
+  they changed, `refetch_activities` when presets or default gear change, and `reset` to pull
+  everything; with `terminator_changes_requests_total`, `terminator_deletions_kept` and
+  `terminator_deletions_purged_total` ([Changes since a time](changes.md)).
 - [x] **Bug reports sent to the server** (0.54.0): `POST /bug-reports` for the report the phone
   app makes (logged in only, an optional `client_id`, 10 a day and 20 stored a user, secrets
   hidden again), read and deleted on **Admin › Bug reports** (and `/admin/bug-reports`), kept

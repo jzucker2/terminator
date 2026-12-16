@@ -41,6 +41,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete, and when the server last heard from Strava about you: the last completed sync (`last_synced_at`), the last webhook event (`last_event_at`, with `webhook` saying whether this server gets them); unlink revokes access at Strava and deletes what was synced from it |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
+| `GET /changes?since=` | What changed since the last pull, for the phone app: activities, measurements and days changed or deleted, gear and injuries whole if they changed, and a `cursor` for next time (see [Changes since a time](changes.md)) |
 | `GET /home` | The phone app's Home tab in one request: today's steps, this week's totals and activities, what needs doing, Strava's freshness, current injuries and the rotation, in your time zone (`tz`; see [Home](#home)) |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |

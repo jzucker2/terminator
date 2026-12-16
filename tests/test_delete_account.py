@@ -4,7 +4,7 @@ the user's goes, after revoking our access at Strava; if Strava can't be reached
 from datetime import UTC, date, datetime
 
 import pytest
-from sqlmodel import select
+from sqlmodel import col, delete, select
 from stravalib import exc
 
 from app.cli import CliError, delete_user, main
@@ -15,6 +15,7 @@ from app.models import (
     AppleHealthDaily,
     AppleHealthMeasurement,
     BugReport,
+    Deletion,
     Device,
     Injury,
     InjuryCheckIn,
@@ -58,6 +59,7 @@ def _counts() -> dict[str, int]:
         "measurements": AppleHealthMeasurement,
         "daily_totals": AppleHealthDaily,
         "bug_reports": BugReport,
+        "deletions": Deletion,
     }
     with sync_session() as s:
         return {name: len(s.exec(select(table)).all()) for name, table in tables.items()}
@@ -77,6 +79,7 @@ EMPTY = dict.fromkeys(
         "measurements",
         "daily_totals",
         "bug_reports",
+        "deletions",
     ),
     0,
 )
@@ -117,6 +120,10 @@ async def _user_with_everything(client) -> None:
         )
         s.add(AppleHealthDaily(user_id=user.id, kind="steps", day=date(2026, 12, 2), value=9000))
         s.add(BugReport(user_id=user.id, summary="Steps are wrong", report="# report"))
+        s.add(AppleHealthDaily(user_id=user.id, kind="steps", day=date(2026, 12, 1), value=1))
+        s.commit()
+        # Deleting that day records it (GET /changes), as any deletion does.
+        s.exec(delete(AppleHealthDaily).where(col(AppleHealthDaily.day) == date(2026, 12, 1)))
         s.commit()
     assert _counts() == {
         "users": 1,
@@ -131,6 +138,7 @@ async def _user_with_everything(client) -> None:
         "measurements": 1,
         "daily_totals": 1,
         "bug_reports": 1,
+        "deletions": 1,
     }
 
 
