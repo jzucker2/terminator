@@ -178,8 +178,11 @@ groups:
 
       - alert: TerminatorPushKeyRefused
         # Apple refused the APNs key: no notification reaches anyone until the APNS_* settings
-        # are fixed. Retrying won't help, so even one counts.
-        expr: sum(increase(terminator_push_notifications_total{result="auth_failed"}[15m])) > 0
+        # are fixed. Retrying won't help, so even one counts. Stretch reminders send through the
+        # same key.
+        expr: >-
+          sum(increase(terminator_push_notifications_total{result="auth_failed"}[15m])) > 0
+          or sum(increase(terminator_stretch_reminders_total{result="auth_failed"}[15m])) > 0
         labels:
           component: worker
           severity: critical

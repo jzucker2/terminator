@@ -82,6 +82,13 @@ PUSH_NOTIFICATIONS = Counter(
     "retries count again",
     ("result",),
 )
+STRETCH_REMINDERS = Counter(
+    "stretch_reminders",
+    "Post-run stretch reminder job runs, by result (stretched: there was a stretch by then; "
+    "too_late: its window had passed; auth_failed: Apple refused the APNs key; unavailable: "
+    "APNs couldn't be reached, retried); retries count again",
+    ("result",),
+)
 APNS_CHECKS = Counter(
     "apns_checks",
     "Checks that Apple takes the APNs key (Admin > Push notifications), by result (accepted, "
@@ -155,6 +162,7 @@ COUNTERS = (
     CONDITIONS_LOOKUPS,
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
+    STRETCH_REMINDERS,
     APNS_CHECKS,
     DETAILS_QUEUED,
     DETAILS_NO_SLOT,
@@ -235,6 +243,22 @@ FOLLOWUP_RESULTS["push_test"] = (
     *(r for r in FOLLOWUP_RESULTS["push"] if r not in ("nothing_missing", "inactive", "gone")),
     "no_activity",
 )
+FOLLOWUP_RESULTS["stretch"] = (
+    "sent",
+    "stretched",
+    "too_late",
+    "not_eligible",
+    "no_device",
+    "old_app",
+    "off",
+    "inactive",
+    "gone",
+    "unregistered",
+    "refused",
+    "auth_failed",
+    "unavailable",
+    "error",
+)
 FOLLOWUP_RESULTS["apns_check"] = (
     "accepted",
     "auth_failed",
@@ -252,6 +276,7 @@ FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "webhook": (WEBHOOK_DELIVERIES, {}),
     "push": (PUSH_NOTIFICATIONS, {}),
     "push_test": (PUSH_NOTIFICATIONS, {}),
+    "stretch": (STRETCH_REMINDERS, {}),
     "apns_check": (APNS_CHECKS, {}),
 }
 
@@ -281,6 +306,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         CONDITIONS_LOOKUPS,
         WEBHOOK_DELIVERIES,
         PUSH_NOTIFICATIONS,
+        STRETCH_REMINDERS,
         APNS_CHECKS,
     )
 } | {

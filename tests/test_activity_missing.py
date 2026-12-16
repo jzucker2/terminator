@@ -191,4 +191,5 @@ def _uuid(value: str) -> uuid.UUID:
 
 
 def test_the_kinds_are_pushs():
-    assert {k for kinds in KINDS for k in kinds} == {m.value for m in push.Missing}
+    # stretch is checked with the stretch on, in tests/test_stretch.py.
+    assert {k for kinds in KINDS for k in kinds} | {"stretch"} == {m.value for m in push.Missing}

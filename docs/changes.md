@@ -56,16 +56,23 @@ pull, so nothing changed in between is missed. It happens:
 
 ### Activities' `missing` (`refetch_activities`)
 
-An activity's `missing` (shoes, name, preset) depends on more than the activity: on your name
-presets and which gear is your default. When either changed since the cursor, every activity's
-`missing` may have, so `refetch_activities: true`: pull activities again the usual way (the
-rest of the answer still applies).
+An activity's `missing` (shoes, name, preset, stretch) depends on more than the activity: on
+your name presets, which gear is your default, and your [post-run stretch](post-run-stretch.md)
+switch and window. When any of them changed since the cursor, every activity's `missing` may
+have, so `refetch_activities: true`: pull activities again the usual way (the rest of the
+answer still applies).
+
+A run's `stretch` also depends on the workouts after it. So `activities` also has each run
+whose stretch window holds an activity that changed or was deleted since the cursor (the
+server records a deleted activity's start for this), even though the run itself didn't change.
+Store it as any other changed activity.
 
 ## How long deletions are kept
 
 The server records each deletion of an activity, a measurement or a day of totals, whatever
 deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
-and when, never what it was. The database records them itself (triggers on the tables), so a
+and when (and an activity's start time, for [runs' stretch](#activities-missing-refetch_activities)),
+never what it was. The database records them itself (triggers on the tables), so a
 new way of deleting can't forget to. They're kept **30 days** and then cleared by the worker's
 maintenance, at most once an hour ([jobs](jobs.md)); a cursor older than that gets `reset`.
 They're deleted with your account. The [privacy page](privacy.md) says so.

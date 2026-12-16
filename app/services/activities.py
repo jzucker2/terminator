@@ -60,12 +60,15 @@ class ActivityFilters:
     # Any of these name presets: activities renamed with one, or named like one (see
     # workout_key). None means all; empty means none (a user without presets).
     presets: tuple[str, ...] | None = None
-    # Any of these gaps (`push.Missing`: shoes, name, preset), by the rules of each activity's
-    # `missing` (`push.gaps`; see missing_clause). Empty means all.
+    # Any of these gaps (`push.Missing`: shoes, name, preset, stretch), by the rules of each
+    # activity's `missing` (`push.gaps`; see missing_clause). Empty means all.
     missing: tuple[push.Missing, ...] = ()
     # The user's name presets (`presets.ordered`), which `missing` needs for `preset`: a
     # workout named like one has its preset.
     known_presets: tuple[str, ...] = ()
+    # The user's post-run stretch window (`stretch_window_h`), or None with the stretch off
+    # (`push.stretch_window`), which `missing` needs for `stretch`.
+    stretch_window_h: int | None = None
 
 
 def workout_key() -> ColumnElement[str]:
@@ -90,7 +93,10 @@ def _shown_name() -> ColumnElement[str]:
 
 
 def missing_clause(
-    user_id: uuid.UUID, gaps: Sequence[push.Missing], known_presets: Sequence[str]
+    user_id: uuid.UUID,
+    gaps: Sequence[push.Missing],
+    known_presets: Sequence[str],
+    stretch_window_h: int | None = None,
 ) -> ColumnElement[bool]:
     """Activities missing any of `gaps`, by `push.gaps`' rules in SQL (keep the two in step;
     tests/test_activity_missing.py checks they agree):
@@ -99,7 +105,9 @@ def missing_clause(
     - name: a run or yoga still named as Strava names new ones;
     - preset: a workout not renamed with a preset (`preset_name`) nor named like one of
       `known_presets` (case and spacing don't count, as `presets.key`), the name tidied first
-      as `presets.find` does (`names.sql_tidy`).
+      as `presets.find` does (`names.sql_tidy`);
+    - stretch: a run with no post-run stretch after it within `stretch_window_h` hours of its
+      end (`push.stretched`); never, with the stretch off (None).
     """
     sport = col(StravaActivity.sport_type)
     generic = _shown_name().regexp_match(GENERIC_NAME_PATTERN)
@@ -118,6 +126,12 @@ def missing_clause(
         named = key.in_(keys) if keys else literal(False)
         found.append(
             sport.in_(push.WORKOUT_SPORTS) & col(StravaActivity.preset_name).is_(None) & ~named
+        )
+    if push.Missing.stretch in gaps:
+        found.append(
+            sport.in_(push.RUN_SPORTS) & ~push.stretched(stretch_window_h)
+            if stretch_window_h is not None
+            else literal(False)
         )
     return or_(*found) if found else literal(True)
 
@@ -169,7 +183,7 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
         keys = {preset_service.key(p) for p in f.presets} - {""}
         conds.append(workout_key().in_(keys) if keys else literal(False))
     if f.missing:
-        conds.append(missing_clause(user_id, f.missing, f.known_presets))
+        conds.append(missing_clause(user_id, f.missing, f.known_presets, f.stretch_window_h))
     return conds
 
 
@@ -199,12 +213,18 @@ async def list_activities(
 
 
 async def fill_missing(session: AsyncSession, user: User, items: Sequence[ActivityPublic]) -> None:
-    """Set each activity's `missing` (`push.gaps`), with one query for the user's default gear."""
+    """Set each activity's `missing` (`push.gaps`), with one query for the user's default gear
+    and one for which runs have no post-run stretch."""
     if not items:
         return
     defaults = set((await session.exec(push.default_gear(user.id))).all())
+    query = push.unstretched(
+        user, [i.id for i in items if push.sport_for(i.sport_type) is push.Sport.run]
+    )
+    no_stretch = set((await session.exec(query)).all()) if query is not None else set()
     for item in items:
-        item.missing = [str(gap) for gap in push.gaps(user, item, defaults)]
+        found = push.gaps(user, item, defaults, no_stretch=item.id in no_stretch)
+        item.missing = [str(gap) for gap in found]
 
 
 async def with_missing(session: AsyncSession, user: User, page: ActivityPage) -> ActivityPage:

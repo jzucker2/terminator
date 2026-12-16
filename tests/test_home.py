@@ -98,7 +98,7 @@ async def test_home_in_one_request(client, auth_headers, clock):
     home = await _home(client, auth_headers)
     assert home["steps"] == {"day": "2026-12-07", "steps": 4200, "goal": 8000, "week": 4200}
     assert [a["id"] for a in home["activities"]] == [str(workout), str(run)]  # newest first
-    assert home["activities"][1]["missing"] == ["shoes", "name"]
+    assert home["activities"][1]["missing"] == ["shoes", "name", "stretch"]
     assert home["activities"][1]["attribution"] == "Garmin Forerunner 265"
     assert home["total"]["count"] == 2 and home["total"]["distance_m"] == 10000.0
     assert sorted((b["sport_type"], b["count"]) for b in home["by_sport"]) == [
@@ -107,7 +107,7 @@ async def test_home_in_one_request(client, auth_headers, clock):
     ]
     assert home["garmin_devices"] == ["Garmin Forerunner 265"]
     assert [(a["id"], a["missing"]) for a in home["needs_doing"]] == [
-        (str(run), ["shoes", "name"]),
+        (str(run), ["shoes", "name", "stretch"]),  # Needs doing shows a missing stretch too
         (str(yoga), ["name"]),
     ]
     assert home["strava"]["firstname"] == "Ada"

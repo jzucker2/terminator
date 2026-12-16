@@ -34,7 +34,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `POST /auth/device-login`, `POST /auth/device-pair` | The phone app's login, with a password or a QR code's pairing code: tokens tied to a device (see [Phone app devices](accounts.md#phone-app-devices) and [Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)) |
 | `GET /users/me` | Current user |
-| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`) |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification, or with `{"kind": "run"}` (`workout`, `yoga`) a [sample](push-notifications.md#samples) of your newest such activity (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
@@ -139,8 +139,9 @@ the webhook) and read again once the job finishes.
 
 Each activity says what it's missing (`missing`), by the rules of a new activity's
 [push notification](push-notifications.md#what-each-sport-gets): a run `shoes` (none, or your
-default ones) and `name` (still named as Strava names new ones), a workout `preset` (not named
-with a name preset), yoga `name`, and `[]` for any other sport or once nothing is missing:
+default ones), `name` (still named as Strava names new ones) and `stretch` (no
+[post-run stretch](post-run-stretch.md) after it, unless you turned that off), a workout
+`preset` (not named with a name preset), yoga `name`, and `[]` for any other sport or once nothing is missing:
 `{"sport_type": "Run", "name": "Morning Run", "gear_id": null, "missing": ["shoes", "name"]}`.
 `GET /activities`, `GET /activities/{id}` and the answers to renaming and editing have it;
 webhooks don't.
@@ -157,7 +158,7 @@ combined with AND:
 | `commute`, `trainer`, `manual`, `private` | `trainer=true` | Strava's flag is set (`true`) or not set (`false`) |
 | `preset` | `preset=Leg Day` | Renamed with that name preset, or named like it (case and spacing don't count); repeat for several |
 | `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
-| `missing` | `missing=shoes&missing=name` | Missing any of these, as each activity's `missing` says (`shoes`, `name`, `preset`: see [Reading activities](#reading-activities)); repeat for several |
+| `missing` | `missing=shoes&missing=name` | Missing any of these, as each activity's `missing` says (`shoes`, `name`, `preset`, `stretch`: see [Reading activities](#reading-activities)); repeat for several |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
   the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.

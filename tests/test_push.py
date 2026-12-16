@@ -270,11 +270,17 @@ def test_apns_check_needs_the_settings(monkeypatch):
 # --- Which activities, and what they offer --------------------------------------------------
 
 
-def _setup(write: bool = True, always: bool = False, opted_in: bool = True) -> uuid.UUID:
+def _setup(
+    write: bool = True, always: bool = False, opted_in: bool = True, stretch: bool = False
+) -> uuid.UUID:
+    """A user with notifications on (`opted_in`), Strava linked, gear and a phone. The post-run
+    stretch is off unless `stretch` (tests/test_stretch.py has its own), so a run's `missing`
+    and notifications here are only its own."""
     user_id = _user_id()
     with sync_session() as s:
         user = s.get(User, user_id)
         user.notify_new_activities, user.notify_always = opted_in, always
+        user.stretch_reminders = stretch
         s.add(user)
         s.add(
             StravaAccount(
@@ -1316,7 +1322,9 @@ KINDS = ("run_shoes", "run_rename", "workout", "yoga")
 def test_every_kind_has_a_switch_and_a_time():
     sendable = set(push.Category) - {push.Category.test}
     assert set(push.KIND_SWITCHES) == set(push.KIND_SENT) == sendable
-    assert {c for cs in push.SPORT_CATEGORIES.values() for c in cs} == sendable
+    # The stretch reminder isn't a new activity's notification: it has its own job.
+    new_activitys = sendable - {push.Category.run_stretch}
+    assert {c for cs in push.SPORT_CATEGORIES.values() for c in cs} == new_activitys
     for category in sendable:
         assert hasattr(User, push.KIND_SWITCHES[category])
         assert hasattr(User, push.KIND_SENT[category])
