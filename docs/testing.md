@@ -33,9 +33,9 @@ As of 0.57.0, on a 10-core laptop and on GitHub's runners (4 CPUs):
 
 | What | Tests | Laptop | CI |
 | --- | --- | --- | --- |
-| Database tests (8 workers here, 4 in CI) | 1,519 | 1 min | see the log below |
-| The same, with coverage (`make test-cov`) | 1,519 | 1¼ min | |
-| Tests needing no database | 195 | 1 min | 2 min |
+| Database tests (8 workers here, 4 in CI) | 1,519 | 1 min | |
+| The same, with coverage (`make test-cov`, CI's test job) | 1,519 | 1¼ min | 3 min (2¾ in pytest) |
+| Tests needing no database (CI's script tests job) | 195 | 1 min | 2 min |
 | `make test` | 1,714 | 2¼ min | |
 
 Update this table when the numbers change noticeably, and add an entry to the log when a
@@ -77,6 +77,11 @@ about 3 minutes locally (4 with coverage), and 4¼ to 5 minutes for CI's test jo
 - **Kept**: one worker per CPU, at most 8 (`-n auto --maxprocesses 8`). Beyond 8, starting
   more Postgres containers costs more than it saves. CI's runners have 4 CPUs, so 4 workers
   there.
+- **In CI it helps less**: the test job (with coverage) went from 4¼ to 5 minutes to 3 (pytest
+  itself from 238 to 388 seconds, varying from run to run, to 172). Four slower CPUs, each
+  worker starting its own Postgres, and coverage's own cost: about 1½ to 2 times faster, not
+  3½. The script tests job (2 minutes) now takes about as long, so splitting the database tests
+  further in CI would save little until the suite grows.
 - **Every test passed in parallel the first time**, and in three runs in a row: they already
   stood alone (fakeredis per test, a queue per test, the tables emptied after each).
 - **Coverage is the same** with workers as without (pytest-cov combines them).
