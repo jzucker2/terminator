@@ -22,6 +22,9 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Each kind of notification on its own** in its notification settings: the four
   switches in `PATCH /users/me/preferences` (`notify_run_shoes`, `notify_run_rename`,
   `notify_workout`, `notify_yoga`) and when each was last sent, from `GET /users/me` (0.51.0).
+- [ ] **Home from the server**: `GET /home?tz=` for the Home tab (0.52.0), in place of or
+  beside what it works out from its cache: to decide with the app. Worth it for a widget, or
+  for Home to show what the server counts (activities beyond the app's cache).
 - [ ] **A sample's buttons as dry runs**: `?dry_run=true` on the rename and edit its buttons
   send, showing what they would have done (0.51.0,
   [#66](https://github.com/jzucker2/terminator/issues/66)).
@@ -39,9 +42,6 @@ Server work that features on the app's roadmap wait for.
   web app's sport types, gear kinds, measurement kinds and notification kinds with their labels
   and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
   app mostly, with this for what changes without a release.
-- [ ] **A Home summary in one request**: for the app's Home tab, today's steps, the week's
-  activities and totals, and what needs doing (each activity's `missing` already says it). To
-  decide with the app: what the server works out and what the app takes from its cache.
 - [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
@@ -166,6 +166,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A Home summary in one request** (0.52.0): `GET /home` with today's steps (and the goal
+  and the week's), this week's totals and activities, what needs doing (the last 7 days),
+  Strava's freshness, current injuries and the rotation, in the phone's time zone (`tz`)
+  ([Home](api.md#home)).
 - [x] **Each kind of notification on its own** (0.51.0): a switch for a run's shoes, a run's
   name, a workout's preset and yoga's name (all on by default), and when one of each was last
   sent, in Settings › Notifications and the API; Settings says when a run's shoes can't be

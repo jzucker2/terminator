@@ -41,6 +41,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete, and when the server last heard from Strava about you: the last completed sync (`last_synced_at`), the last webhook event (`last_event_at`, with `webhook` saying whether this server gets them); unlink revokes access at Strava and deletes what was synced from it |
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
+| `GET /home` | The phone app's Home tab in one request: today's steps, this week's totals and activities, what needs doing, Strava's freshness, current injuries and the rotation, in your time zone (`tz`; see [Home](#home)) |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
@@ -196,6 +197,30 @@ combined with AND:
 - It takes the same filters as `/activities`. Activities with no start time are left out, since
   they can't be placed in a period (`/activities/count` still includes them).
 - Missing values count as zero in the sums; units are metres and seconds.
+
+## Home
+
+`GET /home` is the phone app's Home tab in one request, built from what the other endpoints
+and the web app's home page already work out:
+
+| Field | What it is |
+| --- | --- |
+| `timezone`, `today` | The time zone used and today's date in it |
+| `week_start`, `week_end` | This week's first and last days, on your week start (`week_start` preference) |
+| `steps` | `day` (today), its `steps` (null until the phone sends them), your `goal` (null: none), and the `week`'s steps so far |
+| `total`, `by_sport` | This week's count, distance, time and elevation, all together and per sport type (most activities first; `unknown` without one) |
+| `garmin_devices` | The Garmin devices that recorded any of this week's activities, to name beside its totals ([Garmin attribution](#reading-activities)) |
+| `activities` | This week's activities, newest first (at most 100; `total` counts them all), each with its `missing` |
+| `needs_doing` | Activities from the last 7 days still missing something (shoes, a name, a preset), newest first, at most 50 |
+| `strava` | The linked account as `GET /strava/account` gives it (`last_synced_at`, `last_event_at`, `webhook`), or null |
+| `current_injuries` | Injuries not over yet, as `GET /injuries` gives them |
+| `rotation` | The workout rotation as `GET /rotation` gives it, when one is set up and shown on Home; null otherwise |
+
+Send the phone's time zone as `tz` (an IANA name, such as `Asia/Tokyo`), and today and this
+week follow the phone's calendar: on Sunday evening in New York it's already Monday in Tokyo,
+a new week there. Without it they're in the server's `TIMEZONE`, as on the web app's home page,
+and today's steps are the phone's today as near as the server can tell (tomorrow's, once the
+phone has sent them). An unknown time zone is `422`.
 
 ## Workout rotation
 
