@@ -15,6 +15,7 @@ from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, delete, select
 from stravalib import exc
 
+from app.core import counters
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import StravaAccount, StravaActivity, User
@@ -213,7 +214,7 @@ async def test_the_button_queues_a_job_when_strava_is_rate_limited(linked, fake,
     r = await linked.post(f"{url}/details", data={"csrf": csrf(linked)})
     assert r.headers["location"] == f"{url}?msg=details_queued"
     job = Job.fetch(followups.details_job_id(activity.id), connection=async_queue.connection)
-    assert job.args == (str(activity.id), False)
+    assert job.args == (str(activity.id), False, True)  # spaced: it took a start time
 
 
 # --- Backfill --------------------------------------------------------------------------
@@ -416,7 +417,7 @@ async def test_retried_details_jobs_are_spaced_out(linked, fake, async_queue, mo
     gaps = {(b - a).total_seconds() for a, b in itertools.pairwise(times)}
     assert gaps == {followups.DETAILS_SPACING_S}
     job = Job.fetch(ids[0], connection=async_queue.connection)
-    assert job.args == (str(_activity(10).id), True) and job.meta["user_id"] == str(uid)
+    assert job.args == (str(_activity(10).id), True, True) and job.meta["user_id"] == str(uid)
 
 
 async def test_the_api_says_when_background_details_are_booked(linked, monkeypatch):
@@ -487,11 +488,11 @@ async def test_retrying_says_when_some_details_jobs_stay_failed(
     SimpleWorker([async_queue], connection=async_queue.connection).work(burst=True)
     make_superuser()
     real = followups.reserve_slots
-    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count: real(redis, 1))
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count, **k: real(redis, 1, **k))
     r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
     assert r.headers["location"] == "/admin/jobs?msg=details_retried_some#details"
     assert async_queue.failed_job_registry.count == 1
-    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count: [])
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, count, **k: [])
     r = await linked.post("/admin/jobs/retry", data={"kind": "details", "csrf": csrf(linked)})
     assert r.headers["location"] == "/admin/jobs?msg=details_retried_none#details"
     assert async_queue.failed_job_registry.count == 1  # still there, not dropped
@@ -607,7 +608,7 @@ async def test_refusals_are_counted_even_if_queueing_then_fails(linked, queue, m
     from tests.test_counters import count
 
     real = followups.reserve_slots
-    monkeypatch.setattr(followups, "reserve_slots", lambda redis, n: real(redis, 1))
+    monkeypatch.setattr(followups, "reserve_slots", lambda redis, n, **k: real(redis, 1, **k))
 
     def fails(*args, **kwargs):
         raise ConnectionError("redis blinked")
@@ -634,3 +635,156 @@ async def test_activity_counts_for_the_activities_gauge(linked, fake):
         s.commit()
     async for session in get_async_session():
         assert await activity_counts(session) == {"stored": 6, "missing_details": 5, "unlisted": 0}
+
+
+# --- Strava's own count of the day's reads -----------------------------------------------
+
+
+def _strava_reads(redis, used: int, limit: int = 1000) -> None:
+    """Strava's last answer said this much of its daily read limit is used (as the response
+    hook stores it), just now."""
+    from app.core import time as server_time
+    from app.services import strava_metrics
+
+    at = int(server_time.now().timestamp())
+    redis.hset(
+        strava_metrics.RATE_LIMIT_KEY,
+        mapping={"read_daily_limit": limit, "read_daily_used": used, "read_at": at},
+    )
+
+
+def test_stravas_reads_are_low_within_the_margin(monkeypatch, clock):
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))
+    redis = fakeredis.FakeRedis()
+    assert not followups.strava_reads_low(redis)  # Strava hasn't answered: our own count rules
+    for used, low in ((849, False), (850, True), (1000, True)):
+        _strava_reads(redis, used)  # the default margin, 150, keeps the last 150 of 1,000
+        assert followups.strava_reads_low(redis) is low
+    monkeypatch.setattr(get_settings(), "strava_details_read_margin", 0)
+    _strava_reads(redis, 999)
+    assert not followups.strava_reads_low(redis)
+    _strava_reads(redis, 1000)
+    yesterday = datetime(2026, 12, 8, 23, tzinfo=UTC).timestamp()  # answered then: reset since
+    redis.hset("strava:rate-limit", "read_at", int(yesterday))
+    assert not followups.strava_reads_low(redis)
+
+
+async def test_spaced_jobs_wait_for_midnight_when_stravas_reads_run_low(
+    linked, fake, async_queue, clock
+):
+    from tests.test_counters import count
+
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))
+
+    redis = async_queue.connection
+    _strava_reads(redis, 900)
+    uid = _user_id()
+    activity = _activity(10)
+    fake.calls.clear()
+    # A job that took a start time (a backfill's): it doesn't ask Strava, and moves to the
+    # other id, after midnight UTC, still spaced and counted.
+    assert followups.fetch_details(str(activity.id), True, True) == "deferred"
+    assert _details_calls(fake) == []
+    assert count(redis, counters.DETAILS_FETCHES, result="deferred") == 1
+    usual, later = followups.details_job_ids(activity.id)
+    registry = ScheduledJobRegistry(queue=async_queue)
+    at = registry.get_scheduled_time(later)
+    assert at >= followups.next_midnight() and at.astimezone(UTC).hour == 0
+    assert Job.fetch(later, connection=redis).args == (str(activity.id), True, True)
+    tomorrow = followups._day(followups.next_midnight().timestamp())
+    assert int(redis.hget(followups.DETAILS_PER_DAY_KEY, tomorrow)) == 1
+
+    # Pending under its other id: nothing queues a second job for it.
+    assert followups.details_pending(async_queue, activity.id) is not None
+    assert not followups.queue_details(async_queue, activity.id, uid)
+    enqueued = followups.request_details(async_queue, activity.id, uid)
+    assert (enqueued.job_id, enqueued.created) == (later, False)
+    assert followups.backfill_details(str(uid), 1) == {"queued": 1, "no_slot": 0}
+    assert usual not in registry.get_job_ids()  # the backfill took the next one, 11
+    assert followups.details_job_id(_activity(11).id) in registry.get_job_ids()
+
+    # New activities' details (no start time) and the button aren't held back.
+    assert followups.fetch_details(str(activity.id), True) == "fetched"
+    assert _details_calls(fake) == [10]
+
+
+async def test_a_deferred_job_takes_turns_between_its_two_ids(linked, fake, async_queue, clock):
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))
+    fake.calls.clear()
+    redis = async_queue.connection
+    _strava_reads(redis, 990)
+    activity = _activity(10)
+    usual, later = followups.details_job_ids(activity.id)
+    from app.worker.queue import enqueue_unless_active
+
+    # Running as its other id (a deferred one, now due), it moves back to the usual one.
+    enqueue_unless_active(
+        async_queue,
+        later,
+        followups.fetch_details,
+        str(activity.id),
+        True,
+        True,
+        user_id=_user_id(),
+    )
+    SimpleWorker([async_queue], connection=redis).work(burst=True)
+    assert Job.fetch(later, connection=redis).return_value() == "deferred"
+    job = Job.fetch(usual, connection=redis)
+    assert job.get_status() == "scheduled" and job.meta["user_id"] == str(_user_id())
+    assert _details_calls(fake) == []
+
+
+async def test_a_deferred_job_with_no_start_free_tries_again_later(
+    linked, fake, async_queue, monkeypatch
+):
+    fake.calls.clear()
+    _strava_reads(async_queue.connection, 990)
+    monkeypatch.setattr(followups, "reserve_slots", lambda *a, **k: [])
+    with pytest.raises(followups.DetailsPausedError):
+        followups.fetch_details(str(_activity(10).id), True, True)
+    assert _details_calls(fake) == []
+
+
+def test_the_trickle_leaves_the_rest_of_its_day(monkeypatch):
+    monkeypatch.setattr(get_settings(), "strava_details_per_day", 4)
+    monkeypatch.setattr(get_settings(), "strava_details_trickle_percent", 50)
+    assert followups.trickle_per_day() == 2
+    redis = fakeredis.FakeRedis()
+    noon = datetime(2026, 12, 9, 12, tzinfo=UTC).timestamp()
+    midnight = datetime(2026, 12, 10, tzinfo=UTC).timestamp()
+    gap = followups.DETAILS_SPACING_S
+    # The trickle's share of today, and nothing of later days (they'd put people behind it).
+    slots = followups.reserve_slots(redis, 10, now=noon, per_day=2, today_only=True)
+    assert slots == [noon, noon + gap]
+    assert followups.reserve_slots(redis, 1, now=noon, per_day=2, today_only=True) == []
+    # People's own get the rest of today, straight after it.
+    assert followups.reserve_slots(redis, 3, now=noon) == [noon + 2 * gap, noon + 3 * gap, midnight]
+    monkeypatch.setattr(get_settings(), "strava_details_trickle_percent", 0)
+    assert followups.trickle_per_day() == 0
+    assert followups.reserve_slots(redis, 1, now=noon, per_day=0, today_only=True) == []
+
+
+async def test_its_two_ids_cant_both_be_queued_at_once(linked, async_queue, monkeypatch):
+    """A retry under one id and a backfill under the other, at the same moment: the second
+    waits for the first's lock (here, gives up at once), so only one is queued."""
+    from redis.exceptions import LockError
+
+    monkeypatch.setattr(followups, "LOCK_WAIT_S", 0.05)
+    activity, uid = _activity(10), _user_id()
+    usual, later = followups.details_job_ids(activity.id)
+    real = followups.active_ids
+    raced: list[object] = []
+
+    def racing(queue, ids):
+        found = real(queue, ids)  # checked: none pending yet
+        if not raced:  # and before it queues, the other id is queued
+            try:
+                raced.append(followups.queue_details(async_queue, activity.id, uid, job_id=later))
+            except LockError:
+                raced.append("locked out")
+        return found
+
+    monkeypatch.setattr(followups, "active_ids", racing)
+    assert followups.queue_details(async_queue, activity.id, uid)
+    assert raced == ["locked out"]
+    assert real(async_queue, [usual, later]) == {usual}

@@ -81,6 +81,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorStravaRateLimitNear` | Over 90% of one of Strava's rate limits (15 minutes or daily) is used |
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |
 | worker | `TerminatorDetailsOutOfSlots` | Backfills or the trickle used up `STRAVA_DETAILS_PER_DAY` for the days ahead |
+| worker | `TerminatorDetailsWaitingForStrava` | Strava's own count of the day's reads came within `STRAVA_DETAILS_READ_MARGIN` of its limit, so details jobs waited for midnight UTC |
 | worker | `TerminatorTrickleNotStarting` | The nightly trickle has been on for over a day but hasn't started in it |
 | worker | `TerminatorUnlistedNotChecked` | Activities a sync didn't list have waited over a day for their deletion check (`STRAVA_FORGET_UNLISTED`): the checks keep failing on them, or aren't running |
 | worker | `TerminatorNightlySyncsNotStarting` | The nightly syncs (`STRAVA_NIGHTLY_SYNCS`, with the Strava webhook off) have been on for over a day, but haven't started in it (they're how activities deleted on Strava are found) |

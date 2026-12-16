@@ -2932,6 +2932,7 @@ async def _admin_page(
         **await _push_runs(queue, push_devices, await devices.without_token(session)),
         details_per_night=await server_settings.adetails_per_night(session),
         details_per_day=get_settings().strava_details_per_day,
+        trickle_per_day=followups.trickle_per_day(),
         trickle_hour=followups.TRICKLE_HOUR,
         trickle_max=followups.TRICKLE_MAX,
         timezone=get_settings().timezone.key,

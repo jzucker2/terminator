@@ -135,6 +135,15 @@ class Settings(BaseSettings):
     # limit of about 1,000 reads for the whole app), so syncs keep most of it. New activities'
     # details don't count.
     strava_details_per_day: int = Field(default=300, ge=1, le=100_000)
+    # Those details jobs ask Strava only while its own count of today's reads (from its
+    # answers' headers, whoever made the call) is more than this many short of its daily
+    # limit; otherwise they move to a start time after midnight UTC. Keeps that many reads a
+    # day for syncs, renames and everything else, whatever our own count missed. Keep it well
+    # below Strava's daily read limit (about 1,000): at or above it, none of them ever runs.
+    strava_details_read_margin: int = Field(default=150, ge=0, le=100_000)
+    # The nightly trickle may take at most this percentage of a day's STRAVA_DETAILS_PER_DAY
+    # (67: 201 of 300); the rest is kept for people's own backfills and details requests.
+    strava_details_trickle_percent: int = Field(default=67, ge=0, le=100)
     # Outbound webhooks (users' own URLs for their new activities) may go to private addresses:
     # localhost, 10.x, 192.168.x, 100.64.x (Tailscale), the Compose services. Off, so a user
     # can't use one to reach the server's own network. Turn on only if every user is trusted.

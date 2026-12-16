@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import fakeredis
 import pytest
 from rq import Queue
+from rq.registry import ScheduledJobRegistry
 from sqlmodel import col, select
 
 from app.core.config import get_settings
@@ -72,6 +73,7 @@ async def test_admins_set_it_and_its_off_by_default(admin):
 
     page = (await admin.get("/admin")).text
     assert 'id="details-trickle"' in page and 'name="per_night"' in page and 'value="50"' in page
+    assert "the trickle takes at most 201 of those" in page  # 67% of 300: the rest is people's
     r = await admin.post("/admin/details-trickle", data={"per_night": 0, "csrf": csrf(admin)})
     assert r.headers["location"] == "/admin?msg=trickle_saved#details-trickle"
     assert (await admin.get(API, headers=headers)).json() == {"per_night": 0}
@@ -264,3 +266,35 @@ async def test_the_trickle_counts_its_start_and_what_it_queued(admin, fake, monk
     assert count(redis, counters.TRICKLE_STARTED) == 1
     assert count(redis, counters.DETAILS_QUEUED, by="trickle") == 2
     assert count(redis, counters.DETAILS_QUEUED, by="backfill") == 0
+
+
+async def test_it_keeps_to_its_share_and_people_get_the_rest(
+    admin, fake, async_queue, monkeypatch, clock
+):
+    clock(datetime(2026, 12, 9, 12, tzinfo=UTC))
+    monkeypatch.setattr(get_settings(), "strava_details_per_day", 4)
+    monkeypatch.setattr(get_settings(), "strava_details_trickle_percent", 50)
+    await _set(admin, 5)
+    # A night above its share counts as the share: two, and none counted as finding no start
+    # time (that's for real contention, and an alert).
+    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 0}
+    assert followups.trickle_details("2026-12-09") == {"queued": 0, "no_slot": 0}  # claimed
+    # A person's backfill still gets today's other two, straight after it.
+    assert followups.backfill_details(str(_user_id()), 3) == {"queued": 3, "no_slot": 0}
+    registry = ScheduledJobRegistry(queue=async_queue)
+    times = [registry.get_scheduled_time(i) for i in registry.get_job_ids()]
+    midnight = datetime(2026, 12, 10, tzinfo=UTC)
+    assert sorted(t < midnight for t in times) == [False, True, True, True, True]
+
+
+async def test_it_books_nothing_past_its_utc_day(admin, fake, async_queue, monkeypatch, clock):
+    clock(datetime(2026, 12, 9, 23, 59, 30, tzinfo=UTC))  # room for two before midnight UTC
+    monkeypatch.setattr(get_settings(), "strava_details_per_day", 6)
+    monkeypatch.setattr(get_settings(), "strava_details_trickle_percent", 50)
+    await _set(admin, 3)
+    # Tomorrow's start times would put people's own backfills behind it: the third waits for
+    # the next night.
+    assert followups.trickle_details("2026-12-09") == {"queued": 2, "no_slot": 1}
+    registry = ScheduledJobRegistry(queue=async_queue)
+    times = [registry.get_scheduled_time(i) for i in registry.get_job_ids()]
+    assert len(times) == 2 and all(t < datetime(2026, 12, 10, tzinfo=UTC) for t in times)

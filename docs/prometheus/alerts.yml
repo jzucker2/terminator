@@ -248,6 +248,18 @@ groups:
             STRAVA_DETAILS_PER_DAY is used up for the days ahead, so some activities weren't
             queued. They'll be picked up later; raise the limit only if Strava's allows it.
 
+      - alert: TerminatorDetailsWaitingForStrava
+        expr: sum(increase(terminator_details_fetches_total{result="deferred"}[1d])) > 0
+        labels:
+          component: worker
+          severity: info
+        annotations:
+          summary: Full details jobs waited for Strava's daily reads
+          description: >-
+            Strava's own count of the day's reads came within STRAVA_DETAILS_READ_MARGIN of
+            its limit, so details jobs moved to after midnight UTC. If it's every day, lower
+            STRAVA_DETAILS_PER_DAY or the trickle, or look at what else spends the reads.
+
       - alert: TerminatorTrickleNotStarting
         # On now, for the whole of the last 26 hours, and around 26 hours ago (so not just
         # turned on, nor just deployed with no history), yet never started in them. Both

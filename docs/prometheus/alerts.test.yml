@@ -872,6 +872,36 @@ tests:
         alertname: TerminatorDetailsOutOfSlots
         exp_alerts: []
 
+  # Details jobs waited for Strava's daily reads: fires.
+  - interval: 1m
+    input_series:
+      - series: terminator_details_fetches_total{result="deferred",component="worker",job="terminator",instance="api:8847"}
+        values: 0 0 2x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorDetailsWaitingForStrava
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: info
+            exp_annotations:
+              summary: Full details jobs waited for Strava's daily reads
+              description: >-
+                Strava's own count of the day's reads came within
+                STRAVA_DETAILS_READ_MARGIN of its limit, so details jobs moved to after
+                midnight UTC. If it's every day, lower STRAVA_DETAILS_PER_DAY or the
+                trickle, or look at what else spends the reads.
+
+  # None waited: quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_details_fetches_total{result="deferred",component="worker",job="terminator",instance="api:8847"}
+        values: 0x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TerminatorDetailsWaitingForStrava
+        exp_alerts: []
+
   # A webhook was paused: fires.
   - interval: 1m
     input_series:

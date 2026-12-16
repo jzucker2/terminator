@@ -26,7 +26,9 @@ app) is what shapes how they're fetched:
   instead and says so, and the page says when one is queued. In the API,
   `POST /activities/{id}/fetch-details` waits for them, and
   `POST /activities/{id}/details-job` queues the job (`202`; poll `GET /jobs/{job_id}`,
-  whose result is `fetched`, `had_details`, `gone`, `inactive`, `not_linked` or `revoked`).
+  whose result is `fetched`, `had_details`, `gone`, `inactive`, `not_linked` or `revoked`, or
+  `deferred` when it moved to after midnight UTC for Strava's daily reads (below): asking
+  again returns the job it moved to).
   The job takes a start time like a backfill's (below), so asking for many one by one can't
   use up Strava's limits either: it may be `scheduled`, and when every start time for the
   next two days is taken the answer is `429`.
@@ -50,8 +52,12 @@ app) is what shapes how they're fetched:
   without full details, then each one's next, and so on, so one big account can't take the
   night. It reads the setting when it runs, so turning it off stops one not started yet;
   turned on after 3am, today's starts within a minute. Its jobs are spaced and capped like any
-  backfill's (below), so `STRAVA_DETAILS_PER_DAY` limits what a night can do, people's own
-  backfills included; what doesn't fit is left for the next night.
+  backfill's (below), but it takes at most `STRAVA_DETAILS_TRICKLE_PERCENT` (default 67) of
+  a day's `STRAVA_DETAILS_PER_DAY`, counting everyone's start times, and only in the UTC day it
+  runs in, so the rest of that day is kept for people's own backfills and details requests;
+  what doesn't fit is left for the next night. A night's number above that share (201 of 300
+  by default) counts as the share. (Start times are handed out one after another,
+  so if the trickle booked later days, people's own would queue behind it.)
 - **Backfills are spaced out, and capped by the day.** Their details jobs (and the API's
   `details-job`, and failed ones put back by **Retry failed**) get start times 20 seconds
   apart (45 every 15 minutes), one after another across every backfill and user, so syncs
@@ -62,6 +68,29 @@ app) is what shapes how they're fetched:
   run (its result counts them, `no_slot`). The jobs wait as `scheduled` until their time.
   Full details for new activities and the button's own fetch don't wait for these or count
   towards the day's.
+- **Strava's own count comes first.** Our count of start times sees only details jobs, and
+  starts again if Redis loses its data, while Strava's daily read limit counts every call:
+  syncs, renames, gear, webhook events. Every Strava answer says how much of it is used
+  (`X-ReadRateLimit-Usage`, stored by the [metrics](metrics.md) hook), so a details job with a
+  start time reads that before asking: if the day's use is within
+  `STRAVA_DETAILS_READ_MARGIN` (default 150) of the limit, it doesn't call Strava, and moves to
+  a start time after midnight UTC instead (its result is `deferred`, and while it waits its
+  job id ends in `-later`). That keeps the last 150 reads of the day for everything else. Until
+  Strava has answered that day, its count reads as 0 and only ours applies. New activities'
+  details and the button's own fetch don't check it.
+
+**Settings.**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `STRAVA_DETAILS_PER_DAY` | `300` | At most this many details jobs with a start time start in a UTC day |
+| `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs ask Strava only while its count of the day's reads is more than this many short of its daily limit; `0` uses all of it, and one at or above the limit (about 1,000) stops them altogether |
+| `STRAVA_DETAILS_TRICKLE_PERCENT` | `67` | The nightly trickle's share of each day's `STRAVA_DETAILS_PER_DAY` (67: 201 of 300); `0` leaves it none, `100` all of it |
+
+They're environment variables: in `.env` (`.env.example`, or the server one,
+[env.example](deploy/env.example)), then recreate the API and worker; on Google Cloud,
+`scripts/gcp/settings.sh --project ... --region ... STRAVA_DETAILS_READ_MARGIN=200` sets one on
+both (see [Google Cloud](deploy/google-cloud.md)). Admin › Settings shows their values.
 
 Once stored, full details stay: later syncs (summaries) never clear them, and
 `details_fetched_at` says when they were fetched.
@@ -89,21 +118,37 @@ versions existed are version 1.
   back once one starts (see the failure modes table in
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails)).
 - **Lost Redis data resets the day's count.** If Redis loses its data, the day's count starts
-  again from zero, so that day can go over the cap.
+  again from zero, so that day can go over the cap. Strava's own count still stops details
+  jobs at `STRAVA_DETAILS_READ_MARGIN`, once Strava has answered a call that day.
+- **Strava's count is only as fresh as its last answer.** A details job reads what Strava
+  said at its last answer to anyone; with nothing else calling Strava, each details job's own
+  answer updates it, so at most one call goes past the margin.
+- **Once one waits for midnight, the rest of the day's do too.** Start times are handed out
+  one after another, and a job that moves past midnight UTC takes the next one after it. So
+  every details job booked after that, a person's own backfill or details request included,
+  also starts after midnight, even if our own count for the day has room left. That's on
+  purpose: Strava's reads for the day are nearly gone anyway.
+- **A margin as big as Strava's limit stops them.** If `STRAVA_DETAILS_READ_MARGIN` is at or
+  above Strava's daily read limit (about 1,000 for most apps), Strava's count is always within
+  it, so every details job with a start time waits for midnight, every day, and none ever
+  asks Strava. `TerminatorDetailsWaitingForStrava` then fires every day. New activities'
+  details and the button's own fetch still work. Keep the margin well below the limit (the
+  default, 150, leaves 850).
 - **A revoked athlete is chosen again.** An athlete who took back the app's access on Strava
   stays linked here unless the [Strava webhook](strava-webhook.md)
   tells us (it unlinks them). Until then, backfills keep choosing their activities. Each job
   ends as `revoked` after one refused token refresh, but still takes a start time.
 - **A webhook can wait on a backfill.** If a backfill runs in the moment a sync stores a new
   activity, it can book that activity's details for later. The activity's outbound webhooks
-  then wait for that time. This is rare.
+  then wait for that time; if that job then waits for Strava's daily reads (`deferred`), they
+  go without details. This is rare.
 - **The oldest rows are left out.** Activities stored before `athlete_id` existed (it's
   empty for them) are never chosen by backfills. The button still fetches their details.
 - **Integrations › Recent jobs fills up.** After a backfill, the list (the last 10) is mostly
   details jobs.
-- **The overnight trickle shares the day's start times.** It counts towards
-  `STRAVA_DETAILS_PER_DAY` like everyone's backfills, so a large `per_night` can leave
-  people's own backfills waiting for the next day; nothing is set aside for them.
+- **People's backfills can wait for the trickle.** Start times are handed out in order, so
+  a backfill asked for while the trickle's jobs are queued starts after them (at most an hour
+  or so at the default share); the share only keeps part of the day's count for it.
 - **A night can come up short, never over.** Each trickle run claims its share of the night's
   number before queueing and gives back what it didn't queue. If it can't give it back (the
   worker killed partway, or Redis failing at that moment), the rest of that night's number

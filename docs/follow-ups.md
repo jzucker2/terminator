@@ -52,6 +52,8 @@ Server settings, in `.env` (both examples, `.env.example` for development and
 | `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](weather-and-air-quality.md#air-quality-epa-airnow). |
 | `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
 | `STRAVA_DETAILS_PER_DAY` | `300` | At most this many background details jobs for older activities start in a UTC day (backfills, the API's `details-job`, retries). See [Full details](full-details.md). |
+| `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs wait for midnight UTC once Strava's own count of the day's reads is within this many of its limit. See [Full details](full-details.md). |
+| `STRAVA_DETAILS_TRICKLE_PERCENT` | `67` | The nightly trickle's share of each day's `STRAVA_DETAILS_PER_DAY`; the rest is kept for people's own backfills. |
 | `WEBHOOKS_ALLOW_PRIVATE` | `false` | Lets outbound webhooks reach private addresses (and use plain `http://` there). See [Outbound webhooks](webhooks.md). |
 
 Settings are read when the API and worker start, so after changing `.env` run
