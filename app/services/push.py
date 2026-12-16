@@ -520,7 +520,13 @@ def notify_new_activity(
     if not devices:
         return "old_app"  # every phone's app reads only an older payload: update the app
     return _send_each(
-        session, redis, user.id, devices, built, "push.activity_sent", note_for=activity.id
+        session,
+        redis,
+        user.id,
+        devices,
+        built,
+        "push.activity_sent",
+        note_for=account.id if account is not None else None,
     )
 
 
@@ -536,7 +542,8 @@ def _send_each(
 ) -> str:
     """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
     even when one can't be reached (then this raises, and the retry sends both again); Apple
-    refusing the key stops it. With `note_for` (a new activity's id, not a sample's), each kind
+    refusing the key stops it. With `note_for` (for a new activity, not a sample: the id of the
+    Strava link it came through), each kind
     Apple took for any device is noted as the user's last of that kind (`KIND_SENT`), even if
     another device then couldn't be reached."""
     results: list[str] = []
@@ -572,23 +579,23 @@ def _send_each(
 
 
 def _note_sent(
-    session: Session, user_id: uuid.UUID, activity_id: uuid.UUID, category: Category
+    session: Session, user_id: uuid.UUID, account_id: uuid.UUID, category: Category
 ) -> None:
     """The user's last notification of this kind was sent now (only that column), unless
     Strava was unlinked meanwhile: unlinking clears these times (`strava.unlink_and_forget`).
     The account row is locked first, as unlink locks it, so an unlink either waits for this and
-    clears it after, or comes first and this finds no account, or no activity (a relink since),
-    and writes nothing."""
+    clears it after, or comes first and this finds no such account (gone, or a new one from a
+    relink since) and writes nothing. The activity itself may be gone (deleted on Strava): it
+    was still sent."""
     column = KIND_SENT.get(category)
     if column is None:
         return
     linked = session.exec(
-        select(StravaAccount.id).where(col(StravaAccount.user_id) == user_id).with_for_update()
+        select(StravaAccount.id)
+        .where(col(StravaAccount.id) == account_id, col(StravaAccount.user_id) == user_id)
+        .with_for_update()
     ).first()
-    still_there = session.exec(
-        select(StravaActivity.id).where(col(StravaActivity.id) == activity_id)
-    ).first()
-    if linked is not None and still_there is not None:
+    if linked is not None:
         session.exec(
             update(User).where(col(User.id) == user_id).values({column: server_time.now()})
         )

@@ -1489,8 +1489,84 @@ async def test_a_job_finishing_after_an_unlink_writes_no_time(
         built = push.build(s, user, activity, can_write=True)
         devices = push._devices(s, user.id)
         monkeypatch.setattr(apns, "send", unlink_then_send)
+        account_id = s.exec(select(StravaAccount.id)).one()
         result = push._send_each(
-            s, fakeredis.FakeRedis(), user.id, devices, built, "test", note_for=yoga
+            s, fakeredis.FakeRedis(), user.id, devices, built, "test", note_for=account_id
         )
     assert result == "sent"
+    assert _sent_times() == dict.fromkeys(KINDS)
+
+
+async def test_a_kind_turned_off_still_shows_whats_missing(client, auth_headers):
+    """Only the notification stops: `missing` (and `?missing=`) still list it (#64)."""
+    _setup()
+    _kinds(run_shoes=False, run_rename=False, workout=False, yoga=False)
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    listed = (await client.get(f"{API}/activities", headers=auth_headers)).json()["items"]
+    assert [(a["id"], a["missing"]) for a in listed] == [(str(run), ["shoes", "name"])]
+    r = await client.get(f"{API}/activities?missing=shoes", headers=auth_headers)
+    assert [a["id"] for a in r.json()["items"]] == [str(run)]
+
+
+async def test_an_activity_deleted_while_sending_still_counts(auth_headers, fake_apns, queue):
+    """Deleted on Strava as its notification went out: Apple took it, so its time is kept."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def delete_then_send(*args, **kwargs):
+        with sync_session() as s:
+            s.delete(s.get(StravaActivity, yoga))
+            s.commit()
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        account_id = s.exec(select(StravaAccount.id)).one()
+    with pytest.MonkeyPatch.context() as mp, sync_session() as s:
+        mp.setattr(apns, "send", delete_then_send)
+        result = push._send_each(
+            s, fakeredis.FakeRedis(), _user_id(), devices, built, "test", note_for=account_id
+        )
+    assert result == "sent"
+    assert _sent_times()["yoga"] == NOW
+
+
+async def test_a_relink_while_sending_writes_no_time(auth_headers, fake_apns, queue):
+    """Unlinked and linked again as it went out: the times were cleared, and stay so."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def relink_then_send(*args, **kwargs):
+        with sync_session() as s:
+            old = s.exec(select(StravaAccount)).one()
+            strava.unlink_and_forget(s, old)
+            s.add(
+                StravaAccount(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    scope="read",
+                    access_token_enc=encrypt("a"),
+                    refresh_token_enc=encrypt("r"),
+                    expires_at=NOW + timedelta(hours=6),
+                )
+            )
+            s.commit()
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        account_id = s.exec(select(StravaAccount.id)).one()
+    with pytest.MonkeyPatch.context() as mp, sync_session() as s:
+        mp.setattr(apns, "send", relink_then_send)
+        push._send_each(
+            s, fakeredis.FakeRedis(), _user_id(), devices, built, "test", note_for=account_id
+        )
     assert _sent_times() == dict.fromkeys(KINDS)

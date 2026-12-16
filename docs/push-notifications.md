@@ -111,7 +111,9 @@ offered because Strava's edit permission is missing.
 
 With a kind off, an activity that would only get that kind gets nothing (its job's result is
 `off`), and one that gets another kind still gets that: a run with its shoes off still gets
-its name notification. A sport with all its kinds off isn't queued at all.
+its name notification. A sport with all its kinds off isn't queued at all. Only the
+notification stops: `missing` on `GET /activities` (and `?missing=`) still lists what's
+missing, so a "what needs doing" list stays as it is.
 
 They go to every device of theirs that has a push token, and only for activities that started
 within `FOLLOWUP_MAX_AGE_DAYS`. A full sync's history, or a first link, never sends a flood of
