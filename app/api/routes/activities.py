@@ -301,6 +301,37 @@ def _refused(code: str) -> HTTPException:
     return HTTPException(status_code, detail)
 
 
+# How the API reports each push.resend_refusal.
+RESEND_REFUSALS = {
+    "sport": (status.HTTP_422_UNPROCESSABLE_CONTENT, "Its sport type gets no notifications."),
+    "off": (status.HTTP_503_SERVICE_UNAVAILABLE, "This server isn't sending notifications."),
+    "no_device": (status.HTTP_409_CONFLICT, "None of your phones can get notifications."),
+}
+
+
+@router.post("/{activity_id}/notify", status_code=status.HTTP_202_ACCEPTED)
+async def notify_again(
+    activity_id: uuid.UUID, session: SessionDep, user: CurrentUser, queue: QueueDep
+) -> JobAccepted:
+    """Send this activity's notifications to your phones again, as a new one's (not a sample:
+    its buttons change it). Any age, even with notifications for new activities off, and
+    everything its sport gets is offered, whatever kinds you turned off; it counts as the last
+    one sent of each kind. Follow it with `GET /jobs/{job_id}`: `sent`, or why not (as for a
+    new activity's: `not_eligible` for a workout without presets).
+
+    While one for it is pending, that one is returned (`already_queued`). 422 for a sport that
+    gets none (runs, workouts and yoga do), 503 while this server can't send notifications,
+    409 without a phone that has a push token."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    if refusal := await push.resend_refusal(session, user, activity):
+        code, detail = RESEND_REFUSALS[refusal]
+        raise HTTPException(code, detail)
+    job = await run_in_threadpool(followups.queue_push_again, queue, activity.id, user.id)
+    return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
+
+
 @router.post("/{activity_id}/rename")
 async def rename_activity(
     activity_id: uuid.UUID,

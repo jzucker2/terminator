@@ -62,6 +62,10 @@ How it works:
   accident: turn on "Allow removing gear from activities" under Settings › Strava edits (only in
   the GUI, never the API). Then the edit dialog offers "Remove gear", and the API takes
   `"remove_gear": true` (403 while it's off). `gear_id: null` is always refused.
+- **Send notification**, on a run's, workout's or yoga session's page while the server sends
+  push notifications, sends its notifications to your phones again, as a new activity's,
+  everything offered, whatever its age (see
+  [Sending one again](push-notifications.md#sending-an-activitys-notifications-again)).
 - **Name presets** are one-click names in the rename dialog, per Strava sport type. Each user
   edits their own under Settings; until then Workout offers Planks & Abs, Back & Bis,
   Chest & Tris, Leg Day and Post Run Stretch. Other sport types just take a custom name.

@@ -352,6 +352,7 @@ details.by-sport summary { cursor: pointer; color: var(--muted); }
 
 .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .title-row h1 { margin-right: auto; }
+.title-row form { margin: 0; }
 .button.secondary { background: var(--card); color: var(--accent); border-color: var(--border); }
 .description { white-space: pre-line; }
 fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.9rem 0.8rem; margin: 0; }
