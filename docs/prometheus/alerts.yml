@@ -59,6 +59,16 @@ groups:
           summary: The sign-up rate limit was hit
           description: Many sign-ups from one address in a short time.
 
+      - alert: TerminatorBugReportReceived
+        # Per instance: terminator_bug_reports_total.
+        expr: increase(terminator_bug_reports_total{result="stored"}[1h]) > 0
+        labels:
+          component: api
+          severity: info
+        annotations:
+          summary: A bug report arrived from the phone app
+          description: Read it on Admin › Bug reports, and delete it once it's dealt with.
+
       - alert: TerminatorStravaWebhookRefused
         # Per instance: http_requests_total.
         # 404: a wrong token in the address; 403: another subscription's event, or a failed

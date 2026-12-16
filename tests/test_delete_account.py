@@ -14,6 +14,7 @@ from app.models import (
     ApiKey,
     AppleHealthDaily,
     AppleHealthMeasurement,
+    BugReport,
     Device,
     Injury,
     InjuryCheckIn,
@@ -56,6 +57,7 @@ def _counts() -> dict[str, int]:
         "injury_check_ins": InjuryCheckIn,
         "measurements": AppleHealthMeasurement,
         "daily_totals": AppleHealthDaily,
+        "bug_reports": BugReport,
     }
     with sync_session() as s:
         return {name: len(s.exec(select(table)).all()) for name, table in tables.items()}
@@ -74,6 +76,7 @@ EMPTY = dict.fromkeys(
         "injury_check_ins",
         "measurements",
         "daily_totals",
+        "bug_reports",
     ),
     0,
 )
@@ -81,7 +84,7 @@ EMPTY = dict.fromkeys(
 
 async def _user_with_everything(client) -> None:
     """A signed-up, Strava-linked user with a device, a webhook, an API key (a metrics key, so
-    they're a superuser), an injury with a check-in and a body measurement."""
+    they're a superuser), an injury with a check-in, a body measurement and a bug report."""
     await signup(client)
     await link_strava(client)
     with sync_session() as s:
@@ -113,6 +116,7 @@ async def _user_with_everything(client) -> None:
             )
         )
         s.add(AppleHealthDaily(user_id=user.id, kind="steps", day=date(2026, 12, 2), value=9000))
+        s.add(BugReport(user_id=user.id, summary="Steps are wrong", report="# report"))
         s.commit()
     assert _counts() == {
         "users": 1,
@@ -126,6 +130,7 @@ async def _user_with_everything(client) -> None:
         "injury_check_ins": 1,
         "measurements": 1,
         "daily_totals": 1,
+        "bug_reports": 1,
     }
 
 

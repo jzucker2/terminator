@@ -30,16 +30,14 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **A sample's buttons as dry runs**: `?dry_run=true` on the rename and edit its buttons
   send, showing what they would have done (0.51.0,
   [#66](https://github.com/jzucker2/terminator/issues/66)).
+- [ ] **Sending its bug report to the server**: `POST /bug-reports` with the report it already
+  makes, its summary, version and a `client_id` (0.54.0,
+  [Bug reports](bug-reports.md)); logged in only, so the login screen's report stays share-only.
 
 ### For the iOS app
 
 Server work that features on the app's roadmap wait for.
 
-- [ ] **Bug reports sent to the server**: `POST /bug-reports` for the report the app already
-  makes (redacted on the phone: no emails, tokens or health values), kept for superusers to
-  read on Admin. It needs a table and a migration, limits on size and on how many a user sends,
-  how long they're kept, deleting them with the account, a line on the privacy page, and a
-  metric of reports received.
 - [ ] **Its icons and terms**: for the app's "Icons and words from the server", a list of the
   web app's sport types, gear kinds, measurement kinds and notification kinds with their labels
   and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
@@ -180,6 +178,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Bug reports sent to the server** (0.54.0): `POST /bug-reports` for the report the phone
+  app makes (logged in only, an optional `client_id`, 10 a day and 20 stored a user, secrets
+  hidden again), read and deleted on **Admin › Bug reports** (and `/admin/bug-reports`), kept
+  until a superuser deletes one or the account goes, on the privacy page, with
+  `terminator_bug_reports_total`, `terminator_bug_reports_stored` and an alert
+  ([Bug reports](bug-reports.md)).
 - [x] **Sending an activity's notifications again** (0.53.0): `POST /activities/{id}/notify` and
   **Send notification** on its page in the web app, for an activity of any age, everything its
   sport gets offered, as a real one

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Bug report · Admin{% endblock %}
+{% block content %}
+<h1>Admin <a class="docs-link" href="{{ docs_url('bug-reports') }}" target="_blank" rel="noopener" title="More about bug reports in the docs (opens in a new tab)">Docs</a></h1>
+{% include "_admin_tabs.html" %}
+
+<section class="card">
+  <h2>Bug report</h2>
+  <dl class="pairs">
+    <dt>Sent</dt><dd>{{ report.created_at | local }}</dd>
+    <dt>From</dt><dd>{{ report.email }}</dd>
+    <dt>App</dt><dd>{{ report.app_version or "–" }}</dd>
+  </dl>
+  <h3>What happened</h3>
+  <p class="description">{{ report.summary or "(Not filled in.)" }}</p>
+  <h3>Report</h3>
+  <pre class="bug-report">{{ report.report }}</pre>
+  <div class="job-actions">
+    <a class="button secondary" href="/admin/bug-reports">All bug reports</a>
+    <form method="post" action="/admin/bug-reports/{{ report.id }}/delete">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="danger" data-confirm="Delete this bug report?" data-confirm-detail="It's gone for good." data-confirm-button="Delete">Delete</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

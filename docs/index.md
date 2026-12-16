@@ -49,6 +49,7 @@ apple-health
 weather-and-air-quality
 webhooks
 push-notifications
+bug-reports
 strava-webhook
 ```
 

@@ -171,6 +171,12 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   limit). Counted by the API as uploads arrive, every result from 0. Counts only: never a
   value, a kind or a user. A run of `refused` means something is sending in a shape the app
   doesn't take (see [Apple Health](apple-health.md)).
+- `terminator_bug_reports_total{result}`: bug reports the phone app sent (`POST /bug-reports`),
+  by result: `stored` (new), `duplicate` (sent again with a `client_id` already stored: nothing
+  new), `rate_limited` (over a user's 10 a day) or `full` (the user has 20 stored already).
+  Counted by the API, every result from 0; never who sent one or what it says. And
+  `terminator_bug_reports_stored`: reports waiting for a superuser to read and delete them,
+  counted at each scrape (a small table: at most 20 a user). See [Bug reports](bug-reports.md).
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
 - `terminator_activities` (stored Strava activities) and
