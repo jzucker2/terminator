@@ -101,6 +101,13 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       (Apple refused the payload), `auth_failed` (Apple refused the APNs key: alert on it),
       `unavailable` (APNs couldn't be reached; retried), `no_activity` (a sample whose
       activity is gone, since 0.49.0) or `error`.
+    - `terminator_stretch_reminders_total{result}`: [post-run stretch](post-run-stretch.md)
+      reminders (since 0.56.0). `sent`, `waiting` (handed over to wait for the run's full
+      details), `stretched` (there was a stretch by then), `too_late`
+      (its window had passed), `not_eligible`, `no_device`, `old_app`, `off`, `inactive`,
+      `gone`, `unregistered`, `refused`, `auth_failed`, `unavailable` or `error`, as for push
+      notifications. `auth_failed` fires `TerminatorPushKeyRefused`, as the push notifications'
+      does.
     - `terminator_apns_checks_total{result}`: checks that Apple takes the APNs key, asked for
       on Admin › Push notifications or with `POST /admin/push/check` (since 0.45.0).
       `accepted`, `auth_failed` (Apple refused the key), `refused` (Apple refused the

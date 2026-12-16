@@ -16,8 +16,11 @@ from app.models.strava import ActivityPublic, GearPublic
 class Deletion(SQLModel, table=True):
     """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`)
     and its id (an activity's or measurement's, or a day as YYYY-MM-DD). Ids only, never what
-    it was. Written by triggers on the tables, whatever deleted the row; deleted with the
-    account (a user's own deletions while their account goes aren't recorded)."""
+    it was, except an activity's start (`at`): runs before it may have lost their post-run
+    stretch, so GET /changes sends them again. An activity whose start changed is recorded
+    too (`moved`, with its old start), for the same reason; it isn't a deletion. Written by
+    triggers on the tables, whatever deleted the row; deleted with the account (a user's own
+    deletions while their account goes aren't recorded)."""
 
     __tablename__ = "deletions"
     __table_args__ = (
@@ -33,6 +36,10 @@ class Deletion(SQLModel, table=True):
     item: str = Field(max_length=40)
     deleted_at: dt.datetime = Field(
         sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    )
+    # An activity's start (None for other kinds, and activities without one).
+    at: dt.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
 
 
@@ -54,11 +61,13 @@ class Changes(SQLModel):
     # send. Nothing else is filled in: pull everything the usual way (GET /activities, ...),
     # then keep `cursor` (taken before that pull, so nothing is missed in between).
     reset: bool = False
-    # True: what each activity's `missing` depends on changed (name presets, default gear), so
-    # every activity's may have: pull activities again the usual way. `activities` still has
-    # the ones that changed themselves.
+    # True: what each activity's `missing` depends on changed (name presets, default gear, the
+    # post-run stretch switch or window), so every activity's may have: pull activities again
+    # the usual way. `activities` still has the ones that changed themselves.
     refetch_activities: bool = False
-    activities: list[ActivityPublic] = Field(default_factory=list)  # as GET /activities
+    # As GET /activities: those that changed, and runs whose post-run stretch may have (a
+    # workout near them changed, was deleted or moved).
+    activities: list[ActivityPublic] = Field(default_factory=list)
     measurements: list[MeasurementPublic] = Field(default_factory=list)
     days: list[DayPublic] = Field(default_factory=list)  # each changed day, whole
     # The whole list, as GET /gear and GET /injuries give it, if anything in it changed; else

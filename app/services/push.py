@@ -24,6 +24,14 @@ What each sport gets (the category, which the phone app registers with its actio
   renames the activity to it. Missing: not named with a preset.
 - yoga: a new name. Missing: still Strava's name.
 
+The post-run stretch (`stretch_reminders`, on by default): a run with no stretch workout after
+it (a workout or weight training whose name or preset has "stretch" in it, starting after the
+run began and within the owner's `stretch_window_h` hours of its end; `stretched`) is missing
+one (`stretch`), always, as the filters and Home show it. It doesn't make the run's own
+notifications go. With notifications on, a recent run also gets a reminder of its own
+(`remind_stretch`, terminator.run.stretch), a while after it ends (`stretch_reminder_at`), sent
+only if there's still no stretch and the window hasn't passed.
+
 The payload says what to offer (`terminator` in it, PAYLOAD_VERSION); the app calls the usual
 endpoints with what was picked (docs/push-notifications.md). Names of the activity, shoes and
 presets go to Apple to reach the phone: that's on the privacy page.
@@ -32,14 +40,15 @@ presets go to Apple to reach the phone: that's on the privacy page.
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from functools import partial
 from typing import Any, Protocol
 
 import structlog
 from redis import Redis
-from sqlalchemy import false, func, update
+from sqlalchemy import ColumnElement, false, func, literal_column, update
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
@@ -63,6 +72,9 @@ YOGA_SPORTS = frozenset({"Yoga"})
 SHOES_MAX = 6  # a notification shows only a few actions
 PRESETS_MAX = 8
 THREAD = "terminator.activities"  # groups them in Notification Center
+STRETCH_WORD = "stretch"  # in a workout's name or preset: it's a post-run stretch
+# The stretch reminder goes this long after the run ends, or halfway through a shorter window.
+STRETCH_REMIND_AFTER = timedelta(hours=1)
 
 
 class Sport(StrEnum):
@@ -80,6 +92,7 @@ class Category(StrEnum):
     run_rename = "terminator.run.rename"
     workout = "terminator.workout"
     yoga = "terminator.yoga"
+    run_stretch = "terminator.run.stretch"  # the post-run stretch reminder: no actions
     test = "terminator.test"
 
 
@@ -87,6 +100,7 @@ class Missing(StrEnum):
     shoes = "shoes"  # none, or the default ones
     name = "name"  # still the name Strava gave it
     preset = "preset"  # not named with a preset
+    stretch = "stretch"  # a run with no post-run stretch after it (`stretched`)
 
 
 # Each kind of notification's switch (a User column, on by default) and when one was last sent
@@ -96,10 +110,17 @@ KIND_SWITCHES = {
     Category.run_rename: "notify_run_rename",
     Category.workout: "notify_workout",
     Category.yoga: "notify_yoga",
+    Category.run_stretch: "stretch_reminders",  # also whether runs miss a stretch at all
 }
 KIND_SENT = dict(
     zip(
-        (Category.run_shoes, Category.run_rename, Category.workout, Category.yoga),
+        (
+            Category.run_shoes,
+            Category.run_rename,
+            Category.workout,
+            Category.yoga,
+            Category.run_stretch,
+        ),
         NOTIFIED_AT_COLUMNS,
         strict=True,
     )
@@ -219,16 +240,93 @@ class Named(Protocol):
     gear_id: str | None
 
 
+def stretch_deadline_sql(window_h: int) -> ColumnElement[datetime | None]:
+    """`stretch_deadline` in SQL, for the run (the StravaActivity row of the query it's in)."""
+    seconds = func.coalesce(col(StravaActivity.elapsed_time_s), 0) + window_h * 3600
+    deadline: ColumnElement[datetime | None] = col(
+        StravaActivity.start_date
+    ) + seconds * literal_column("interval '1 second'")
+    return deadline
+
+
+def stretched(window_h: int) -> ColumnElement[bool]:
+    """Whether the run (the StravaActivity row of the query this is in) has a post-run stretch
+    after it: a workout of its owner's whose shown name or preset has "stretch" in it (case
+    ignored), starting after the run began and at most `window_h` hours after it ended. The
+    one rule for `missing`, the filters and the reminder, in SQL."""
+    w = aliased(StravaActivity, name="stretch")
+    shown = func.lower(func.coalesce(func.nullif(col(w.local_name), ""), col(w.name), ""))
+    preset = func.lower(func.coalesce(col(w.preset_name), ""))
+    run_start = col(StravaActivity.start_date)
+    deadline = stretch_deadline_sql(window_h)
+    return (
+        select(w.id)
+        .where(
+            col(w.user_id) == col(StravaActivity.user_id),
+            col(w.id) != col(StravaActivity.id),
+            col(w.sport_type).in_(WORKOUT_SPORTS),
+            shown.contains(STRETCH_WORD) | preset.contains(STRETCH_WORD),
+            col(w.start_date) > run_start,
+            col(w.start_date) <= deadline,
+        )
+        .exists()
+    )
+
+
+def unstretched(user: User, ids: Collection[uuid.UUID]) -> SelectOfScalar[uuid.UUID] | None:
+    """The ids, of `ids`, of runs with no post-run stretch after them, or None if the user
+    turned the stretch off (then no run misses one). One query for any number of activities,
+    in a sync or an async session."""
+    if not user.stretch_reminders or not ids:
+        return None
+    return select(StravaActivity.id).where(
+        col(StravaActivity.id).in_(list(ids)),
+        col(StravaActivity.sport_type).in_(RUN_SPORTS),
+        ~stretched(user.stretch_window_h),
+    )
+
+
+def stretch_window(user: User) -> int | None:
+    """The user's stretch window in hours, or None with the stretch off (for filters)."""
+    return user.stretch_window_h if user.stretch_reminders else None
+
+
+def stretch_deadline(user: User, activity: StravaActivity) -> datetime | None:
+    """When the run's stretch window ends (`stretch_window_h` after it ended), or None
+    without a start."""
+    if activity.start_date is None:
+        return None
+    ended = activity.start_date + timedelta(seconds=activity.elapsed_time_s or 0)
+    return ended + timedelta(hours=user.stretch_window_h)
+
+
+def stretch_reminder_at(user: User, activity: StravaActivity) -> datetime | None:
+    """When the run's stretch reminder goes: STRETCH_REMIND_AFTER after it ended, or halfway
+    through a shorter window. None without a start."""
+    if activity.start_date is None:
+        return None
+    ended = activity.start_date + timedelta(seconds=activity.elapsed_time_s or 0)
+    return ended + min(STRETCH_REMIND_AFTER, timedelta(hours=user.stretch_window_h) / 2)
+
+
 def missing(session: Session, user: User, activity: StravaActivity) -> list[Missing]:
     """What's missing from a new activity, for its sport (see the module docstring)."""
     defaults = set(session.exec(default_gear(user.id)).all()) if activity.gear_id else set()
-    return gaps(user, activity, defaults)
+    query = (
+        unstretched(user, [activity.id]) if sport_for(activity.sport_type) is Sport.run else None
+    )
+    no_stretch = query is not None and session.exec(query).first() is not None
+    return gaps(user, activity, defaults, no_stretch=no_stretch)
 
 
-def gaps(user: User, activity: Named, default_gear_ids: Collection[str]) -> list[Missing]:
+def gaps(
+    user: User, activity: Named, default_gear_ids: Collection[str], *, no_stretch: bool = False
+) -> list[Missing]:
     """What's missing from an activity, for its sport, given the ids of the user's default gear
-    (`default_gear`). The rules for notifications and for `missing` in the API alike, and in
-    SQL for `?missing=` (`activities.missing_clause`): change the two together."""
+    (`default_gear`) and, for a run, whether it has no post-run stretch after it
+    (`unstretched`, a query: it depends on other activities). The rules for notifications and
+    for `missing` in the API alike, and in SQL for `?missing=` (`activities.missing_clause`):
+    change the two together."""
     sport = sport_for(activity.sport_type)
     name = activity.local_name or activity.name
     found: list[Missing] = []
@@ -237,6 +335,8 @@ def gaps(user: User, activity: Named, default_gear_ids: Collection[str]) -> list
             found.append(Missing.shoes)
         if is_generic_name(name):
             found.append(Missing.name)
+        if no_stretch and user.stretch_reminders:
+            found.append(Missing.stretch)
     elif sport is Sport.workout:
         if activity.preset_name is None and presets.find(user, name or "") is None:
             found.append(Missing.preset)
@@ -250,6 +350,7 @@ BODIES = {
     Category.run_rename: "Give it a name?",
     Category.workout: "Which workout was it?",
     Category.yoga: "Give it a name?",
+    Category.run_stretch: "Time for your post-run stretch.",
 }
 
 
@@ -276,7 +377,8 @@ def build(
         return "off"
     gaps = missing(session, user, activity)
     everything = user.notify_always or chosen
-    if not gaps and not everything:
+    # A stretch has its own reminder (`remind_stretch`), later: it doesn't make these go.
+    if not [g for g in gaps if g is not Missing.stretch] and not everything:
         return "nothing_missing"
     wanted = set(gaps) if not everything else set(Missing)
     offers: list[tuple[Category, dict[str, Any]]] = []
@@ -563,6 +665,76 @@ def notify_new_activity(
         "push.activity_sent",
         note_for=account.id if account is not None else None,
     )
+
+
+def remind_stretch(
+    session: Session, redis: Redis, activity_id: uuid.UUID, now: datetime | None = None
+) -> str:
+    """The stretch reminder job's work (queued for `stretch_reminder_at`): check everything
+    again and send it. Returns the result counted for it: `off` (APNs, the superusers' switch,
+    `notify_new_activities` or `stretch_reminders`), `gone`, `inactive`, `not_eligible` (not a
+    run, or no start), `too_late` (the window passed: a run that reached us late, or a retry),
+    `stretched` (there's one now), `no_device`, `old_app`, or how sending went."""
+    if not enabled(session):
+        return "off"
+    activity = session.get(StravaActivity, activity_id)
+    if activity is None:
+        return "gone"
+    user = session.get(User, activity.user_id)
+    if user is None or not user.is_active:
+        return "inactive"
+    if not user.notify_new_activities or not wants(user, Category.run_stretch):
+        return "off"
+    deadline = stretch_deadline(user, activity)
+    if sport_for(activity.sport_type) is not Sport.run or deadline is None:
+        return "not_eligible"
+    if deadline <= (now or server_time.now()):
+        return "too_late"
+    gaps = missing(session, user, activity)
+    if Missing.stretch not in gaps:
+        return "stretched"
+    devices = _devices(session, user.id)
+    if not devices:
+        return "no_device"
+    devices = [d for d in devices if reads_payload(d)]
+    if not devices:
+        return "old_app"
+    account = session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id)).first()
+    payload = _stretch_payload(activity, gaps)
+    _fit(payload)
+    built = [Notification(Category.run_stretch, gaps, payload, f"{activity.id}:stretch")]
+    return _send_each(
+        session,
+        redis,
+        user.id,
+        devices,
+        built,
+        "push.stretch_sent",
+        note_for=account.id if account is not None else None,
+    )
+
+
+def _stretch_payload(activity: StravaActivity, gaps: list[Missing]) -> dict[str, Any]:
+    name = activity.local_name or activity.name or "Your run"
+    alert: dict[str, Any] = {"title": name, "body": BODIES[Category.run_stretch]}
+    attribution = garmin_attribution(activity.device_name)
+    if attribution:
+        alert["subtitle"] = attribution
+    return {
+        "aps": {
+            "alert": alert,
+            "category": Category.run_stretch.value,
+            "sound": "default",
+            "thread-id": THREAD,
+        },
+        "terminator": {
+            "v": PAYLOAD_VERSION,
+            "event": "activity.stretch",
+            "activity_id": str(activity.id),
+            "sport_type": activity.sport_type,
+            "missing": [m.value for m in gaps],
+        },
+    }
 
 
 def _send_each(

@@ -36,6 +36,11 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
   (0.55.0, [Changes since a time](changes.md)): apply `deleted`, then the rest, keep `cursor`;
   a full pull on `reset`, and of activities on `refetch_activities`.
+- [ ] **The post-run stretch in the app** (0.56.0, [Post-run stretch](post-run-stretch.md)):
+  `stretch` in its `ActivityGap` (until then a run missing only its stretch shows in "needs
+  doing" with no reason), the `terminator.run.stretch` reminder (no actions), and a switch and
+  window picker in its settings (`stretch_reminders`, `stretch_window_h`, with
+  `run_stretch_notified_at`).
 
 ### For the iOS app
 
@@ -96,18 +101,6 @@ Server work that features on the app's roadmap wait for.
 
 ### Notifications
 
-- [ ] **A post-run stretch reminder**: after a run, remind the user to do their post-run
-  stretch, and count it as missing until they do: a new `missing` value (`stretch`) on runs
-  with no stretch workout after them (a workout renamed with, or named like, a stretch preset
-  such as the default "Post Run Stretch", within some hours of the run's end), so Home's "Needs
-  doing" and `?missing=` show it. A per-user switch, on by default, turns the reminder and the
-  `missing` value off (like the per-kind switches, `notify_*`). To decide: which preset
-  counts (one the user picks, or any named "stretch"), the window, and whether the reminder is
-  its own notification (a `terminator.run.stretch` category) sent a while after the run, which
-  would be a delayed job (ask first: nothing else runs on a clock besides the worker's
-  maintenance). A new `missing` value has to be decoded by the iOS app first (its
-  `ActivityGap`), so it needs the app changed before or with it; `push.gaps` and
-  `activities.missing_clause` change together.
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
@@ -177,6 +170,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A post-run stretch reminder** (0.56.0): a run with no workout named with "stretch"
+  (such as the default "Post Run Stretch" preset) starting within the user's window of its end
+  (3 hours by default, up to 12) is missing its stretch (`stretch` in `missing`, `?missing=`,
+  Home's "Needs doing"), and with notifications on gets a reminder of its own
+  (`terminator.run.stretch`), scheduled about an hour after the run ends and sent only if
+  there's still no stretch. A per-user switch, on by default, turns both off; `GET /changes`
+  sends runs again when a workout near them changes ([Post-run stretch](post-run-stretch.md)).
 - [x] **Changes since a time** (0.55.0): `GET /changes?since=` for the phone app: activities,
   measurements and days changed since its cursor and what was deleted (recorded by database
   triggers, kept 30 days, cleared by the worker's maintenance), gear and injuries whole when

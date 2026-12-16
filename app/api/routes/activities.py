@@ -74,8 +74,9 @@ def activity_filters(
     missing: Annotated[
         list[push.Missing] | None,
         Query(
-            description="What it's missing (`shoes`, `name`, `preset`), as each activity's "
-            "`missing` says: repeat for any of several, e.g. missing=shoes&missing=name."
+            description="What it's missing (`shoes`, `name`, `preset`, `stretch`), as each "
+            "activity's `missing` says: repeat for any of several, e.g. "
+            "missing=shoes&missing=name."
         ),
     ] = None,
 ) -> ActivityFilters:
@@ -93,6 +94,7 @@ def activity_filters(
         presets=_presets(preset),
         missing=tuple(missing or ()),
         known_presets=tuple(presets.ordered(user)) if missing else (),
+        stretch_window_h=push.stretch_window(user),
     )
 
 

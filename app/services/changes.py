@@ -6,8 +6,11 @@
   was deleted since, from `deletions` (written by triggers, kept KEEP).
 - Gear and injuries: small lists, sent whole when they changed. The cursor holds a hash of each
   as it was, so there's nothing to record.
-- `missing` on activities depends on the user's name presets and default gear, not only on the
-  activity: the cursor holds a hash of those too, and if it differs, `refetch_activities`.
+- `missing` on activities depends on the user's name presets, default gear and post-run
+  stretch settings, not only on the activity: the cursor holds a hash of those too, and if it
+  differs, `refetch_activities`. A run's `stretch` also depends on the workouts after it: runs
+  whose stretch window holds an activity that changed, was deleted or moved since (by its start,
+  which deletions record) are sent again too (`_near_changed`).
 
 More than MAX_ITEMS of a kind, a cursor older than KEEP (its deletions may be cleared) or one
 that isn't this server's: `reset`, and the app pulls everything the usual way.
@@ -24,7 +27,8 @@ from typing import Any
 
 import structlog
 from redis import Redis
-from sqlalchemy import delete
+from sqlalchemy import ColumnElement, delete, or_
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -94,10 +98,55 @@ def _hash(value: Any) -> str:
 
 
 async def _basis(session: AsyncSession, user: User) -> str:
-    """What every activity's `missing` depends on besides the activity: the user's presets and
-    the ids of their default gear (`push.gaps`)."""
+    """What every activity's `missing` depends on besides the activity: the user's presets, the
+    ids of their default gear and the post-run stretch window, or None with it off
+    (`push.gaps`)."""
     defaults = sorted((await session.exec(push.default_gear(user.id))).all())
-    return _hash({"presets": presets.presets(user), "default_gear": defaults})
+    return _hash(
+        {
+            "presets": presets.presets(user),
+            "default_gear": defaults,
+            "stretch": push.stretch_window(user),
+        }
+    )
+
+
+def _near_changed(user: User, after: datetime) -> ColumnElement[bool] | None:
+    """Runs (StravaActivity rows) whose post-run stretch may have changed since `after`: an
+    activity of the user's that changed since, or one deleted or moved since (by the start it
+    had: `deletions` kinds `activity` and `moved`), starts after the run began and within its
+    stretch window (as `push.stretched` looks). Any activity, not only stretches:
+    a workout renamed away from "stretch" no longer shows its old name. None with the stretch
+    off (no run misses one)."""
+    window_h = push.stretch_window(user)
+    if window_h is None:
+        return None
+    start = col(StravaActivity.start_date)
+    deadline = push.stretch_deadline_sql(window_h)
+    other = aliased(StravaActivity, name="nearby")
+    changed = (
+        select(other.id)
+        .where(
+            col(other.user_id) == user.id,
+            col(other.id) != col(StravaActivity.id),
+            col(other.updated_at) > after,
+            col(other.start_date) > start,
+            col(other.start_date) <= deadline,
+        )
+        .exists()
+    )
+    deleted = (
+        select(Deletion.id)
+        .where(
+            col(Deletion.user_id) == user.id,
+            col(Deletion.kind).in_(("activity", "moved")),
+            col(Deletion.deleted_at) > after,
+            col(Deletion.at) > start,
+            col(Deletion.at) <= deadline,
+        )
+        .exists()
+    )
+    return col(StravaActivity.sport_type).in_(push.RUN_SPORTS) & (changed | deleted)
 
 
 async def _check_in_ids(session: AsyncSession, user: User) -> list[str]:
@@ -155,11 +204,14 @@ async def _rows(
 ) -> tuple[list[ActivityPublic], list[Any], list[Any], Deleted] | None:
     """What changed and was deleted after `after`, or None if it's more than MAX_ITEMS of a
     kind."""
+    touched: ColumnElement[bool] = col(StravaActivity.updated_at) > after
+    if (near := _near_changed(user, after)) is not None:
+        touched = or_(touched, near)
     rows = list(
         await session.exec(
             select(StravaActivity)
             .where(col(StravaActivity.user_id) == user.id)
-            .where(col(StravaActivity.updated_at) > after)
+            .where(touched)
             .order_by(col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id))
             .limit(MAX_ITEMS + 1)
         )
@@ -189,6 +241,7 @@ async def _rows(
         await session.exec(
             select(Deletion.kind, Deletion.item)
             .where(col(Deletion.user_id) == user.id)
+            .where(col(Deletion.kind).in_(("activity", "measurement", "day")))
             .where(col(Deletion.deleted_at) > after)
             .order_by(col(Deletion.id))
             .limit(3 * MAX_ITEMS + 1)

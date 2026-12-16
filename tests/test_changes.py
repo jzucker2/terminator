@@ -123,7 +123,8 @@ async def test_activities_changed_and_deleted(client, auth_headers):
     got = await _pull(client, auth_headers, cursor)
     assert [a["id"] for a in got["activities"]] == [str(new), str(renamed)]  # newest first
     assert got["activities"][1]["local_name"] == "Hill reps"
-    assert got["activities"][0]["missing"] == ["shoes", "name"]  # as GET /activities says
+    # As GET /activities says.
+    assert got["activities"][0]["missing"] == ["shoes", "name", "stretch"]
     assert got["deleted"]["activities"] == [str(deleted)]
     assert str(kept) not in {a["id"] for a in got["activities"]}
     # The next cursor still sees what changed in the last few minutes (the overlap): store

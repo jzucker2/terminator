@@ -95,7 +95,12 @@ NOTIFIED_AT_COLUMNS = (
     "run_rename_notified_at",
     "workout_notified_at",
     "yoga_notified_at",
+    "run_stretch_notified_at",
 )
+# The post-run stretch window (stretch_window_h): a stretch workout must start within this many
+# hours of the run's end.
+STRETCH_WINDOW_DEFAULT_H = 3
+STRETCH_WINDOW_MAX_H = 12
 
 
 DEFAULT_GEAR_COLUMNS = (
@@ -203,6 +208,17 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     run_rename_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     workout_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     yoga_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    run_stretch_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # The post-run stretch (services/push.py): a run with no stretch workout (one named with
+    # "stretch") starting within stretch_window_h hours of its end is missing one (`stretch`),
+    # and, with notify_new_activities, gets a reminder. On by default.
+    stretch_reminders: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
+    stretch_window_h: int = Field(
+        default=STRETCH_WINDOW_DEFAULT_H,
+        sa_column=Column(Integer, nullable=False, server_default=str(STRETCH_WINDOW_DEFAULT_H)),
+    )
     # A daily step goal, drawn on the steps chart (Measurements); None: no goal.
     daily_step_goal: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # Steps on the home page (the week's, from Apple Health's daily totals), when there are
@@ -273,6 +289,12 @@ class UserPublic(UserBase):
     run_rename_notified_at: datetime | None
     workout_notified_at: datetime | None
     yoga_notified_at: datetime | None
+    # The post-run stretch: whether a run with no stretch workout after it (within
+    # stretch_window_h hours of its end) is missing one and gets a reminder, and when the last
+    # reminder was sent (null: never).
+    stretch_reminders: bool
+    stretch_window_h: int
+    run_stretch_notified_at: datetime | None
     daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
     show_steps_on_home: bool  # the week's steps on the GUI's home page, when there are any
     # The GUI's activity list columns, in order (the defaults until changed).
@@ -315,6 +337,11 @@ class Preferences(SQLModel):
     notify_run_rename: bool | None = None
     notify_workout: bool | None = None
     notify_yoga: bool | None = None
+    # The post-run stretch (on until turned off): a run with no workout named with "stretch"
+    # starting within `stretch_window_h` hours (1 to 12, 3 until changed) of its end is
+    # missing one, and with notifications on gets a reminder.
+    stretch_reminders: bool | None = None
+    stretch_window_h: int | None = Field(default=None, ge=1, le=STRETCH_WINDOW_MAX_H)
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
     # The week's steps on the GUI's home page (from Apple Health), when there are any.

@@ -69,6 +69,7 @@ from app.models.strava import (
 )
 from app.models.user import (
     STEP_GOAL_MAX,
+    STRETCH_WINDOW_MAX_H,
     ActivityColumn,
     GearColumn,
     Preferences,
@@ -2330,6 +2331,7 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         # Picking a run's shoes changes it on Strava: without write access none are offered.
         "strava_can_write": account is not None and strava.can_write(account),
         "notification_kinds": NOTIFICATION_KINDS,
+        "stretch_windows": range(1, STRETCH_WINDOW_MAX_H + 1),
         "missing_details": await activities.count_missing_details(session, user.id),
         "backfill_counts": BACKFILL_COUNTS,
         "details_spacing_s": followups.DETAILS_SPACING_S,
@@ -2442,6 +2444,19 @@ async def save_notifications(
     )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "notifications_saved", _anchor="notifications")
+
+
+@router.post("/settings/stretch", dependencies=[CSRFChecked])
+async def save_stretch(
+    session: SessionDep,
+    user: WebUser,
+    stretch_window_h: Annotated[int, Form(ge=1, le=STRETCH_WINDOW_MAX_H)],
+    stretch_reminders: Annotated[bool, Form()] = False,
+) -> Response:
+    """The post-run stretch: whether runs miss one (and get a reminder), and the window."""
+    prefs = Preferences(stretch_reminders=stretch_reminders, stretch_window_h=stretch_window_h)
+    await users.set_preferences(session, user, prefs)
+    return redirect("/settings", "preferences_saved", _anchor="stretch")
 
 
 @router.post("/settings/conditions/missing", dependencies=[CSRFChecked])
@@ -3131,6 +3146,11 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
     "push_test": (
         "Test notifications",
         "A test notification to one phone, asked for by its app or a superuser (Admin).",
+    ),
+    "stretch_reminder": (
+        "Stretch reminders",
+        "Reminds the owner to stretch a while after a run, if there's no stretch workout after "
+        "it yet (through Apple's push service). Scheduled for later, so it waits as scheduled.",
     ),
     "apns_check": (
         "APNs key checks",

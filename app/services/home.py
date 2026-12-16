@@ -45,6 +45,7 @@ async def summary(session: AsyncSession, user: User, tz: tzinfo | None = None) -
             after=now - timedelta(days=NEEDS_DOING_DAYS),
             missing=tuple(push.Missing),
             known_presets=tuple(presets.ordered(user)),
+            stretch_window_h=push.stretch_window(user),
         ),
     )
     await activities.fill_missing(session, user, [*listed.items, *unfinished.items])

@@ -130,6 +130,7 @@ The same rules say what each activity is missing in the API (`missing` on `GET /
 | Run, TrailRun, VirtualRun | Name (`terminator.run.rename`) | A new name | It's still named as Strava names new ones ("Morning Run") |
 | Workout, WeightTraining | `terminator.workout` | Your [name presets](web-gui.md) for that sport type; picking one renames it to the preset | It isn't named with a preset |
 | Yoga | `terminator.yoga` | A new name | It's still named as Strava names new ones |
+| Run, TrailRun, VirtualRun | Stretch (`terminator.run.stretch`) | Nothing: a reminder | There's no [post-run stretch](post-run-stretch.md) after it yet, about an hour after it ends |
 
 With `notify_always`, each is sent whether something is missing or not, so a run gets both
 (the shoes one only when there are shoes to offer: see below). A run's shoes and name come in two notifications because iOS shows one kind of action
@@ -282,7 +283,8 @@ And the name:
 ```
 
 - `aps.category` is `terminator.run.shoes`, `terminator.run.rename`, `terminator.workout`,
-  `terminator.yoga` or `terminator.test`. Each has one kind of action.
+  `terminator.yoga`, `terminator.run.stretch` or `terminator.test`. Each has one kind of
+  action, except the stretch reminder and the test, which have none.
 - `subtitle` is there only for activities recorded on a Garmin device: Garmin requires that
   attribution wherever its data is shown.
 - `terminator.v` is the payload's version. It goes up only for changes that could break the
@@ -290,9 +292,11 @@ And the name:
   split a run's single `terminator.run` notification, which had both the shoes and the rename,
   into `terminator.run.shoes` and `terminator.run.rename`.
 - `sample: true` is there only on a [sample](#samples): the app can say so, or ignore it.
-- `missing` lists everything missing from the activity (`shoes`, `name`, `preset`), not only
-  what this notification offers. It's empty when the user asked for every activity and nothing
-  was.
+- `event` is `activity.created` for a new activity's notifications, `activity.stretch` for a
+  run's [stretch reminder](post-run-stretch.md#the-reminder) and `test` for a test.
+- `missing` lists everything missing from the activity (`shoes`, `name`, `preset`, `stretch`),
+  not only what this notification offers. It's empty when the user asked for every activity
+  and nothing was.
 - Only what this notification offers is there:
   - `shoes` (`terminator.run.shoes`): at most 6, the current one marked;
   - `rename: true` (`terminator.run.rename`, `terminator.yoga`);
@@ -301,7 +305,8 @@ And the name:
   presets or shoes are left out.
 - Each notification has a collapse id, so a resend replaces the earlier one rather than adding
   another: the activity's id for a workout or yoga, and the activity's id followed by `:shoes`
-  or `:rename` for a run's two, so neither replaces the other. Both of a run's share the
+  or `:rename` for a run's two (`:stretch` for its stretch reminder), so neither replaces the
+  other. Both of a run's share the
   `thread-id`, so they're grouped together. Each expires after a day if the phone can't be
   reached.
 
@@ -373,4 +378,6 @@ notifications on. The [privacy page](privacy.md) says so.
 ## Metrics
 
 `terminator_push_notifications_total{result}` counts each run, with the results above plus
-`error` (tests and samples add `no_activity`); `terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).
+`error` (tests and samples add `no_activity`); `terminator_stretch_reminders_total{result}`
+counts the [stretch reminders](post-run-stretch.md#when-something-fails);
+`terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).

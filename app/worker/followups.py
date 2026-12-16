@@ -20,6 +20,9 @@ fetched in full already, so it gets none.
 
 Each recent run, workout or yoga session gets a `send_push` job if its owner turned on
 notifications (services/push.py), which decides when it runs whether there's anything to send.
+A recent run also gets a `send_stretch_reminder` job, scheduled for a while after it ends
+(`push.stretch_reminder_at`), unless its owner turned the post-run stretch off; it sends only
+if there's still no stretch then and the window hasn't passed.
 
 Each recent activity also gets a `send_webhook` job for each webhook its owner set
 (services/webhooks.py). It waits for that activity's details and lookups (RQ dependencies,
@@ -655,6 +658,65 @@ def queue_push(
     return job is not None
 
 
+def send_stretch_reminder(activity_id: str, waited: bool = False) -> str:
+    """A run's post-run stretch reminder (push.remind_stretch), queued for when it's due. If
+    the run's details job is still queued or running then (the details name the device, for
+    Garmin's attribution), it hands over to one that waits for it (`waiting`): RQ's scheduler
+    queues a scheduled job without its dependencies, so this one can't wait itself."""
+    queue = get_queue()
+    redis: Redis = queue.connection
+
+    def run() -> str:
+        run_id = uuid.UUID(activity_id)
+        if not waited and active_ids(queue, [details_job_id(run_id)]):
+            current = get_current_job()
+            owner = current.meta.get("user_id") if current is not None else None
+            enqueue_unless_active(
+                queue,
+                stretch_after_details_job_id(run_id),
+                send_stretch_reminder,
+                activity_id,
+                True,
+                user_id=owner,
+                rate_limit=PUSH_LIMIT,
+                retry=PUSH_RETRY,
+                after=[details_job_id(run_id)],
+            )
+            return "waiting"
+        with sync_session() as session:
+            return push.remind_stretch(session, redis, run_id)
+
+    return _counted("stretch", run)
+
+
+def stretch_job_id(activity_id: uuid.UUID) -> str:
+    return f"push-stretch-{activity_id}"
+
+
+def stretch_after_details_job_id(activity_id: uuid.UUID) -> str:
+    return f"push-stretch-{activity_id}-details"
+
+
+def queue_stretch_reminder(
+    queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID, at: datetime | None
+) -> bool:
+    """Queue a run's stretch reminder (one id per run, skipped while one is pending), for `at`
+    (`push.stretch_reminder_at`), or now if that has passed or is None. Returns whether it was
+    queued."""
+    when = at if at is not None and at > server_time.now() else None
+    job = enqueue_unless_active(
+        queue,
+        stretch_job_id(activity_id),
+        send_stretch_reminder,
+        str(activity_id),
+        user_id=user_id,
+        rate_limit=PUSH_LIMIT,
+        retry=PUSH_RETRY,
+        at=when,
+    )
+    return job is not None
+
+
 def push_again_job_id(activity_id: uuid.UUID) -> str:
     return f"push-again-{activity_id}"
 
@@ -794,6 +856,17 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
             for a in rows
             if notify and (sport := push.sport_for(a.sport_type)) and push.wants_sport(user, sport)
         }
+        # A run's stretch reminder, for later (the job checks again whether there's a stretch
+        # by then), unless its window has already passed.
+        stretch_at: dict[uuid.UUID, datetime | None] = {
+            a.id: push.stretch_reminder_at(user, a)
+            for a in rows
+            if notify
+            and push.wants(user, push.Category.run_stretch)
+            and push.sport_for(a.sport_type) is push.Sport.run
+            and (deadline := push.stretch_deadline(user, a)) is not None
+            and deadline > now
+        }
     if not recent:
         return
     queue = get_queue()
@@ -806,6 +879,8 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         if activity_id in notified:
             # After its details (the device, for Garmin's attribution), not its lookups.
             queue_push(queue, activity_id, user_id, after=list(pending))
+        if activity_id in stretch_at:
+            queue_stretch_reminder(queue, activity_id, user_id, stretch_at[activity_id])
         if activity_id in outdoors and (weather or air):
             _, lookups = queue_lookups(
                 queue, activity_id, user_id, weather=weather, air_quality=air
@@ -820,6 +895,8 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         log.info("conditions.queued", user_id=str(user_id), count=looked_up)
     if notified:
         log.info("push.queued", user_id=str(user_id), count=len(notified))
+    if stretch_at:
+        log.info("push.stretch_queued", user_id=str(user_id), count=len(stretch_at))
     if hooks and recent:
         log.info(
             "webhooks.queued", user_id=str(user_id), activities=len(recent), webhooks=len(hooks)

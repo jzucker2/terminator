@@ -13,8 +13,9 @@ The page is written from what the app does, and shows only what applies to the s
   the user, never sent anywhere, webhooks included), body measurements and daily totals (steps, ...) from Apple Health or
   added by hand (health information too, kept the same way), phone app devices, bug reports
   sent from the phone app (kept for superusers until they delete one or the account goes;
-  [Bug reports](bug-reports.md)), a record of what was deleted (ids and when only, kept 30
-  days for the phone app; [Changes since a time](changes.md)), webhooks,
+  [Bug reports](bug-reports.md)), a record of what was deleted (ids and when only, and an
+  activity's start time, or its old one when its start time changes, kept 30 days for the
+  phone app; [Changes since a time](changes.md)), webhooks,
   cookies, and
   the server's own
   records (request logs with addresses, login failure counts, monitoring totals);

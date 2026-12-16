@@ -50,6 +50,7 @@ apple-health
 weather-and-air-quality
 webhooks
 push-notifications
+post-run-stretch
 bug-reports
 strava-webhook
 ```

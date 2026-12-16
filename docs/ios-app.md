@@ -49,7 +49,12 @@ pull ([Changes since a time](changes.md));
 ([Samples](push-notifications.md#samples)); and each kind of
 notification on its own, with when each was last sent (`notify_run_shoes`, ... and
 `run_shoes_notified_at`, ... on `GET /users/me` and `PATCH /users/me/preferences`:
-[Turning them on](push-notifications.md#turning-them-on)).
+[Turning them on](push-notifications.md#turning-them-on)); and the
+[post-run stretch](post-run-stretch.md): `stretch` in a run's `missing` (the app drops values
+it doesn't know, so a run missing only its stretch shows in its "needs doing" without a reason
+until it learns this one), the `terminator.run.stretch` reminder (no actions: shown as a plain
+notification) and its preferences (`stretch_reminders`, `stretch_window_h`,
+`run_stretch_notified_at`).
 
 How the app reads answers matters as much as the paths:
 

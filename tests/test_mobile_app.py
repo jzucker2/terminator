@@ -557,7 +557,8 @@ async def test_activities_and_renaming(client, account, fake):
     assert first["id"] == str(garmin) and first["strava_id"] == 3
     assert first["attribution"] == "Garmin Forerunner 265"  # Garmin's, wherever it's shown
     assert first["generic_name"] is True and first["gear_id"] == "g1"
-    assert first["missing"] == ["shoes", "name"]  # Strava's primary shoes (the default), its name
+    # Strava's primary shoes (the default), its name, no post-run stretch after it.
+    assert first["missing"] == ["shoes", "name", "stretch"]
     rest = _decoded(await client.get(f"{API}/activities?limit=2&offset=2", headers=headers), PAGE)
     assert [a["strava_id"] for a in rest["items"]] == [1]
 
@@ -1017,11 +1018,19 @@ async def test_a_new_runs_two_notifications_and_their_actions(
     fake.activities = [make_activity(3, **garmin)]
     run = _new(account, 3, **garmin)
 
-    (shoes_category, shoes), (rename_category, rename) = _payloads(fake_apns)
+    # The test queue runs the stretch reminder at once (it's scheduled for later).
+    (shoes_category, shoes), (rename_category, rename), (stretch_category, stretch) = _payloads(
+        fake_apns
+    )
     assert (shoes_category, rename_category) == ("terminator.run.shoes", "terminator.run.rename")
     for payload in (shoes, rename):
         assert payload["activity_id"] == str(run) and payload["rename_on_strava"] is True
-        assert payload["missing"] == ["shoes", "name"]
+        assert payload["missing"] == ["shoes", "name", "stretch"]
+    # The post-run stretch reminder: no actions, what's missing, the app's payload version.
+    assert stretch_category == "terminator.run.stretch"
+    assert stretch["event"] == "activity.stretch" and stretch["activity_id"] == str(run)
+    assert stretch["missing"] == ["shoes", "name", "stretch"]
+    assert not {"shoes", "presets", "rename"} & set(stretch)
     assert [(s["id"], s["current"]) for s in shoes["shoes"]] == [("g1", True), ("g2", False)]
     assert rename["rename"] is True
 
@@ -1086,8 +1095,9 @@ async def test_without_write_permission_actions_stay_here(
     headers = await _opted_in(client)
     fake.activities = [make_activity(3, name="Morning Run")]
     _new(account, 3, name="Morning Run")
-    ((category, rename),) = _payloads(fake_apns)
+    (category, rename), (stretch_category, _) = _payloads(fake_apns)
     assert category == "terminator.run.rename" and rename["rename_on_strava"] is False
+    assert stretch_category == "terminator.run.stretch"
     r = await client.post(
         f"{API}/activities/{rename['activity_id']}/rename",
         json={"name": "Easy", "strava": rename["rename_on_strava"]},
