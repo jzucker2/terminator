@@ -304,6 +304,10 @@ def _refused(code: str) -> HTTPException:
 # How the API reports each push.resend_refusal.
 RESEND_REFUSALS = {
     "sport": (status.HTTP_422_UNPROCESSABLE_CONTENT, "Its sport type gets no notifications."),
+    "no_presets": (
+        status.HTTP_409_CONFLICT,
+        "Nothing to offer: you have no name presets for its sport type.",
+    ),
     "off": (status.HTTP_503_SERVICE_UNAVAILABLE, "This server isn't sending notifications."),
     "no_device": (status.HTTP_409_CONFLICT, "None of your phones can get notifications."),
 }
@@ -321,7 +325,8 @@ async def notify_again(
 
     While one for it is pending, that one is returned (`already_queued`). 422 for a sport that
     gets none (runs, workouts and yoga do), 503 while this server can't send notifications,
-    409 without a phone that has a push token."""
+    409 without a phone that has a push token, or for a workout whose sport type has no name
+    presets (nothing to offer)."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")

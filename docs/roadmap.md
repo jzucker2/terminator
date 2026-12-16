@@ -99,6 +99,18 @@ Server work that features on the app's roadmap wait for.
 
 ### Notifications
 
+- [ ] **A post-run stretch reminder**: after a run, remind the user to do their post-run
+  stretch, and count it as missing until they do: a new `missing` value (`stretch`) on runs
+  with no stretch workout after them (a workout renamed with, or named like, a stretch preset
+  such as the default "Post Run Stretch", within some hours of the run's end), so Home's "Needs
+  doing" and `?missing=` show it. A per-user switch, on by default, turns the reminder and the
+  `missing` value off (like the per-kind switches, `notify_*`). To decide: which preset
+  counts (one the user picks, or any named "stretch"), the window, and whether the reminder is
+  its own notification (a `terminator.run.stretch` category) sent a while after the run, which
+  would be a delayed job (ask first: nothing else runs on a clock besides the worker's
+  maintenance). A new `missing` value has to be decoded by the iOS app first (its
+  `ActivityGap`), so it needs the app changed before or with it; `push.gaps` and
+  `activities.missing_clause` change together.
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.

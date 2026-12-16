@@ -1,6 +1,8 @@
 """Looking up missing weather and air quality (without Strava), and the admin Jobs page and
 API: counts by kind, retrying failed jobs, checking for stuck ones."""
 
+import threading
+import time
 from datetime import timedelta
 
 import fakeredis
@@ -173,6 +175,30 @@ def test_a_pending_lookup_isnt_queued_twice():
     assert enqueue_unless_active(q, "weather-a1", noop) is None  # still queued
     SimpleWorker([q], connection=q.connection).work(burst=True)
     assert enqueue_unless_active(q, "weather-a1", noop) is not None  # finished: again
+
+
+def test_two_requests_at_once_queue_one_job(monkeypatch):
+    """The check and the enqueue are one step: two callers at once (a button pressed twice)
+    can't both find no job and both enqueue; the second gets None."""
+    q = Queue("lookups", connection=fakeredis.FakeRedis(), is_async=True)
+    fetch = Job.fetch
+
+    def slow_fetch(cls, *args, **kwargs):  # widens the gap between the check and the enqueue
+        time.sleep(0.2)
+        return fetch(*args, **kwargs)
+
+    monkeypatch.setattr(Job, "fetch", classmethod(slow_fetch))
+    results: list[object] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(enqueue_unless_active(q, "push-a1", noop)))
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(r is None for r in results) == [False, True]
+    assert q.count == 1
 
 
 def test_a_failed_lookup_runs_again_and_leaves_the_failed_list():

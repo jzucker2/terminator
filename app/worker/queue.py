@@ -83,6 +83,13 @@ def enqueue(
     return queue.enqueue(func, *args, **options)
 
 
+# enqueue_unless_active's lock on a job id, held only while it checks and enqueues (a few Redis
+# calls); a second caller waits up to LOCK_WAIT_S for it.
+UNLESS_ACTIVE_LOCK = "terminator:unless-active:"
+LOCK_TIMEOUT_S = 30
+LOCK_WAIT_S = 10
+
+
 def enqueue_unless_active(
     queue: Queue,
     job_id: str,
@@ -98,30 +105,38 @@ def enqueue_unless_active(
     """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
     and source): asking again while it's pending is a no-op, and once it has finished or failed
-    it runs again, taking the id over (and leaving the failed jobs list)."""
-    try:
-        old = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
-    except NoSuchJobError:
-        old = None
-    if old is not None:
-        if old.get_status() in ACTIVE_STATUSES:
-            return None
-        # Delete the finished or failed one (key and registry entry) rather than overwrite it:
-        # RQ keeps an existing key's expiry, so the new job would vanish when the old result
-        # expired, perhaps before it ran.
-        old.delete()
-    return enqueue(
-        queue,
-        func,
-        *args,
-        user_id=user_id,
-        job_id=job_id,
-        rate_limit=rate_limit,
-        retry=retry,
-        after=after,
-        timeout=timeout,
-        at=at,
+    it runs again, taking the id over (and leaving the failed jobs list).
+
+    The check and the enqueue happen under a short Redis lock on the id, so two requests at
+    once (a button pressed twice) can't both find none and both enqueue: the second waits, then
+    finds the first's job."""
+    lock = queue.connection.lock(
+        f"{UNLESS_ACTIVE_LOCK}{job_id}", timeout=LOCK_TIMEOUT_S, blocking_timeout=LOCK_WAIT_S
     )
+    with lock:
+        try:
+            old = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+        except NoSuchJobError:
+            old = None
+        if old is not None:
+            if old.get_status() in ACTIVE_STATUSES:
+                return None
+            # Delete the finished or failed one (key and registry entry) rather than overwrite
+            # it: RQ keeps an existing key's expiry, so the new job would vanish when the old
+            # result expired, perhaps before it ran.
+            old.delete()
+        return enqueue(
+            queue,
+            func,
+            *args,
+            user_id=user_id,
+            job_id=job_id,
+            rate_limit=rate_limit,
+            retry=retry,
+            after=after,
+            timeout=timeout,
+            at=at,
+        )
 
 
 @dataclass(frozen=True)

@@ -1669,3 +1669,19 @@ async def test_no_button_while_the_server_cant_send(client, queue):
     _setup()
     run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
     assert "Send notification" not in (await client.get(f"/activities/{run}")).text  # no APNs
+
+
+async def test_a_workout_without_presets_has_nothing_to_send_again(
+    client, auth_headers, fake_apns, queue
+):
+    """Refused at once (409, with why), rather than a job ending `not_eligible` (#68)."""
+    _setup()
+    workout = _add(_user_id(), 1, START, sport_type="WeightTraining", name="Lifting")
+    r = await client.post(f"{API}/activities/{workout}/notify", headers=auth_headers)
+    assert r.status_code == 409 and "presets" in r.json()["detail"]
+    # The default presets are for Workout: one of those is offered them.
+    other = _add(_user_id(), 2, START, sport_type="Workout", name="Lifting")
+    assert (
+        await client.post(f"{API}/activities/{other}/notify", headers=auth_headers)
+    ).status_code == (202)
+    assert [b["aps"]["category"] for b in fake_apns.bodies()] == ["terminator.workout"]

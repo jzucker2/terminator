@@ -200,10 +200,13 @@ that activity, and it counts as the last one sent of each kind. Unlike a new act
   whatever kinds the user turned off.
 
 It still needs APNs set up and the superusers' switch on (`503` otherwise), a sport that gets
-notifications (`422` for others), and a phone with a push token (`409`). It answers `202` with
+notifications (`422` for others), a phone with a push token (`409`), and for a workout, name
+presets for its sport type (`409`: nothing to offer). It answers `202` with
 a job (`GET /jobs/{job_id}`: `sent`, or why not, as for a new activity's); while one for the
 activity is pending, that one comes back (`already_queued`). It uses the activity's collapse
-ids, so it replaces that activity's notification on the phone if one is still showing.
+ids, so it replaces that activity's notification on the phone if one is still showing. It goes
+to every phone of the user, not only the one asking. A run linked without Strava's write
+permission gets its name notification only (no shoes to offer), and the job still ends `sent`.
 
 ### Payload versions per phone
 

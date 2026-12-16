@@ -398,10 +398,15 @@ async def anewest(
 
 async def resend_refusal(session: AsyncSession, user: User, activity: StravaActivity) -> str | None:
     """Why this activity's notifications can't be sent again now (`POST /activities/{id}/notify`,
-    the activity page's button), or None: `sport` (its sport gets none), `off` (APNs isn't set
-    up, or a superuser turned notifications off), `no_device` (no phone with a push token)."""
-    if sport_for(activity.sport_type) is None:
+    the activity page's button), or None: `sport` (its sport gets none), `no_presets` (a
+    workout whose sport type has no name presets: nothing to offer, as `build` would find),
+    `off` (APNs isn't set up, or a superuser turned notifications off), `no_device` (no phone
+    with a push token)."""
+    sport = sport_for(activity.sport_type)
+    if sport is None:
         return "sport"
+    if sport is Sport.workout and not presets.for_sport(user, activity.sport_type):
+        return "no_presets"
     if not await aenabled(session):
         return "off"
     query = select(Device.id).where(Device.user_id == user.id, col(Device.push_token).is_not(None))

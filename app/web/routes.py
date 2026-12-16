@@ -224,6 +224,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "notify_queued": ("ok", "Notification on its way to your phones."),
     "notify_pending": ("ok", "That notification is already on its way."),
     "notify_sport": ("error", "This sport gets no notifications."),
+    "notify_no_presets": (
+        "error",
+        "Nothing to offer: you have no name presets for this sport type (Settings).",
+    ),
     "notify_off": ("error", "This server isn't sending notifications right now."),
     "notify_no_device": (
         "error",

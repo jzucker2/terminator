@@ -128,7 +128,8 @@ Three services do the work, and each keeps a different part of it:
   renews a 90-second heartbeat every 30 seconds, and every minute, busy or idle, it looks for
   jobs whose heartbeat has expired (their worker died).
 - **Redis** (`redis`): **holds** the jobs: the queue, each job's status and result, the "one
-  sync per user" claims, the `RateLimit` slots, jobs scheduled for later, and when the next
+  sync per user" claims, short locks that make queueing a job with a fixed id (an
+  activity's follow-ups) one step, so two requests at once queue it once, the `RateLimit` slots, jobs scheduled for later, and when the next
   backfill details job may start and how many each day has (losing these only means the next
   backfill starts now, with the day's count from zero). It saves to disk (`--appendonly yes`, on
   the `redisdata` volume), so it survives restarts.
