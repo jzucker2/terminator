@@ -260,19 +260,22 @@ def build(
     *,
     can_write: bool,
     sample: bool = False,
+    asked: bool = False,
 ) -> list[Notification] | str:
     """The notifications for a new activity (a run's shoes and name come in one each), or why
     there's none: `not_eligible` (a sport without them, or nothing to offer), `off` (the owner
     turned off every kind it would get), `nothing_missing` (and the owner wants them only then).
     A `sample` (`send_sample`) offers everything, as with `notify_always`, whatever kinds are
-    on, and says it's a sample."""
+    on, and says it's a sample. One the owner `asked` for again (`POST /activities/{id}/notify`)
+    offers everything too, whatever kinds are on, as a real one."""
     sport = sport_for(activity.sport_type)
     if sport is None:
         return "not_eligible"
-    if not sample and not wants_sport(user, sport):
+    chosen = sample or asked  # this activity's, asked for: every kind
+    if not chosen and not wants_sport(user, sport):
         return "off"
     gaps = missing(session, user, activity)
-    everything = user.notify_always or sample
+    everything = user.notify_always or chosen
     if not gaps and not everything:
         return "nothing_missing"
     wanted = set(gaps) if not everything else set(Missing)
@@ -294,7 +297,7 @@ def build(
         offers.append((Category.yoga, {"rename": True}))
     if not offers:
         return "not_eligible"  # nothing to pick from (no presets; no shoes to offer)
-    if not sample:
+    if not chosen:
         offers = [(c, o) for c, o in offers if wants(user, c)]
         if not offers:
             return "off"  # what it would get, the owner turned off (a run's shoes, say)
@@ -393,6 +396,25 @@ async def anewest(
     return (await session.exec(_newest_query(user_id, kind))).first()
 
 
+async def resend_refusal(session: AsyncSession, user: User, activity: StravaActivity) -> str | None:
+    """Why this activity's notifications can't be sent again now (`POST /activities/{id}/notify`,
+    the activity page's button), or None: `sport` (its sport gets none), `no_presets` (a
+    workout whose sport type has no name presets: nothing to offer, as `build` would find),
+    `off` (APNs isn't set up, or a superuser turned notifications off), `no_device` (no phone
+    with a push token)."""
+    sport = sport_for(activity.sport_type)
+    if sport is None:
+        return "sport"
+    if sport is Sport.workout and not presets.for_sport(user, activity.sport_type):
+        return "no_presets"
+    if not await aenabled(session):
+        return "off"
+    query = select(Device.id).where(Device.user_id == user.id, col(Device.push_token).is_not(None))
+    if (await session.exec(query)).first() is None:
+        return "no_device"
+    return None
+
+
 def hello_payload() -> dict[str, Any]:
     return {
         "aps": {
@@ -488,10 +510,19 @@ def deliver(
 
 
 def notify_new_activity(
-    session: Session, redis: Redis, activity_id: uuid.UUID, now: datetime | None = None
+    session: Session,
+    redis: Redis,
+    activity_id: uuid.UUID,
+    now: datetime | None = None,
+    *,
+    asked: bool = False,
 ) -> str:
     """The follow-up job's work: check everything again (it may have changed since it was
-    queued), build the notification and send it. Returns the result counted for it."""
+    queued), build the notification and send it. Returns the result counted for it.
+
+    `asked`: the owner asked for this activity's notifications again (`resend_refusal`): any
+    age, without `notify_new_activities`, everything its sport gets whatever kinds are on. It
+    still needs APNs and the superusers' switch, an active owner and a phone."""
     if not enabled(session):
         return "off"
     activity = session.get(StravaActivity, activity_id)
@@ -500,13 +531,17 @@ def notify_new_activity(
     user = session.get(User, activity.user_id)
     if user is None or not user.is_active:
         return "inactive"
-    if not user.notify_new_activities:
+    if not asked and not user.notify_new_activities:
         return "off"
-    if not conditions.recent(activity, now or server_time.now()):
+    if not asked and not conditions.recent(activity, now or server_time.now()):
         return "not_eligible"
     account = session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id)).first()
     built = build(
-        session, user, activity, can_write=account is not None and strava.can_write(account)
+        session,
+        user,
+        activity,
+        can_write=account is not None and strava.can_write(account),
+        asked=asked,
     )
     if isinstance(built, str):
         return built

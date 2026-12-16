@@ -188,6 +188,26 @@ for a new one, and sends them to this phone:
 Without a `kind` (or without a body), it's the plain test notification. Samples share the test
 notification's job, so a sample and a test can't both be waiting for the same phone.
 
+### Sending an activity's notifications again
+
+`POST /activities/{id}/notify` (and **Send notification** on an activity's page in the web
+app) sends one activity's notifications to all of the user's phones again, as a new
+activity's, not a sample: no "Sample: " and no `sample` in the payload, so its buttons change
+that activity, and it counts as the last one sent of each kind. Unlike a new activity's:
+
+- it works for an activity of any age, and without `notify_new_activities` on;
+- everything its sport gets is offered, as with `notify_always`, even if nothing is missing,
+  whatever kinds the user turned off.
+
+It still needs APNs set up and the superusers' switch on (`503` otherwise), a sport that gets
+notifications (`422` for others), a phone with a push token (`409`), and for a workout, name
+presets for its sport type (`409`: nothing to offer). It answers `202` with
+a job (`GET /jobs/{job_id}`: `sent`, or why not, as for a new activity's); while one for the
+activity is pending, that one comes back (`already_queued`). It uses the activity's collapse
+ids, so it replaces that activity's notification on the phone if one is still showing. It goes
+to every phone of the user, not only the one asking. A run linked without Strava's write
+permission gets its name notification only (no shoes to offer), and the job still ends `sent`.
+
 ### Payload versions per phone
 
 The app can say which payload version it reads: `push_payload_version` in the device at
@@ -320,7 +340,9 @@ together, queued when a sync or a Strava webhook
 event stores the activity. One from a sync waits for the activity's [full details](full-details.md)
 job, however that ends, because the details name the device (Garmin's attribution). When it
 runs it checks everything again: the switch, the user's choices, what's missing. At most 4 run
-at once across all users.
+at once across all users. One the user asked for again ([above](#sending-an-activitys-notifications-again))
+is a job of its own (`push-again-<activity id>`), under the same limit and retries, so a new
+activity's job still waiting for its details doesn't hold it up.
 
 | What happens | Result | What then |
 | --- | --- | --- |

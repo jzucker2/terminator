@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -6,7 +7,7 @@ from functools import lru_cache
 from typing import Any
 
 from redis import Redis
-from redis.exceptions import WatchError
+from redis.exceptions import LockError, LockNotOwnedError, WatchError
 from rq import Queue, RateLimit, Retry
 from rq.exceptions import NoSuchJobError
 from rq.job import Dependency, Job, JobStatus
@@ -83,6 +84,15 @@ def enqueue(
     return queue.enqueue(func, *args, **options)
 
 
+# enqueue_unless_active's lock on a job id, held only while it checks and enqueues (a few Redis
+# calls, normally milliseconds). Its lease (LOCK_TIMEOUT_S) is long, so a slow Redis doesn't
+# outlive it; a second caller waits up to LOCK_WAIT_S, longer than the lease, so one left by a
+# process that died holding it is waited out rather than failing the next caller.
+UNLESS_ACTIVE_LOCK = "terminator:unless-active:"
+LOCK_TIMEOUT_S = 30
+LOCK_WAIT_S = 35
+
+
 def enqueue_unless_active(
     queue: Queue,
     job_id: str,
@@ -98,7 +108,50 @@ def enqueue_unless_active(
     """Enqueue `func` under a fixed `job_id`, unless a job with that id is still queued,
     waiting or running (then None). For work keyed by what it's about (one lookup per activity
     and source): asking again while it's pending is a no-op, and once it has finished or failed
-    it runs again, taking the id over (and leaving the failed jobs list)."""
+    it runs again, taking the id over (and leaving the failed jobs list).
+
+    The check and the enqueue happen under a short Redis lock on the id, so two requests at
+    once (a button pressed twice) can't both find none and both enqueue: the second waits, then
+    finds the first's job. (Only a Redis slower than the lock's lease, LOCK_TIMEOUT_S, could
+    let a second one in; what the first did stands.)"""
+    lock = queue.connection.lock(
+        f"{UNLESS_ACTIVE_LOCK}{job_id}", timeout=LOCK_TIMEOUT_S, blocking_timeout=LOCK_WAIT_S
+    )
+    if not lock.acquire():
+        raise LockError(f"Couldn't lock {job_id} to queue it")
+    try:
+        return _enqueue_unless_active(
+            queue,
+            job_id,
+            func,
+            *args,
+            user_id=user_id,
+            rate_limit=rate_limit,
+            retry=retry,
+            after=after,
+            timeout=timeout,
+            at=at,
+        )
+    finally:
+        # If the lease ran out first (Redis took over LOCK_TIMEOUT_S), what was done stands and
+        # the lock is already gone.
+        with contextlib.suppress(LockNotOwnedError):
+            lock.release()
+
+
+def _enqueue_unless_active(
+    queue: Queue,
+    job_id: str,
+    func: Callable[..., Any],
+    *args: Any,
+    user_id: uuid.UUID | str | None,
+    rate_limit: RateLimit | None,
+    retry: Retry | None,
+    after: list[str] | None,
+    timeout: int | None,
+    at: datetime | None,
+) -> Job | None:
+    """enqueue_unless_active's work, under its lock."""
     try:
         old = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
     except NoSuchJobError:
@@ -106,9 +159,9 @@ def enqueue_unless_active(
     if old is not None:
         if old.get_status() in ACTIVE_STATUSES:
             return None
-        # Delete the finished or failed one (key and registry entry) rather than overwrite it:
-        # RQ keeps an existing key's expiry, so the new job would vanish when the old result
-        # expired, perhaps before it ran.
+        # Delete the finished or failed one (key and registry entry) rather than overwrite
+        # it: RQ keeps an existing key's expiry, so the new job would vanish when the old
+        # result expired, perhaps before it ran.
         old.delete()
     return enqueue(
         queue,

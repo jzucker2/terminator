@@ -1570,3 +1570,118 @@ async def test_a_relink_while_sending_writes_no_time(auth_headers, fake_apns, qu
             s, fakeredis.FakeRedis(), _user_id(), devices, built, "test", note_for=account_id
         )
     assert _sent_times() == dict.fromkeys(KINDS)
+
+
+# --- Sending an activity's notifications again (POST /activities/{id}/notify) -------------------
+
+
+async def test_an_activitys_notifications_sent_again(client, auth_headers, fake_apns, queue):
+    """Any age, with notifications for new activities off and its kinds off: everything its
+    sport gets, as a real one (no "Sample:"), and it counts as the last of each kind."""
+    _setup(opted_in=False)
+    _kinds(run_shoes=False, run_rename=False)
+    old = _add(
+        _user_id(), 1, NOW - timedelta(days=30), sport_type="Run", name="Tempo", gear_id="g2"
+    )
+    r = await client.post(f"{API}/activities/{old}/notify", headers=auth_headers)
+    assert r.status_code == 202, r.text
+    assert r.json()["already_queued"] is False
+    shoes, rename = fake_apns.bodies()  # nothing missing, both offered
+    assert (shoes["aps"]["category"], rename["aps"]["category"]) == (SHOES, RENAME)
+    for body in (shoes, rename):
+        assert body["terminator"]["activity_id"] == str(old)
+        assert "sample" not in body["terminator"]
+        assert not body["aps"]["alert"]["title"].startswith(push.SAMPLE_TITLE)
+    assert [rq.headers["apns-collapse-id"] for rq in fake_apns.requests] == [
+        f"{old}:shoes",
+        f"{old}:rename",
+    ]
+    job = (await client.get(f"{API}/jobs/{r.json()['job_id']}", headers=auth_headers)).json()
+    assert job["result"] == "sent"
+    assert _sent_times()["run_shoes"] == NOW and _sent_times()["run_rename"] == NOW
+    assert _count(queue, "sent") == 1
+
+
+async def test_sending_again_is_refused_when_it_cant_go(client, auth_headers, fake_apns, queue):
+    _setup()
+    creds = {"email": "other@example.com", "password": "otherpass123"}
+    await client.post(f"{API}/auth/register", json=creds)
+    r = await client.post(
+        f"{API}/auth/login", data={"username": creds["email"], "password": creds["password"]}
+    )
+    other_headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    ride = _add(_user_id(), 1, START, sport_type="Ride", name="Morning Ride")
+    run = _add(_user_id(), 2, START, sport_type="Run", name="Morning Run")
+    url = f"{API}/activities/{{}}/notify"
+    assert (await client.post(url.format(ride), headers=auth_headers)).status_code == 422
+    assert (await client.post(url.format(run), headers=other_headers)).status_code == 404
+    with sync_session() as s:
+        s.merge(ServerSetting(key=server_settings.PUSH, value=False))
+        s.commit()
+    assert (await client.post(url.format(run), headers=auth_headers)).status_code == 503
+    with sync_session() as s:
+        s.merge(ServerSetting(key=server_settings.PUSH, value=True))
+        for device in s.exec(select(Device)):
+            device.push_token = None
+            s.add(device)
+        s.commit()
+    r = await client.post(url.format(run), headers=auth_headers)
+    assert r.status_code == 409 and "phones" in r.json()["detail"]
+    assert fake_apns.requests == []
+
+
+async def test_a_job_sent_again_still_checks_when_it_runs(auth_headers, fake_apns, queue):
+    """Checked again when the job runs: a deactivated owner gets nothing."""
+    _setup()
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        user.is_active = False
+        s.add(user)
+        s.commit()
+    assert followups.send_push(str(run), True) == "inactive"
+    assert fake_apns.requests == []
+
+
+async def test_the_activity_pages_button(client, fake_apns, queue):
+    await signup(client)
+    _setup(opted_in=False)
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    ride = _add(_user_id(), 2, START, sport_type="Ride", name="Morning Ride")
+    page = (await client.get(f"/activities/{run}")).text
+    assert f'action="/activities/{run}/notify"' in page and "Send notification" in page
+    assert "Send notification" not in (await client.get(f"/activities/{ride}")).text
+
+    r = await client.post(f"/activities/{run}/notify", data={"csrf": csrf(client)})
+    assert r.status_code == 303
+    assert r.headers["location"] == f"/activities/{run}?msg=notify_queued"
+    assert len(fake_apns.requests) == 2
+
+    r = await client.post(f"/activities/{ride}/notify", data={"csrf": csrf(client)})
+    assert r.headers["location"] == f"/activities/{ride}?msg=notify_sport"
+    # Without CSRF: refused, nothing sent.
+    r = await client.post(f"/activities/{run}/notify")
+    assert r.status_code in (400, 403) and len(fake_apns.requests) == 2
+
+
+async def test_no_button_while_the_server_cant_send(client, queue):
+    await signup(client)
+    _setup()
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    assert "Send notification" not in (await client.get(f"/activities/{run}")).text  # no APNs
+
+
+async def test_a_workout_without_presets_has_nothing_to_send_again(
+    client, auth_headers, fake_apns, queue
+):
+    """Refused at once (409, with why), rather than a job ending `not_eligible` (#68)."""
+    _setup()
+    workout = _add(_user_id(), 1, START, sport_type="WeightTraining", name="Lifting")
+    r = await client.post(f"{API}/activities/{workout}/notify", headers=auth_headers)
+    assert r.status_code == 409 and "presets" in r.json()["detail"]
+    # The default presets are for Workout: one of those is offered them.
+    other = _add(_user_id(), 2, START, sport_type="Workout", name="Lifting")
+    assert (
+        await client.post(f"{API}/activities/{other}/notify", headers=auth_headers)
+    ).status_code == (202)
+    assert [b["aps"]["category"] for b in fake_apns.bodies()] == ["terminator.workout"]

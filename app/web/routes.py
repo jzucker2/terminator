@@ -221,6 +221,18 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "notifications_saved": ("ok", "Notifications saved."),
     "trickle_saved": ("ok", "Nightly full details saved."),
     "lookups_queued": ("ok", "Looking up missing weather and air quality in the background."),
+    "notify_queued": ("ok", "Notification on its way to your phones."),
+    "notify_pending": ("ok", "That notification is already on its way."),
+    "notify_sport": ("error", "This sport gets no notifications."),
+    "notify_no_presets": (
+        "error",
+        "Nothing to offer: you have no name presets for this sport type (Settings).",
+    ),
+    "notify_off": ("error", "This server isn't sending notifications right now."),
+    "notify_no_device": (
+        "error",
+        "None of your phones can get notifications: log in on the phone app with them allowed.",
+    ),
     "lookups_running": ("ok", "Missing weather and air quality are already being looked up."),
     "jobs_retried": ("ok", "Failed jobs queued again."),
     "details_retried_some": (
@@ -930,7 +942,25 @@ async def activity_page(
         linked=await _account(session, user) is not None,
         details_pending=await run_in_threadpool(followups.details_pending, queue, activity.id),
         details_outdated=activity.details_fetched_at is not None and strava.needs_details(activity),
+        # "Send notification": for a sport that gets them, while the server sends them.
+        can_notify=push.sport_for(activity.sport_type) is not None and await push.aenabled(session),
     )
+
+
+@router.post("/activities/{activity_id}/notify", dependencies=[CSRFChecked])
+async def notify_again(
+    session: SessionDep, user: WebUser, queue: QueueDep, activity_id: uuid.UUID
+) -> Response:
+    """Send the activity's notifications to the user's phones again (as the API's
+    POST /activities/{id}/notify)."""
+    activity = await activities.get_activity(session, user.id, activity_id)
+    if activity is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+    page = f"/activities/{activity.id}"
+    if refusal := await push.resend_refusal(session, user, activity):
+        return redirect(page, f"notify_{refusal}")
+    job = await run_in_threadpool(followups.queue_push_again, queue, activity.id, user.id)
+    return redirect(page, "notify_queued" if job.created else "notify_pending")
 
 
 @router.post("/activities/{activity_id}/details", dependencies=[CSRFChecked])

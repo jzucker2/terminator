@@ -602,13 +602,14 @@ def send_webhook(webhook_id: str, event: str, delivery_id: str, activity_id: str
     return _counted("webhook", run)
 
 
-def send_push(activity_id: str) -> str:
-    """A new activity's notification to its owner's phones (push.notify_new_activity)."""
+def send_push(activity_id: str, asked: bool = False) -> str:
+    """A new activity's notification to its owner's phones (push.notify_new_activity), or with
+    `asked` one its owner asked for again (`queue_push_again`)."""
     redis: Redis = get_queue().connection
 
     def run() -> str:
         with sync_session() as session:
-            return push.notify_new_activity(session, redis, uuid.UUID(activity_id))
+            return push.notify_new_activity(session, redis, uuid.UUID(activity_id), asked=asked)
 
     return _counted("push", run)
 
@@ -652,6 +653,32 @@ def queue_push(
         after=after,
     )
     return job is not None
+
+
+def push_again_job_id(activity_id: uuid.UUID) -> str:
+    return f"push-again-{activity_id}"
+
+
+def queue_push_again(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) -> Enqueued:
+    """Queue an activity's notifications again, as its owner asked (`push.resend_refusal`
+    first), unless that's still pending: its own job id, so a new activity's job waiting for
+    its details doesn't swallow it, and asking twice sends once."""
+    job_id = push_again_job_id(activity_id)
+    created = (
+        enqueue_unless_active(
+            queue,
+            job_id,
+            send_push,
+            str(activity_id),
+            True,
+            user_id=user_id,
+            rate_limit=PUSH_LIMIT,
+            retry=PUSH_RETRY,
+        )
+        is not None
+    )
+    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    return Enqueued(job.id, job.get_status().value, created=created)
 
 
 def push_test_job_id(device_id: uuid.UUID) -> str:

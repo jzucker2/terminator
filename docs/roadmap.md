@@ -25,6 +25,8 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **Home from the server**: `GET /home?tz=` for the Home tab (0.52.0), in place of or
   beside what it works out from its cache: to decide with the app. Worth it for a widget, or
   for Home to show what the server counts (activities beyond the app's cache).
+- [ ] **Sending an activity's notifications again** from its detail screen:
+  `POST /activities/{id}/notify` (0.53.0).
 - [ ] **A sample's buttons as dry runs**: `?dry_run=true` on the rename and edit its buttons
   send, showing what they would have done (0.51.0,
   [#66](https://github.com/jzucker2/terminator/issues/66)).
@@ -97,6 +99,18 @@ Server work that features on the app's roadmap wait for.
 
 ### Notifications
 
+- [ ] **A post-run stretch reminder**: after a run, remind the user to do their post-run
+  stretch, and count it as missing until they do: a new `missing` value (`stretch`) on runs
+  with no stretch workout after them (a workout renamed with, or named like, a stretch preset
+  such as the default "Post Run Stretch", within some hours of the run's end), so Home's "Needs
+  doing" and `?missing=` show it. A per-user switch, on by default, turns the reminder and the
+  `missing` value off (like the per-kind switches, `notify_*`). To decide: which preset
+  counts (one the user picks, or any named "stretch"), the window, and whether the reminder is
+  its own notification (a `terminator.run.stretch` category) sent a while after the run, which
+  would be a delayed job (ask first: nothing else runs on a clock besides the worker's
+  maintenance). A new `missing` value has to be decoded by the iOS app first (its
+  `ActivityGap`), so it needs the app changed before or with it; `push.gaps` and
+  `activities.missing_clause` change together.
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
@@ -166,6 +180,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Sending an activity's notifications again** (0.53.0): `POST /activities/{id}/notify` and
+  **Send notification** on its page in the web app, for an activity of any age, everything its
+  sport gets offered, as a real one
+  ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)).
 - [x] **A Home summary in one request** (0.52.0): `GET /home` with today's steps (and the goal
   and the week's), this week's totals and activities, what needs doing (the last 7 days),
   Strava's freshness, current injuries and the rotation, in the phone's time zone (`tz`)
