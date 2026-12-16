@@ -79,7 +79,9 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     - `terminator_details_fetches_total{result}`: full details jobs. `fetched`,
       `had_details`, `gone` (Strava no longer has it), `inactive`, `not_linked`, `revoked`,
       `rate_limited` (Strava refused: details jobs pause for 15 minutes), `paused` (waited
-      out such a pause) or `error`.
+      out such a pause), `deferred` (one with a start time found Strava's own count of the
+      day's reads within `STRAVA_DETAILS_READ_MARGIN` of its limit, and moved to after
+      midnight UTC without asking; since 0.58.0) or `error`.
     - `terminator_gear_fetches_total{result}`: gear jobs (one bike or pair of shoes fetched
       from Strava after a Strava webhook event, after an edit moved an activity between
       gear, or when asked for with "Refresh gear" or `POST /gear/refresh`; since 0.39.0). `fetched`, `gone` (Strava no longer has it), `inactive`,

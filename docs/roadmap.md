@@ -152,15 +152,18 @@ Loose ends of features that are done.
   look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
   a real key), which would need an age limit of its own (see
   [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)).
-- [ ] **Strava's real quota for full details**: read what's really left of Strava's quota
-  (`X-ReadRateLimit-Usage`) rather than trusting our own count, and keep some of each day's
-  start times for people's own backfills (see [Full details](full-details.md)).
 - [ ] **Testing a real Redis restart**: the failure-mode tests use fakeredis; a test against
   a real Redis that restarts (with and without its persistence) would check what
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
 
 ## Done
 
+- [x] **Strava's real quota for full details** (0.58.0): details jobs with a start time check
+  Strava's own count of the day's reads (from its answers' headers, whoever made the call)
+  and wait for midnight UTC when it's within `STRAVA_DETAILS_READ_MARGIN` (150) of the limit,
+  and the nightly trickle takes at most `STRAVA_DETAILS_TRICKLE_PERCENT` (67) of each day's
+  start times, within its own UTC day, so the rest is kept for people's own backfills. See
+  [Full details](full-details.md).
 - [x] **The database tests in parallel** (0.57.0): pytest-xdist with a Postgres per worker (a
   database per worker on `TEST_DATABASE_URL`), one worker per CPU up to 8. Locally the
   database tests take 1 minute instead of 3 (1¼ instead of 4 with coverage), and `make test`

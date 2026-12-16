@@ -212,6 +212,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Strava's read quota is shared by every user, so anything that queues many of them goes
   through `reserve_slots` (`at=`, scheduled jobs): 20 s apart, at most
   `STRAVA_DETAILS_PER_DAY` a UTC day, no more than two days ahead; never queue many at once.
+  Such a job (`spaced`) checks Strava's own count of the day's reads first
+  (`strava_reads_low`, `STRAVA_DETAILS_READ_MARGIN`) and, near the limit, moves to after
+  midnight UTC under its other id (`details_job_ids`: the two take turns), so anything asking
+  whether an activity's details job is pending checks both ids. The trickle books only within
+  its UTC day and its share (`trickle_per_day`), since start times are handed out in order.
   Backfills are also capped (`BACKFILL_MAX`) and chosen from the database (never Strava). A
   rate-limited answer sets `DETAILS_PAUSE_KEY`, and details jobs don't call Strava while it's
   set. `retry_failed` re-spaces failed details jobs the same way (`_respace_details`), and

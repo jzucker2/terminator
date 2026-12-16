@@ -271,7 +271,7 @@ def _respace_details(queue: Queue, failed: list[Job]) -> int:
     slots = followups.reserve_slots(queue.connection, len(failed)) if failed else []
     requeued, unused = 0, []
     for job, t in zip(failed, slots, strict=False):
-        activity_id, only_missing = job.args
+        activity_id, only_missing = job.args[:2]  # an older release's have no `spaced`
         owner = job.meta.get("user_id")
         if followups.queue_details(
             queue,
@@ -279,6 +279,7 @@ def _respace_details(queue: Queue, failed: list[Job]) -> int:
             uuid.UUID(owner) if owner else None,
             only_missing=only_missing,
             at=datetime.fromtimestamp(t, UTC),
+            job_id=job.id,
         ):
             requeued += 1
         else:

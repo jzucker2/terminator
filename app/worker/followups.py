@@ -38,7 +38,6 @@ brings an activity whose gear needs fetching, after an edit moves an activity be
 leave most of Strava's rate limit to syncs.
 """
 
-import time
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -59,7 +58,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import Device, StravaActivity, User
 from app.models.device import SampleKind
-from app.services import apns, conditions, push, server_settings, strava, webhooks
+from app.services import apns, conditions, push, server_settings, strava, strava_metrics, webhooks
 from app.worker.queue import (
     ACTIVE_STATUSES,
     Enqueued,
@@ -164,14 +163,31 @@ def pause_details(redis: Redis) -> None:
     redis.set(DETAILS_PAUSE_KEY, "1", ex=DETAILS_PAUSE_S)
 
 
-def fetch_details(activity_id: str, only_missing: bool = True) -> str:
+def strava_reads_low(redis: Redis, now: datetime | None = None) -> bool:
+    """Whether Strava's own count of today's reads (UTC), as of its last answer to anyone, is
+    within STRAVA_DETAILS_READ_MARGIN of its daily read limit. False until Strava has answered
+    today (strava_metrics.rate_limits reads an earlier day's use as 0). Raises RedisError if
+    Redis can't be read."""
+    margin = get_settings().strava_details_read_margin
+    for limit in strava_metrics.rate_limits(redis, now):
+        if limit.scope == "read" and limit.window == "daily":
+            return limit.used >= limit.limit - margin
+    return False
+
+
+def fetch_details(activity_id: str, only_missing: bool = True, spaced: bool = False) -> str:
     """Fetch and store an activity's full details (strava.fetch_details). Raises, so RQ
-    retries it, when Strava's rate limit is used up or Strava can't be asked."""
+    retries it, when Strava's rate limit is used up or Strava can't be asked. A job that took
+    a start time (`spaced`: backfills, the trickle, details-job, retried ones) first checks
+    Strava's daily reads (strava_reads_low), and when they're nearly used up moves to a start
+    time after midnight UTC instead of asking (`deferred`)."""
     redis: Redis = get_queue().connection
 
     def run() -> str:
         if redis.exists(DETAILS_PAUSE_KEY):
             raise DetailsPausedError("Strava's rate limit was used up a moment ago")
+        if spaced and strava_reads_low(redis):
+            return _defer_details(uuid.UUID(activity_id), only_missing)
         with sync_session() as session:
             try:
                 return strava.fetch_details(
@@ -250,6 +266,51 @@ def details_job_id(activity_id: uuid.UUID) -> str:
     return f"details-{activity_id}"
 
 
+def details_job_ids(activity_id: uuid.UUID) -> tuple[str, str]:
+    """Both ids an activity's details job can have: its usual one, and the one a job moves to
+    when it waits for Strava's daily reads (_defer_details). The two take turns, so a running
+    job can queue its successor; anything asking whether one is pending checks both."""
+    usual = details_job_id(activity_id)
+    return usual, f"{usual}-later"
+
+
+def next_midnight(now: datetime | None = None) -> datetime:
+    """The next midnight UTC, when Strava's daily limits start again."""
+    day = (now or server_time.now()).astimezone(UTC).date()
+    return datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC)
+
+
+def _defer_details(activity_id: uuid.UUID, only_missing: bool) -> str:
+    """Strava's daily reads are nearly used up: queue this details job again under its other
+    id, at a start time after midnight UTC (from reserve_slots, so it's spaced and counted
+    like any other), and return `deferred`. If none is free up to the horizon, raise
+    DetailsPausedError, so RQ tries again later (DETAILS_RETRY)."""
+    queue = get_queue()
+    current = get_current_job()
+    usual, later = details_job_ids(activity_id)
+    job_id = usual if current is not None and current.id == later else later
+    owner = current.meta.get("user_id") if current is not None else None
+    slots = reserve_slots(queue.connection, 1, not_before=next_midnight().timestamp())
+    if not slots:
+        raise DetailsPausedError("Strava's daily reads are nearly used up, and no start is free")
+    job = enqueue_unless_active(
+        queue,
+        job_id,
+        fetch_details,
+        str(activity_id),
+        only_missing,
+        True,
+        user_id=owner,
+        rate_limit=DETAILS_LIMIT,
+        retry=DETAILS_RETRY,
+        at=datetime.fromtimestamp(slots[0], UTC),
+    )
+    if job is None:  # one is pending under that id already (queued meanwhile): it stands
+        release_slots(queue.connection, slots)
+    log.info("strava.details_deferred", activity_id=str(activity_id))
+    return "deferred"
+
+
 def queue_details(
     queue: Queue,
     activity_id: uuid.UUID,
@@ -257,15 +318,23 @@ def queue_details(
     *,
     only_missing: bool = True,
     at: datetime | None = None,
+    job_id: str | None = None,
 ) -> bool:
-    """Queue an activity's details job (one id per activity, skipped while one is pending),
-    now or at `at`. Returns whether it was queued."""
+    """Queue an activity's details job (skipped while one is pending under either of its ids),
+    now or at `at`; one with a start time (`at`) checks Strava's daily reads when it runs
+    (fetch_details' `spaced`). `job_id` (one of details_job_ids) takes over a failed job's id.
+    Returns whether it was queued."""
+    usual, later = details_job_ids(activity_id)
+    job_id = job_id or usual
+    if active_ids(queue, [i for i in (usual, later) if i != job_id]):
+        return False
     job = enqueue_unless_active(
         queue,
-        details_job_id(activity_id),
+        job_id,
         fetch_details,
         str(activity_id),
         only_missing,
+        at is not None,
         user_id=user_id,
         rate_limit=DETAILS_LIMIT,
         retry=DETAILS_RETRY,
@@ -284,10 +353,9 @@ def request_details(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) ->
     details), unless one is pending; either way, that job. It takes a start time like a
     backfill's (raises NoDetailsSlotError if none is left), so asking for many one by one
     can't use up Strava's limits either. The caller checks ownership."""
-    job_id = details_job_id(activity_id)
     connection, serializer = queue.connection, queue.serializer
-    if active_ids(queue, [job_id]):
-        job = Job.fetch(job_id, connection=connection, serializer=serializer)
+    if pending := active_ids(queue, list(details_job_ids(activity_id))):
+        job = Job.fetch(min(pending), connection=connection, serializer=serializer)
         return Enqueued(job.id, job.get_status().value, created=False)
     slots = reserve_slots(connection, 1)
     if not slots:
@@ -296,7 +364,10 @@ def request_details(queue: Queue, activity_id: uuid.UUID, user_id: uuid.UUID) ->
     created = queue_details(queue, activity_id, user_id, only_missing=False, at=at)
     if not created:  # one was queued meanwhile (a double submit): that one stands
         release_slots(connection, slots)
-    job = Job.fetch(job_id, connection=connection, serializer=serializer)
+    pending = active_ids(queue, list(details_job_ids(activity_id)))
+    job = Job.fetch(
+        min(pending or {details_job_id(activity_id)}), connection=connection, serializer=serializer
+    )
     return Enqueued(job.id, job.get_status().value, created=created)
 
 
@@ -307,9 +378,10 @@ class DetailsPending:
 
 def details_pending(queue: Queue, activity_id: uuid.UUID) -> DetailsPending | None:
     """The activity's details job, if one is pending, and when it's due if it's scheduled."""
-    job_id = details_job_id(activity_id)
-    if not active_ids(queue, [job_id]):
+    pending = active_ids(queue, list(details_job_ids(activity_id)))
+    if not pending:
         return None
+    job_id = min(pending)
     try:
         registry = ScheduledJobRegistry(queue=queue)  # type: ignore[no-untyped-call]
         at = registry.get_scheduled_time(job_id)
@@ -322,23 +394,39 @@ def _day(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).date().isoformat()
 
 
-def reserve_slots(redis: Redis, count: int, now: float | None = None) -> list[float]:
+def reserve_slots(
+    redis: Redis,
+    count: int,
+    now: float | None = None,
+    *,
+    not_before: float | None = None,
+    per_day: int | None = None,
+    today_only: bool = False,
+) -> list[float]:
     """Reserve up to `count` start times (Unix times) for details jobs: DETAILS_SPACING_S
-    apart and after any already given out (to anyone), now at the earliest, at most
-    STRAVA_DETAILS_PER_DAY in a UTC day (a full day's go to the next midnight), and none more
-    than DETAILS_HORIZON_S ahead. Returns them, oldest first: fewer than `count`, or none,
-    when the horizon is reached."""
-    per_day = get_settings().strava_details_per_day
+    apart and after any already given out (to anyone), now (or `not_before`) at the earliest,
+    at most STRAVA_DETAILS_PER_DAY in a UTC day (a full day's go to the next midnight), and
+    none more than DETAILS_HORIZON_S ahead (with `today_only`, none after today, UTC). A smaller
+    `per_day` (the trickle's share) stops where a day's count, everyone's included, reaches
+    it. Returns them, oldest first: fewer than `count`, or none, when the horizon is reached."""
+    if per_day is None:
+        per_day = get_settings().strava_details_per_day
     for _ in range(10):
         with redis.pipeline() as pipe:
             try:
                 pipe.watch(DETAILS_NEXT_KEY, DETAILS_PER_DAY_KEY)  # type: ignore[no-untyped-call]
-                current = time.time() if now is None else now
+                current = server_time.now().timestamp() if now is None else now
+                limit = current + DETAILS_HORIZON_S
+                if today_only:
+                    tomorrow = next_midnight(datetime.fromtimestamp(current, UTC)).timestamp()
+                    limit = min(limit, tomorrow)
                 held = pipe.get(DETAILS_NEXT_KEY)
-                t = max(current, float(held or 0))
+                t = max(current, float(held or 0), not_before or 0)
                 used: dict[str, int] = {}
                 slots: list[float] = []
                 while len(slots) < count:
+                    if t > limit or (today_only and t >= limit):
+                        break
                     day = _day(t)
                     if day not in used:
                         used[day] = int(pipe.hget(DETAILS_PER_DAY_KEY, day) or 0)
@@ -346,8 +434,6 @@ def reserve_slots(redis: Redis, count: int, now: float | None = None) -> list[fl
                         midnight = datetime.fromisoformat(day).replace(tzinfo=UTC)
                         t = (midnight + timedelta(days=1)).timestamp()
                         continue
-                    if t > current + DETAILS_HORIZON_S:
-                        break
                     slots.append(t)
                     used[day] += 1
                     t += DETAILS_SPACING_S
@@ -416,9 +502,12 @@ def _backfill(
     in_turn: bool,
     by: str,
     progress: Progress | None = None,
+    per_day: int | None = None,
+    today_only: bool = False,
 ) -> dict[str, int]:
     """Queue details jobs for up to `count` activities without full details, chosen from
-    the database, spaced out by reserve_slots. `by` (backfill, trickle) labels its counts."""
+    the database, spaced out by reserve_slots (with its `per_day` and `today_only`). `by`
+    (backfill, trickle) labels its counts."""
     queue = get_queue()
     progress = progress or Progress()
     user_id = str(owner_id) if owner_id else None
@@ -429,13 +518,17 @@ def _backfill(
             page = strava.missing_details(
                 session, owner_id, limit=BACKFILL_PAGE, offset=offset, in_turn=in_turn
             )
-            pending = active_ids(queue, [details_job_id(a) for a, _ in page])
-            chosen += [(a, u) for a, u in page if details_job_id(a) not in pending]
+            pending = active_ids(queue, [i for a, _ in page for i in details_job_ids(a)])
+            chosen += [(a, u) for a, u in page if not pending.intersection(details_job_ids(a))]
             if len(page) < BACKFILL_PAGE:
                 break
             offset += BACKFILL_PAGE
     chosen = chosen[:count]
-    slots = reserve_slots(queue.connection, len(chosen)) if chosen else []
+    slots = (
+        reserve_slots(queue.connection, len(chosen), per_day=per_day, today_only=today_only)
+        if chosen
+        else []
+    )
     # Fewer slots than chosen: the days up to DETAILS_HORIZON_S are booked.
     booked = len(chosen) - len(slots)
     queued, unused, done = 0, [], 0
@@ -471,9 +564,19 @@ def _backfill(
 # server's TIMEZONE, the first worker maintenance run (every minute, idle or busy) queues one
 # `trickle_details` job a day; a Redis key per local date makes sure it's only once, however
 # many workers there are. It takes users in turn, at most TRICKLE_MAX activities, and its jobs
-# keep to the same spacing, STRAVA_DETAILS_PER_DAY and horizon as any backfill.
+# keep to the same spacing as any backfill, within its share of STRAVA_DETAILS_PER_DAY
+# (trickle_per_day) and the UTC day it runs in: start times are handed out one after another,
+# so booking later days would put people's own backfills behind it; the rest of the day is
+# theirs, and what doesn't fit is left for the next night.
 TRICKLE_HOUR = 3
 TRICKLE_MAX = 1000
+
+
+def trickle_per_day() -> int:
+    """How much of a day's STRAVA_DETAILS_PER_DAY the trickle may take, everyone's start times
+    included: STRAVA_DETAILS_TRICKLE_PERCENT of it, rounded down."""
+    settings = get_settings()
+    return settings.strava_details_per_day * settings.strava_details_trickle_percent // 100
 
 
 def trickle_key(day: str) -> str:
@@ -544,7 +647,9 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
     retry queues the rest. If it can't give it back (the worker killed, Redis down just then),
     that night queues fewer, never more."""
     with sync_session() as session:
-        per_night = min(server_settings.details_per_night(session), TRICKLE_MAX)
+        # Never more than its share of the day: the rest would never find a start time, and
+        # count as no_slot (an alert) every night.
+        per_night = min(server_settings.details_per_night(session), TRICKLE_MAX, trickle_per_day())
     if per_night <= 0:
         return {"queued": 0, "no_slot": 0}
     if day is None:
@@ -556,7 +661,15 @@ def trickle_details(day: str | None = None) -> dict[str, int]:
         return {"queued": 0, "no_slot": 0}
     progress = Progress()
     try:
-        return _backfill(None, claim, in_turn=True, by="trickle", progress=progress)
+        return _backfill(
+            None,
+            claim,
+            in_turn=True,
+            by="trickle",
+            progress=progress,
+            per_day=trickle_per_day(),
+            today_only=True,
+        )
     finally:
         # After an error while queueing a job, that one counts as used too: it may have been
         # stored before the error (as _backfill keeps its start time), and a retry mustn't

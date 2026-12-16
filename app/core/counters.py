@@ -207,6 +207,7 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
         "revoked",
         "rate_limited",
         "paused",
+        "deferred",
         "error",
     ),
     "gear": (
