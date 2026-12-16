@@ -181,6 +181,8 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
             "start_date",
             postgresql_where=text("unlisted_at IS NOT NULL"),
         ),
+        # What changed since a time (GET /changes).
+        Index("ix_strava_activities_changed", "user_id", "updated_at"),
     )
 
     user_id: uuid.UUID = Field(

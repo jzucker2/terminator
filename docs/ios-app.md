@@ -41,7 +41,8 @@ The server has more the app doesn't use yet: adding a measurement by hand
 (`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `POST /activities/{id}/notify` to send an activity's notifications again
 ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again));
 `POST /bug-reports` to send its bug report to the server's superusers, with a `client_id`
-([Bug reports](bug-reports.md));
+([Bug reports](bug-reports.md)); `GET /changes?since=` to pull only what changed since its last
+pull ([Changes since a time](changes.md));
 `GET /home?tz=` for its Home tab in one request ([Home](api.md#home));
 `?dry_run=true` on
 `POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons

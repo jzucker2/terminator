@@ -33,14 +33,14 @@ several replicas behind a load balancer, or several uvicorn workers), each scrap
 of them, and the numbers each counts in its own process jump between their totals:
 `http_requests_total` and the request durations, `terminator_auth_logins_total`,
 `terminator_auth_signups_total`, `terminator_auth_logouts_everywhere_total`,
-`terminator_apple_health_samples_total` and `terminator_bug_reports_total`, and `process_*`
-and `python_*`. Then these need changing before they can be trusted:
+`terminator_apple_health_samples_total`, `terminator_bug_reports_total` and
+`terminator_changes_requests_total`, and `process_*` and `python_*`. Then these need changing before they can be trusted:
 
 - the alerts `TerminatorServerErrors`, `TerminatorLoginRateLimited`,
   `TerminatorSignupRateLimited`, `TerminatorBugReportReceived` and
   `TerminatorStravaWebhookRefused`;
-- the dashboard's panels "Requests by status", "Logins", "Sign-ups", "Apple Health samples"
-  and "Bug reports"
+- the dashboard's panels "Requests by status", "Logins", "Sign-ups", "Apple Health samples",
+  "Bug reports" and "Changes since a time"
   (API row), and the
   refused requests in "Strava webhook events" (Jobs row).
 

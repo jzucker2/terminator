@@ -1,0 +1,76 @@
+# Changes since a time
+
+The [phone app](ios-app.md) keeps a copy of your data and syncs it with the server. Pulling
+everything each time (the newest 600 activities, 500 measurements, a year of daily totals, all
+gear and injuries) is slow on a phone connection and mostly sends what it already has.
+**`GET /changes?since=<cursor>`** answers with only what changed since its last pull.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /changes?since=` | What changed since `since` (the last answer's `cursor`) |
+
+## The answer
+
+```json
+{"cursor": "eyJ2IjoxLCJ0IjoiMjAyNi0xMi0xOFQwODozMDowMCswMDowMCIsImIiOiIuLi4ifQ",
+ "reset": false,
+ "refetch_activities": false,
+ "activities": [{"id": "...", "name": "Morning Run", "missing": ["shoes"], "...": "..."}],
+ "measurements": [],
+ "days": [{"day": "2026-12-18", "steps": 4200, "...": "..."}],
+ "gear": null,
+ "injuries": null,
+ "deleted": {"activities": ["..."], "measurements": [], "days": []}}
+```
+
+- `activities`, `measurements` and `days`: those that changed since the cursor, each as
+  `GET /activities`, `GET /apple-health/measurements` and `GET /apple-health/daily` give them (a
+  day whole, every total it has). Store them by id: they replace what you have.
+- `deleted`: the ids of activities and measurements, and the days, deleted since. Some may
+  never have reached you; drop what you have of them. **Apply `deleted` first**, then the rest:
+  a day deleted and sent again since is in both.
+- `gear` and `injuries`: the whole list, as `GET /gear` and `GET /injuries` give it, if
+  anything in it changed since; otherwise `null`. Replace yours with it: what isn't in it was
+  deleted. (An injury's check-ins come as before, `GET /injuries/{id}`, for those whose latest
+  check-in changed.)
+- `cursor`: keep it, once everything here is stored, and send it as `since` next time. It's
+  opaque: don't read anything into it.
+
+Something that changed in the few minutes before the last answer may come again (the server
+looks back a little before the cursor, so a change that was being saved at that moment isn't
+missed). Storing by id makes that harmless.
+
+### Starting again (`reset`)
+
+`reset: true` means the answer has nothing else in it: pull everything the usual way
+(`GET /activities` and the rest), then keep this answer's `cursor`. It was taken before that
+pull, so nothing changed in between is missed. It happens:
+
+- without `since`: the first sync, or after logging in again;
+- with a cursor over 30 days old (deletions older than that aren't kept), or one that isn't
+  this server's (another server, a newer cursor format);
+- when more than 1,000 activities, measurements, days or deletions of one kind changed since
+  (a full Strava sync rewrites every activity, unlinking Strava deletes them all).
+
+### Activities' `missing` (`refetch_activities`)
+
+An activity's `missing` (shoes, name, preset) depends on more than the activity: on your name
+presets and which gear is your default. When either changed since the cursor, every activity's
+`missing` may have, so `refetch_activities: true`: pull activities again the usual way (the
+rest of the answer still applies).
+
+## How long deletions are kept
+
+The server records each deletion of an activity, a measurement or a day of totals, whatever
+deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
+and when, never what it was. The database records them itself (triggers on the tables), so a
+new way of deleting can't forget to. They're kept **30 days** and then cleared by the worker's
+maintenance, at most once an hour ([jobs](jobs.md)); a cursor older than that gets `reset`.
+They're deleted with your account. The [privacy page](privacy.md) says so.
+
+## Metrics
+
+`terminator_changes_requests_total{result}` counts answers (`changes`, `reset`),
+`terminator_deletions_kept` is how many deletion records there are, and
+`terminator_deletions_purged_total` how many the worker has cleared. See
+[Metrics](metrics.md).

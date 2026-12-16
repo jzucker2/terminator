@@ -171,6 +171,14 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   limit). Counted by the API as uploads arrive, every result from 0. Counts only: never a
   value, a kind or a user. A run of `refused` means something is sending in a shape the app
   doesn't take (see [Apple Health](apple-health.md)).
+- `terminator_changes_requests_total{result}`: `GET /changes` answers, by result: `changes`
+  (what changed since the app's cursor) or `reset` (no cursor, one over 30 days old, or too
+  much changed: the app pulls everything). Counted by the API, each from 0. A phone that keeps
+  getting `reset` pulls everything each time, as before. `terminator_deletions_kept`: deletion
+  records kept for it (30 days of deletions), counted at each scrape; and
+  `terminator_deletions_purged_total` (`component="worker"`): those the worker cleared once
+  over 30 days old. If `terminator_deletions_kept` only grows past 30 days of deletions, the
+  worker isn't clearing them (see [Changes since a time](changes.md)).
 - `terminator_bug_reports_total{result}`: bug reports the phone app sent (`POST /bug-reports`),
   by result: `stored` (new), `duplicate` (sent again with a `client_id` already stored: nothing
   new), `rate_limited` (over a user's 10 a day) or `full` (the user has 20 stored already).
