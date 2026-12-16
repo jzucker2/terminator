@@ -84,7 +84,7 @@ app) is what shapes how they're fetched:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `STRAVA_DETAILS_PER_DAY` | `300` | At most this many details jobs with a start time start in a UTC day |
-| `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs ask Strava only while its count of the day's reads is more than this many short of its daily limit; `0` uses all of it |
+| `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs ask Strava only while its count of the day's reads is more than this many short of its daily limit; `0` uses all of it, and one at or above the limit (about 1,000) stops them altogether |
 | `STRAVA_DETAILS_TRICKLE_PERCENT` | `67` | The nightly trickle's share of each day's `STRAVA_DETAILS_PER_DAY` (67: 201 of 300); `0` leaves it none, `100` all of it |
 
 They're environment variables: in `.env` (`.env.example`, or the server one,
@@ -123,6 +123,17 @@ versions existed are version 1.
 - **Strava's count is only as fresh as its last answer.** A details job reads what Strava
   said at its last answer to anyone; with nothing else calling Strava, each details job's own
   answer updates it, so at most one call goes past the margin.
+- **Once one waits for midnight, the rest of the day's do too.** Start times are handed out
+  one after another, and a job that moves past midnight UTC takes the next one after it. So
+  every details job booked after that, a person's own backfill or details request included,
+  also starts after midnight, even if our own count for the day has room left. That's on
+  purpose: Strava's reads for the day are nearly gone anyway.
+- **A margin as big as Strava's limit stops them.** If `STRAVA_DETAILS_READ_MARGIN` is at or
+  above Strava's daily read limit (about 1,000 for most apps), Strava's count is always within
+  it, so every details job with a start time waits for midnight, every day, and none ever
+  asks Strava. `TerminatorDetailsWaitingForStrava` then fires every day. New activities'
+  details and the button's own fetch still work. Keep the margin well below the limit (the
+  default, 150, leaves 850).
 - **A revoked athlete is chosen again.** An athlete who took back the app's access on Strava
   stays linked here unless the [Strava webhook](strava-webhook.md)
   tells us (it unlinks them). Until then, backfills keep choosing their activities. Each job
