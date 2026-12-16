@@ -85,6 +85,7 @@ from app.services import (
     api_keys,
     apns,
     apple_health,
+    bug_reports,
     client_config,
     conditions,
     config_view,
@@ -180,6 +181,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "user_updated": ("ok", "User updated."),
     "user_logged_out": ("ok", "That user's logins have all ended."),
     "invite_withdrawn": ("ok", "Invite withdrawn."),
+    "bug_report_deleted": ("ok", "Bug report deleted."),
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "details_fetched": ("ok", "Got its full details from Strava."),
@@ -3245,6 +3247,39 @@ async def admin_create_invite(
     response = await _admin_page(request, session, user, queue, new_code=code, new_note=invite.note)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@router.get("/admin/bug-reports")
+async def admin_bug_reports(request: Request, session: SessionDep, user: WebSuperuser) -> Response:
+    """Bug reports from the phone app, newest first."""
+    return render(
+        request,
+        "admin_bug_reports.html",
+        user,
+        reports=await bug_reports.list_reports(session),
+        max_stored=bug_reports.MAX_STORED,
+    )
+
+
+@router.get("/admin/bug-reports/{report_id}")
+async def admin_bug_report(
+    request: Request, session: SessionDep, user: WebSuperuser, report_id: uuid.UUID
+) -> Response:
+    report = await bug_reports.get(session, report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bug report not found")
+    response = render(request, "admin_bug_report.html", user, report=report)
+    response.headers["Cache-Control"] = "no-store"  # someone's logs
+    return response
+
+
+@router.post("/admin/bug-reports/{report_id}/delete", dependencies=[CSRFChecked])
+async def admin_delete_bug_report(
+    session: SessionDep, user: WebSuperuser, report_id: uuid.UUID
+) -> Response:
+    if not await bug_reports.delete(session, report_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bug report not found")
+    return redirect("/admin/bug-reports", "bug_report_deleted")
 
 
 @router.post("/admin/invites/{invite_id}/delete", dependencies=[CSRFChecked])

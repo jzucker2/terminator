@@ -11,11 +11,14 @@ The page is written from what the app does, and shows only what applies to the s
 - what's kept: the account, what comes from Strava, weather and air quality (named only when
   the server has them configured), injuries and their check-ins (health information: only for
   the user, never sent anywhere, webhooks included), body measurements and daily totals (steps, ...) from Apple Health or
-  added by hand (health information too, kept the same way), phone app devices, webhooks,
+  added by hand (health information too, kept the same way), phone app devices, bug reports
+  sent from the phone app (kept for superusers until they delete one or the account goes;
+  [Bug reports](bug-reports.md)), webhooks,
   cookies, and
   the server's own
   records (request logs with addresses, login failure counts, monitoring totals);
-- who sees it: only the user, plus what superusers see in Admin and whoever runs the server;
+- who sees it: only the user, plus what superusers see in Admin (bug reports included) and
+  whoever runs the server;
 - what's sent elsewhere: Strava, the National Weather Service and AirNow (each only when
   configured and only for users who turned the lookups on), Apple's push service (named only
   when APNs is set up, for users who turned notifications on: activity, shoe and preset

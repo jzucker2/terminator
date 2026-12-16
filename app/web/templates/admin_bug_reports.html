@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Bug reports · Admin{% endblock %}
+{% block content %}
+<h1>Admin <a class="docs-link" href="{{ docs_url('bug-reports') }}" target="_blank" rel="noopener" title="More about bug reports in the docs (opens in a new tab)">Docs</a></h1>
+{% include "_admin_tabs.html" %}
+
+<section class="card">
+  <h2>Bug reports</h2>
+  <p class="muted">Sent from the phone app: what the user wrote, and the report the app made (versions, settings, the sync state and its recent logs), redacted on the phone. They're kept until you delete them, or the account is deleted; each user can have {{ max_stored }} at once.</p>
+  {% if reports %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Sent</th><th>From</th><th>What happened</th><th>App</th><th class="num">Length</th><th></th></tr></thead>
+    <tbody>
+    {% for r in reports %}
+    <tr>
+      <td class="nowrap"><a href="/admin/bug-reports/{{ r.id }}">{{ r.created_at | local }}</a></td>
+      <td>{{ r.email }}</td>
+      <td>{{ r.summary | truncate(120) if r.summary else "(Not filled in.)" }}</td>
+      <td class="nowrap">{{ r.app_version or "–" }}</td>
+      <td class="num">{{ "{:,}".format(r.size) }}</td>
+      <td class="actions">
+        <form method="post" action="/admin/bug-reports/{{ r.id }}/delete">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+          <button type="submit" class="small danger" data-confirm="Delete this bug report?" data-confirm-detail="It's gone for good." data-confirm-button="Delete">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p>No bug reports.</p>
+  {% endif %}
+</section>
+{% endblock %}

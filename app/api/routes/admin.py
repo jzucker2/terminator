@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.api.deps import QueueDep, SessionDep, SuperUser
 from app.core import auth_events
 from app.models import User
+from app.models.bug_report import AdminBugReport, AdminBugReportDetail
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
 from app.models.job import (
     CleanupResult,
@@ -34,6 +35,7 @@ from app.models.strava import JobAccepted
 from app.models.user import AdminUser, AdminUserUpdate
 from app.services import (
     apns,
+    bug_reports,
     client_config,
     conditions,
     push,
@@ -108,6 +110,32 @@ async def delete_invite(invite_id: uuid.UUID, session: SessionDep, admin: SuperU
     """Withdraw an invite (an unused code stops working)."""
     if not await users.delete_invite(session, invite_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found")
+
+
+@router.get("/bug-reports")
+async def list_bug_reports(session: SessionDep, admin: SuperUser) -> list[AdminBugReport]:
+    """Bug reports from the phone app, newest first, without their text: who sent each, when,
+    its summary and length."""
+    return await bug_reports.list_reports(session)
+
+
+@router.get("/bug-reports/{report_id}")
+async def read_bug_report(
+    report_id: uuid.UUID, session: SessionDep, admin: SuperUser
+) -> AdminBugReportDetail:
+    """A bug report with its text."""
+    report = await bug_reports.get(session, report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bug report not found")
+    return report
+
+
+@router.delete("/bug-reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_bug_report(report_id: uuid.UUID, session: SessionDep, admin: SuperUser) -> None:
+    """Delete a bug report, once read: reports are kept until a superuser deletes them (or the
+    account goes)."""
+    if not await bug_reports.delete(session, report_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bug report not found")
 
 
 @router.get("/conditions")

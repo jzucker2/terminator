@@ -57,6 +57,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /gear/refresh`, `POST /gear/{gear_id}/refresh` | Fetch all your gear, or one item, from Strava again now (202): a gear job each, one Strava call each; gear with one waiting to run isn't asked for twice (one running gets another after it, since it may have asked Strava already). 409 without Strava linked |
 | `GET /rotation` | Your workout rotation: yesterday, today and tomorrow (see [Workout rotation](#workout-rotation)) |
 | `GET/PUT/DELETE /rotation/rules` | The days you rotate through, each with its workouts, and those paused for now; `DELETE` clears them |
+| `POST /bug-reports` | Send a bug report from the phone app, for superusers to read (an optional `client_id` so a retry can't send one twice; see [Bug reports](bug-reports.md)) |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins (an optional `client_id` so a retry can't add one twice), and each one's course beside your activities (see [Injuries](injuries.md)) |
 | `POST /apple-health/samples` | Send samples from Apple Health, with your login or an API key with the `apple_health` scope; a sample sent again replaces itself (see [Apple Health](apple-health.md)) |
 | `GET /apple-health/kinds`, `GET/POST /apple-health/measurements`, `DELETE /apple-health/measurements/{id}` | The kinds of measurement kept, with their units; your measurements, newest first, adding one by hand, deleting one |
@@ -65,6 +66,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job (superusers: anyone's) |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
+| `GET /admin/bug-reports`, `GET/DELETE /admin/bug-reports/{id}` | Superusers: bug reports from the phone app, one with its text, deleting one (see [Bug reports](bug-reports.md)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
 | `GET/PATCH /admin/client-config` `{"health_sync": false}` | Superusers: the phone app's features for everyone (`health_sync`, `background_refresh`, `notification_actions` on by default, `verbose_logging` off); fields left out stay as they are |
 | `GET/PATCH /admin/push` `{"enabled": false}` | Superusers: push notifications for everyone (on by default), and whether APNs is set up (see [Push notifications](push-notifications.md)) |

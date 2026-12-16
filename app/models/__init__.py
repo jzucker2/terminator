@@ -1,6 +1,7 @@
 # Import every table model here so SQLModel.metadata is complete for Alembic.
 from app.models.api_key import ApiKey
 from app.models.apple_health import AppleHealthDaily, AppleHealthMeasurement
+from app.models.bug_report import BugReport
 from app.models.conditions import ActivityAirQuality, ActivityWeather
 from app.models.device import Device
 from app.models.injury import Injury, InjuryCheckIn
@@ -16,6 +17,7 @@ __all__ = [
     "ApiKey",
     "AppleHealthDaily",
     "AppleHealthMeasurement",
+    "BugReport",
     "Device",
     "Injury",
     "InjuryCheckIn",

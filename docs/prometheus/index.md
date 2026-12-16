@@ -32,12 +32,15 @@ target, as in the compose stack. With more than one (Cloud Run with more than on
 several replicas behind a load balancer, or several uvicorn workers), each scrape reaches one
 of them, and the numbers each counts in its own process jump between their totals:
 `http_requests_total` and the request durations, `terminator_auth_logins_total`,
-`terminator_auth_signups_total`, `terminator_auth_logouts_everywhere_total` and
-`terminator_apple_health_samples_total`, and `process_*` and `python_*`. Then these need changing before they can be trusted:
+`terminator_auth_signups_total`, `terminator_auth_logouts_everywhere_total`,
+`terminator_apple_health_samples_total` and `terminator_bug_reports_total`, and `process_*`
+and `python_*`. Then these need changing before they can be trusted:
 
 - the alerts `TerminatorServerErrors`, `TerminatorLoginRateLimited`,
-  `TerminatorSignupRateLimited` and `TerminatorStravaWebhookRefused`;
-- the dashboard's panels "Requests by status", "Logins", "Sign-ups" and "Apple Health samples"
+  `TerminatorSignupRateLimited`, `TerminatorBugReportReceived` and
+  `TerminatorStravaWebhookRefused`;
+- the dashboard's panels "Requests by status", "Logins", "Sign-ups", "Apple Health samples"
+  and "Bug reports"
   (API row), and the
   refused requests in "Strava webhook events" (Jobs row).
 
@@ -64,6 +67,7 @@ The rules come in three groups, one per `component`:
 | api | `TerminatorDown` | Prometheus can't scrape the API (down, or the API key was revoked or expired) |
 | api | `TerminatorServerErrors` | A steady stream of 5xx responses |
 | api | `TerminatorLoginRateLimited` / `TerminatorSignupRateLimited` | The login or sign-up rate limits were hit |
+| api | `TerminatorBugReportReceived` | A bug report arrived from the phone app (info: read it on Admin) |
 | api | `TerminatorStravaWebhookRefused` | The Strava webhook refused requests: a wrong token or another subscription (Strava's, after a change without subscribing again, or someone guessing) |
 | worker | `TerminatorJobsFailing` | Jobs ran out of retries (Admin › Jobs can retry them) |
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |

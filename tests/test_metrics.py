@@ -691,3 +691,46 @@ async def test_apple_health_samples_are_counted_by_result(metrics_app, mclient, 
     # The second upload deletes "a" first, so sending it again stores it anew.
     assert (count("stored"), count("updated"), count("unchanged")) == (3, 0, 0)
     assert (count("deleted"), count("refused")) == (1, 1)
+
+
+async def test_bug_reports_are_counted_by_result(metrics_app, mclient, scrape_headers, monkeypatch):
+    """Every result starts at 0; each report sent adds its result, and the stored gauge is read
+    at each scrape."""
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    for result in ("stored", "duplicate", "rate_limited", "full"):
+        assert f'terminator_bug_reports_total{{component="api",result="{result}"}} 0.0' in body
+    assert 'terminator_bug_reports_stored{component="api"} 0.0' in body
+    import fakeredis
+
+    from app.services import bug_reports
+    from app.worker.queue import get_redis
+
+    redis = fakeredis.FakeRedis()
+    metrics_app.dependency_overrides[get_redis] = lambda: redis
+    await mclient.post(
+        "/api/v1/auth/register", json={"email": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    login = await mclient.post(
+        "/api/v1/auth/login", data={"username": "ada@example.com", "password": "hunter2hunter2"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    url = "/api/v1/bug-reports"
+    monkeypatch.setattr(bug_reports, "MAX_STORED", 2)
+    await mclient.post(url, headers=headers, json={"report": "x", "client_id": "a"})
+    await mclient.post(url, headers=headers, json={"report": "x", "client_id": "a"})
+    await mclient.post(url, headers=headers, json={"report": "x"})
+    await mclient.post(url, headers=headers, json={"report": "x"})  # full
+    monkeypatch.setattr(bug_reports, "PER_DAY", 2)
+    await mclient.post(url, headers=headers, json={"report": "x"})  # over the day's
+
+    def count(result: str) -> float | None:
+        return _sample(metrics_app, "terminator_bug_reports_total", component="api", result=result)
+
+    assert (count("stored"), count("duplicate"), count("full"), count("rate_limited")) == (
+        2,
+        1,
+        1,
+        1,
+    )
+    body = (await mclient.get("/metrics", headers=scrape_headers)).text
+    assert 'terminator_bug_reports_stored{component="api"} 2.0' in body

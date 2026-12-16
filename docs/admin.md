@@ -8,8 +8,9 @@ A superuser is an ordinary user with the `is_superuser` flag set. It allows:
   the nightly syncs, and Strava webhook events for athletes nobody here has linked. Everyone
   else gets `403` for `all_users=true`.
 - Managing [API keys](#api-keys), and owning keys with the `metrics` scope.
-- The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites, and
-  background jobs (see [Jobs](jobs.md)).
+- The Admin page and `/admin` API: accounts (deactivate, log out everywhere), invites,
+  background jobs (see [Jobs](jobs.md)), and bug reports from the phone app (Admin › Bug
+  reports: read and delete them; see [Bug reports](bug-reports.md)).
 - Admin › Settings, which shows how the server is set up (see
   [the server's settings](#the-servers-settings)).
 
