@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import EmailStr, field_validator
-from sqlalchemy import Boolean, Column, Integer, String, false, true
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, false, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -83,8 +83,19 @@ class GearColumn(StrEnum):
     activities = "activities"
     first_used = "first_used"
     last_used = "last_used"
+    active = "active"  # in use: ours if set, else not retired on Strava
     running = "running"
     description = "description"
+
+
+# When a push notification of each kind was last sent (User columns, set by services/push.py):
+# derived from Strava's activities, so unlinking Strava clears them (strava.unlink_and_forget).
+NOTIFIED_AT_COLUMNS = (
+    "run_shoes_notified_at",
+    "run_rename_notified_at",
+    "workout_notified_at",
+    "yoga_notified_at",
+)
 
 
 DEFAULT_GEAR_COLUMNS = (
@@ -172,6 +183,26 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     notify_always: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # With notify_new_activities: each kind of notification on its own (services/push.py), all
+    # on by default: a run's shoes, a run's new name, a workout's preset, yoga's new name.
+    notify_run_shoes: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
+    notify_run_rename: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
+    notify_workout: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
+    notify_yoga: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
+    # When Apple last took a notification of each kind for one of the user's phones (samples
+    # don't count): None until one is.
+    run_shoes_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    run_rename_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    workout_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    yoga_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     # A daily step goal, drawn on the steps chart (Measurements); None: no goal.
     daily_step_goal: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # Steps on the home page (the week's, from Apple Health's daily totals), when there are
@@ -232,6 +263,16 @@ class UserPublic(UserBase):
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
     notify_new_activities: bool  # push notifications to the phone app for new activities
     notify_always: bool  # for every one (true) or only when something's missing (false)
+    # Each kind on its own (with notify_new_activities), and when one was last sent (null:
+    # never): a run's shoes, a run's new name, a workout's preset, yoga's new name.
+    notify_run_shoes: bool
+    notify_run_rename: bool
+    notify_workout: bool
+    notify_yoga: bool
+    run_shoes_notified_at: datetime | None
+    run_rename_notified_at: datetime | None
+    workout_notified_at: datetime | None
+    yoga_notified_at: datetime | None
     daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
     show_steps_on_home: bool  # the week's steps on the GUI's home page, when there are any
     # The GUI's activity list columns, in order (the defaults until changed).
@@ -268,6 +309,12 @@ class Preferences(SQLModel):
     # only when something's missing (the default).
     notify_new_activities: bool | None = None
     notify_always: bool | None = None
+    # Each kind of notification on its own (all on until turned off): a run's shoes, a run's
+    # new name, a workout's preset, yoga's new name.
+    notify_run_shoes: bool | None = None
+    notify_run_rename: bool | None = None
+    notify_workout: bool | None = None
+    notify_yoga: bool | None = None
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
     # The week's steps on the GUI's home page (from Apple Health), when there are any.

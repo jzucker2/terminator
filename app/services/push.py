@@ -9,6 +9,8 @@ A new activity gets a notification when all of these hold:
 - its owner turned on `notify_new_activities` (off by default), and is active;
 - it's recent (FOLLOWUP_MAX_AGE_DAYS: never a full sync's history) and of a sport below;
 - the owner set `notify_always`, or something is missing (`missing`);
+- the owner left that kind on (`notify_run_shoes`, `notify_run_rename`, `notify_workout`,
+  `notify_yoga`: all on by default; `KIND_SWITCHES`);
 - the owner has a device with a push token.
 
 What each sport gets (the category, which the phone app registers with its actions):
@@ -28,10 +30,11 @@ presets go to Apple to reach the phone: that's on the privacy page.
 """
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any, Protocol
 
 import structlog
@@ -45,6 +48,7 @@ from app.core import time as server_time
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
 from app.models.device import SampleKind
 from app.models.strava import garmin_attribution, is_generic_name
+from app.models.user import NOTIFIED_AT_COLUMNS
 from app.services import apns, conditions, devices, presets, server_settings, strava
 from app.services.gear import ACTIVE, DEFAULT, RUNNING
 
@@ -83,6 +87,38 @@ class Missing(StrEnum):
     shoes = "shoes"  # none, or the default ones
     name = "name"  # still the name Strava gave it
     preset = "preset"  # not named with a preset
+
+
+# Each kind of notification's switch (a User column, on by default) and when one was last sent
+# (a User column, set when Apple takes one; samples don't count).
+KIND_SWITCHES = {
+    Category.run_shoes: "notify_run_shoes",
+    Category.run_rename: "notify_run_rename",
+    Category.workout: "notify_workout",
+    Category.yoga: "notify_yoga",
+}
+KIND_SENT = dict(
+    zip(
+        (Category.run_shoes, Category.run_rename, Category.workout, Category.yoga),
+        NOTIFIED_AT_COLUMNS,
+        strict=True,
+    )
+)
+SPORT_CATEGORIES = {
+    Sport.run: (Category.run_shoes, Category.run_rename),
+    Sport.workout: (Category.workout,),
+    Sport.yoga: (Category.yoga,),
+}
+
+
+def wants(user: User, category: Category) -> bool:
+    """Whether the user left this kind of notification on."""
+    return bool(getattr(user, KIND_SWITCHES[category]))
+
+
+def wants_sport(user: User, sport: Sport) -> bool:
+    """Whether any of the sport's kinds is on (a run's: shoes or rename)."""
+    return any(wants(user, c) for c in SPORT_CATEGORIES[sport])
 
 
 def sport_for(sport_type: str | None) -> Sport | None:
@@ -226,12 +262,15 @@ def build(
     sample: bool = False,
 ) -> list[Notification] | str:
     """The notifications for a new activity (a run's shoes and name come in one each), or why
-    there's none: `not_eligible` (a sport without them, or nothing to offer), `nothing_missing`
-    (and the owner wants them only then). A `sample` (`send_sample`) offers everything, as with
-    `notify_always`, and says it's a sample."""
+    there's none: `not_eligible` (a sport without them, or nothing to offer), `off` (the owner
+    turned off every kind it would get), `nothing_missing` (and the owner wants them only then).
+    A `sample` (`send_sample`) offers everything, as with `notify_always`, whatever kinds are
+    on, and says it's a sample."""
     sport = sport_for(activity.sport_type)
     if sport is None:
         return "not_eligible"
+    if not sample and not wants_sport(user, sport):
+        return "off"
     gaps = missing(session, user, activity)
     everything = user.notify_always or sample
     if not gaps and not everything:
@@ -255,6 +294,10 @@ def build(
         offers.append((Category.yoga, {"rename": True}))
     if not offers:
         return "not_eligible"  # nothing to pick from (no presets; no shoes to offer)
+    if not sample:
+        offers = [(c, o) for c, o in offers if wants(user, c)]
+        if not offers:
+            return "off"  # what it would get, the owner turned off (a run's shoes, say)
     built = []
     for category, offer in offers:
         payload = _payload(activity, category, gaps, offer, can_write=can_write)
@@ -396,13 +439,15 @@ def deliver(
     devices: list[Device],
     payload: dict[str, Any],
     collapse_id: str | None,
+    on_sent: Callable[[], None] | None = None,
 ) -> str:
     """Send to each device. Returns the job's result: `auth_failed` as soon as Apple refuses the
     key (no other device is tried: that would make a new provider token on the spot, which
     Apple limits, and retrying won't fix the settings), else `sent` if any device took it,
     else what Apple said (refused before unregistered). Raises ApnsUnavailableError, after
     trying every device, if any couldn't be reached, so the job retries (a device that took
-    it gets it again, replacing it: same collapse id)."""
+    it gets it again, replacing it: same collapse id). `on_sent` is called once, as soon as a
+    device takes it, whatever happens with the rest."""
     answers: list[apns.Result] = []
     unavailable: apns.ApnsUnavailableError | None = None
     with apns.new_client() as client:
@@ -424,6 +469,9 @@ def deliver(
                 continue
             if answer.result is apns.Result.auth_failed:
                 return answer.result.value
+            if answer.result is apns.Result.sent and on_sent is not None:
+                on_sent()
+                on_sent = None
             if answer.result is apns.Result.unregistered:
                 _forget(session, device, token)
             answers.append(answer.result)
@@ -471,7 +519,15 @@ def notify_new_activity(
         log.info("push.held_back", user_id=str(user.id), devices=len(held_back))
     if not devices:
         return "old_app"  # every phone's app reads only an older payload: update the app
-    return _send_each(session, redis, user.id, devices, built, "push.activity_sent")
+    return _send_each(
+        session,
+        redis,
+        user.id,
+        devices,
+        built,
+        "push.activity_sent",
+        note_for=account.id if account is not None else None,
+    )
 
 
 def _send_each(
@@ -481,16 +537,26 @@ def _send_each(
     devices: list[Device],
     built: list[Notification],
     event: str,
+    *,
+    note_for: uuid.UUID | None = None,
 ) -> str:
     """Send each notification (a run's two) to `devices`: one result for the job. Each is tried
     even when one can't be reached (then this raises, and the retry sends both again); Apple
-    refusing the key stops it."""
+    refusing the key stops it. With `note_for` (for a new activity, not a sample: the id of the
+    Strava link it came through), each kind
+    Apple took for any device is noted as the user's last of that kind (`KIND_SENT`), even if
+    another device then couldn't be reached."""
     results: list[str] = []
     unavailable: apns.ApnsUnavailableError | None = None
     for notification in built:
+        noted = (
+            partial(_note_sent, session, user_id, note_for, notification.category)
+            if note_for is not None
+            else None
+        )
         try:
             result = deliver(
-                session, redis, devices, notification.payload, notification.collapse_id
+                session, redis, devices, notification.payload, notification.collapse_id, noted
             )
         except apns.ApnsUnavailableError as e:
             unavailable, result = e, "unavailable"
@@ -510,6 +576,30 @@ def _send_each(
     if unavailable is not None:
         raise unavailable
     return _overall(results)
+
+
+def _note_sent(
+    session: Session, user_id: uuid.UUID, account_id: uuid.UUID, category: Category
+) -> None:
+    """The user's last notification of this kind was sent now (only that column), unless
+    Strava was unlinked meanwhile: unlinking clears these times (`strava.unlink_and_forget`).
+    The account row is locked first, as unlink locks it, so an unlink either waits for this and
+    clears it after, or comes first and this finds no such account (gone, or a new one from a
+    relink since) and writes nothing. The activity itself may be gone (deleted on Strava): it
+    was still sent."""
+    column = KIND_SENT.get(category)
+    if column is None:
+        return
+    linked = session.exec(
+        select(StravaAccount.id)
+        .where(col(StravaAccount.id) == account_id, col(StravaAccount.user_id) == user_id)
+        .with_for_update()
+    ).first()
+    if linked is not None:
+        session.exec(
+            update(User).where(col(User.id) == user_id).values({column: server_time.now()})
+        )
+    session.commit()  # releases the lock
 
 
 def _overall(results: list[str]) -> str:

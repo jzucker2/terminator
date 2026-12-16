@@ -53,6 +53,7 @@ GEAR_COLUMNS: dict[GearColumn, tuple[str, bool]] = {
     G.activities: ("Activities", True),
     G.first_used: ("First used", False),
     G.last_used: ("Last used", False),
+    G.active: ("Active", False),
     G.running: ("Running", False),
     G.description: ("Description", False),
 }

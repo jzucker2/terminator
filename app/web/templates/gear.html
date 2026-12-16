@@ -73,6 +73,7 @@
   {%- elif column == "activities" %}{{ g.activity_count }}
   {%- elif column == "first_used" %}{{ g.first_used_at | local }}
   {%- elif column == "last_used" %}{{ g.last_used_at | local }}
+  {%- elif column == "active" %}{{ "Yes" if g.active else "No" }}{% if g.is_active is none %} <span class="muted">(auto)</span>{% endif %}
   {%- elif column == "running" %}{{ "Yes" if g.running else "No" }}{% if g.is_running is none %} <span class="muted">(auto)</span>{% endif %}
   {%- elif column == "description" %}{{ g.description or "–" }}
   {%- endif %}

@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import encrypt
 from app.models import Device, ServerSetting, StravaAccount, StravaActivity, StravaGear, User
-from app.services import apns, push, server_settings
+from app.services import apns, push, server_settings, strava
 from app.worker import followups
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
@@ -1289,3 +1289,284 @@ async def test_a_sample_run_without_write_permission_still_offers_a_rename(
     assert body["aps"]["category"] == push.Category.run_rename.value
     assert body["terminator"]["rename_on_strava"] is False
     assert body["terminator"]["sample"] is True
+
+
+# --- Each kind on its own, and when one was last sent -------------------------------------------
+
+
+def _kinds(**on: bool) -> None:
+    """Turn the user's kinds on or off (`run_shoes=False`, ...)."""
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        for kind, value in on.items():
+            setattr(user, f"notify_{kind}", value)
+        s.add(user)
+        s.commit()
+
+
+def _sent_times() -> dict[str, object]:
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        return {kind: getattr(user, f"{kind}_notified_at") for kind in KINDS}
+
+
+KINDS = ("run_shoes", "run_rename", "workout", "yoga")
+
+
+def test_every_kind_has_a_switch_and_a_time():
+    sendable = set(push.Category) - {push.Category.test}
+    assert set(push.KIND_SWITCHES) == set(push.KIND_SENT) == sendable
+    assert {c for cs in push.SPORT_CATEGORIES.values() for c in cs} == sendable
+    for category in sendable:
+        assert hasattr(User, push.KIND_SWITCHES[category])
+        assert hasattr(User, push.KIND_SENT[category])
+
+
+@pytest.mark.parametrize(
+    ("off", "sport", "name", "expected"),
+    [
+        ({"run_shoes": False}, "Run", "Morning Run", [RENAME]),
+        ({"run_rename": False}, "Run", "Morning Run", [SHOES]),
+        ({"run_shoes": False, "run_rename": False}, "Run", "Morning Run", "off"),
+        # Only its name missing, and that kind is off: nothing, and why.
+        ({"run_rename": False}, "Run", "Lunch Run", "off"),
+        ({"workout": False}, "Workout", "Something", "off"),
+        ({"yoga": False}, "Yoga", "Yoga", "off"),
+        # Another sport's kinds don't matter.
+        ({"workout": False, "yoga": False}, "Run", "Morning Run", [SHOES, RENAME]),
+    ],
+)
+async def test_each_kind_can_be_turned_off(auth_headers, off, sport, name, expected):
+    _setup()
+    _kinds(**off)
+    gear = {"gear_id": "g2"} if name == "Lunch Run" else {}
+    activity_id = _add(_user_id(), 1, START, sport_type=sport, name=name, **gear)
+    assert _categories(_build(activity_id)) == expected
+
+
+async def test_a_kind_turned_off_isnt_queued_or_sent(auth_headers, fake_apns, queue):
+    _setup()
+    _kinds(workout=False)
+    workout = _new(sport_type="Workout", name="Something")
+    assert fake_apns.requests == []
+    # A job queued before it was turned off is skipped when it runs.
+    assert followups.send_push(str(workout)) == "off"
+    # A run still gets its own.
+    _new(strava_id=2, sport_type="Run", name="Morning Run")
+    assert [b["aps"]["category"] for b in fake_apns.bodies()] == [SHOES, RENAME]
+
+
+async def test_when_each_kind_was_last_sent(auth_headers, fake_apns, in_worker, queue):
+    _setup()
+    assert _sent_times() == dict.fromkeys(KINDS)
+    _new(sport_type="Run", name="Morning Run")
+    assert _sent_times() == {"run_shoes": NOW, "run_rename": NOW, "workout": None, "yoga": None}
+
+    # Only what Apple took: a refused one leaves its time as it was.
+    fake_apns.answers = [(400, "BadDeviceToken")]
+    _new(strava_id=2, sport_type="Yoga", name="Morning Yoga")
+    assert fake_apns.bodies()[-1]["aps"]["category"] == "terminator.yoga"  # it was tried
+    assert _sent_times()["yoga"] is None
+
+
+async def test_samples_ignore_the_kinds_and_dont_count_as_sent(
+    client, auth_headers, fake_apns, queue
+):
+    """A sample shows what each kind looks like, so it's sent even with that kind off, and it
+    isn't the last real one."""
+    _setup(opted_in=False)
+    _kinds(run_shoes=False, run_rename=False)
+    _add(_user_id(), 1, START, sport_type="Run", name="Hills", gear_id="g2")
+    headers = await _device_headers(client)
+    assert (await _sample(client, headers, "run")).status_code == 202
+    assert len(fake_apns.requests) == 2
+    assert _sent_times() == dict.fromkeys(KINDS)
+
+
+async def test_kinds_through_the_api(client, auth_headers):
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert all(me[f"notify_{kind}"] is True for kind in KINDS)  # on until turned off
+    assert all(me[f"{kind}_notified_at"] is None for kind in KINDS)
+    r = await client.patch(
+        f"{API}/users/me/preferences",
+        json={"notify_run_shoes": False, "notify_yoga": False},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
+    assert [me[f"notify_{kind}"] for kind in KINDS] == [False, True, True, False]
+
+
+async def test_kinds_on_the_settings_page(client, queue):
+    await signup(client)
+    page = (await client.get("/settings")).text
+    assert 'name="notify_run_shoes" value="true" checked' in page
+    assert page.count("last sent never") == 4
+    # Not linked with permission to edit on Strava: says why a run's shoes won't come.
+    assert "offered only with permission to edit on Strava" in page
+
+    r = await client.post(
+        "/settings/notifications",
+        data={"notify_new_activities": "true", "notify_run_rename": "true", "csrf": csrf(client)},
+    )
+    assert r.headers["location"] == "/settings?msg=notifications_saved#notifications"
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        assert [getattr(user, f"notify_{kind}") for kind in KINDS] == [False, True, False, False]
+        user.run_rename_notified_at = NOW
+        s.add(user)
+        s.commit()
+    page = (await client.get("/settings")).text
+    assert page.count("last sent never") == 3
+    # Shoes off: nothing to explain.
+    assert "offered only with permission to edit on Strava" not in page
+
+
+async def test_unlinking_strava_forgets_when_they_were_sent(auth_headers, fake_apns, queue):
+    """Derived from Strava's activities, so deleted with them (Strava's API Policy)."""
+    _setup()
+    _new(sport_type="Run", name="Morning Run")
+    assert _sent_times()["run_shoes"] == NOW
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        strava.unlink_and_forget(s, account)
+    assert _sent_times() == dict.fromkeys(KINDS)
+    with sync_session() as s:
+        assert s.get(User, _user_id()).notify_run_shoes is True  # the choices stay
+
+
+def _add_ipad() -> None:
+    with sync_session() as s:
+        s.add(
+            Device(
+                user_id=_user_id(),
+                name="iPad",
+                platform="ios",
+                push_token=OTHER_TOKEN,
+                last_seen_at=NOW,
+            )
+        )
+        s.commit()
+
+
+@pytest.mark.parametrize(
+    ("second", "raises"),
+    [((503, "ServiceUnavailable"), True), ((403, "InvalidProviderToken"), False)],
+)
+async def test_a_kind_taken_by_one_phone_counts_as_sent(
+    auth_headers, fake_apns, queue, second, raises
+):
+    """The phone took it, though the iPad couldn't be reached (the job retries) or Apple then
+    refused the key (the job stops): it was sent, so its time is kept."""
+    _setup()
+    _add_ipad()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    fake_apns.answers = [(200, None), second]
+    if raises:
+        with pytest.raises(apns.ApnsUnavailableError):
+            followups.send_push(str(yoga))
+    else:
+        assert followups.send_push(str(yoga)) == "auth_failed"
+    assert _sent_times()["yoga"] == NOW
+
+
+async def test_a_job_finishing_after_an_unlink_writes_no_time(
+    auth_headers, fake_apns, queue, monkeypatch
+):
+    """A notification sent while Strava was being unlinked: its time isn't written back."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def unlink_then_send(*args, **kwargs):
+        with sync_session() as s:
+            strava.unlink_and_forget(s, s.exec(select(StravaAccount)).one())
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        monkeypatch.setattr(apns, "send", unlink_then_send)
+        account_id = s.exec(select(StravaAccount.id)).one()
+        result = push._send_each(
+            s, fakeredis.FakeRedis(), user.id, devices, built, "test", note_for=account_id
+        )
+    assert result == "sent"
+    assert _sent_times() == dict.fromkeys(KINDS)
+
+
+async def test_a_kind_turned_off_still_shows_whats_missing(client, auth_headers):
+    """Only the notification stops: `missing` (and `?missing=`) still list it (#64)."""
+    _setup()
+    _kinds(run_shoes=False, run_rename=False, workout=False, yoga=False)
+    run = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
+    listed = (await client.get(f"{API}/activities", headers=auth_headers)).json()["items"]
+    assert [(a["id"], a["missing"]) for a in listed] == [(str(run), ["shoes", "name"])]
+    r = await client.get(f"{API}/activities?missing=shoes", headers=auth_headers)
+    assert [a["id"] for a in r.json()["items"]] == [str(run)]
+
+
+async def test_an_activity_deleted_while_sending_still_counts(auth_headers, fake_apns, queue):
+    """Deleted on Strava as its notification went out: Apple took it, so its time is kept."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def delete_then_send(*args, **kwargs):
+        with sync_session() as s:
+            s.delete(s.get(StravaActivity, yoga))
+            s.commit()
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        account_id = s.exec(select(StravaAccount.id)).one()
+    with pytest.MonkeyPatch.context() as mp, sync_session() as s:
+        mp.setattr(apns, "send", delete_then_send)
+        result = push._send_each(
+            s, fakeredis.FakeRedis(), _user_id(), devices, built, "test", note_for=account_id
+        )
+    assert result == "sent"
+    assert _sent_times()["yoga"] == NOW
+
+
+async def test_a_relink_while_sending_writes_no_time(auth_headers, fake_apns, queue):
+    """Unlinked and linked again as it went out: the times were cleared, and stay so."""
+    _setup()
+    yoga = _add(_user_id(), 1, START, sport_type="Yoga", name="Morning Yoga")
+    real = apns.send
+
+    def relink_then_send(*args, **kwargs):
+        with sync_session() as s:
+            old = s.exec(select(StravaAccount)).one()
+            strava.unlink_and_forget(s, old)
+            s.add(
+                StravaAccount(
+                    user_id=_user_id(),
+                    athlete_id=4242,
+                    scope="read",
+                    access_token_enc=encrypt("a"),
+                    refresh_token_enc=encrypt("r"),
+                    expires_at=NOW + timedelta(hours=6),
+                )
+            )
+            s.commit()
+        return real(*args, **kwargs)
+
+    with sync_session() as s:
+        activity = s.get(StravaActivity, yoga)
+        user = s.get(User, _user_id())
+        built = push.build(s, user, activity, can_write=True)
+        devices = push._devices(s, user.id)
+        account_id = s.exec(select(StravaAccount.id)).one()
+    with pytest.MonkeyPatch.context() as mp, sync_session() as s:
+        mp.setattr(apns, "send", relink_then_send)
+        push._send_each(
+            s, fakeredis.FakeRedis(), _user_id(), devices, built, "test", note_for=account_id
+        )
+    assert _sent_times() == dict.fromkeys(KINDS)

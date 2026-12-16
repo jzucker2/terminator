@@ -263,3 +263,73 @@ async def test_gui_edit_without_a_description_keeps_it(linked, fake):
 async def test_gui_edit_without_permission_says_how(linked, fake):
     r = await linked.get(f"/activities/{_activity(2).id}/edit")
     assert "Allow editing" in r.text and "disabled>Save on Strava" in r.text
+
+
+# --- Dry runs (a sample notification's buttons, #66) -------------------------------------------
+
+
+def _strava_calls(fake: FakeStrava) -> list[str]:
+    """Calls a real edit makes: the activity, the update, and its gear fetched again after."""
+    return [c[0] for c in fake.calls if c[0] in ("get_activity", "update_activity", "get_gear")]
+
+
+async def test_a_dry_run_edit_answers_as_it_would_and_changes_nothing(linked, fake):
+    _allow_edits()
+    activity = _activity(2)
+    headers = await _headers(linked)
+    asked = len(_strava_calls(fake))
+    r = await linked.patch(
+        f"{API}/activities/{activity.id}?dry_run=true",
+        headers=headers,
+        json={"gear_id": "g2", "sport_type": "TrailRun", "commute": True},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["gear_id"], body["sport_type"], body["commute"]) == ("g2", "TrailRun", True)
+    assert body["description"] == NOTE
+
+    # Removing gear (allowed), as a dry run: no gear in the answer, the real one kept.
+    _allow_gear_removal()
+    r = await linked.patch(
+        f"{API}/activities/{activity.id}?dry_run=true",
+        headers=headers,
+        json={"remove_gear": True},
+    )
+    assert r.status_code == 200 and r.json()["gear_id"] is None
+
+    after = _activity(2)
+    assert (after.gear_id, after.sport_type, after.commute) == (
+        activity.gear_id,
+        activity.sport_type,
+        activity.commute,
+    )
+    assert len(_strava_calls(fake)) == asked  # Strava never asked, no gear fetched again
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"gear_id": "nope"}, 422),  # not theirs
+        ({"sport_type": "Teleport"}, 422),
+        ({"remove_gear": True}, 403),  # not allowed in Settings
+        ({}, 422),  # nothing to change
+    ],
+)
+async def test_a_dry_run_edit_refuses_as_the_real_one(linked, fake, body, code):
+    _allow_edits()
+    activity = _activity(2)
+    url = f"{API}/activities/{activity.id}"
+    headers = await _headers(linked)
+    real = await linked.patch(url, headers=headers, json=body)
+    dry = await linked.patch(f"{url}?dry_run=true", headers=headers, json=body)
+    assert (real.status_code, real.json()) == (dry.status_code, dry.json())
+    assert dry.status_code == code
+
+
+async def test_a_dry_run_edit_needs_the_write_permission(linked, fake):
+    r = await linked.patch(
+        f"{API}/activities/{_activity(2).id}?dry_run=true",
+        headers=await _headers(linked),
+        json={"commute": True},
+    )
+    assert r.status_code == 403 and "activity:write" in r.json()["detail"]

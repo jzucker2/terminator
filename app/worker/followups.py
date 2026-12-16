@@ -760,8 +760,13 @@ def new_activities(user_id: uuid.UUID, activity_ids: list[uuid.UUID]) -> None:
         outdoors = {a.id for a in rows if conditions.outdoors_and_recent(a, now)}
         # Not for a deactivated user: Strava's limits are shared.
         no_details = {a.id for a in rows if strava.needs_details(a) and user.is_active}
-        # Of a sport that gets one; the job decides whether anything's missing.
-        notified = {a.id for a in rows if notify and push.sport_for(a.sport_type)}
+        # Of a sport that gets one, of a kind the user left on; the job decides whether
+        # anything's missing (and checks the kinds again).
+        notified = {
+            a.id
+            for a in rows
+            if notify and (sport := push.sport_for(a.sport_type)) and push.wants_sport(user, sport)
+        }
     if not recent:
         return
     queue = get_queue()

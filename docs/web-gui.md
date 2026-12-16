@@ -47,7 +47,10 @@ How it works:
   refused, as is one over 255 characters. Name presets are tidied the same way.
   The API does the same: `POST /api/v1/activities/{id}/rename` with
   `{"name": "...", "strava": true}` (`false` for here only), and
-  `GET /api/v1/strava/connect?write=true` for the permission.
+  `GET /api/v1/strava/connect?write=true` for the permission. With `?dry_run=true` (on the
+  edit below too) it checks everything and answers with the activity as it would be, or the
+  same error, without storing anything or calling Strava; the description it shows has the
+  note added to the one stored here.
 - **Editing** an activity (the Edit button on its page) changes its sport type, gear,
   description, and commute and trainer flags on Strava, then stores what Strava returns. Only
   what you changed is sent, and the description gets the same `Updated by terminator` line as a
