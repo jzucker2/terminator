@@ -15,11 +15,6 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
-- [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
-  (0.55.0, [Changes since a time](changes.md),
-  [terminator-iOS#14](https://github.com/jzucker2/terminator-iOS/issues/14)): apply `deleted`,
-  then the rest, keep `cursor`; a full pull on `reset`, and of activities on
-  `refetch_activities`.
 
 ### For the iOS app
 
@@ -127,6 +122,17 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app pulls only what changed** (0.64.0; the app's 0.16.0,
+  [terminator-iOS#31](https://github.com/jzucker2/terminator-iOS/pull/31) for
+  [terminator-iOS#14](https://github.com/jzucker2/terminator-iOS/issues/14),
+  [#84](https://github.com/jzucker2/terminator/issues/84)): each sync asks `GET /changes?since=`
+  with its last cursor rather than pulling everything: deletions first, then what changed, gear
+  and injuries whole when they changed (and each injury's check-ins again), activities again on
+  `refetch_activities`, and everything the usual way on a `reset`. A queued rename or edit of
+  an activity deleted meanwhile gets `404`, and the app drops it. The app contract test syncs
+  as the app does (a reset, then a rename, a deletion and the `404`, a day deleted and sent
+  again, gear, a check-in on an ended injury, and new presets or a new default pair), and
+  [The iOS app](ios-app.md) says what it asks and when.
 - [x] **Webhooks and API keys safe to send again** (0.63.0): `POST /webhooks` and
   `POST /api-keys` take an optional `client_id`, as the phone app's endpoints do, so a request
   sent again after its answer was lost gets the same one back (`200`), with its secret or key
