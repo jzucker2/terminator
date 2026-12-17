@@ -96,7 +96,7 @@ reached, the app keeps what it read last; a `404` (a server older than 0.46.0) c
 read. Its Developer settings and bug reports say where each switch's value came from.
 `tests/test_mobile_app.py` checks the shape.
 
-### The web app's words and icons
+## The web app's words and icons
 
 `GET /labels` (logged in, the same for everyone) lists what the web app calls things and which
 icon it draws, so the app can use the same words without copying them by hand:
@@ -108,7 +108,7 @@ icon it draws, so the app can use the same words without copying them by hand:
   "gear_kinds": [{"kind": "shoe", "label": "Shoes", "icon": "shoe"}],
   "presets": [{"name": "Planks & Abs", "icon": "plank"}],
   "notification_kinds": [
-    {"category": "terminator.run.shoes", "label": "A run's shoes", "switch": "notify_run_shoes"}
+    {"category": "terminator.run.shoes", "label": "A run's shoes", "preference": "notify_run_shoes"}
   ]
 }
 ```
@@ -123,7 +123,7 @@ icon it draws, so the app can use the same words without copying them by hand:
   app keeps its own drawings of them.
 - `presets` are the default name presets' icons; a preset of the user's own has none.
 - `notification_kinds` has every `aps.category` a [payload](push-notifications.md#the-payload)
-  can have, its `label` on Settings and its `switch` among the preferences
+  can have, its `label` on Settings and the `preference` that turns it on or off
   (`PATCH /users/me/preferences`; `null` for the test notification).
 - Measurement and daily total kinds are `GET /apple-health/kinds` and
   `GET /apple-health/daily/kinds` ([Apple Health](apple-health.md)).

@@ -85,7 +85,7 @@ def labels() -> Labels:
         presets=[PresetLabel(name=name, icon=icon) for name, icon in PRESET_ICONS.items()],
         notification_kinds=[
             NotificationKindLabel(
-                category=c, label=push.KIND_LABELS[c], switch=push.KIND_SWITCHES.get(c)
+                category=c, label=push.KIND_LABELS[c], preference=push.KIND_SWITCHES.get(c)
             )
             for c in push.Category
         ],

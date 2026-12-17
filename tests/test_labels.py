@@ -53,12 +53,12 @@ async def test_every_kind_of_notification(client, auth_headers):
     assert kinds["terminator.run.shoes"] == {
         "category": "terminator.run.shoes",
         "label": "A run's shoes",
-        "switch": "notify_run_shoes",
+        "preference": "notify_run_shoes",
     }
-    assert kinds["terminator.run.stretch"]["switch"] == "stretch_reminders"
-    assert kinds["terminator.test"]["switch"] is None  # always sent when asked for
-    for kind in kinds.values():  # each switch is a preference the app can change
-        assert kind["switch"] is None or kind["switch"] in Preferences.model_fields
+    assert kinds["terminator.run.stretch"]["preference"] == "stretch_reminders"
+    assert kinds["terminator.test"]["preference"] is None  # always sent when asked for
+    for kind in kinds.values():  # each is a preference the app can change
+        assert kind["preference"] is None or kind["preference"] in Preferences.model_fields
 
 
 async def test_the_web_app_uses_the_same_words(client):

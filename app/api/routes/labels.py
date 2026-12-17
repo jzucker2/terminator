@@ -15,8 +15,8 @@ async def get_labels(user: CurrentUser) -> Labels:
     an icon of its own (`sport_type`, `label`, `icon`; any other gets `generic_icon` and its
     name spaced, "WeightTraining" as "Weight Training"), gear kinds, the default name presets'
     icons, and each kind of notification (`category`, as in a payload's `aps.category`, its
-    `label` on Settings and its `switch` among the preferences). Icons are names of symbols in
-    the web app's `static/icons.svg`. The same for everyone; more may be added: ignore what
-    you don't know. Measurement kinds are `GET /apple-health/kinds` and
+    `label` on Settings and the `preference` that turns it on or off). Icons are names of
+    symbols in the web app's `static/icons.svg`. The same for everyone; more may be added:
+    ignore what you don't know. Measurement kinds are `GET /apple-health/kinds` and
     `GET /apple-health/daily/kinds`."""
     return labels_service.labels()
