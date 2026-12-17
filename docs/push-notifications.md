@@ -101,6 +101,7 @@ Each user turns them on for themselves, in Settings › Notifications or with
 | --- | --- |
 | `notify_new_activities` | Notifications for new runs, workouts and yoga sessions |
 | `notify_always` | `false` (the default): only when something is missing (below). `true`: for every one |
+| `notify_run_always` | The same for runs only: `true` sends a run's notifications for every run, even with nothing missing, while workouts and yoga still get theirs only when something is missing. Off by default; with `notify_always` on it changes nothing |
 | `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, yoga's name. All on by default, so `notify_new_activities` alone sends every kind |
 
 `GET /users/me` also says when one of each kind was last sent (`run_shoes_notified_at`,
@@ -132,8 +133,9 @@ The same rules say what each activity is missing in the API (`missing` on `GET /
 | Yoga | `terminator.yoga` | A new name | It's still named as Strava names new ones |
 | Run, TrailRun, VirtualRun | Stretch (`terminator.run.stretch`) | Nothing: a reminder | There's no [post-run stretch](post-run-stretch.md) after it yet, about an hour after it ends |
 
-With `notify_always`, each is sent whether something is missing or not, so a run gets both
-(the shoes one only when there are shoes to offer: see below). A run's shoes and name come in two notifications because iOS shows one kind of action
+With `notify_always` (or, for runs, `notify_run_always`), each is sent whether something is
+missing or not, so a run gets both (the shoes one only when there are shoes to offer: see
+below). That's a way to check every run's shoes, not only those with none or the default. A run's shoes and name come in two notifications because iOS shows one kind of action
 well on a notification: a text field for the name would swallow the list of shoes beside it.
 
 Other sports get none. Picking shoes edits the activity on Strava, so it needs the
@@ -143,6 +145,12 @@ notification. Strava's names are recognised in English only ("Morning", "Lunch",
 "Evening", "Night", then the sport).
 
 Runs and workouts never get each other's actions: runs don't get presets.
+
+If an old pair keeps turning up already set on new runs, it's your default pair on Strava:
+Strava puts its default on every new activity by itself. Change the default on Strava (or
+retire the old pair there), or set a default of your own here on the Gear page, which is
+also counted as missing shoes. A pair you no longer use stays in the list of shoes offered
+until Strava marks it retired or you mark it not active on the Gear page.
 
 ## For the phone app
 

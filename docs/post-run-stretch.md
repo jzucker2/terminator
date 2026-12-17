@@ -41,7 +41,7 @@ gets a reminder of its own (`terminator.run.stretch`), separate from its shoes a
 notifications. It goes an hour after the run ends, or halfway through a window shorter than two
 hours, and only if there's still no stretch then. A run that reaches the server after that time
 (Strava synced it late) gets it straight away, unless its window has already passed.
-`notify_always` makes no difference to it, and a stretch never makes a run's own notifications
+`notify_always` and `notify_run_always` make no difference to it, and a stretch never makes a run's own notifications
 go.
 
 The reminder carries the run's name and sport type, like the run's other notifications, and has

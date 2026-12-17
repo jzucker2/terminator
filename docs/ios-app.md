@@ -49,7 +49,7 @@ app's words and icons ([below](#the-web-apps-words-and-icons));
 `POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons
 ([Samples](push-notifications.md#samples)); and each kind of
 notification on its own, with when each was last sent (`notify_run_shoes`, ... and
-`run_shoes_notified_at`, ... on `GET /users/me` and `PATCH /users/me/preferences`:
+`run_shoes_notified_at`, ...), and notifications for every run (`notify_run_always`), on `GET /users/me` and `PATCH /users/me/preferences`:
 [Turning them on](push-notifications.md#turning-them-on)); and the
 [post-run stretch](post-run-stretch.md): `stretch` in a run's `missing` (the app drops values
 it doesn't know, so a run missing only its stretch shows in its "needs doing" without a reason

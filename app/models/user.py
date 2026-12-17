@@ -188,6 +188,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     notify_always: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # With notify_new_activities: for every run (true), or only when something is missing
+    # (false, the default), as notify_always is for every sport. Off by default.
+    notify_run_always: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     # With notify_new_activities: each kind of notification on its own (services/push.py), all
     # on by default: a run's shoes, a run's new name, a workout's preset, yoga's new name.
     notify_run_shoes: bool = Field(
@@ -279,6 +284,7 @@ class UserPublic(UserBase):
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
     notify_new_activities: bool  # push notifications to the phone app for new activities
     notify_always: bool  # for every one (true) or only when something's missing (false)
+    notify_run_always: bool  # the same for runs only (either makes every run get them)
     # Each kind on its own (with notify_new_activities), and when one was last sent (null:
     # never): a run's shoes, a run's new name, a workout's preset, yoga's new name.
     notify_run_shoes: bool
@@ -331,6 +337,9 @@ class Preferences(SQLModel):
     # only when something's missing (the default).
     notify_new_activities: bool | None = None
     notify_always: bool | None = None
+    # Whether for every run, even with nothing missing (off until turned on), as
+    # `notify_always` is for every sport.
+    notify_run_always: bool | None = None
     # Each kind of notification on its own (all on until turned off): a run's shoes, a run's
     # new name, a workout's preset, yoga's new name.
     notify_run_shoes: bool | None = None
