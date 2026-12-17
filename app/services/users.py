@@ -172,8 +172,9 @@ async def change_password(
     phone that changed it). Check the current password first, with
     `rate_limit.password_again`, against `checked_hash`.
 
-    Holds the user's row while it checks nothing moved since (the password, the login), so
-    of two changes at once only the first goes through. Raises PasswordNotChanged."""
+    Holds the user's row (and the phone's device, so it can't be removed in between) while
+    it checks nothing moved since (the password, the login), so of two changes at once only
+    the first goes through. Raises PasswordNotChanged."""
     hashed = await run_in_threadpool(hash_password, new)  # slow: before the lock
     stored_hash, stored_epoch = (
         await session.exec(
@@ -185,7 +186,11 @@ async def change_password(
     reason: Literal["wrong", "ended"] | None = None
     if stored_epoch != user.session_epoch or (
         keep_device is not None
-        and (await session.exec(select(Device.id).where(col(Device.id) == keep_device))).first()
+        and (
+            await session.exec(
+                select(Device.id).where(col(Device.id) == keep_device).with_for_update()
+            )
+        ).first()
         is None
     ):
         reason = "ended"

@@ -196,3 +196,35 @@ async def test_the_change_and_ending_the_logins_are_one(client, monkeypatch):
         )
     assert await _login(client) and not await _login(client, NEW)
     assert await _works(client, other)
+
+
+async def test_the_phones_device_cant_be_removed_during_the_change(client, monkeypatch):
+    """The kept device is held with the user's row: removing it waits for the change to commit
+    (then logs the phone out), never slipping in between the check and the change."""
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app.services import users
+
+    r = await client.post(f"{API}/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    assert r.status_code == 201
+    phone = await _log_in(client)
+    end_logins = users._end_logins
+
+    async def remove_the_phone_meanwhile(*args, **kwargs):
+        with sync_session() as s, pytest.raises(OperationalError, match="lock timeout"):
+            s.exec(text("SET LOCAL lock_timeout = '100ms'"))
+            s.exec(
+                text("DELETE FROM devices WHERE id = CAST(:id AS uuid)").bindparams(
+                    id=phone["device_id"]
+                )
+            )
+        return await end_logins(*args, **kwargs)
+
+    monkeypatch.setattr(users, "_end_logins", remove_the_phone_meanwhile)
+    r = await client.post(
+        URL, json={"current_password": PASSWORD, "new_password": NEW}, headers=_bearer(phone)
+    )
+    assert r.status_code == 200, r.text
+    assert await _works(client, r.json())
