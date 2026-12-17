@@ -34,6 +34,7 @@ def _age(hours: int = 2) -> None:
         "UPDATE apple_health_measurements SET updated_at = now() - make_interval(hours => :h)",
         "UPDATE apple_health_daily SET updated_at = now() - make_interval(hours => :h)",
         "UPDATE injuries SET updated_at = now() - make_interval(hours => :h)",
+        "UPDATE injury_check_ins SET created_at = now() - make_interval(hours => :h)",
         "UPDATE deletions SET deleted_at = now() - make_interval(hours => :h)",
     )
     with sync_session() as s:
@@ -109,7 +110,12 @@ async def test_activities_changed_and_deleted(client, auth_headers):
     cursor = await _cursor(client, auth_headers)
     quiet = await _pull(client, auth_headers, cursor)
     assert quiet["reset"] is False and quiet["activities"] == []
-    assert quiet["deleted"] == {"activities": [], "measurements": [], "days": []}
+    assert quiet["deleted"] == {
+        "activities": [],
+        "measurements": [],
+        "days": [],
+        "check_ins": [],
+    }
     with sync_session() as s:  # renamed here (the ORM moves updated_at, as renames do)
         row = s.get(StravaActivity, renamed)
         assert row is not None
@@ -211,6 +217,85 @@ async def test_gear_and_injuries_whole_when_changed(client, auth_headers):
     assert (await _pull(client, auth_headers, later))["injuries"] == []
 
 
+async def _injury(client, headers, name: str = "Sprained ankle") -> str:
+    r = await client.post(
+        "/api/v1/injuries", headers=headers, json={"name": name, "started_on": "2026-12-01"}
+    )
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+async def _check_in(client, headers, injury: str, pain: int, on: str = "2026-12-02") -> str:
+    r = await client.post(
+        f"/api/v1/injuries/{injury}/check-ins",
+        headers=headers,
+        json={"pain": pain, "checked_on": on},
+    )
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+async def test_check_ins_added_and_deleted(client, auth_headers):
+    ankle = await _injury(client, auth_headers)
+    knee = await _injury(client, auth_headers, "Runner's knee")
+    old = await _check_in(client, auth_headers, ankle, 5)
+    gone = await _check_in(client, auth_headers, ankle, 4)
+    cursor = await _cursor(client, auth_headers)
+    quiet = await _pull(client, auth_headers, cursor)
+    assert quiet["check_ins"] == [] and quiet["deleted"]["check_ins"] == []
+    r = await client.delete(f"/api/v1/injuries/{ankle}/check-ins/{gone}", headers=auth_headers)
+    assert r.status_code == 204
+    later = await _check_in(client, auth_headers, knee, 2, on="2026-12-03")
+    earlier = await _check_in(client, auth_headers, ankle, 3)
+    got = await _pull(client, auth_headers, cursor)
+    # As GET /injuries/{id} gives them (newest first), each with its injury.
+    assert [(c["id"], c["injury_id"]) for c in got["check_ins"]] == [
+        (later, knee),
+        (earlier, ankle),
+    ]
+    detail = (await client.get(f"/api/v1/injuries/{ankle}", headers=auth_headers)).json()
+    assert {**detail["check_ins"][0], "injury_id": ankle} == got["check_ins"][1]
+    assert got["deleted"]["check_ins"] == [gone]
+    assert old not in {c["id"] for c in got["check_ins"]}
+    # The injuries are still sent, for the app's 0.16.0 (it fetches the check-ins again).
+    assert got["injuries"] is not None
+
+
+async def test_an_injurys_check_ins_go_with_it(client, auth_headers):
+    """Deleting an injury deletes its check-ins without listing them: the injury leaving the
+    list says so."""
+    ankle = await _injury(client, auth_headers)
+    await _check_in(client, auth_headers, ankle, 5)
+    await _check_in(client, auth_headers, ankle, 4)
+    cursor = await _cursor(client, auth_headers)
+    r = await client.delete(f"/api/v1/injuries/{ankle}", headers=auth_headers)
+    assert r.status_code == 204
+    got = await _pull(client, auth_headers, cursor)
+    assert got["injuries"] == [] and got["deleted"]["check_ins"] == []
+    with sync_session() as s:
+        assert s.exec(select(Deletion)).all() == []
+
+
+async def test_too_many_check_ins_start_again(client, auth_headers, monkeypatch):
+    ankle = await _injury(client, auth_headers)
+    first = await _check_in(client, auth_headers, ankle, 5)
+    second = await _check_in(client, auth_headers, ankle, 4)
+    cursor = await _cursor(client, auth_headers)
+    monkeypatch.setattr(changes, "MAX_ITEMS", 1)
+    await _check_in(client, auth_headers, ankle, 3)
+    assert (await _pull(client, auth_headers, cursor))["reset"] is False
+    await _check_in(client, auth_headers, ankle, 2)
+    assert (await _pull(client, auth_headers, cursor))["reset"] is True
+    # Deleted ones likewise.
+    cursor = await _cursor(client, auth_headers)
+    for check_in in (first, second):
+        r = await client.delete(
+            f"/api/v1/injuries/{ankle}/check-ins/{check_in}", headers=auth_headers
+        )
+        assert r.status_code == 204
+    assert (await _pull(client, auth_headers, cursor))["reset"] is True
+
+
 async def test_presets_changing_refetches_activities(client, auth_headers):
     cursor = await _cursor(client, auth_headers)
     assert (await _pull(client, auth_headers, cursor))["refetch_activities"] is False
@@ -242,11 +327,25 @@ async def test_only_your_own(client, auth_headers):
         cursor = (await _pull(other, theirs))["cursor"]
         got = await _pull(other, theirs, cursor)
         assert got["activities"] == [] and got["gear"] is None
+        # Nor anyone else's check-ins, added or deleted.
+        _age()
+        cursor = (await _pull(other, theirs))["cursor"]
+        ankle = await _injury(client, auth_headers)
+        check_in = await _check_in(client, auth_headers, ankle, 3)
+        r = await client.delete(
+            f"/api/v1/injuries/{ankle}/check-ins/{check_in}", headers=auth_headers
+        )
+        assert r.status_code == 204
+        await _check_in(client, auth_headers, ankle, 2)
+        got = await _pull(other, theirs, cursor)
+        assert got["check_ins"] == [] and got["deleted"]["check_ins"] == []
+        assert got["injuries"] is None
 
 
 async def test_deleting_an_account_leaves_no_records(client, auth_headers):
     _add(_user_id(), 1, START)
     _day(date(2026, 12, 1))
+    await _check_in(client, auth_headers, await _injury(client, auth_headers), 3)
     r = await client.request(
         "DELETE", "/api/v1/users/me", headers=auth_headers, json={"password": "hunter2hunter2"}
     )

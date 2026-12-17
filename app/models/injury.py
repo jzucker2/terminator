@@ -6,7 +6,7 @@ import uuid
 from enum import StrEnum
 
 from pydantic import model_validator
-from sqlalchemy import Column, DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, ForeignKey, Index, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey, utcnow
@@ -56,9 +56,11 @@ class Injury(UUIDPrimaryKey, Timestamps, table=True):
 
 class InjuryCheckIn(UUIDPrimaryKey, table=True):
     __tablename__ = "injury_check_ins"
-    # Likewise a check-in, per injury.
+    # Likewise a check-in, per injury. Check-ins are never edited, only added and deleted, so
+    # GET /changes finds those added since a time by `created_at`.
     __table_args__ = (
         UniqueConstraint("injury_id", "client_id", name="uq_injury_check_ins_client"),
+        Index("ix_injury_check_ins_changed", "injury_id", "created_at"),
     )
 
     injury_id: uuid.UUID = Field(
@@ -142,6 +144,12 @@ class InjuryPublic(SQLModel):
     created_at: dt.datetime
     client_id: str | None = None  # the client's id for it, if it sent one
     last_check_in: CheckInPublic | None = None  # the latest one, if any
+
+
+class CheckInChange(CheckInPublic):
+    """A check-in in GET /changes: as GET /injuries/{id} gives it, with its injury."""
+
+    injury_id: uuid.UUID
 
 
 class InjuryDetail(InjuryPublic):

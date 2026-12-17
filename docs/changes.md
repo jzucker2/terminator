@@ -2,7 +2,7 @@
 
 The [phone app](ios-app.md) keeps a copy of your data and syncs it with the server. Pulling
 everything each time (the newest 600 activities, 500 measurements, a year of daily totals, all
-gear and injuries) is slow on a phone connection and mostly sends what it already has.
+gear and injuries, and each injury's check-ins) is slow on a phone connection and mostly sends what it already has.
 **`GET /changes?since=<cursor>`** answers with only what changed since its last pull. The iOS
 app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
 
@@ -21,21 +21,25 @@ app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
  "days": [{"day": "2026-12-18", "steps": 4200, "...": "..."}],
  "gear": null,
  "injuries": null,
- "deleted": {"activities": ["..."], "measurements": [], "days": []}}
+ "check_ins": [{"id": "...", "injury_id": "...", "checked_on": "2026-12-18", "pain": 3, "...": "..."}],
+ "deleted": {"activities": ["..."], "measurements": [], "days": [], "check_ins": []}}
 ```
 
 - `activities`, `measurements` and `days`: those that changed since the cursor, each as
   `GET /activities`, `GET /apple-health/measurements` and `GET /apple-health/daily` give them (a
   day whole, every total it has). Store them by id: they replace what you have.
-- `deleted`: the ids of activities and measurements, and the days, deleted since. Some may
-  never have reached you; drop what you have of them. **Apply `deleted` first**, then the rest:
+- `check_ins`: check-ins added since (they're never edited), each as `GET /injuries/{id}` gives
+  it, with its injury's `injury_id`. Store them by id under their injury.
+- `deleted`: the ids of activities, measurements and check-ins, and the days, deleted since.
+  Some may never have reached you; drop what you have of them. A check-in deleted with its
+  injury isn't listed: drop an injury's check-ins when the injury leaves `injuries`. **Apply `deleted` first**, then the rest:
   a day deleted and sent again since is in both.
 - `gear` and `injuries`: the whole list, as `GET /gear` and `GET /injuries` give it, if
   anything in it changed since; otherwise `null`. Replace yours with it: what isn't in it was
-  deleted. Adding or deleting any check-in counts as a change to `injuries`, but the list
-  doesn't say which injury's check-ins changed: when `injuries` isn't `null`, fetch the
-  check-ins again (`GET /injuries/{id}`) of every injury you keep them for, ended ones too.
-  It's rare, so the requests don't add up.
+  deleted. Adding or deleting any check-in also sends `injuries` (each one's `last_check_in`
+  may have changed). With `check_ins` and `deleted.check_ins` (since 0.66.0) there's no need
+  to fetch any injury's check-ins again (`GET /injuries/{id}`); before them, the app did that
+  for every injury it kept them for whenever `injuries` wasn't `null`, and it still may.
 - `cursor`: keep it, once everything here is stored, and send it as `since` next time. It's
   opaque: don't read anything into it.
 
@@ -52,7 +56,8 @@ pull, so nothing changed in between is missed. It happens:
 - without `since`: the first sync, or after logging in again;
 - with a cursor over 30 days old (deletions older than that aren't kept), or one that isn't
   this server's (another server, a newer cursor format);
-- when more than 1,000 activities, measurements, days or deletions of one kind changed since
+- when more than 1,000 activities, measurements, days, check-ins or deletions of one kind
+  changed since
   (a full Strava sync rewrites every activity, unlinking Strava deletes them all).
 
 ### Activities' `missing` (`refetch_activities`)
@@ -71,8 +76,8 @@ Store it as any other changed activity.
 
 ## How long deletions are kept
 
-The server records each deletion of an activity, a measurement or a day of totals, whatever
-deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
+The server records each deletion of an activity, a measurement, a day of totals or a check-in
+(not those deleted with their injury), whatever deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
 and when (and an activity's start time, for [runs' stretch](#activities-missing-refetch_activities)),
 never what it was. An activity whose start time changes gets a record of its old start too
 (not a deletion: it's never listed in `deleted`), kept the same way. The database records them itself (triggers on the tables), so a
