@@ -1392,7 +1392,9 @@ async def _activities(client, headers: dict[str, str]) -> list[dict]:
 
 
 async def _injury_check_ins(client, headers: dict[str, str], injuries: list[dict]) -> dict:
-    """Each injury's check-ins, fetched one injury at a time, for those with a check-in."""
+    """Each injury's check-ins, fetched one injury at a time, for those with a check-in (the
+    app fetches only current ones and those whose latest check-in it doesn't have: these are
+    all of them on a first pull)."""
     found = {}
     for injury in injuries:
         if injury["last_check_in"] is not None:
