@@ -274,7 +274,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   source of truth for notifications' words: each kind's name (`KIND_LABELS`, on Settings and
   in `GET /labels`), titles and bodies (`BODIES`, `hello_payload`), listed in the page's
   "Wording" table (`tests/test_push_examples.py` checks it against the code). The app uses
-  them as they are; a change to them is made here first, then in the app (an issue there). Actions call the usual
+  them as they are (its `ServerWordingTests` holds a copy of the table); a change to them is made
+  here first, then in the app (an issue there, to copy the table again). Actions call the usual
   edit endpoints; there are no notification-only ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
   call Apple.
 - **The iOS app** ([terminator-iOS](https://github.com/jzucker2/terminator-iOS), docs/ios-app.md):

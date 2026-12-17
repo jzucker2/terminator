@@ -20,42 +20,33 @@ Paths are under `/api/v1` unless they start with `/version`.
 | --- | --- |
 | Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token, `push_sandbox`, `push_payload_version` and, since its 0.7.0, `client_id`: the install's id, `identifierForVendor` as an uppercase UUID, so a retried login gets the same device), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body (with `client_id`, a pairing whose answer was lost can be sent again for 2 minutes); `POST /auth/refresh` after any `401` |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
-| About and bug reports | `GET /version`, no login needed |
-| Settings | `GET /users/me`, `PATCH /users/me/preferences` (units, notifications, `daily_step_goal`, where `0` removes it) |
-| Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push` |
-| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off) |
+| About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)) |
+| Settings | `GET /users/me`, `PATCH /users/me/preferences` with only what changed: units, `daily_step_goal` (`0` removes it), notifications (`notify_new_activities`, `notify_always`, each kind's switch, `notify_run_shoes`, ..., with when each was last sent, `run_shoes_notified_at`, ..., since its 0.8.0; `notify_run_always` since its 0.14.0) and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`, with `run_stretch_notified_at`, since its 0.13.0) |
+| Home | `GET /home?tz=` with the phone's time zone, for its Home tab (since its 0.10.0, [Home](api.md#home)) |
+| Name presets and the rotation | `GET /users/me/name-presets` (the names to rename to), `GET` and `PUT /rotation/rules` to set up the workout rotation (since its 0.12.0) |
+| Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push`, with a `kind` for a [sample](push-notifications.md#samples) of a run's, workout's or yoga session's notifications (since its 0.8.0) |
+| Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off), both with `?dry_run=true` for a sample's buttons (since its 0.8.0); since its 0.14.0, `POST /activities/{id}/notify` to send its notifications again ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)) |
 | Gear | `GET /gear` with every field, to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline |
 | Injuries (since its 0.7.0) | `GET /injuries`; `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in changed; `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
+It also shows the [post-run stretch](post-run-stretch.md) (since its 0.13.0): `stretch` in a
+run's `missing` ("Needs a stretch" on Home and in its "needs doing"), and the
+`terminator.run.stretch` reminder, which has no actions (a tap opens the run). Its 0.14.0
+supports servers from 0.61.0 on.
+
 The server has more the app doesn't use yet: adding a measurement by hand
-(`POST /apple-health/measurements`, which the app's API client has but no screen uses), with a
+(`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
+screen uses it), with a
 `client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely));
-[samples](push-notifications.md#samples) of a run's, workout's or yoga session's notifications
-(`POST /devices/current/test-push` with a `kind`), to check its buttons; `missing=` on
+([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); when the server last heard from Strava
-(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `POST /activities/{id}/notify` to send an activity's notifications again
-([Sending one again](push-notifications.md#sending-an-activitys-notifications-again));
-`POST /bug-reports` to send its bug report to the server's superusers, with a `client_id`
-([Bug reports](bug-reports.md)); `GET /changes?since=` to pull only what changed since its last
-pull ([Changes since a time](changes.md));
-`GET /home?tz=` for its Home tab in one request ([Home](api.md#home)); `GET /labels`, the web
-app's words and icons ([below](#the-web-apps-words-and-icons));
-`?dry_run=true` on
-`POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons
-([Samples](push-notifications.md#samples)); and each kind of
-notification on its own, with when each was last sent (`notify_run_shoes`, ... and
-`run_shoes_notified_at`, ...), and notifications for every run (`notify_run_always`), on `GET /users/me` and `PATCH /users/me/preferences`:
-[Turning them on](push-notifications.md#turning-them-on)); and the
-[post-run stretch](post-run-stretch.md): `stretch` in a run's `missing` (the app drops values
-it doesn't know, so a run missing only its stretch shows in its "needs doing" without a reason
-until it learns this one), the `terminator.run.stretch` reminder (no actions: shown as a plain
-notification) and its preferences (`stretch_reminders`, `stretch_window_h`,
-`run_stretch_notified_at`).
+(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `GET /changes?since=` to
+pull only what changed since its last pull ([Changes since a time](changes.md)); and
+`GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
 
 How the app reads answers matters as much as the paths:
 
@@ -133,14 +124,16 @@ New keys and entries may appear: ignore what you don't know.
 
 For notifications, the server is the source of truth for their words: each kind's name, title
 and body are in [Wording](push-notifications.md#wording), and the app uses them as they are.
-A change to them is made in the server first.
+Since its 0.14.0 its `ServerWordingTests` holds that table, copied as it is, and checks the
+app's names against it. A change to them is made in the server first, then copied there.
 
 ## How the server checks it
 
 `tests/test_mobile_app.py` sends every request the app makes, with its bodies as the app
 encodes them. Each answer is checked against what the app decodes: its data types (from the
 app's `TerminatorKit/API/DTOs.swift`) are written out in the test, required and optional fields
-alike, with the JSON type Swift reads. It also takes each notification action from the payload
+alike, with the JSON type Swift reads (and those in `API/Home.swift`, `Rotation.swift`,
+`NamePresets.swift`, `BugReports.swift` and `Users.swift`). It also takes each notification action from the payload
 a fake APNs received, as the spec says. A server change that fails it would break the app, so
 the app changes with it (or the change is rethought). When the app starts using another
 endpoint or field, add it there.

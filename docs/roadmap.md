@@ -15,40 +15,14 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **The Home tab's "needs doing" and "nothing today yet"** from the server: `missing=` on
   `GET /activities` for the list beyond its cache, and `GET /strava/account`'s `last_event_at`
   and `webhook` to say why there's nothing today (0.50.0).
-- [ ] **Samples of notifications from the app**: a "Send a sample run / workout / yoga" in its
-  notification settings (`POST /devices/current/test-push` with a `kind`), maybe saying it's a
-  sample from the payload's `sample: true`
-  ([#58](https://github.com/jzucker2/terminator/issues/58)).
-- [ ] **Each kind of notification on its own** in its notification settings: the four
-  switches in `PATCH /users/me/preferences` (`notify_run_shoes`, `notify_run_rename`,
-  `notify_workout`, `notify_yoga`) and when each was last sent, from `GET /users/me` (0.51.0).
-- [ ] **Home from the server**: `GET /home?tz=` for the Home tab (0.52.0), in place of or
-  beside what it works out from its cache: to decide with the app. Worth it for a widget, or
-  for Home to show what the server counts (activities beyond the app's cache).
-- [ ] **Sending an activity's notifications again** from its detail screen:
-  `POST /activities/{id}/notify` (0.53.0).
-- [ ] **A sample's buttons as dry runs**: `?dry_run=true` on the rename and edit its buttons
-  send, showing what they would have done (0.51.0,
-  [#66](https://github.com/jzucker2/terminator/issues/66)).
-- [ ] **Sending its bug report to the server**: `POST /bug-reports` with the report it already
-  makes, its summary, version and a `client_id` (0.54.0,
-  [Bug reports](bug-reports.md)); logged in only, so the login screen's report stays share-only.
 - [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
   (0.55.0, [Changes since a time](changes.md)): apply `deleted`, then the rest, keep `cursor`;
   a full pull on `reset`, and of activities on `refetch_activities`.
-- [ ] **The shared name tidying cases**: copy `tests/name_cases.json` into its tests in
-  place of the cases it copied by hand (`ServerNameTidyingTests`), and again whenever the server
-  changes it (0.57.0).
-- [ ] **The same shoe notification controls in the app**: the "For every run" switch
-  (`notify_run_always` in `PATCH /users/me/preferences`, 0.61.0) beside its notification
-  switches, and on its Gear screen which pair is the default (Strava's or its own), since that
-  is the pair Strava puts on every new run, with a note like the web app's (an old pair
-  turning up set on new runs is the default on Strava).
-- [ ] **The post-run stretch in the app** (0.56.0, [Post-run stretch](post-run-stretch.md)):
-  `stretch` in its `ActivityGap` (until then a run missing only its stretch shows in "needs
-  doing" with no reason), the `terminator.run.stretch` reminder (no actions), and a switch and
-  window picker in its settings (`stretch_reminders`, `stretch_window_h`, with
-  `run_stretch_notified_at`).
+- [ ] **The default pair on its Gear screen**: which pair is the default (Strava's or its
+  own), since that is the pair Strava puts on every new run, with a note like the web app's (an
+  old pair turning up set on new runs is the default on Strava: see
+  [What each sport gets](push-notifications.md#what-each-sport-gets)). The other half of the
+  shoe notification controls, the "For every run" switch, is in the app's 0.14.0.
 
 ### For the iOS app
 
@@ -159,6 +133,24 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up** (0.62.0; the app's 0.8.0 to 0.14.0,
+  [#82](https://github.com/jzucker2/terminator/issues/82)): the app now uses what these
+  items on the roadmap planned for it, and [The iOS app](ios-app.md) and the app contract test
+  (`tests/test_mobile_app.py`, every one of these endpoints and fields) say so:
+  - each kind of notification on its own, with when each was last sent, samples of a run's,
+    workout's or yoga session's notifications (`POST /devices/current/test-push` with a
+    `kind`), and a sample's buttons as dry runs (`?dry_run=true`) (the app's 0.8.0);
+  - Home from `GET /home?tz=` in the phone's time zone (the app's 0.10.0);
+  - its bug report sent to the server (`POST /bug-reports`, the app's 0.12.0);
+  - the post-run stretch: `stretch` in a run's `missing`, the `terminator.run.stretch`
+    reminder, and its switch, window and last reminder in Settings, and the shared name
+    tidying cases (`tests/name_cases.json`) in its tests (the app's 0.13.0);
+  - the "For every run" switch (`notify_run_always`) and sending an activity's notifications
+    again (`POST /activities/{id}/notify`), and notifications' words taken from the server's
+    [Wording](push-notifications.md#wording) table, which its `ServerWordingTests` holds
+    (the app's 0.14.0,
+    [terminator-iOS#28](https://github.com/jzucker2/terminator-iOS/pull/28) and
+    [#29](https://github.com/jzucker2/terminator-iOS/issues/29)), with servers from 0.61.0 on.
 - [x] **Went over a run's shoes notification** (0.61.0): an old pair of shoes offered on new
   runs, already set, was Strava's default (primary) pair, which Strava puts on every new
   activity by itself. Nothing was wrong here: changing the default on Strava fixed it, and
