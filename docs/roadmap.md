@@ -123,13 +123,15 @@ Loose ends of features that are done.
 ## Done
 
 - [x] **The iOS app pulls only what changed** (0.64.0; the app's 0.16.0,
+  [terminator-iOS#31](https://github.com/jzucker2/terminator-iOS/pull/31) for
   [terminator-iOS#14](https://github.com/jzucker2/terminator-iOS/issues/14),
   [#84](https://github.com/jzucker2/terminator/issues/84)): each sync asks `GET /changes?since=`
   with its last cursor rather than pulling everything: deletions first, then what changed, gear
   and injuries whole when they changed (and each injury's check-ins again), activities again on
-  `refetch_activities`, and everything the usual way on a `reset`. The app contract test syncs
-  as the app does (a reset, then a rename, a deletion, a day deleted and sent again, gear, a
-  check-in on an ended injury, and new presets or a new default pair), and
+  `refetch_activities`, and everything the usual way on a `reset`. A queued rename or edit of
+  an activity deleted meanwhile gets `404`, and the app drops it. The app contract test syncs
+  as the app does (a reset, then a rename, a deletion and the `404`, a day deleted and sent
+  again, gear, a check-in on an ended injury, and new presets or a new default pair), and
   [The iOS app](ios-app.md) says what it asks and when.
 - [x] **Webhooks and API keys safe to send again** (0.63.0): `POST /webhooks` and
   `POST /api-keys` take an optional `client_id`, as the phone app's endpoints do, so a request
