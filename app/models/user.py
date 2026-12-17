@@ -96,7 +96,10 @@ NOTIFIED_AT_COLUMNS = (
     "workout_notified_at",
     "yoga_notified_at",
     "run_stretch_notified_at",
+    "sync_done_notified_at",
 )
+# The injury check-in reminder's hour (check_in_reminder_hour), in the server's TIMEZONE.
+CHECK_IN_HOUR_DEFAULT = 19
 # The post-run stretch window (stretch_window_h): a stretch workout must start within this many
 # hours of the run's end.
 STRETCH_WINDOW_DEFAULT_H = 3
@@ -214,6 +217,23 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     workout_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     yoga_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     run_stretch_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    sync_done_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # A notification when a Strava sync the user started (Integrations' Sync, POST
+    # /strava/sync, linking Strava) finishes (services/push.py). Off by default.
+    notify_sync_done: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
+    # A daily reminder to check in on a current injury without a check-in that day, at
+    # check_in_reminder_hour (0 to 23, in the server's TIMEZONE). Off by default. When the
+    # last one was sent: not derived from Strava, so unlinking keeps it.
+    check_in_reminders: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
+    check_in_reminder_hour: int = Field(
+        default=CHECK_IN_HOUR_DEFAULT,
+        sa_column=Column(Integer, nullable=False, server_default=str(CHECK_IN_HOUR_DEFAULT)),
+    )
+    check_in_notified_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     # The post-run stretch (services/push.py): a run with no stretch workout (one named with
     # "stretch") starting within stretch_window_h hours of its end is missing one (`stretch`),
     # and, with notify_new_activities, gets a reminder. On by default.
@@ -301,6 +321,14 @@ class UserPublic(UserBase):
     stretch_reminders: bool
     stretch_window_h: int
     run_stretch_notified_at: datetime | None
+    # A notification when a Strava sync you started finishes, and when the last was sent.
+    notify_sync_done: bool
+    sync_done_notified_at: datetime | None
+    # A daily reminder to check in on a current injury without a check-in that day, at
+    # check_in_reminder_hour (0 to 23, the server's time zone), and when the last was sent.
+    check_in_reminders: bool
+    check_in_reminder_hour: int
+    check_in_notified_at: datetime | None
     daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
     show_steps_on_home: bool  # the week's steps on the GUI's home page, when there are any
     # The GUI's activity list columns, in order (the defaults until changed).
@@ -351,6 +379,13 @@ class Preferences(SQLModel):
     # missing one, and with notifications on gets a reminder.
     stretch_reminders: bool | None = None
     stretch_window_h: int | None = Field(default=None, ge=1, le=STRETCH_WINDOW_MAX_H)
+    # A notification when a Strava sync you started finishes (off until turned on).
+    notify_sync_done: bool | None = None
+    # A daily reminder to check in on a current injury without a check-in that day (off until
+    # turned on), at `check_in_reminder_hour` (0 to 23, in the server's time zone; 19 until
+    # changed).
+    check_in_reminders: bool | None = None
+    check_in_reminder_hour: int | None = Field(default=None, ge=0, le=23)
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
     # The week's steps on the GUI's home page (from Apple Health), when there are any.

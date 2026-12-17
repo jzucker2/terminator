@@ -47,7 +47,13 @@ screen uses it), with a
 `client_id` so a retry can't add it twice
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
-([filters](api.md#reading-activities)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
+([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
+and (since 0.68.0) two more kinds of notification, a sync the user started finishing
+(`terminator.sync.done`) and a daily injury check-in reminder (`terminator.injury.check_in`,
+with the injuries' ids), with their preferences (`notify_sync_done`, `check_in_reminders`,
+`check_in_reminder_hour`, and `sync_done_notified_at`, `check_in_notified_at`)
+([A sync finishing, and check-in reminders](push-notifications.md#a-sync-finishing-and-check-in-reminders)).
+Both have no actions; the app shows them as plain alerts until it registers the categories.
 
 How the app reads answers matters as much as the paths:
 

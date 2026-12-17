@@ -971,7 +971,7 @@
     {
       "type": "timeseries",
       "title": "Push notifications",
-      "description": "Push notification job runs by result (auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, retried), and post-run stretch reminders by result (stretched: there was a stretch by then; too_late: its window had passed), in each interval.",
+      "description": "Push notification job runs by result (auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, retried), and post-run stretch reminders by result (stretched: there was a stretch by then; too_late: its window had passed), a Strava sync finishing and injury check-in reminders by result (checked_in: nothing left to check in on that day), in each interval.",
       "id": 34,
       "datasource": {
         "type": "prometheus",
@@ -997,6 +997,24 @@
           "refId": "B",
           "expr": "sum by (result) (increase(terminator_stretch_reminders_total{job=~\"$job\"}[$__rate_interval])) > 0",
           "legendFormat": "stretch: {{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (result) (increase(terminator_sync_done_notifications_total{job=~\"$job\"}[$__rate_interval])) > 0",
+          "legendFormat": "sync done: {{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (result) (increase(terminator_check_in_reminders_total{job=~\"$job\"}[$__rate_interval])) > 0",
+          "legendFormat": "check-in: {{result}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

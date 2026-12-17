@@ -28,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.security import SHOWN_AGAIN_FOR, decrypt, encrypt
 from app.models import ApiKey, User
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyPublic, ApiKeyScope
+from app.services import locks
 
 KEY_PREFIX = "tk"
 # last_used_at is written at most this often, so a scrape every few seconds doesn't mean a
@@ -235,7 +236,7 @@ async def create(
     # Count and add holding the owner's row, so keys made at the same moment go one at a time:
     # none passes the cap, and a copy of this request that waited here finds the key the first
     # one made. The commit releases it.
-    await session.exec(select(User.id).where(col(User.id) == owner.id).with_for_update())
+    await locks.hold_user(session, owner.id)  # never FOR UPDATE: a phone logging in waits on it
     if found := await _by_client_id(session, owner.id, client_id):
         await session.commit()  # release the lock (a rollback would expire the caller's objects)
         return await _again(found, owner, redis)

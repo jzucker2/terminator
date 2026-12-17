@@ -221,6 +221,7 @@ async def _link(
         jobs.sync_strava_activities,
         str(user_id),
         not relinked,
+        True,  # the user started it: notify when it's done (if they turned that on)
         user_id=user_id,
         replace=not relinked,
         rate_limit=jobs.strava_sync_limit(),
@@ -283,6 +284,7 @@ async def sync(
         jobs.sync_strava_activities,
         str(user.id),
         full,
+        True,  # the user started it: notify when it's done (if they turned that on)
         user_id=user.id,
         rate_limit=jobs.strava_sync_limit(),
         retry=jobs.SYNC_RETRY,

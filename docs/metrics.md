@@ -110,6 +110,16 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       `gone`, `unregistered`, `refused`, `auth_failed`, `unavailable` or `error`, as for push
       notifications. `auth_failed` fires `TerminatorPushKeyRefused`, as the push notifications'
       does.
+    - `terminator_sync_done_notifications_total{result}`: notifications that a Strava sync the
+      user started finished ([Push notifications](push-notifications.md#a-sync-finishing-and-check-in-reminders),
+      since 0.68.0). `sent`, `no_device`, `old_app`, `off`, `inactive`, `gone` (Strava unlinked
+      meanwhile), `unregistered`, `refused`, `auth_failed`, `unavailable` or `error`, as for
+      push notifications.
+    - `terminator_check_in_reminders_total{result}`: injury check-in reminders (since 0.68.0).
+      `sent`, `checked_in` (no current injury without a check-in that day by then),
+      `already_sent` (another job sent one that day), `too_late` (the day was over: a retry past midnight),
+      `no_device`, `old_app`, `off`, `inactive`, `unregistered`, `refused`, `auth_failed`,
+      `unavailable` or `error`. `auth_failed` on either fires `TerminatorPushKeyRefused` too.
     - `terminator_apns_checks_total{result}`: checks that Apple takes the APNs key, asked for
       on Admin › Push notifications or with `POST /admin/push/check` (since 0.45.0).
       `accepted`, `auth_failed` (Apple refused the key), `refused` (Apple refused the

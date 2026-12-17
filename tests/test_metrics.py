@@ -522,6 +522,16 @@ async def test_worker_counters_and_details_state_are_served(
             f'terminator_stretch_reminders_total{{component="worker",result="{result}"}} 0.0'
             in body
         )
+    for result in ("sent", "gone", "auth_failed"):
+        assert (
+            f'terminator_sync_done_notifications_total{{component="worker",result="{result}"}} 0.0'
+            in body
+        )
+    for result in ("sent", "checked_in", "already_sent", "too_late", "auth_failed"):
+        assert (
+            f'terminator_check_in_reminders_total{{component="worker",result="{result}"}} 0.0'
+            in body
+        )
     assert (
         'terminator_strava_syncs_total{component="worker",kind="full",result="revoked"} 0.0' in body
     )

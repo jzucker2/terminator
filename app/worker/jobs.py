@@ -42,10 +42,15 @@ SYNC_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
-def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
+def sync_strava_activities(
+    user_id: str, full: bool = False, notify: bool = False
+) -> dict[str, Any]:
     """A user's Strava sync (strava.sync_activities). If it fails because Strava refuses our
     access, and Strava confirms the grant was revoked, the account is unlinked and what came
-    from Strava deleted (strava.forget_if_revoked), and the sync isn't retried."""
+    from Strava deleted (strava.forget_if_revoked), and the sync isn't retried. `notify`: the
+    user started it (Integrations' Sync, POST /strava/sync, linking Strava), so once it
+    completes it queues a notification saying so (followups.queue_sync_done, if they turned
+    it on); never for nightly syncs."""
     redis = followups.counter_redis()
     kind = "full" if full else "incremental"
     try:
@@ -72,6 +77,13 @@ def sync_strava_activities(user_id: str, full: bool = False) -> dict[str, Any]:
         raise
     outcome = "aborted" if "aborted" in result else "done"
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
+    if notify and outcome == "done":
+        try:
+            followups.queue_sync_done(get_queue(), user_id, kind == "full", int(result["new"]))
+        except Exception:
+            # The sync's work is done: a notification that couldn't be queued isn't worth
+            # failing it (and syncing again) for.
+            log.exception("push.sync_done_not_queued", user_id=user_id)
     if result.get("unlisted"):
         try:
             queue_unlisted_check(get_queue(), user_id)
@@ -237,6 +249,9 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (followups.send_push, ("apns", "push")),
         (followups.send_test_push, ("apns", "push_test")),
         (followups.send_stretch_reminder, ("apns", "stretch_reminder")),
+        (followups.send_sync_done, ("apns", "sync_done")),
+        (followups.queue_check_in_reminders, ("apns", "check_in_reminders")),
+        (followups.send_check_in_reminder, ("apns", "check_in_reminder")),
         (followups.check_apns, ("apns", "apns_check")),
         (followups.fetch_details, ("strava", "details")),
         (followups.fetch_gear, ("strava", "gear")),

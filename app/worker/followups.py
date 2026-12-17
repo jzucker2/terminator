@@ -42,7 +42,7 @@ import contextlib
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import structlog
 from redis import Redis
@@ -1126,3 +1126,133 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     )
     log.info("conditions.missing_queued", user_id=user_id, activities=len(found), jobs=queued)
     return {"activities": len(found), "queued": queued}
+
+
+# --- A sync finishing, and check-in reminders --------------------------------------------
+#
+# A sync the user started (Integrations' Sync, POST /strava/sync, linking Strava) passes
+# `notify` to the sync job, which queues `send_sync_done` once it completes. Check-in reminders
+# run on the server's clock: worker maintenance queues `queue_check_in_reminders` once an hour
+# (a Redis key per local date and hour, removed again if queueing fails), which queues a
+# reminder for each user whose hour has come that day (`push.check_in_due`), at most once a day
+# each (a Redis claim per user and local date, removed again if queueing fails). Each job
+# checks everything again when it runs.
+CHECK_IN_KEY_TTL_S = 2 * 86400
+
+
+def send_sync_done(user_id: str, full: bool, new: int) -> str:
+    """A sync the user started finished (push.notify_sync_done), having found `new` new
+    activities."""
+    redis: Redis = get_queue().connection
+
+    def run() -> str:
+        with sync_session() as session:
+            return push.notify_sync_done(session, redis, uuid.UUID(user_id), full, new)
+
+    return _counted("sync_done", run)
+
+
+def sync_done_job_id(user_id: uuid.UUID | str) -> str:
+    return f"push-sync-done-{user_id}"
+
+
+def queue_sync_done(queue: Queue, user_id: uuid.UUID | str, full: bool, new: int) -> bool:
+    """Queue the notification that a sync the user started finished (one per user at a time:
+    skipped while one is pending). Returns whether it was queued."""
+    job = enqueue_unless_active(
+        queue,
+        sync_done_job_id(user_id),
+        send_sync_done,
+        str(user_id),
+        full,
+        new,
+        user_id=user_id,
+        rate_limit=PUSH_LIMIT,
+        retry=PUSH_RETRY,
+    )
+    return job is not None
+
+
+def check_in_hour_key(day: str, hour: int) -> str:
+    return f"push:check-in:{day}:{hour}"
+
+
+def check_in_user_key(day: str, user_id: uuid.UUID | str) -> str:
+    return f"push:check-in:{day}:{user_id}"
+
+
+def check_in_job_id(user_id: uuid.UUID | str, day: str) -> str:
+    return f"push-check-in-{user_id}-{day}"
+
+
+def maybe_start_check_in_reminders(queue: Queue, now: datetime | None = None) -> bool:
+    """From worker maintenance: queue this hour's look for check-in reminders that are due, if
+    it hasn't been queued yet this hour (the server's TIMEZONE) and APNs is set up. Returns
+    whether it queued it. Cheap when there's nothing to do (one Redis read)."""
+    if not apns.configured():
+        return False
+    local = (now or server_time.now()).astimezone(get_settings().timezone)
+    day = local.date().isoformat()
+    key = check_in_hour_key(day, local.hour)
+    redis: Redis = queue.connection
+    if redis.exists(key):
+        return False
+    if not redis.set(key, "1", nx=True, ex=CHECK_IN_KEY_TTL_S):  # another worker just did
+        return False
+    try:
+        enqueue(queue, queue_check_in_reminders, day, local.hour, retry=RETRY)
+    except Exception:
+        redis.delete(key)  # not queued: the next maintenance run tries again
+        raise
+    return True
+
+
+def queue_check_in_reminders(day: str, hour: int) -> int:
+    """Queue a check-in reminder for each user it's due for at `hour` on `day`
+    (push.check_in_due), each at most once that day (a claim per user). Returns how many it
+    queued. Safe to run again: the claims keep it to one each."""
+    queue = get_queue()
+    redis: Redis = queue.connection
+    with sync_session() as session:
+        if not push.enabled(session):
+            return 0
+        due = push.check_in_due(session, date.fromisoformat(day), hour)
+    queued = 0
+    for user_id in due:
+        claim = check_in_user_key(day, user_id)
+        if not redis.set(claim, "1", nx=True, ex=CHECK_IN_KEY_TTL_S):
+            continue  # queued already today
+        try:
+            enqueue_unless_active(
+                queue,
+                check_in_job_id(user_id, day),
+                send_check_in_reminder,
+                str(user_id),
+                day,
+                user_id=user_id,
+                rate_limit=PUSH_LIMIT,
+                retry=PUSH_RETRY,
+            )
+        except Exception:
+            redis.delete(claim)  # not queued: the next hour's look tries again
+            raise
+        queued += 1
+    if queued:
+        log.info("push.check_ins_queued", day=day, hour=hour, queued=queued)
+    return queued
+
+
+def send_check_in_reminder(user_id: str, day: str) -> str:
+    """A reminder to check in on an injury (push.remind_check_in), for `day`. A retry of this
+    job (RQ's, after a phone couldn't be reached) sends it again."""
+    redis: Redis = get_queue().connection
+    job = get_current_job()
+    retrying = bool(job and job.retries_left is not None and job.retries_left < PUSH_RETRY.max)
+
+    def run() -> str:
+        with sync_session() as session:
+            return push.remind_check_in(
+                session, redis, uuid.UUID(user_id), date.fromisoformat(day), retrying=retrying
+            )
+
+    return _counted("check_in", run)

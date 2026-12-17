@@ -2224,6 +2224,7 @@ async def strava_sync(
         jobs.sync_strava_activities,
         str(user.id),
         full,
+        True,  # the user started it: notify when it's done (if they turned that on)
         user_id=user.id,
         rate_limit=jobs.strava_sync_limit(),
         retry=jobs.SYNC_RETRY,
@@ -2328,6 +2329,13 @@ NOTIFICATION_KINDS = [
 ]
 
 
+def _hours(user: User) -> list[tuple[int, str]]:
+    """Each hour of the day, for a select, as the user's clock shows it (19:00, or 7 PM)."""
+    if user.time_format == TimeFormat.h12:
+        return [(h, f"{(h - 1) % 12 + 1} {'AM' if h < 12 else 'PM'}") for h in range(24)]
+    return [(h, f"{h:02d}:00") for h in range(24)]
+
+
 async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
     settings = get_settings()
     switches = await conditions.aswitches(session)
@@ -2358,7 +2366,13 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         # Picking a run's shoes changes it on Strava: without write access none are offered.
         "strava_can_write": account is not None and strava.can_write(account),
         "notification_kinds": NOTIFICATION_KINDS,
+        "kind_labels": {
+            "sync_done": push.KIND_LABELS[push.Category.sync_done],
+            "check_in": push.KIND_LABELS[push.Category.injury_check_in],
+        },
+        "server_time_zone": settings.timezone.key,
         "stretch_windows": range(1, STRETCH_WINDOW_MAX_H + 1),
+        "check_in_hours": _hours(user),
         "missing_details": await activities.count_missing_details(session, user.id),
         "backfill_counts": BACKFILL_COUNTS,
         "details_spacing_s": followups.DETAILS_SPACING_S,
@@ -2459,9 +2473,12 @@ async def save_notifications(
     notify_run_rename: Annotated[bool, Form()] = False,
     notify_workout: Annotated[bool, Form()] = False,
     notify_yoga: Annotated[bool, Form()] = False,
+    notify_sync_done: Annotated[bool, Form()] = False,
+    check_in_reminders: Annotated[bool, Form()] = False,
+    check_in_reminder_hour: Annotated[int | None, Form(ge=0, le=23)] = None,
 ) -> Response:
     """Push notifications to the phone app for new activities, whether for every one, and
-    each kind on its own."""
+    each kind on its own; a sync finishing; check-in reminders and their hour."""
     prefs = Preferences(
         notify_new_activities=notify_new_activities,
         notify_always=notify_always,
@@ -2470,6 +2487,9 @@ async def save_notifications(
         notify_run_rename=notify_run_rename,
         notify_workout=notify_workout,
         notify_yoga=notify_yoga,
+        notify_sync_done=notify_sync_done,
+        check_in_reminders=check_in_reminders,
+        check_in_reminder_hour=check_in_reminder_hour,
     )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "notifications_saved", _anchor="notifications")
@@ -3199,6 +3219,21 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Stretch reminders",
         "Reminds the owner to stretch a while after a run, if there's no stretch workout after "
         "it yet (through Apple's push service). Scheduled for later, so it waits as scheduled.",
+    ),
+    "sync_done": (
+        "Sync finished notifications",
+        "Tells the owner's phones that a Strava sync they started finished, and how many new "
+        "activities it found (through Apple's push service), if they turned it on.",
+    ),
+    "check_in_reminders": (
+        "Check-in reminder rounds",
+        "Once an hour, from the worker's maintenance: queues a check-in reminder for each user "
+        "whose reminder hour has come and who has a current injury without a check-in today.",
+    ),
+    "check_in_reminder": (
+        "Check-in reminders",
+        "Reminds the owner to check in on a current injury, once a day at the hour they chose "
+        "(through Apple's push service). It never names the injury.",
     ),
     "apns_check": (
         "APNs key checks",

@@ -76,7 +76,7 @@ The rules come in three groups, one per `component`:
 | worker | `TerminatorGearFetchesFailing` | Gear jobs keep raising |
 | worker | `TerminatorConditionsLookupsFailing` | Weather or air quality lookups keep raising |
 | worker | `TerminatorWebhookDeliveriesFailing` | Webhook deliveries keep failing on terminator's side (not receivers' errors) |
-| worker | `TerminatorPushKeyRefused` | Apple refused the APNs key (a notification or a stretch reminder found it), so no push notification reaches anyone (`make apns-check`) |
+| worker | `TerminatorPushKeyRefused` | Apple refused the APNs key (a notification, a stretch reminder, a sync finishing or a check-in reminder found it), so no push notification reaches anyone (`make apns-check`) |
 | worker | `TerminatorStravaRateLimited` | Strava answered 429 (one of its rate limits is used up), by caller |
 | worker | `TerminatorStravaRateLimitNear` | Over 90% of one of Strava's rate limits (15 minutes or daily) is used |
 | worker | `TerminatorStravaErrors` | Strava's API keeps answering with 5xx |

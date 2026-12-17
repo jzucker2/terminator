@@ -720,6 +720,44 @@ tests:
                 APNS_TEAM_ID or APNS_TOPIC is wrong, or the key was revoked). Check them with
                 make apns-check.
 
+  # A check-in reminder or a sync finishing found the key refused: fires too.
+  - interval: 1m
+    input_series:
+      - series: terminator_check_in_reminders_total{component="worker",result="auth_failed",job="terminator",instance="api:8847"}
+        values: 0 0 1x20
+      - series: terminator_sync_done_notifications_total{component="worker",result="auth_failed",job="terminator",instance="api:8847"}
+        values: 0x22
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TerminatorPushKeyRefused
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: critical
+            exp_annotations:
+              summary: Apple refused terminator's APNs key
+              description: >-
+                Push notifications failed because Apple refused the key (APNS_KEY, APNS_KEY_ID,
+                APNS_TEAM_ID or APNS_TOPIC is wrong, or the key was revoked). Check them with
+                make apns-check.
+  - interval: 1m
+    input_series:
+      - series: terminator_sync_done_notifications_total{component="worker",result="auth_failed",job="terminator",instance="api:8847"}
+        values: 0 0 1x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TerminatorPushKeyRefused
+        exp_alerts:
+          - exp_labels:
+              component: worker
+              severity: critical
+            exp_annotations:
+              summary: Apple refused terminator's APNs key
+              description: >-
+                Push notifications failed because Apple refused the key (APNS_KEY, APNS_KEY_ID,
+                APNS_TEAM_ID or APNS_TOPIC is wrong, or the key was revoked). Check them with
+                make apns-check.
+
   # Notifications sent, and phones Apple doesn't know: quiet.
   - interval: 1m
     input_series:

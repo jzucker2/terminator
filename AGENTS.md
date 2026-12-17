@@ -235,6 +235,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   so retries and overlapping runs stay within it.
   The nightly syncs (`jobs.maybe_start_nightly_syncs`, only while `STRAVA_NIGHTLY_SYNCS` is on
   and the Strava webhook off) start the same way: a full sync of every linked account, under each user's sync claim.
+  Injury check-in reminders (`followups.maybe_start_check_in_reminders`, only with APNs set
+  up) start the same way, once per local date and hour, with a claim per user and day.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
