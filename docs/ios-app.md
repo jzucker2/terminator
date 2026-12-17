@@ -47,7 +47,9 @@ screen uses it), with a
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); changing the password
 (`POST /users/me/password`, whose answer is new tokens for the phone, which keeps its device;
-[Accounts](accounts.md#accounts-and-sign-ups)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
+[Accounts](accounts.md#accounts-and-sign-ups)); each injury's check-ins in `GET /changes`
+(`check_ins` and `deleted.check_ins`, 0.66.0), in place of `GET /injuries/{id}` for each
+injury after `injuries` changes ([Changes since a time](changes.md#the-answer)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
 
 How the app reads answers matters as much as the paths:
 

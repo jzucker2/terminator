@@ -125,6 +125,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Each injury's check-ins in `/changes`** (0.66.0): `check_ins` (those added since, each
+  with its `injury_id`) and `deleted.check_ins` (recorded by a trigger, as for activities;
+  not those deleted with their injury), so the phone app can keep check-ins without fetching
+  each injury again ([Changes since a time](changes.md#the-answer)). The app's roadmap asked
+  for it; `injuries` is still sent on any check-in change, for its 0.16.0.
 - [x] **Changing the password over the API** (0.65.0): `POST /users/me/password` takes the
   current password (wrong ones count against the login limits, as on the web) and the new
   one, ends every other login as the web's Settings does, and answers with new tokens for this

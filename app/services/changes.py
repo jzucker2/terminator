@@ -4,8 +4,11 @@
   less OVERLAP (a write's time is when its transaction began, so one committed a little after
   the last pull still turns up; the app stores by id, so seeing one twice is harmless), and what
   was deleted since, from `deletions` (written by triggers, kept KEEP).
+- Check-ins: those added since (`created_at`: they're never edited), with what was deleted
+  since, as for activities.
 - Gear and injuries: small lists, sent whole when they changed. The cursor holds a hash of each
-  as it was, so there's nothing to record.
+  as it was, so there's nothing to record. Adding or deleting any check-in still sends the
+  injuries (for the app's 0.16.0, which fetches every injury's check-ins again then).
 - `missing` on activities depends on the user's name presets, default gear and post-run
   stretch settings, not only on the activity: the cursor holds a hash of those too, and if it
   differs, `refetch_activities`. A run's `stretch` also depends on the workouts after it: runs
@@ -42,6 +45,7 @@ from app.models import (
     User,
 )
 from app.models.changes import Changes, Deleted, Deletion
+from app.models.injury import CheckInChange
 from app.models.strava import ActivityPublic
 from app.services import activities, apple_health, gear, injuries, presets, push
 
@@ -55,6 +59,8 @@ CURSOR_VERSION = 1
 # How often the worker clears old deletions (a Redis key, so once across workers).
 PURGE_KEY = "terminator:deletions-purged"
 PURGE_EVERY_S = 3600
+# The kinds of deletion records sent in `deleted` (`moved` isn't a deletion).
+DELETED_KINDS = ("activity", "measurement", "day", "check_in")
 
 
 @dataclass(frozen=True)
@@ -185,7 +191,7 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
     found = await _rows(session, user, after)
     if found is None:
         return Changes(cursor=cursor, reset=True)
-    changed, measurements, days, deleted = found
+    changed, measurements, days, check_ins, deleted = found
     await activities.fill_missing(session, user, changed)
     return Changes(
         cursor=cursor,
@@ -195,13 +201,14 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
         days=days,
         gear=gear_list if current.gear != last.gear else None,
         injuries=injury_list if current.injuries != last.injuries else None,
+        check_ins=check_ins,
         deleted=deleted,
     )
 
 
 async def _rows(
     session: AsyncSession, user: User, after: datetime
-) -> tuple[list[ActivityPublic], list[Any], list[Any], Deleted] | None:
+) -> tuple[list[ActivityPublic], list[Any], list[Any], list[CheckInChange], Deleted] | None:
     """What changed and was deleted after `after`, or None if it's more than MAX_ITEMS of a
     kind."""
     touched: ColumnElement[bool] = col(StravaActivity.updated_at) > after
@@ -237,14 +244,24 @@ async def _rows(
             .limit(MAX_ITEMS + 1)
         )
     )
+    checked = list(
+        await session.exec(
+            select(InjuryCheckIn)
+            .join(Injury, col(Injury.id) == col(InjuryCheckIn.injury_id))
+            .where(col(Injury.user_id) == user.id)
+            .where(col(InjuryCheckIn.created_at) > after)
+            .order_by(col(InjuryCheckIn.checked_on).desc(), col(InjuryCheckIn.created_at).desc())
+            .limit(MAX_ITEMS + 1)
+        )
+    )
     gone = list(
         await session.exec(
             select(Deletion.kind, Deletion.item)
             .where(col(Deletion.user_id) == user.id)
-            .where(col(Deletion.kind).in_(("activity", "measurement", "day")))
+            .where(col(Deletion.kind).in_(DELETED_KINDS))
             .where(col(Deletion.deleted_at) > after)
             .order_by(col(Deletion.id))
-            .limit(3 * MAX_ITEMS + 1)
+            .limit(len(DELETED_KINDS) * MAX_ITEMS + 1)
         )
     )
     deleted = Deleted()
@@ -255,16 +272,20 @@ async def _rows(
             deleted.measurements.append(uuid.UUID(item))
         elif kind == "day":
             deleted.days.append(date.fromisoformat(item))
+        elif kind == "check_in":
+            deleted.check_ins.append(uuid.UUID(item))
     deleted.days = sorted(set(deleted.days), reverse=True)
-    if len(gone) > 3 * MAX_ITEMS or any(
+    if len(gone) > len(DELETED_KINDS) * MAX_ITEMS or any(
         len(found) > MAX_ITEMS
         for found in (
             rows,
             measured,
             day_list,
+            checked,
             deleted.activities,
             deleted.measurements,
             deleted.days,
+            deleted.check_ins,
         )
     ):
         return None
@@ -272,6 +293,7 @@ async def _rows(
         [ActivityPublic.model_validate(r) for r in rows],
         [apple_health.public(m) for m in measured],
         await apple_health.days_of(session, user.id, day_list),
+        [CheckInChange.model_validate(c) for c in checked],
         deleted,
     )
 

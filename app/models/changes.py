@@ -9,13 +9,15 @@ from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, func
 from sqlmodel import Field, SQLModel
 
 from app.models.apple_health import DayPublic, MeasurementPublic
-from app.models.injury import InjuryPublic
+from app.models.injury import CheckInChange, InjuryPublic
 from app.models.strava import ActivityPublic, GearPublic
 
 
 class Deletion(SQLModel, table=True):
-    """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`)
-    and its id (an activity's or measurement's, or a day as YYYY-MM-DD). Ids only, never what
+    """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`,
+    `check_in`) and its id (an activity's, measurement's or check-in's, or a day as
+    YYYY-MM-DD). A check-in deleted with its injury isn't recorded (the injury leaving the
+    list says so). Ids only, never what
     it was, except an activity's start (`at`): runs before it may have lost their post-run
     stretch, so GET /changes sends them again. An activity whose start changed is recorded
     too (`moved`, with its old start), for the same reason; it isn't a deletion. Written by
@@ -49,6 +51,8 @@ class Deleted(SQLModel):
     activities: list[uuid.UUID] = Field(default_factory=list)
     measurements: list[uuid.UUID] = Field(default_factory=list)
     days: list[dt.date] = Field(default_factory=list)
+    # Check-ins deleted on their own (those of a deleted injury go with it: not listed here).
+    check_ins: list[uuid.UUID] = Field(default_factory=list)
 
 
 class Changes(SQLModel):
@@ -74,4 +78,7 @@ class Changes(SQLModel):
     # null. Replace yours with it (what's missing from it was deleted).
     gear: list[GearPublic] | None = None
     injuries: list[InjuryPublic] | None = None
+    # Check-ins added since, each with its injury's id (check-ins are never edited). With
+    # `deleted.check_ins`, enough to keep every injury's check-ins without GET /injuries/{id}.
+    check_ins: list[CheckInChange] = Field(default_factory=list)
     deleted: Deleted = Field(default_factory=Deleted)
