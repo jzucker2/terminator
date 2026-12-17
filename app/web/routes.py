@@ -93,6 +93,7 @@ from app.services import (
     devices,
     gear,
     injuries,
+    labels,
     names,
     pairing,
     presets,
@@ -457,6 +458,7 @@ templates.env.globals.update(
     workout_types=WORKOUT_TYPES,
     pace_or_speed=_pace_or_speed,
     sport_label=charts.sport_label,
+    gear_labels=labels.GEAR_LABELS,
     csrf_field=CSRF_FIELD,
     csrf_header=CSRF_HEADER,
     strava_activity_url=STRAVA_ACTIVITY_URL.format,
@@ -2291,12 +2293,12 @@ def _switch_state(source: SourceSwitch) -> str:
 # Each kind of push notification on Settings: its switch and last-sent columns (push.KIND_*)
 # and what it's called there.
 NOTIFICATION_KINDS = [
-    (push.KIND_SWITCHES[c], push.KIND_SENT[c], label)
-    for c, label in (
-        (push.Category.run_shoes, "A run's shoes"),
-        (push.Category.run_rename, "A run's name"),
-        (push.Category.workout, "A workout's preset"),
-        (push.Category.yoga, "Yoga's name"),
+    (push.KIND_SWITCHES[c], push.KIND_SENT[c], push.KIND_LABELS[c])
+    for c in (
+        push.Category.run_shoes,
+        push.Category.run_rename,
+        push.Category.workout,
+        push.Category.yoga,
     )
 ]
 

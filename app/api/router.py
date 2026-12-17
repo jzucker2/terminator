@@ -14,6 +14,7 @@ from app.api.routes import (
     home,
     injuries,
     jobs,
+    labels,
     rotation,
     strava,
     strava_webhook,
@@ -29,6 +30,7 @@ def build_api_router() -> APIRouter:
     router.include_router(users.router)
     router.include_router(devices.router)
     router.include_router(client_config.router)
+    router.include_router(labels.router)
     router.include_router(home.router)
     router.include_router(changes.router)
     router.include_router(activities.router)

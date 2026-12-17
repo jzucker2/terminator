@@ -1,0 +1,92 @@
+"""The web app's words and icons for what it shows, for the phone app to use the same
+(`GET /labels`): sport types, gear kinds, the default name presets and kinds of notification.
+
+The web app reads them from here too (`app.web.icons`, `charts.sport_label`, the gear page,
+Settings), so the two can't drift apart. Icons are names of symbols in the web app's
+`static/icons.svg`; the phone app has its own copies of the drawings.
+"""
+
+import re
+
+from app.models.labels import GearKindLabel, Labels, NotificationKindLabel, PresetLabel, SportLabel
+from app.models.strava import GearKind
+from app.services import push
+
+GENERIC = "activity"
+
+SPORT_ICONS: dict[str, str] = {
+    **dict.fromkeys(("Run", "TrailRun", "VirtualRun"), "run"),
+    "Walk": "walk",
+    **dict.fromkeys(("Hike", "RockClimbing"), "hike"),
+    **dict.fromkeys(
+        (
+            "Ride",
+            "MountainBikeRide",
+            "GravelRide",
+            "EBikeRide",
+            "EMountainBikeRide",
+            "VirtualRide",
+            "Velomobile",
+            "Handcycle",
+        ),
+        "ride",
+    ),
+    "Swim": "swim",
+    **dict.fromkeys(("WeightTraining", "Crossfit"), "weights"),
+    **dict.fromkeys(("Workout", "HighIntensityIntervalTraining"), "workout"),
+    **dict.fromkeys(("Yoga", "Pilates"), "yoga"),
+    **dict.fromkeys(("Rowing", "VirtualRow", "Canoeing", "Kayaking", "StandUpPaddling"), "paddle"),
+    **dict.fromkeys(("AlpineSki", "BackcountrySki", "NordicSki", "Snowboard", "Snowshoe"), "snow"),
+}
+
+GEAR_ICONS: dict[str, str] = {
+    GearKind.shoe: "shoe",
+    GearKind.bike: "ride",
+    GearKind.other: "gear-other",
+}
+
+
+# The default name presets (services/presets.py), by name. Other presets have no icon.
+PRESET_ICONS: dict[str, str] = {
+    "Planks & Abs": "plank",
+    "Back & Bis": "curl",
+    "Chest & Tris": "bench",
+    "Leg Day": "squat",
+    "Post Run Stretch": "stretch",
+}
+
+GEAR_LABELS: dict[str, str] = {
+    GearKind.shoe: "Shoes",
+    GearKind.bike: "Bikes",
+    GearKind.other: "Other",
+}
+
+
+def sport_label(sport: str | None) -> str:
+    """Strava's sport types, spaced: "WeightTraining" -> "Weight Training"."""
+    if not sport:
+        return "Other"
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", sport)
+
+
+def labels() -> Labels:
+    """Everything `GET /labels` lists. Sport types are the ones with an icon of their own, by
+    label; any other gets `generic_icon` and is written as `sport_label` writes it."""
+    return Labels(
+        generic_icon=GENERIC,
+        sports=[
+            SportLabel(sport_type=s, label=sport_label(s), icon=icon)
+            for s, icon in sorted(SPORT_ICONS.items(), key=lambda item: sport_label(item[0]))
+        ],
+        gear_kinds=[
+            GearKindLabel(kind=kind, label=GEAR_LABELS[kind], icon=GEAR_ICONS[kind])
+            for kind in GearKind
+        ],
+        presets=[PresetLabel(name=name, icon=icon) for name, icon in PRESET_ICONS.items()],
+        notification_kinds=[
+            NotificationKindLabel(
+                category=c, label=push.KIND_LABELS[c], preference=push.KIND_SWITCHES.get(c)
+            )
+            for c in push.Category
+        ],
+    )

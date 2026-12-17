@@ -1,0 +1,73 @@
+"""The web app's words and icons for the phone app (GET /labels): what it lists, and that the web
+app's pages use the same words."""
+
+from app.models.strava import GearKind
+from app.models.user import Preferences
+from app.services import labels, push
+from app.services.presets import DEFAULT_PRESETS
+from app.web import charts
+from tests.test_web import signup
+
+API = "/api/v1"
+
+
+async def _labels(client, auth_headers) -> dict:
+    r = await client.get(f"{API}/labels", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_it_needs_a_login(client):
+    assert (await client.get(f"{API}/labels")).status_code == 401
+
+
+async def test_sport_types_are_written_and_drawn_as_the_web_app_does(client, auth_headers):
+    body = await _labels(client, auth_headers)
+    assert body["generic_icon"] == "activity"
+    sports = {s["sport_type"]: s for s in body["sports"]}
+    assert sports["TrailRun"] == {"sport_type": "TrailRun", "label": "Trail Run", "icon": "run"}
+    assert sports["WeightTraining"]["label"] == "Weight Training"
+    assert set(sports) == set(labels.SPORT_ICONS)  # every one with an icon of its own
+    assert [s["label"] for s in body["sports"]] == sorted(s["label"] for s in body["sports"])
+    for sport_type, s in sports.items():
+        assert s["label"] == charts.sport_label(sport_type)  # as pages write them
+    assert "Pickleball" not in sports  # no icon of its own: the generic one
+
+
+async def test_gear_kinds_and_presets(client, auth_headers):
+    body = await _labels(client, auth_headers)
+    assert body["gear_kinds"] == [
+        {"kind": "shoe", "label": "Shoes", "icon": "shoe"},
+        {"kind": "bike", "label": "Bikes", "icon": "ride"},
+        {"kind": "other", "label": "Other", "icon": "gear-other"},
+    ]
+    assert [k["kind"] for k in body["gear_kinds"]] == [k.value for k in GearKind]
+    names = [n for names in DEFAULT_PRESETS.values() for n in names]
+    assert [p["name"] for p in body["presets"]] == names
+    assert body["presets"][0] == {"name": "Planks & Abs", "icon": "plank"}
+
+
+async def test_every_kind_of_notification(client, auth_headers):
+    kinds = {k["category"]: k for k in (await _labels(client, auth_headers))["notification_kinds"]}
+    assert set(kinds) == {c.value for c in push.Category}
+    assert kinds["terminator.run.shoes"] == {
+        "category": "terminator.run.shoes",
+        "label": "A run's shoes",
+        "preference": "notify_run_shoes",
+    }
+    assert kinds["terminator.run.stretch"]["preference"] == "stretch_reminders"
+    assert kinds["terminator.test"]["preference"] is None  # always sent when asked for
+    for kind in kinds.values():  # each is a preference the app can change
+        assert kind["preference"] is None or kind["preference"] in Preferences.model_fields
+
+
+async def test_the_web_app_uses_the_same_words(client):
+    await signup(client)
+    settings = (await client.get("/settings")).text
+    for category in (
+        push.Category.run_shoes,
+        push.Category.run_rename,
+        push.Category.workout,
+        push.Category.yoga,
+    ):
+        assert push.KIND_LABELS[category].replace("'", "&#39;") in settings

@@ -45,8 +45,9 @@ hours, and only if there's still no stretch then. A run that reaches the server 
 go.
 
 The reminder carries the run's name and sport type, like the run's other notifications, and has
-no actions: tapping it opens the app. Its collapse id is `<activity_id>:stretch`. See
-[the payload](push-notifications.md#the-payload).
+no actions: tapping it opens the app. Its text is "Time for your post-run stretch.", and its
+collapse id is `<activity_id>:stretch`. [The payload](push-notifications.md#the-payload) has a
+full example, as it's sent.
 
 ## When something fails
 
