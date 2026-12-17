@@ -10,6 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import Device, User
 from app.models.device import DeviceInfo, DevicePlatform, DevicePublic
+from app.services import locks
 
 
 async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | None) -> None:
@@ -135,7 +136,7 @@ async def remove(session: AsyncSession, device: Device) -> None:
     Holds the user's row first, as a password change and log out everywhere do (so they never
     lock in opposite orders), so a removal can't slip in while a password change checks the
     phone it keeps. One already gone (logged out everywhere meanwhile) is nothing to do."""
-    await session.exec(select(User.id).where(col(User.id) == device.user_id).with_for_update())
+    await locks.hold_user(session, device.user_id)
     await session.exec(delete(Device).where(col(Device.id) == device.id))
     await session.commit()
 

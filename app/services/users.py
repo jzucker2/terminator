@@ -22,7 +22,7 @@ from app.core.security import hash_password
 from app.models import Device, Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
 from app.models.user import AdminUser, Preferences
-from app.services import strava
+from app.services import locks, strava
 
 INVITE_PREFIX = "inv"
 
@@ -178,11 +178,10 @@ async def change_password(
     Only the user's row is locked before the devices, never a device first, so this can't
     deadlock with a phone logging in. Raises PasswordNotChanged."""
     hashed = await run_in_threadpool(hash_password, new)  # slow: before the lock
+    await locks.hold_user(session, user.id)
     stored_hash, stored_epoch = (
         await session.exec(
-            select(User.hashed_password, User.session_epoch)
-            .where(col(User.id) == user.id)
-            .with_for_update()
+            select(User.hashed_password, User.session_epoch).where(col(User.id) == user.id)
         )
     ).one()
     reason: Literal["wrong", "ended"] | None = None

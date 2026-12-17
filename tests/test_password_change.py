@@ -254,3 +254,54 @@ async def test_removing_the_phone_waits_for_the_change(client, monkeypatch):
     # and the phone is logged out after all.
     assert (await removal[0]).status_code == 204
     assert not await _works(client, r.json())
+
+
+async def _lock_waits() -> int:
+    from sqlalchemy import text
+
+    with sync_session() as s:
+        return s.exec(
+            text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        ).one()[0]
+
+
+async def test_a_phone_logging_in_during_the_change_doesnt_wait(client, monkeypatch):
+    """A login that moves a push token locks that device, then adds its own, which takes a key
+    share on the user's row. The change holds the user's row without blocking that (`FOR NO
+    KEY UPDATE`), so the login finishes; with `FOR UPDATE` the two would deadlock (the change
+    waiting to delete the device the login holds)."""
+    import asyncio
+
+    from app.services import users
+
+    r = await client.post(f"{API}/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    assert r.status_code == 201
+    phone = await _log_in(client)
+    await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN, client_id=IPAD)
+    end_logins = users._end_logins
+    logins: list[asyncio.Task] = []
+
+    async def a_phone_logs_in_meanwhile(*args, **kwargs):
+        another = "5D4C3B2A-1F0E-4D9C-8B7A-6F5E4D3C2B1A"
+        task = asyncio.create_task(
+            _log_in(client, name="Ada's new iPhone", push_token=NEW_TOKEN, client_id=another)
+        )
+        logins.append(task)
+        for _ in range(500):
+            assert not await _lock_waits(), "the login waits for the change's lock"
+            if task.done():
+                break
+            await asyncio.sleep(0.01)
+        assert task.done() and task.result()["device_id"]
+        return await end_logins(*args, **kwargs)
+
+    monkeypatch.setattr(users, "_end_logins", a_phone_logs_in_meanwhile)
+    r = await client.post(
+        URL, json={"current_password": PASSWORD, "new_password": NEW}, headers=_bearer(phone)
+    )
+    assert r.status_code == 200, r.text
+    # The new phone logged in before the change ended every other login: it's logged out.
+    assert await _works(client, r.json()) and not await _works(client, logins[0].result())

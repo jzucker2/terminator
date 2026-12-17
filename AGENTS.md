@@ -85,6 +85,8 @@ app/
                         deleting an account
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
+  services/locks.py     hold_user(): the user's row, FOR NO KEY UPDATE (password changes, removing
+                        a device), never FOR UPDATE, which deadlocks with a device login
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/names.py     tidy(): how typed names (renames, presets) are cleaned up
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow;
