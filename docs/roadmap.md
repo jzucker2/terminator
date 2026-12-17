@@ -39,6 +39,11 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **The shared name tidying cases**: copy `tests/name_cases.json` into its tests in
   place of the cases it copied by hand (`ServerNameTidyingTests`), and again whenever the server
   changes it (0.57.0).
+- [ ] **The same shoe notification controls in the app**: whatever comes of going over a
+  run's shoes notification (under Notifications below), in the app's settings and Gear screen
+  too: the "always send for runs" switch beside its notification switches, and any change to
+  which pairs are offered or why one is set (marking a pair not active, say), so it needn't
+  wait for the web app.
 - [ ] **The post-run stretch in the app** (0.56.0, [Post-run stretch](post-run-stretch.md)):
   `stretch` in its `ActivityGap` (until then a run missing only its stretch shows in "needs
   doing" with no reason), the `terminator.run.stretch` reminder (no actions), and a switch and
@@ -99,6 +104,20 @@ Server work that features on the app's roadmap wait for.
     Strava activity follows the rules for data derived from it (deleted on unlink).
 
 ### Notifications
+
+- [ ] **Go over a run's shoes notification**:
+  - **An old pair offered, and already set:** a run got an old (navy) pair of shoes that
+    shouldn't be in use any more, and its notification offered that pair, marked as the run's
+    current one. Find out why, on the real server. A run's notification offers every pair
+    that counts as active and running here (`push._shoes`). That includes a pair Strava
+    doesn't mark retired, unless it's marked not active on the Gear page. The pair marked
+    current is whatever the run carries: Strava's primary gear (which Strava puts on new
+    activities by itself), or gear Garmin Connect assigned. Check the pair's `retired`,
+    `primary`, `is_active` and `local_default`, and whether Strava's primary or Garmin's gear
+    for runs points at it. Then decide what should change: leave retired-looking pairs out,
+    say why a pair is set, or document marking it not active.
+  - **Always send for runs:** a switch to send a run's notifications whenever run notifications
+    are on, even with nothing missing, as `notify_always` does for every sport today.
 
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
