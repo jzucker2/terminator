@@ -3,7 +3,8 @@
 The [phone app](ios-app.md) keeps a copy of your data and syncs it with the server. Pulling
 everything each time (the newest 600 activities, 500 measurements, a year of daily totals, all
 gear and injuries) is slow on a phone connection and mostly sends what it already has.
-**`GET /changes?since=<cursor>`** answers with only what changed since its last pull.
+**`GET /changes?since=<cursor>`** answers with only what changed since its last pull. The iOS
+app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
 
 | Endpoint | What it does |
 | --- | --- |
