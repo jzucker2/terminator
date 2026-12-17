@@ -97,8 +97,10 @@ class Category(StrEnum):
     test = "terminator.test"
 
 
-# What each kind is called on Settings (and in GET /labels, for the phone app): the same words
-# as the iOS app's Settings (#80), so change them together.
+# What each kind is called: Settings' notification switches (the four that have one there),
+# and GET /labels (all of them), for the phone app. The server is the source of truth for
+# notifications' words (these, BODIES, hello_payload's): docs/push-notifications.md ("Wording")
+# lists them (a test checks it), and the app takes them from there.
 KIND_LABELS = {
     Category.run_shoes: "A run's shoes",
     Category.run_rename: "A run's name",

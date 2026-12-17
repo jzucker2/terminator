@@ -22,7 +22,7 @@ class PresetLabel(SQLModel):
 
 class NotificationKindLabel(SQLModel):
     category: str  # the payload's aps.category ("terminator.run.shoes")
-    label: str  # as Settings writes it ("A run's shoes")
+    label: str  # what it's called ("A run's shoes"), on Settings where it's listed
     # The preference that turns it on or off (`PATCH /users/me/preferences`); none for tests.
     preference: str | None
 

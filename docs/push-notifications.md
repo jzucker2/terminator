@@ -233,6 +233,32 @@ Admin › Push notifications shows each phone's version ("not said" for one that
 new payload version can go out without breaking phones still on an old app: once the app sends
 its version, the server holds the new one back from those that don't read it yet.
 
+### Wording
+
+The server is the source of truth for what notifications say and what each kind is called.
+A client uses these words as they are: the iOS app takes them from here (and from
+`GET /labels`, which lists each kind's name, see
+[The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)), never words of its
+own. A change to them is made here first, then in the app. A test checks this table against
+the code.
+
+| Kind (`aps.category`) | Name (Settings, `GET /labels`) | Title | Body |
+| --- | --- | --- | --- |
+| `terminator.run.shoes` | A run's shoes | The run's name | Which shoes did you wear? |
+| `terminator.run.rename` | A run's name | The run's name | Give it a name? |
+| `terminator.workout` | A workout's preset | The workout's name | Which workout was it? |
+| `terminator.yoga` | A yoga session's name | The session's name | Give it a name? |
+| `terminator.run.stretch` | Stretch after a run | The run's name | Time for your post-run stretch. |
+| `terminator.test` | Test notification | Notifications work | This phone gets them. |
+
+- The title is the activity's name as the user sees it (its name here if it was renamed here
+  only), or "New activity" without one ("Your run" for the stretch reminder).
+- A [sample](#samples)'s title starts with "Sample: ".
+- An activity recorded on a Garmin device has a subtitle, "Garmin" and the device's model
+  ("Garmin Forerunner 265"), which Garmin requires wherever its data is shown.
+- The buttons' words are the app's own (each kind has one kind of action: see
+  [Actions](#actions)).
+
 ### The payload
 
 There's an example below of every kind of notification the server sends. Each is exactly what

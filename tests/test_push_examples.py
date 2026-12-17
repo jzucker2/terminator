@@ -49,6 +49,27 @@ def _examples() -> dict[tuple[str, bool], dict]:
 
 
 @pytest.mark.no_database
+def test_the_wording_table_is_what_the_server_says():
+    """docs/push-notifications.md's "Wording": each kind's name, and its body, as the code has
+    them (the source of truth the app takes its words from)."""
+    text = DOCS.read_text()
+    section = text[text.index("### Wording") :]
+    section = section[: section.index("\n### ", 1)]
+    row = r"^\| `(terminator\.[\w.]+)` \| (.+?) \| (.+?) \| (.+?) \|$"
+    rows = {c: (name, title, body) for c, name, title, body in re.findall(row, section, re.M)}
+    assert set(rows) == {c.value for c in push.Category}
+    hello = push.hello_payload()["aps"]["alert"]
+    for category in push.Category:
+        name, title, body = rows[category.value]
+        assert name == push.KIND_LABELS[category], category
+        if category is push.Category.test:
+            assert (title, body) == (hello["title"], hello["body"])
+        else:
+            assert body == push.BODIES[category], category
+    assert '"Sample: "' in section and push.SAMPLE_TITLE == "Sample: "
+
+
+@pytest.mark.no_database
 def test_every_kind_has_an_example():
     kinds = {category for category, _ in _examples()}
     assert kinds == {c.value for c in push.Category}

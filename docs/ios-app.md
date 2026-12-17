@@ -123,12 +123,17 @@ icon it draws, so the app can use the same words without copying them by hand:
   app keeps its own drawings of them.
 - `presets` are the default name presets' icons; a preset of the user's own has none.
 - `notification_kinds` has every `aps.category` a [payload](push-notifications.md#the-payload)
-  can have, its `label` on Settings and the `preference` that turns it on or off
+  can have, its `label` (what Settings calls it, the same words as the app's) and the
+  `preference` that turns it on or off
   (`PATCH /users/me/preferences`; `null` for the test notification).
 - Measurement and daily total kinds are `GET /apple-health/kinds` and
   `GET /apple-health/daily/kinds` ([Apple Health](apple-health.md)).
 
 New keys and entries may appear: ignore what you don't know.
+
+For notifications, the server is the source of truth for their words: each kind's name, title
+and body are in [Wording](push-notifications.md#wording), and the app uses them as they are.
+A change to them is made in the server first.
 
 ## How the server checks it
 
