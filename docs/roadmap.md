@@ -16,6 +16,11 @@ used fully ([The iOS app](ios-app.md)).
   (`terminator.sync.done`, `terminator.injury.check_in`), open the injuries a reminder names
   (`injury_ids`) on a tap, and their switches and hour in Settings, with their examples from
   [Push notifications](push-notifications.md#the-payload) in its tests.
+- [ ] **Getting an activity's full details from the app**: a button on an activity without
+  them (no `details_fetched_at`) calling `POST /activities/{id}/fetch-details` (one Strava call,
+  returns the activity), and on `429` (Strava's limit used up) queueing
+  `POST /activities/{id}/details-job` instead, as the web app's button does
+  ([Full details](full-details.md)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
