@@ -2585,6 +2585,7 @@ async def change_password(
     confirm: Annotated[str, Form()],
 ) -> Response:
     error, code = None, status.HTTP_400_BAD_REQUEST
+    checked_hash = user.hashed_password  # what `current` is checked against
     right, wait = await _password_again(request, redis, user, current)
     if wait:
         error, code = TOO_MANY_WRONG, status.HTTP_429_TOO_MANY_REQUESTS
@@ -2594,6 +2595,17 @@ async def change_password(
         error = "The new password must be 8 to 128 characters."
     elif new != confirm:
         error = "The new passwords don't match."
+    if error is None:
+        # Ends every other login (other browsers, API tokens, phones); this browser gets a new
+        # session.
+        try:
+            await users.change_password(session, user, new, checked_hash=checked_hash)
+        except users.PasswordNotChanged as refused:
+            error = (
+                "The current password is wrong."
+                if refused.reason == "wrong"
+                else "You were logged out meanwhile: log in again."
+            )
     if error:
         page = render(
             request,
@@ -2606,9 +2618,6 @@ async def change_password(
         if wait:
             page.headers["Retry-After"] = str(wait)
         return page
-    # Ends every other login (other browsers, API tokens, phones); this browser gets a new
-    # session.
-    await users.change_password(session, user, new)
     log.info("web.password_changed", user_id=str(user.id))
     response = redirect("/settings", "password_changed")
     start_session(response, user)

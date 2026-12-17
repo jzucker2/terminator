@@ -100,3 +100,99 @@ async def test_wrong_ones_count_against_the_login_limits(client, monkeypatch):
     data = {"current": PASSWORD, "new": NEW, "confirm": NEW, "csrf": csrf(client)}
     assert (await client.post("/settings/password", data=data)).status_code == 429
     assert not await _login(client, NEW)
+
+
+def _after_the_check(monkeypatch, then) -> None:
+    """Run `then()` in each request just after its current password was checked (and before
+    the change), as if something else happened in between."""
+    from app.services import rate_limit
+
+    checked = rate_limit.password_again
+
+    def password_again(*args, **kwargs):
+        right = checked(*args, **kwargs)
+        then()
+        return right
+
+    monkeypatch.setattr(rate_limit, "password_again", password_again)
+
+
+async def test_of_two_changes_at_once_only_the_first_goes_through(client, monkeypatch):
+    """Both pass the check before either changes it: under the lock, the second finds its login
+    ended by the first (401: every password change ends the other logins), so the first's new
+    tokens and password stand."""
+    import asyncio
+    import threading
+
+    await signup(client)
+    one, two = await _login(client), await _login(client)
+    together = threading.Barrier(2, timeout=10)
+    _after_the_check(monkeypatch, together.wait)
+    results = await asyncio.gather(
+        *(
+            client.post(
+                URL,
+                json={"current_password": PASSWORD, "new_password": new},
+                headers=_bearer(tokens),
+            )
+            for tokens, new in ((one, "first-new-1"), (two, "second-new-2"))
+        )
+    )
+    assert sorted(r.status_code for r in results) == [200, 401]
+    (won,) = [r for r in results if r.status_code == 200]
+    assert await _works(client, won.json())
+    winner = "first-new-1" if won is results[0] else "second-new-2"
+    loser = "second-new-2" if winner == "first-new-1" else "first-new-1"
+    assert await _login(client, winner) and not await _login(client, loser)
+
+
+async def test_a_login_ended_meanwhile_changes_nothing(client, monkeypatch):
+    """Logged out everywhere (or the phone removed) between the check and the change: 401, and
+    the password stays as it was."""
+    from sqlmodel import col, delete, update
+
+    from app.models import User
+
+    r = await client.post(f"{API}/auth/register", json={"email": EMAIL, "password": PASSWORD})
+    assert r.status_code == 201
+    body = {"current_password": PASSWORD, "new_password": NEW}
+
+    def log_out_everywhere() -> None:
+        with sync_session() as s:
+            s.exec(update(User).values(session_epoch=col(User.session_epoch) + 1))
+            s.commit()
+
+    def remove_devices() -> None:
+        with sync_session() as s:
+            s.exec(delete(Device))
+            s.commit()
+
+    for meanwhile in (log_out_everywhere, remove_devices):
+        phone = await _log_in(client)
+        with monkeypatch.context() as patched:
+            _after_the_check(patched, meanwhile)
+            r = await client.post(URL, json=body, headers=_bearer(phone))
+        assert r.status_code == 401, meanwhile.__name__
+        assert await _login(client) and not await _login(client, NEW)
+
+
+async def test_the_change_and_ending_the_logins_are_one(client, monkeypatch):
+    """If ending the other logins fails, the password isn't changed either: a stolen login
+    never outlives the password it was made with."""
+    import pytest
+
+    from app.services import users
+
+    await signup(client)
+    tokens, other = await _login(client), await _login(client)
+
+    async def fails(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(users, "_end_logins", fails)
+    with pytest.raises(RuntimeError):
+        await client.post(
+            URL, json={"current_password": PASSWORD, "new_password": NEW}, headers=_bearer(tokens)
+        )
+    assert await _login(client) and not await _login(client, NEW)
+    assert await _works(client, other)

@@ -27,7 +27,9 @@ Changing your password ends your other logins but keeps the one you changed it i
 the browser, on Settings, or over the API, `POST /users/me/password` with
 `{"current_password": "...", "new_password": "..."}` (8 to 128 characters), whose answer is new
 access and refresh tokens for that login (the ones sent stop working); a wrong current password
-gets `403`. A forgotten password is reset on the server ([Forgotten passwords](admin.md#forgotten-passwords)). API keys
+gets `403`. The new password and the end of the other logins are saved together, never one
+without the other, and of two changes at once only the first goes through: the second's login
+has ended, so it gets `401` and changes nothing. A forgotten password is reset on the server ([Forgotten passwords](admin.md#forgotten-passwords)). API keys
 aren't affected (revoke them separately). Phone app devices are removed too (see below). How it works: each user has a counter that every token
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.

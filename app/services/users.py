@@ -8,6 +8,7 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import delete, update
 from sqlalchemy.orm.attributes import set_committed_value
@@ -111,6 +112,27 @@ async def sign_up(
     )
 
 
+async def _end_logins(
+    session: AsyncSession, user_id: uuid.UUID, keep_device: uuid.UUID | None
+) -> int:
+    """Bump the user's `session_epoch` and remove their devices (but `keep_device`), in the
+    caller's transaction. Returns the new epoch."""
+    epoch: int = (
+        await session.exec(
+            update(User)
+            .where(col(User.id) == user_id)
+            .values(session_epoch=col(User.session_epoch) + 1)
+            .returning(col(User.session_epoch))
+        )
+    ).scalar_one()
+    # Devices' logins have just ended too; with them go their push tokens.
+    gone = delete(Device).where(col(Device.user_id) == user_id)
+    if keep_device is not None:
+        gone = gone.where(col(Device.id) != keep_device)
+    await session.exec(gone)
+    return epoch
+
+
 async def log_out_everywhere(
     session: AsyncSession, user: User, keep_device: uuid.UUID | None = None
 ) -> None:
@@ -119,37 +141,64 @@ async def log_out_everywhere(
     Bumped in the database (`session_epoch + 1`), not from the loaded value, so overlapping
     calls each move it on: two can't both write the same number and leave a token issued in
     between still current. `user` gets the new value, for a caller that starts a new session.
-    `keep_device`: a phone's device that stays (it gets new tokens from the caller), as when
-    it changed the password itself.
+    `keep_device`: a phone's device that stays (it gets new tokens from the caller).
     """
-    epoch = (
-        await session.exec(
-            update(User)
-            .where(col(User.id) == user.id)
-            .values(session_epoch=col(User.session_epoch) + 1)
-            .returning(col(User.session_epoch))
-        )
-    ).scalar_one()
-    # Devices' logins have just ended too; with them go their push tokens.
-    gone = delete(Device).where(col(Device.user_id) == user.id)
-    if keep_device is not None:
-        gone = gone.where(col(Device.id) != keep_device)
-    await session.exec(gone)
+    epoch = await _end_logins(session, user.id, keep_device)
     await session.commit()
     set_committed_value(user, "session_epoch", epoch)
 
 
+class PasswordNotChanged(Exception):  # noqa: N818 (a refusal, not a fault)
+    """Something changed since the current password was checked: `wrong`, the password itself
+    (so the one given isn't the current one any more), or `ended`, the login changing it
+    (logged out everywhere, or its phone removed)."""
+
+    def __init__(self, reason: Literal["wrong", "ended"]) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 async def change_password(
-    session: AsyncSession, user: User, new: str, keep_device: uuid.UUID | None = None
+    session: AsyncSession,
+    user: User,
+    new: str,
+    *,
+    checked_hash: str,
+    keep_device: uuid.UUID | None = None,
 ) -> None:
     """Set a new password and end every login the user has (other browsers, the API's tokens,
-    phones), so a stolen one stops working. The caller starts the one it keeps: a web session,
-    or new tokens (for `keep_device`, the phone that changed it). Check the current password
-    first, with `rate_limit.password_again`."""
-    user.hashed_password = hash_password(new)
-    session.add(user)
+    phones), so a stolen one stops working, in one transaction: never one without the other.
+    The caller starts the login it keeps: a web session, or new tokens (for `keep_device`, the
+    phone that changed it). Check the current password first, with
+    `rate_limit.password_again`, against `checked_hash`.
+
+    Holds the user's row while it checks nothing moved since (the password, the login), so
+    of two changes at once only the first goes through. Raises PasswordNotChanged."""
+    hashed = await run_in_threadpool(hash_password, new)  # slow: before the lock
+    stored_hash, stored_epoch = (
+        await session.exec(
+            select(User.hashed_password, User.session_epoch)
+            .where(col(User.id) == user.id)
+            .with_for_update()
+        )
+    ).one()
+    reason: Literal["wrong", "ended"] | None = None
+    if stored_epoch != user.session_epoch or (
+        keep_device is not None
+        and (await session.exec(select(Device.id).where(col(Device.id) == keep_device))).first()
+        is None
+    ):
+        reason = "ended"
+    elif stored_hash != checked_hash:
+        reason = "wrong"
+    if reason is not None:
+        await session.commit()  # release the lock (a rollback would expire the caller's objects)
+        raise PasswordNotChanged(reason)
+    await session.exec(update(User).where(col(User.id) == user.id).values(hashed_password=hashed))
+    epoch = await _end_logins(session, user.id, keep_device)
     await session.commit()
-    await log_out_everywhere(session, user, keep_device)
+    set_committed_value(user, "hashed_password", hashed)
+    set_committed_value(user, "session_epoch", epoch)
 
 
 async def set_preferences(session: AsyncSession, user: User, prefs: Preferences) -> None:
