@@ -1333,6 +1333,15 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
         row = s.get(StravaActivity, gone)
         s.delete(row)
         s.commit()
+    # A rename or edit of it still queued on the phone gets 404, so the app drops its row then
+    # (`/changes` lists a deletion only once, and a pull keeps a row with a change queued).
+    for method, path, body in (
+        ("POST", "rename", {"name": "Legs", "preset": False, "strava": False}),
+        ("PATCH", "", _edit_body(commute=True)),
+    ):
+        url = f"{API}/activities/{gone}/{path}".rstrip("/")
+        r = await client.request(method, url, json=body, headers=headers)
+        assert _decoded(r, ERROR, 404)["detail"]
     assert (
         await client.delete(f"{API}/apple-health/daily/2026-12-06", headers=headers)
     ).status_code == 204
