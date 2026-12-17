@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Column, DateTime, ForeignKey, String
+from sqlalchemy import Column, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlmodel import Field, SQLModel
 
@@ -24,10 +24,14 @@ class ApiKeyScope(StrEnum):
 SUPERUSER_SCOPES = frozenset({ApiKeyScope.metrics})
 
 
+CLIENT_ID_MAX = 100  # a client's own id for a key it makes (`client_id`), so a retry finds it
+
+
 class ApiKey(UUIDPrimaryKey, Timestamps, table=True):
     """A long-lived key for machines (e.g. Prometheus). Only its SHA-256 hash is stored."""
 
     __tablename__ = "api_keys"
+    __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_api_keys_client"),)
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -40,6 +44,9 @@ class ApiKey(UUIDPrimaryKey, Timestamps, table=True):
     expires_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     last_used_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     revoked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # The id a client gave it when making it (`client_id`), so a retry of that request finds
+    # it rather than making another.
+    client_id: str | None = Field(default=None, max_length=CLIENT_ID_MAX)
 
 
 class ApiKeyCreate(SQLModel):
@@ -47,6 +54,9 @@ class ApiKeyCreate(SQLModel):
     scopes: list[ApiKeyScope] = Field(min_length=1)
     # None means the key doesn't expire.
     expires_in_days: int | None = Field(default=None, ge=1)
+    # Your own id for this key, so sending the request again (its answer lost) gets the same
+    # key back for 10 minutes, rather than a second key.
+    client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
 
 
 class ApiKeyPublic(SQLModel):
@@ -60,6 +70,7 @@ class ApiKeyPublic(SQLModel):
     expires_at: datetime | None
     last_used_at: datetime | None
     revoked_at: datetime | None
+    client_id: str | None = None  # as it was made with, if it was
 
 
 class ApiKeyCreated(ApiKeyPublic):

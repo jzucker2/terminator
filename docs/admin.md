@@ -194,6 +194,7 @@ The list never includes the key or its hash. Each entry has:
 | `last_used_at` | Last successful use (updated at most once a minute); `null` if never used |
 | `expires_at` | When it stops working; `null` if it never expires |
 | `revoked_at` | When it was revoked; `null` if it wasn't |
+| `client_id` | The id it was made with ([below](#sending-one-again-safely)); `null` without one |
 
 Revoking takes effect on the key's next request. The key stays in the database, so it still
 shows in the list with `include_revoked=true`. Revoking it again is harmless; an unknown id gets
@@ -201,8 +202,9 @@ shows in the list with `include_revoked=true`. Revoking it again is harmless; an
 prefix.
 
 - A key looks like `tk_<prefix>_<secret>`. The middle part is its prefix: it identifies the key in
-  listings and isn't secret. The whole key is shown only when it's created; the database keeps
-  only its SHA-256 hash. If it's lost, revoke it and make a new one.
+  listings and isn't secret. The whole key is shown only when it's created (or to the same
+  request sent again soon after: [below](#sending-one-again-safely)); the database keeps only its
+  SHA-256 hash. If it's lost, revoke it and make a new one.
 - Send it as `Authorization: Bearer <key>`.
 - A key stops working when it's revoked, when it expires, or when its owner is deactivated,
   deleted, or (for `metrics`) is no longer a superuser.
@@ -211,3 +213,22 @@ prefix.
 - Web and mobile apps shouldn't use API keys: anything shipped inside a browser page or an app
   can be extracted from it. They log in as the user (access token plus refresh token, see
   [Access tokens](api.md#access-tokens)).
+
+### Sending one again safely
+
+A machine making a key can lose the answer after the server made it (a timeout, a dropped
+connection). So `POST /api-keys` takes a `client_id`: its own id for the key, up to 100
+characters (a UUID, say), the same on every retry.
+
+- **New**: made as usual, `201`, with the `key`.
+- **Sent again within 10 minutes**: that key comes back as it is, with the `key`, and `200`;
+  nothing is made, whatever the rest of the request says. Two copies sent at the same moment
+  make one. For those 10 minutes the new key is also kept encrypted in Redis (never in the
+  database), so a retry can be given it; then Redis forgets it.
+- **Sent again later**: `409`. The key exists (listed, with its `client_id`) but isn't shown
+  again: revoke it and make another.
+- Ids are each owner's own. Without `client_id`, each request makes a key, as before.
+
+The forms that make keys (Settings, and Integrations for Apple Health keys) send one of their
+own, so a double click or a reload makes one key. If Redis can't be reached, the key is still
+made, but a retry gets `409`.

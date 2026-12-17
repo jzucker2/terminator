@@ -12,17 +12,14 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **The Home tab's "needs doing" and "nothing today yet"** from the server: `missing=` on
-  `GET /activities` for the list beyond its cache, and `GET /strava/account`'s `last_event_at`
-  and `webhook` to say why there's nothing today (0.50.0).
+- [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
+  (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
+  from `GET /home`'s `strava` (the app's 0.11.0).
 - [ ] **Pulling only what changed**: `GET /changes?since=` in place of the whole pull each sync
-  (0.55.0, [Changes since a time](changes.md)): apply `deleted`, then the rest, keep `cursor`;
-  a full pull on `reset`, and of activities on `refetch_activities`.
-- [ ] **The default pair on its Gear screen**: which pair is the default (Strava's or its
-  own), since that is the pair Strava puts on every new run, with a note like the web app's (an
-  old pair turning up set on new runs is the default on Strava: see
-  [What each sport gets](push-notifications.md#what-each-sport-gets)). The other half of the
-  shoe notification controls, the "For every run" switch, is in the app's 0.14.0.
+  (0.55.0, [Changes since a time](changes.md),
+  [terminator-iOS#14](https://github.com/jzucker2/terminator-iOS/issues/14)): apply `deleted`,
+  then the rest, keep `cursor`; a full pull on `reset`, and of activities on
+  `refetch_activities`.
 
 ### For the iOS app
 
@@ -120,9 +117,6 @@ a change affects) is in [Testing](testing.md#considered-and-left-out).
 
 Loose ends of features that are done.
 
-- [ ] **Webhooks and API keys added twice on a retry**: `POST /webhooks` and `POST /api-keys`
-  make a second one if a client sends the request again after losing the answer. Both come from
-  the web app or machines, not the phone, so a `client_id` there waits until someone needs it.
 - [ ] **AirNow's history for older activities**: AirNow's daily historical endpoint could
   look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
   a real key), which would need an age limit of its own (see
@@ -133,6 +127,20 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Webhooks and API keys safe to send again** (0.63.0): `POST /webhooks` and
+  `POST /api-keys` take an optional `client_id`, as the phone app's endpoints do, so a request
+  sent again after its answer was lost gets the same one back (`200`), with its secret or key
+  for 10 minutes, and `409` after that, rather than adding a second. A new key is kept for
+  those 10 minutes only, encrypted in Redis, never in the database. The web app's forms (a
+  webhook, an Apple Health key, a superuser's key) send one too, so a double click adds one
+  ([Sending one again safely](webhooks.md#sending-one-again-safely)).
+- [x] **The default pair on the app's Gear screen** (0.63.0; the app's 0.15.0,
+  [terminator-iOS#30](https://github.com/jzucker2/terminator-iOS/pull/30)): each pair is
+  tagged as the web app tags it ("Default", "Local default", "Strava default"), and under Shoes
+  the app says why an old pair keeps turning up on new runs (it's the default on Strava: see
+  [What each sport gets](push-notifications.md#what-each-sport-gets)). With the app's 0.14.0's
+  "For every run", the app has both halves of the shoe notification controls. Nothing new on
+  the server: it reads `default`, `local_default` and `primary`, already in the contract test.
 - [x] **The iOS app caught up** (0.62.0; the app's 0.8.0 to 0.14.0,
   [#82](https://github.com/jzucker2/terminator/issues/82)): the app now uses what these
   items on the roadmap planned for it, and [The iOS app](ios-app.md) and the app contract test
@@ -140,7 +148,9 @@ Loose ends of features that are done.
   - each kind of notification on its own, with when each was last sent, samples of a run's,
     workout's or yoga session's notifications (`POST /devices/current/test-push` with a
     `kind`), and a sample's buttons as dry runs (`?dry_run=true`) (the app's 0.8.0);
-  - Home from `GET /home?tz=` in the phone's time zone (the app's 0.10.0);
+  - Home from `GET /home?tz=` in the phone's time zone (the app's 0.10.0), and why today has
+    nothing yet from its `strava` (`last_synced_at`, `last_event_at`, `webhook`; the app's
+    0.11.0);
   - its bug report sent to the server (`POST /bug-reports`, the app's 0.12.0);
   - the post-run stretch: `stretch` in a run's `missing`, the `terminator.run.stretch`
     reminder, and its switch, window and last reminder in Settings, and the shared name

@@ -49,7 +49,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
-from app.core.security import decrypt, encrypt
+from app.core.security import SHOWN_AGAIN_FOR, decrypt, encrypt
 from app.core.version import get_version
 from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User, Webhook
 from app.models.conditions import AirQualityPublic, WeatherPublic
@@ -77,6 +77,11 @@ PAUSE_AFTER = 3
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _V4_COMPATIBLE = ipaddress.ip_network("::/96")  # deprecated ::a.b.c.d
 MAX_ADDRESSES = 3  # tried in turn when one can't be reached (an IPv6 one without IPv6, say)
+
+
+class SecretShownAlready(Exception):  # noqa: N818 (not an error in the request, a 409)
+    """A retry (the same `client_id`) of an add more than SHOWN_AGAIN_FOR ago: the webhook
+    exists, and its secret isn't shown again."""
 
 
 class WebhookError(ValueError):
@@ -191,15 +196,46 @@ async def list_webhooks(session: AsyncSession, user_id: uuid.UUID) -> list[Webho
     return [_public_view(r) for r in rows]
 
 
+async def _by_client_id(
+    session: AsyncSession, user_id: uuid.UUID, client_id: str | None
+) -> Webhook | None:
+    if client_id is None:
+        return None
+    query = select(Webhook).where(Webhook.user_id == user_id, Webhook.client_id == client_id)
+    return (await session.exec(query)).first()
+
+
+def _again(row: Webhook) -> tuple[Webhook, str, bool]:
+    """A webhook added before with this `client_id`, for a retry: with its secret while it's
+    fresh, else SecretShownAlready."""
+    if datetime.now(UTC) - row.created_at > SHOWN_AGAIN_FOR:
+        raise SecretShownAlready
+    return row, decrypt(row.secret_enc), False
+
+
 async def create(
-    session: AsyncSession, user_id: uuid.UUID, url: str, description: str | None
-) -> tuple[Webhook, str]:
-    """Add a webhook. Returns (the row, committed; its secret, to show once). Raises
-    WebhookError."""
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    url: str,
+    description: str | None,
+    client_id: str | None = None,
+) -> tuple[Webhook, str, bool]:
+    """Add a webhook. Returns the row (committed), its secret to show, and whether it's new.
+
+    With a `client_id` the user added one with already (a retry whose answer was lost), that
+    webhook is returned as it is, whatever the rest of the request says, with its secret if it
+    was added within SHOWN_AGAIN_FOR; after that, SecretShownAlready. Raises WebhookError."""
+    if found := await _by_client_id(session, user_id, client_id):
+        return _again(found)
     checked = await run_in_threadpool(target, url)  # DNS: off the event loop, before any lock
     # Count and add holding the user's row, so adds at the same moment go one at a time and
     # can't each see room under the cap. The commit below releases it.
     await session.exec(select(User.id).where(col(User.id) == user_id).with_for_update())
+    # A copy of this request sent at the same moment may have added it while this one waited
+    # for the lock: a retry gets that one, never a second (or a refusal at the cap).
+    if found := await _by_client_id(session, user_id, client_id):
+        await session.commit()  # release the lock (a rollback would expire the caller's objects)
+        return _again(found)
     count = (await session.exec(select(func.count()).where(col(Webhook.user_id) == user_id))).one()
     if count >= MAX_PER_USER:
         # Release the lock with a commit (nothing was written): a rollback would expire the
@@ -212,12 +248,13 @@ async def create(
         url=str(checked.url),
         description=(description or "").strip() or None,
         secret_enc=encrypt(secret),
+        client_id=client_id,
     )
     session.add(row)
     await session.commit()
     await session.refresh(row)
     log.info("webhooks.created", user_id=str(user_id), webhook_id=str(row.id))
-    return row, secret
+    return row, secret, True
 
 
 async def get(session: AsyncSession, user_id: uuid.UUID, webhook_id: uuid.UUID) -> Webhook | None:

@@ -9,6 +9,10 @@ from pwdlib import PasswordHash
 
 from app.core.config import get_settings
 
+# How long a secret shown once (a new webhook's signing secret, a new API key) can be shown
+# again, to a retry of the same request (the same `client_id`) whose answer was lost.
+SHOWN_AGAIN_FOR = timedelta(minutes=10)
+
 # web_session: the web GUI's login cookie (see app/web/session.py).
 TokenType = Literal["access", "refresh", "strava_state", "web_session"]
 

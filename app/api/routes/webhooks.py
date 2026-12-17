@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
@@ -21,20 +21,40 @@ async def list_webhooks(session: SessionDep, user: CurrentUser) -> list[WebhookP
     return await webhooks.list_webhooks(session, user.id)
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"description": "Added before, with this `client_id`: that one, with its secret"},
+        409: {"description": "Added with this `client_id` over 10 minutes ago: not shown again"},
+    },
+)
 async def create_webhook(
-    body: WebhookCreate, session: SessionDep, user: CurrentUser
+    body: WebhookCreate, session: SessionDep, user: CurrentUser, response: Response
 ) -> WebhookCreated:
     """Add a webhook: each of your new activities that started within FOLLOWUP_MAX_AGE_DAYS is
     POSTed to `url`, with its weather and air quality. The response is the only time its
     `secret` is shown; use it to check each request's `Terminator-Signature` (see
     https://jzucker2.github.io/terminator/webhooks/).
     400 if the URL isn't https (plain http only to a private address, where the server allows
-    those), its host is on a private network, or you already have 10."""
+    those), its host is on a private network, or you already have 10.
+    With a `client_id` you added one with already (a retry whose answer was lost), that one is
+    returned with 200, and its secret, if it was added in the last 10 minutes; nothing is added,
+    whatever the rest says. Later, 409: it exists, and its secret isn't shown again."""
     try:
-        row, secret = await webhooks.create(session, user.id, body.url, body.description)
+        row, secret, new = await webhooks.create(
+            session, user.id, body.url, body.description, body.client_id
+        )
     except webhooks.WebhookError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    except webhooks.SecretShownAlready:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A webhook was added with this client_id over 10 minutes ago, and its secret isn't "
+            "shown again: remove it and add another if you need the secret.",
+        ) from None
+    if not new:
+        response.status_code = status.HTTP_200_OK
     return WebhookCreated.model_validate(row, update={"secret": secret})
 
 

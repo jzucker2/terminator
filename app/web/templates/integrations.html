@@ -81,6 +81,7 @@
   {% if health_keys | length < health_key_max %}
   <form method="post" action="/integrations/apple-health/keys" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="client_id" value="{{ new_client_id() }}">
     <label>Name <input type="text" name="name" maxlength="100" placeholder="iPhone Shortcut" required></label>
     <button type="submit">Create key</button>
   </form>

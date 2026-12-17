@@ -310,6 +310,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   - tests for a retry, two copies at once (also at the limit), and ids being each owner's own;
     the contract test (`tests/test_mobile_app.py`) and a "Sending one again safely" section on
     the feature's docs page.
+  - something with a secret shown once (`POST /webhooks`, `POST /api-keys`) gives a retry the
+    secret for `SHOWN_AGAIN_FOR` (10 minutes) only, then `409`; a secret stored only as a hash
+    (an API key) is kept for that long encrypted in Redis, never in the database. Two copies at
+    once wait on the owner's row lock and look again after it. Their web forms send a fresh
+    `client_id` (`new_client_id()`), so a double click adds one.
 - **Weather / air quality switches**: a source runs only if it's configured (env), a superuser
   hasn't turned it off (`server_settings`, via `conditions.switches`/`aswitches`), and the
   user turned it on (`look_up_weather` / `look_up_air_quality`). Check all three in one place
