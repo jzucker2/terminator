@@ -3,7 +3,7 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
-`API/Changes.swift`,
+`API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
 `Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
 and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
 missing. Renaming or retyping a field here breaks the app, so a failure in this module means
@@ -148,6 +148,19 @@ GEAR = {  # GearDTO
     "running": Opt(bool),
 }
 GEAR_REFRESH = {"queued": int}  # GearRefresh
+SUMS = {  # ActivityTotalsDTO.Sums (API/ActivityTotals.swift, its 0.21.0)
+    "count": int,
+    "distance_m": float,
+    "moving_time_s": int,
+    "total_elevation_gain_m": float,
+}
+TOTALS = {  # ActivityTotalsDTO: every key required but a bucket's `sport_type`
+    "period": str,  # week, month or year
+    "week_start": str,
+    "buckets": [{**SUMS, "start": DAY, "sport_type": Opt(str)}],  # the sums are its own keys
+    "total": SUMS,
+    "garmin_devices": [str],
+}
 PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
 CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "id": UUID,
@@ -171,6 +184,16 @@ INJURY = {  # InjuryDTO
     "last_check_in": Opt(CHECK_IN),
     "check_ins": Opt([CHECK_IN]),  # only in one injury's answer
 }
+# CheckInChangeDTO (its 0.19.0): a check-in in `/changes`, with its injury's id.
+CHECK_IN_CHANGE = {**CHECK_IN, "injury_id": UUID}
+COURSE_ACTIVITY = {  # CourseActivityDTO (API/InjuryCourse.swift, its 0.20.0)
+    "id": UUID,
+    "name": Opt(str),
+    "sport_type": Opt(str),
+    "start_date": Opt(DATE),
+    "attribution": Opt(str),
+}
+COURSE_DAY = {"date": DAY, "check_ins": [CHECK_IN], "activities": [COURSE_ACTIVITY]}
 MEASUREMENT = {  # MeasurementDTO
     "id": UUID,
     "kind": str,
@@ -257,7 +280,15 @@ CHANGES = {  # ChangesDTO (API/Changes.swift, its 0.16.0): all but `cursor` deco
     "days": Opt([DAY_TOTALS]),
     "gear": Opt([GEAR]),  # null: unchanged; a list: the whole list
     "injuries": Opt([INJURY]),  # likewise
-    "deleted": Opt({"activities": Opt([UUID]), "measurements": Opt([UUID]), "days": Opt([DAY])}),
+    "check_ins": Opt([CHECK_IN_CHANGE]),  # its 0.19.0
+    "deleted": Opt(
+        {
+            "activities": Opt([UUID]),
+            "measurements": Opt([UUID]),
+            "days": Opt([DAY]),
+            "check_ins": Opt([UUID]),  # its 0.19.0
+        }
+    ),
 }
 
 
@@ -449,8 +480,9 @@ async def test_logging_in_and_the_settings_screen(client, account):
     assert me["units"] == "imperial"  # left out, so kept
 
     # Each switch on its own, as the app sends them: a kind, the post-run stretch and its
-    # window, and every run.
+    # window, and every run; and (its 0.19.0, Settings > Preferences) the week's first day.
     for update in (
+        {"week_start": "sunday"},
         {"notify_yoga": False},
         {"stretch_reminders": False},
         {"stretch_window_h": 5},
@@ -706,6 +738,62 @@ def _edit_body(**edit: Any) -> dict:
     if edit.get("remove_gear"):
         body["remove_gear"] = True
     return body
+
+
+async def test_activities_filtered_and_their_totals(client, account):
+    """The app's 0.21.0 (terminator-iOS#38) filters its cached activities by sport type
+    (`unknown`: none), gear (`none`: none) and a date range, and asks `GET /activities/totals`
+    for the same filter, online only: `period`, `by_sport=true` when split by sport, then
+    `sport_type` and `gear_id` each repeated and sorted, and `after` with its offset."""
+    headers = _bearer(await _log_in(client))
+    day = datetime(2026, 12, 6, 12, tzinfo=NOW.tzinfo)  # a Sunday
+    run = {"gear_id": "g1", "moving_time_s": 1800, "total_elevation_gain_m": 42.0}
+    _add(account, 1, day, name="Long run", device_name="Garmin Forerunner 265", **run)
+    _add(account, 2, day - timedelta(days=1), sport_type=None, name="Something", distance_m=0.0)
+    _add(account, 3, day - timedelta(days=3), sport_type="Workout", name=PRESET)
+    _add(account, 4, day - timedelta(days=70), name="Old run", gear_id="g1")
+
+    # All of them, per year: one bucket, oldest first, the Garmin device named.
+    totals_url = f"{API}/activities/totals"
+    r = await client.get(totals_url, params={"period": "year"}, headers=headers)
+    totals = _decoded(r, TOTALS)
+    assert [(b["start"], b["count"]) for b in totals["buckets"]] == [("2026-01-01", 4)]
+    assert totals["garmin_devices"] == ["Garmin Forerunner 265"]
+
+    # The filter: runs and no sport, on g1 or no gear, since 10 November (the start of a day on
+    # the phone, with its offset), per week by sport.
+    query = [
+        ("period", "week"),
+        ("by_sport", "true"),
+        ("sport_type", "Run"),
+        ("sport_type", "unknown"),
+        ("gear_id", "g1"),
+        ("gear_id", "none"),
+        ("after", "2026-11-10T08:00:00Z"),
+    ]
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert totals["week_start"] == "monday"
+    assert [(b["start"], b["sport_type"], b["count"]) for b in totals["buckets"]] == [
+        ("2026-11-30", "Run", 1),
+        ("2026-11-30", "unknown", 1),
+    ]
+    assert (totals["total"]["count"], totals["total"]["moving_time_s"]) == (2, 1800)
+    # Weeks follow the user's preference (Settings > Preferences): the Sunday starts its own.
+    r = await client.patch(
+        f"{API}/users/me/preferences", json={"week_start": "sunday"}, headers=headers
+    )
+    _decoded(r, USER)
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert totals["week_start"] == "sunday"
+    assert [(b["start"], b["sport_type"]) for b in totals["buckets"]] == [
+        ("2026-11-29", "unknown"),
+        ("2026-12-06", "Run"),
+    ]
+
+    # Nothing matches: no buckets, zero sums, no devices.
+    query = [("period", "month"), ("sport_type", "Yoga")]
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert (totals["buckets"], totals["total"]["count"], totals["garmin_devices"]) == ([], 0, [])
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):
@@ -1011,6 +1099,46 @@ async def test_injuries_and_check_ins_added_offline(client, account, clock):
     assert _decoded(await client.get(f"{API}/injuries", headers=headers), [INJURY]) == []
 
 
+async def test_an_injurys_course(client, account):
+    """The app's 0.20.0 shows an injury's course (`GET /injuries/{id}/course`), online only:
+    each day's check-ins beside that day's activities, newest first, narrowed to sport types
+    (`unknown`: none) and name presets, each repeated in the query, sorted."""
+    headers = _bearer(await _log_in(client))
+    body = _injury_fields(ended_on="2026-12-05")
+    injury = _decoded(await client.post(f"{API}/injuries", json=body, headers=headers), INJURY, 201)
+    url = f"{API}/injuries/{injury['id']}"
+    for on, pain in (("2026-12-02", 5), ("2026-12-04", 2)):
+        check_in = {"checked_on": on, "pain": pain, "feeling": None, "note": None}
+        r = await client.post(f"{url}/check-ins", json=check_in, headers=headers)
+        _decoded(r, CHECK_IN, 201)
+    noon = datetime(2026, 12, 2, 12, tzinfo=NOW.tzinfo)
+    run = _add(account, 1, noon, name="Easy run", device_name="Garmin Forerunner 265")
+    workout = _add(account, 2, noon + timedelta(days=1), sport_type="Workout", name=PRESET)
+    unknown = _add(account, 3, noon + timedelta(days=2), sport_type=None, name="Something")
+    _add(account, 4, noon + timedelta(days=10), name="After it ended")
+
+    days = _decoded(await client.get(f"{url}/course", headers=headers), [COURSE_DAY])
+    assert [(d["date"], len(d["check_ins"]), [a["id"] for a in d["activities"]]) for d in days] == [
+        ("2026-12-04", 1, [str(unknown)]),
+        ("2026-12-03", 0, [str(workout)]),
+        ("2026-12-02", 1, [str(run)]),
+    ]
+    assert days[2]["activities"][0]["attribution"] == "Garmin Forerunner 265"
+
+    # CourseFilter's query: `sport_type` then `preset`, each sorted. Check-ins are always there.
+    query = [("sport_type", "Run"), ("sport_type", "unknown")]
+    days = _decoded(await client.get(f"{url}/course", params=query, headers=headers), [COURSE_DAY])
+    assert [a["id"] for d in days for a in d["activities"]] == [str(unknown), str(run)]
+    assert sum(len(d["check_ins"]) for d in days) == 2
+    r = await client.get(f"{url}/course", params=[("preset", PRESET)], headers=headers)
+    days = _decoded(r, [COURSE_DAY])
+    assert [a["id"] for d in days for a in d["activities"]] == [str(workout)]
+
+    # One that isn't there (deleted on the web, say): 404, with a detail the app shows.
+    r = await client.get(f"{API}/injuries/{uuid.uuid4()}/course", headers=headers)
+    assert _decoded(r, ERROR, 404)["detail"]
+
+
 async def test_devices_and_logging_out(client, account):
     phone = await _log_in(client)
     ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN, client_id=IPAD)
@@ -1040,6 +1168,44 @@ async def test_devices_and_logging_out(client, account):
     assert r.status_code == 204
     for tokens in (first, second):
         assert (await client.get(f"{API}/users/me", headers=_bearer(tokens))).status_code == 401
+
+
+async def test_changing_the_password(client, account):
+    """The app's 0.18.0 (terminator-iOS#33) changes the password from Settings > Account,
+    online only and never queued: this phone keeps its device and stores the answer's tokens in
+    place of its old ones; every other login ends. It checks the new one's length first (8 to
+    128 characters), so the server's 422 isn't what it shows."""
+    phone = await _log_in(client)
+    ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN, client_id=IPAD)
+    url = f"{API}/users/me/password"
+    new_password = "correct horse battery"
+
+    # A wrong current password: 403, which the app shows as its own words, and nothing changes.
+    body = {"current_password": "wrong-password", "new_password": new_password}
+    r = await client.post(url, json=body, headers=_bearer(phone))
+    assert _decoded(r, ERROR, 403)["detail"]
+    assert (await client.get(f"{API}/users/me", headers=_bearer(ipad))).status_code == 200
+
+    body = {"current_password": PASSWORD, "new_password": new_password}
+    tokens = _decoded(await client.post(url, json=body, headers=_bearer(phone)), TOKENS)
+    # The old tokens stop working, the new ones work and refresh, and the phone is still a
+    # device (its notifications keep coming); the iPad is logged out.
+    assert (await client.get(f"{API}/users/me", headers=_bearer(phone))).status_code == 401
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": phone["refresh_token"]})
+    assert r.status_code == 401
+    headers = _bearer(tokens)
+    (device,) = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
+    assert (device["id"], device["current"]) == (phone["device_id"], True)
+    r = await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    _decoded(await client.get(f"{API}/users/me", headers=_bearer(_decoded(r, TOKENS))), USER)
+    assert (await client.get(f"{API}/users/me", headers=_bearer(ipad))).status_code == 401
+
+    # Logging in again (the iPad) takes the new one.
+    r = await client.post(
+        f"{API}/auth/device-login",
+        json={**_device_body(push_token=NEW_TOKEN, client_id=IPAD), "password": new_password},
+    )
+    _decoded(r, DEVICE_TOKENS, 201)
 
 
 async def test_deleting_the_account(client, account, fake):
@@ -1237,6 +1403,35 @@ async def test_home_the_rotation_and_name_presets(client, account):
     assert _decoded(await client.get(f"{API}/home?{tz}", headers=headers), HOME)["rotation"] is None
 
 
+async def test_editing_name_presets(client, account):
+    """The app's 0.19.0 edits name presets in Settings > Preferences, online only: one sport
+    type's names replaced whole (`PUT`, none removes it), a sport type removed (`DELETE`), all
+    back to the defaults (`DELETE`); each answer is the presets as they are now, which it keeps.
+    It checks the server's limits first, and shows the server's reason if it refuses."""
+    headers = _bearer(await _log_in(client))
+    url = f"{API}/users/me/name-presets"
+
+    r = await client.put(f"{url}/Yoga", json={"names": ["Vinyasa", "Yin"]}, headers=headers)
+    edited = _decoded(r, NAME_PRESETS)
+    assert edited["defaults"] is False and edited["presets"]["Yoga"] == ["Vinyasa", "Yin"]
+    # Reordered, as its editor sends it: the whole list again.
+    r = await client.put(f"{url}/Yoga", json={"names": ["Yin", "Vinyasa"]}, headers=headers)
+    assert _decoded(r, NAME_PRESETS)["presets"]["Yoga"] == ["Yin", "Vinyasa"]
+    # No names left removes the sport type, as removing it does.
+    r = await client.put(f"{url}/Yoga", json={"names": []}, headers=headers)
+    assert "Yoga" not in _decoded(r, NAME_PRESETS)["presets"]
+    r = await client.delete(f"{url}/Workout", headers=headers)
+    assert "Workout" not in _decoded(r, NAME_PRESETS)["presets"]
+    # More than 30 names: 422 with the server's reason as `detail` (a string, which it shows).
+    names = [f"Name {n}" for n in range(31)]
+    r = await client.put(f"{url}/Run", json={"names": names}, headers=headers)
+    assert _decoded(r, ERROR, 422)["detail"]
+    # Back to the defaults.
+    reset = _decoded(await client.delete(url, headers=headers), NAME_PRESETS)
+    assert reset["defaults"] is True and reset["presets"]["Workout"][0] == PRESET
+    assert _decoded(await client.get(url, headers=headers), NAME_PRESETS) == reset
+
+
 # --- Syncing with GET /changes (its 0.16.0) --------------------------------------------------
 
 
@@ -1266,7 +1461,9 @@ async def _activities(client, headers: dict[str, str]) -> list[dict]:
 
 
 async def _injury_check_ins(client, headers: dict[str, str], injuries: list[dict]) -> dict:
-    """Each injury's check-ins, fetched one injury at a time, for those with a check-in."""
+    """Each injury's check-ins, fetched one injury at a time, for those with a check-in (the
+    app fetches only current ones and those whose latest check-in it doesn't have: these are
+    all of them on a first pull)."""
     found = {}
     for injury in injuries:
         if injury["last_check_in"] is not None:
@@ -1283,9 +1480,11 @@ def _days(*steps: tuple[str, float]) -> dict:
 
 async def test_syncing_with_changes_since_the_last_pull(client, account):
     """The app's 0.16.0 (terminator-iOS#14) pulls only what changed (#84): the first time a
-    `reset` and everything the usual way; then deletions first, what changed by id, gear and
-    injuries whole when they changed (and each injury's check-ins again), and activities again
-    when what their `missing` depends on changed."""
+    `reset` and everything the usual way (each injury's check-ins one injury at a time); then
+    deletions first, what changed by id, gear and injuries whole when they changed, and
+    activities again when what their `missing` depends on changed. Since its 0.19.0
+    (terminator-iOS#35) check-ins come from `/changes` too (`check_ins`, `deleted.check_ins`),
+    not from each injury again."""
     from tests.test_changes import _age  # every row's last change before the cursor's overlap
 
     run = _add(account, 1, START, name="Morning Run", gear_id="g1")
@@ -1322,7 +1521,8 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
     assert await _injury_check_ins(client, headers, injuries) == {injury["id"]: [first_check_in]}
 
     # Meanwhile: a run renamed on the phone, a workout gone from Strava, a day deleted in
-    # Health and sent again, a pair of shoes retired here, a check-in on an injury that's over.
+    # Health and sent again, a pair of shoes retired here, a check-in on an injury that's over
+    # and its first one deleted.
     r = await client.post(
         f"{API}/activities/{run}/rename",
         json={"name": "Tempo", "preset": False, "strava": False},
@@ -1355,27 +1555,31 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
     second_check_in = _decoded(
         await client.post(check_ins, json=check_in, headers=headers), CHECK_IN, 201
     )["id"]
+    r = await client.delete(f"{check_ins}/{first_check_in}", headers=headers)
+    assert r.status_code == 204
 
     got = await _sync(client, headers, first["cursor"])
     assert (got["reset"], got["refetch_activities"]) == (False, False)
-    # Deleted first: the workout, and the day (sent again since, so it's in `days` too).
-    # `check_ins` (0.66.0) is there too; the app doesn't read it yet.
+    # Deleted first: the workout, the day (sent again since, so it's in `days` too) and the
+    # check-in.
     assert got["deleted"] == {
         "activities": [str(gone)],
         "measurements": [],
         "days": ["2026-12-06"],
-        "check_ins": [],
+        "check_ins": [first_check_in],
     }
     assert [(a["id"], a["local_name"]) for a in got["activities"]] == [(str(run), "Tempo")]
     assert [(d["day"], d["steps"]) for d in got["days"]] == [("2026-12-06", 500)]
     assert got["measurements"] == []
     # Gear whole: what isn't in it was deleted.
     assert {(g["strava_id"], g["active"]) for g in got["gear"]} == {("g1", True), ("g2", False)}
-    # Injuries whole, and each one's check-ins fetched again: the new one on the ended injury.
+    # Injuries whole (its latest check-in changed), and the new check-in stored by id under
+    # its injury, with nothing fetched one injury at a time.
     assert [i["id"] for i in got["injuries"]] == [injury["id"]]
-    assert await _injury_check_ins(client, headers, got["injuries"]) == {
-        injury["id"]: [second_check_in, first_check_in]
-    }
+    assert got["injuries"][0]["last_check_in"]["id"] == second_check_in
+    assert [(c["id"], c["injury_id"]) for c in got["check_ins"]] == [
+        (second_check_in, injury["id"])
+    ]
 
     # Name presets changed (on the web, say): every activity's `missing` may have, so the app
     # pulls activities again; the rest of the answer still applies.
@@ -1396,6 +1600,15 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
     _decoded(r, GEAR)
     got = await _sync(client, headers, cursor)
     assert got["refetch_activities"] is True and got["gear"] is not None
+
+    # The injury deleted: it leaves the list, and its check-ins go with it, unlisted.
+    _age()
+    cursor = got["cursor"]
+    r = await client.delete(f"{API}/injuries/{injury['id']}", headers=headers)
+    assert r.status_code == 204
+    got = await _sync(client, headers, cursor)
+    assert got["injuries"] == [] and got["check_ins"] == []
+    assert got["deleted"]["check_ins"] == []
 
 
 # --- Bug reports (its 0.12.0) ----------------------------------------------------------------

@@ -12,9 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Changing the password in the app**, with `POST /users/me/password` (0.65.0): the
-  current password and the new one; store the tokens in the answer in place of the old ones
-  (which stop working). The phone keeps its device; every other login ends.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -125,6 +122,23 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up again** (0.67.0; the app's 0.18.0 to 0.21.0,
+  [terminator-iOS#34](https://github.com/jzucker2/terminator-iOS/pull/34),
+  [#36](https://github.com/jzucker2/terminator-iOS/pull/36),
+  [#37](https://github.com/jzucker2/terminator-iOS/pull/37) and
+  [#38](https://github.com/jzucker2/terminator-iOS/pull/38)): [The iOS app](ios-app.md) and
+  the app contract test (`tests/test_mobile_app.py`) now cover what it uses since:
+  - changing the password in Settings (`POST /users/me/password`, the app's 0.18.0): the
+    phone keeps its device with the answer's tokens, every other login ends, a wrong current
+    password is a `403`;
+  - check-ins from `GET /changes` (`check_ins`, `deleted.check_ins`, the app's 0.19.0), no
+    longer fetched one injury at a time except on a `reset`;
+  - Settings › Preferences (the app's 0.19.0): `week_start`, and editing name presets
+    (`PUT` and `DELETE /users/me/name-presets/{sport_type}`, `DELETE /users/me/name-presets`);
+  - an injury's course (`GET /injuries/{id}/course` with `sport_type` and `preset`, the app's
+    0.20.0);
+  - totals for its Activities filter (`GET /activities/totals` with `period`, `by_sport`,
+    `sport_type`, `gear_id` and `after`, the app's 0.21.0).
 - [x] **Each injury's check-ins in `/changes`** (0.66.0): `check_ins` (those added since, each
   with its `injury_id`) and `deleted.check_ins` (recorded by a trigger, as for activities;
   not those deleted with their injury), so the phone app can keep check-ins without fetching
