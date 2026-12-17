@@ -1,11 +1,13 @@
 """The iOS app's contract (https://github.com/jzucker2/terminator-iOS): every request the app
 makes, sent as it sends it, and every answer checked against what it decodes.
 
-The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `Support/PushPayload.swift`,
-`API/JSONCoding.swift`): a field the app requires must be there and not null, with the JSON type
-Swift decodes; an optional one (`String?`) may be null or missing. Renaming or retyping a field
-here breaks the app, so a failure in this module means the app needs changing too (or the server
-change needs rethinking). Keep the shapes in step with the app's DTOs.
+The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
+`API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
+`Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
+and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
+missing. Renaming or retyping a field here breaks the app, so a failure in this module means
+the app needs changing too (or the server change needs rethinking). Keep the shapes in step
+with the app's DTOs.
 """
 
 import re
@@ -47,6 +49,13 @@ UUID, DATE, DAY = "uuid", "date", "day"
 
 class Opt:
     """`T?` in Swift: null or missing is fine."""
+
+    def __init__(self, kind: Any) -> None:
+        self.kind = kind
+
+
+class Map:
+    """`[String: T]` in Swift: an object with any keys, each value a `T`."""
 
     def __init__(self, kind: Any) -> None:
         self.kind = kind
@@ -211,6 +220,33 @@ CLIENT_CONFIG = {  # ClientConfig: not in the app yet (its roadmap's server-driv
 }
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
+# Home (API/Home.swift, its 0.10.0): only the Strava account's freshness and the rotation.
+STRAVA_FRESHNESS = {"last_synced_at": Opt(DATE), "last_event_at": Opt(DATE), "webhook": bool}
+ROTATION_DAY = {  # RotationDayDTO: done and garmin_devices decodeIfPresent
+    "date": DAY,
+    "rotation_day": Opt(int),
+    "workouts": [str],
+    "done": Opt([str]),
+    "garmin_devices": Opt([str]),
+}
+HOME = {  # HomeDTO
+    "strava": Opt(STRAVA_FRESHNESS),
+    "rotation": Opt(
+        {  # RotationStatusDTO
+            "yesterday": ROTATION_DAY,
+            "today": ROTATION_DAY,
+            "tomorrow": ROTATION_DAY,
+            "paused": [str],
+        }
+    ),
+}
+ROTATION_RULES = {  # RotationRules (API/Rotation.swift, its 0.12.0): every key decodeIfPresent
+    "days": Opt([[str]]),
+    "show_on_home": Opt(bool),
+    "paused": Opt([str]),
+}
+NAME_PRESETS = {"presets": Map([str]), "defaults": bool}  # NamePresets
+BUG_REPORT_RECEIPT = {"id": UUID, "created_at": DATE, "client_id": Opt(str)}  # its 0.12.0
 
 
 def _server_date(raw: str) -> bool:
@@ -235,6 +271,10 @@ def _check(value: Any, kind: Any, where: str = "$") -> None:
                 assert isinstance(inner, Opt), f"{where}.{key}: missing, but the app requires it"
                 continue
             _check(value[key], inner, f"{where}.{key}")
+    elif isinstance(kind, Map):
+        assert isinstance(value, dict), f"{where}: {value!r} isn't an object"
+        for key, inner in value.items():
+            _check(inner, kind.kind, f"{where}.{key}")
     elif isinstance(kind, list):
         assert isinstance(value, list), f"{where}: {value!r} isn't a list"
         for i, item in enumerate(value):
@@ -279,7 +319,12 @@ def test_the_checks_catch_what_would_break_the_app():
         _check({"day": "2026-12-07", "steps": 1.5}, DAY_TOTALS)  # a fraction for an Int
     with pytest.raises(AssertionError):
         _check({"measured_at": "2026-12-07"}, {"measured_at": DATE})  # a day for a date
+    with pytest.raises(AssertionError):
+        _check({"presets": {"Workout": "Leg Day"}, "defaults": True}, NAME_PRESETS)  # not a list
+    with pytest.raises(AssertionError):
+        _check({"days": [["Leg Day", 3]]}, ROTATION_RULES)  # a number among the names
     _check({"day": "2026-12-07", "steps": None}, DAY_TOTALS)  # null or missing optionals
+    _check({}, ROTATION_RULES)  # all optional
     _check({"value": 3}, {"value": float})  # a Double from an integer
 
 
@@ -1132,3 +1177,104 @@ async def test_without_write_permission_actions_stay_here(
     )
     assert _decoded(r, ACTIVITY)["local_name"] == "Easy"
     assert not [c for c in fake.calls if c[0] == "update_activity"]
+
+
+# --- Home, the rotation and name presets (its 0.10.0 and 0.12.0) ---------------------------
+
+
+async def test_home_the_rotation_and_name_presets(client, account):
+    headers = _bearer(await _log_in(client))
+    tz = "tz=America/Los_Angeles"  # the phone's time zone, so Home's today is the phone's
+
+    # Before a rotation is set up: Strava's freshness, and no rotation.
+    home = _decoded(await client.get(f"{API}/home?{tz}", headers=headers), HOME)
+    assert home["rotation"] is None and home["strava"] is not None
+    # A time zone the server doesn't know: 422, with a detail the app shows.
+    assert _decoded(await client.get(f"{API}/home?tz=Mars/Base", headers=headers), ERROR, 422)
+
+    # The presets offered for renaming, by sport type, and that they're the defaults.
+    r = await client.get(f"{API}/users/me/name-presets", headers=headers)
+    offered = _decoded(r, NAME_PRESETS)
+    assert offered["defaults"] is True and offered["presets"]["Workout"][0] == PRESET
+
+    # No rotation yet, as the app reads it (RotationRules.none), then one set up as it sends it:
+    # whole, so sending it again (an answer lost) stores the same.
+    r = await client.get(f"{API}/rotation/rules", headers=headers)
+    assert _decoded(r, ROTATION_RULES)["days"] == []
+    rules = {
+        "days": [["Leg Day"], ["Back & Bis", "Chest & Tris"]],
+        "paused": ["Leg Day"],
+        "show_on_home": True,
+    }
+    for _ in range(2):
+        r = await client.put(f"{API}/rotation/rules", json=rules, headers=headers)
+        assert _decoded(r, ROTATION_RULES) == rules
+    assert _decoded(await client.get(f"{API}/rotation/rules", headers=headers), ROTATION_RULES) == (
+        rules
+    )
+
+    # Home shows it: its first day's only workout is paused, so every day is the second.
+    rotation = _decoded(await client.get(f"{API}/home?{tz}", headers=headers), HOME)["rotation"]
+    assert rotation["paused"] == ["Leg Day"]
+    assert rotation["today"]["workouts"] == ["Back & Bis", "Chest & Tris"]
+    # Not shown on Home: none there.
+    r = await client.put(
+        f"{API}/rotation/rules", json={**rules, "show_on_home": False}, headers=headers
+    )
+    _decoded(r, ROTATION_RULES)
+    assert _decoded(await client.get(f"{API}/home?{tz}", headers=headers), HOME)["rotation"] is None
+
+
+# --- Bug reports (its 0.12.0) ----------------------------------------------------------------
+
+
+async def test_a_bug_report_sent_again_is_stored_once(client, account):
+    headers = _bearer(await _log_in(client))
+    upload = {  # BugReportUpload, as the app encodes it
+        "app_version": "0.12.0 (20)",
+        "client_id": "5D2C8E1A-3B4F-4C6D-9E7A-1B2C3D4E5F60",  # SendAttempt's id, a Swift UUID
+        "report": "## What happened\n\nHome was empty.\n",
+        "summary": "Home was empty.",
+    }
+    r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
+    first = _decoded(r, BUG_REPORT_RECEIPT, 201)
+    assert first["client_id"] == upload["client_id"]
+    # Its answer lost, sent again: the same report, 200.
+    r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
+    assert _decoded(r, BUG_REPORT_RECEIPT, 200)["id"] == first["id"]
+
+
+# --- Samples, their dry runs, and sending again (its 0.8.0 and 0.14.0) -----------------------
+
+
+async def test_a_sample_its_dry_runs_and_sending_again(client, account, fake, fake_apns):
+    run = _add(account, 1, START, name="Morning Run", gear_id="g1")
+    headers = _bearer(await _log_in(client))
+
+    # A sample of the newest run's notifications (SampleKind.run), every button offered.
+    r = await client.post(f"{API}/devices/current/test-push", json={"kind": "run"}, headers=headers)
+    _decoded(r, JOB, 202)
+    sent = [body["terminator"] for body in fake_apns.bodies()]
+    assert sent and all(p["sample"] is True and p["activity_id"] == str(run) for p in sent)
+    for payload in sent:
+        _check(payload, PUSH_PAYLOAD)
+
+    # Its buttons as dry runs: the answer is the activity as it would be, and nothing changes,
+    # here or on Strava.
+    r = await client.post(
+        f"{API}/activities/{run}/rename?dry_run=true",
+        json={"name": "Tempo", "preset": False, "strava": True},
+        headers=headers,
+    )
+    assert _decoded(r, ACTIVITY)["name"] == "Tempo"
+    r = await client.patch(
+        f"{API}/activities/{run}?dry_run=true", json={"gear_id": "g2"}, headers=headers
+    )
+    assert _decoded(r, ACTIVITY)["gear_id"] == "g2"
+    assert not [c for c in fake.calls if c[0] == "update_activity"]
+    stored = _activity(run)
+    assert (stored.name, stored.local_name, stored.gear_id) == ("Morning Run", None, "g1")
+
+    # Its notifications sent again (its 0.14.0), as a new one's: a job, read as JobAccepted.
+    r = await client.post(f"{API}/activities/{run}/notify", headers=headers)
+    _decoded(r, JOB, 202)

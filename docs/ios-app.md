@@ -131,7 +131,8 @@ A change to them is made in the server first.
 `tests/test_mobile_app.py` sends every request the app makes, with its bodies as the app
 encodes them. Each answer is checked against what the app decodes: its data types (from the
 app's `TerminatorKit/API/DTOs.swift`) are written out in the test, required and optional fields
-alike, with the JSON type Swift reads. It also takes each notification action from the payload
+alike, with the JSON type Swift reads (and those in `API/Home.swift`, `Rotation.swift`,
+`NamePresets.swift`, `BugReports.swift` and `Users.swift`). It also takes each notification action from the payload
 a fake APNs received, as the spec says. A server change that fails it would break the app, so
 the app changes with it (or the change is rethought). When the app starts using another
 endpoint or field, add it there.

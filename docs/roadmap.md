@@ -135,7 +135,8 @@ Loose ends of features that are done.
 
 - [x] **The iOS app caught up** (0.62.0; the app's 0.8.0 to 0.14.0,
   [#82](https://github.com/jzucker2/terminator/issues/82)): the app now uses what these
-  items on the roadmap planned for it, and [The iOS app](ios-app.md) says so:
+  items on the roadmap planned for it, and [The iOS app](ios-app.md) and the app contract test
+  (`tests/test_mobile_app.py`, every one of these endpoints and fields) say so:
   - each kind of notification on its own, with when each was last sent, samples of a run's,
     workout's or yoga session's notifications (`POST /devices/current/test-push` with a
     `kind`), and a sample's buttons as dry runs (`?dry_run=true`) (the app's 0.8.0);
