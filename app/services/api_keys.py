@@ -23,6 +23,7 @@ from redis import Redis
 from redis.exceptions import RedisError
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.security import SHOWN_AGAIN_FOR, decrypt, encrypt
 from app.models import ApiKey, User
@@ -180,11 +181,20 @@ async def _by_client_id(
     return (await session.exec(query)).first()
 
 
-def _again(row: ApiKey, owner: User, redis: Redis) -> tuple[ApiKeyPublic, str, bool]:
+def _keep_copy(redis: Redis, key_id: uuid.UUID, key: str) -> None:
+    """Keep a new key, encrypted, for a retry of its request (sync: call via threadpool)."""
+    try:
+        redis.set(shown_again_key(key_id), encrypt(key), ex=SHOWN_AGAIN_FOR)
+    except RedisError:
+        # The key is still made; a retry of this request would get 409 instead of it.
+        log.warning("api_keys.shown_again_not_kept", key_id=str(key_id))
+
+
+async def _again(row: ApiKey, owner: User, redis: Redis) -> tuple[ApiKeyPublic, str, bool]:
     """A key made before with this `client_id`, for a retry: the key itself while its copy is
     kept, else KeyShownAlready."""
     try:
-        stored = redis.get(shown_again_key(row.id))
+        stored = await run_in_threadpool(redis.get, shown_again_key(row.id))
     except RedisError:
         log.warning("api_keys.shown_again_unavailable", key_id=str(row.id))
         stored = None
@@ -213,16 +223,22 @@ async def create(
     key is returned as it is, whatever the rest of the request says, with the key itself while
     its copy is kept (SHOWN_AGAIN_FOR); after that, KeyShownAlready. Raises ApiKeyError."""
     if found := await _by_client_id(session, owner.id, client_id):
-        return _again(found, owner, redis)
+        return await _again(found, owner, redis)
     row, key = new_api_key(owner, name, scopes, expires_in_days)  # checks; nothing stored yet
     row.client_id = client_id
+    if client_id is not None:
+        # The copy for a retry goes in before the row (its id is already set), so a copy of this
+        # request that finds the row finds the key too, and before the lock below, so the lock is
+        # never held waiting on Redis. One whose key isn't made (refused, or another copy made
+        # it first) is never read, and expires.
+        await run_in_threadpool(_keep_copy, redis, row.id, key)
     # Count and add holding the owner's row, so keys made at the same moment go one at a time:
     # none passes the cap, and a copy of this request that waited here finds the key the first
-    # one made (and its copy in Redis, written before that commit). The commit releases it.
+    # one made. The commit releases it.
     await session.exec(select(User.id).where(col(User.id) == owner.id).with_for_update())
     if found := await _by_client_id(session, owner.id, client_id):
         await session.commit()  # release the lock (a rollback would expire the caller's objects)
-        return _again(found, owner, redis)
+        return await _again(found, owner, redis)
     if own_max is not None:
         count = (
             await session.exec(
@@ -236,13 +252,6 @@ async def create(
             await session.commit()
             raise ApiKeyError(f"You have {own_max} keys: revoke one first.")
     session.add(row)
-    await session.flush()
-    if client_id is not None:
-        try:
-            redis.set(shown_again_key(row.id), encrypt(key), ex=SHOWN_AGAIN_FOR)
-        except RedisError:
-            # The key is still made; a retry of this request would get 409 instead of it.
-            log.warning("api_keys.shown_again_not_kept", key_id=str(row.id))
     await session.commit()
     await session.refresh(row)
     return ApiKeyPublic.model_validate(row, update={"owner_email": owner.email}), key, True
