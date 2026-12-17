@@ -3,7 +3,7 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
-`API/Changes.swift`, `API/InjuryCourse.swift`,
+`API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
 `Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
 and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
 missing. Renaming or retyping a field here breaks the app, so a failure in this module means
@@ -148,6 +148,19 @@ GEAR = {  # GearDTO
     "running": Opt(bool),
 }
 GEAR_REFRESH = {"queued": int}  # GearRefresh
+SUMS = {  # ActivityTotalsDTO.Sums (API/ActivityTotals.swift, its 0.21.0)
+    "count": int,
+    "distance_m": float,
+    "moving_time_s": int,
+    "total_elevation_gain_m": float,
+}
+TOTALS = {  # ActivityTotalsDTO: every key required but a bucket's `sport_type`
+    "period": str,  # week, month or year
+    "week_start": str,
+    "buckets": [{**SUMS, "start": DAY, "sport_type": Opt(str)}],  # the sums are its own keys
+    "total": SUMS,
+    "garmin_devices": [str],
+}
 PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
 CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "id": UUID,
@@ -725,6 +738,62 @@ def _edit_body(**edit: Any) -> dict:
     if edit.get("remove_gear"):
         body["remove_gear"] = True
     return body
+
+
+async def test_activities_filtered_and_their_totals(client, account):
+    """The app's 0.21.0 (terminator-iOS#38) filters its cached activities by sport type
+    (`unknown`: none), gear (`none`: none) and a date range, and asks `GET /activities/totals`
+    for the same filter, online only: `period`, `by_sport=true` when split by sport, then
+    `sport_type` and `gear_id` each repeated and sorted, and `after` with its offset."""
+    headers = _bearer(await _log_in(client))
+    day = datetime(2026, 12, 6, 12, tzinfo=NOW.tzinfo)  # a Sunday
+    run = {"gear_id": "g1", "moving_time_s": 1800, "total_elevation_gain_m": 42.0}
+    _add(account, 1, day, name="Long run", device_name="Garmin Forerunner 265", **run)
+    _add(account, 2, day - timedelta(days=1), sport_type=None, name="Something", distance_m=0.0)
+    _add(account, 3, day - timedelta(days=3), sport_type="Workout", name=PRESET)
+    _add(account, 4, day - timedelta(days=70), name="Old run", gear_id="g1")
+
+    # All of them, per year: one bucket, oldest first, the Garmin device named.
+    totals_url = f"{API}/activities/totals"
+    r = await client.get(totals_url, params={"period": "year"}, headers=headers)
+    totals = _decoded(r, TOTALS)
+    assert [(b["start"], b["count"]) for b in totals["buckets"]] == [("2026-01-01", 4)]
+    assert totals["garmin_devices"] == ["Garmin Forerunner 265"]
+
+    # The filter: runs and no sport, on g1 or no gear, since 10 November (the start of a day on
+    # the phone, with its offset), per week by sport.
+    query = [
+        ("period", "week"),
+        ("by_sport", "true"),
+        ("sport_type", "Run"),
+        ("sport_type", "unknown"),
+        ("gear_id", "g1"),
+        ("gear_id", "none"),
+        ("after", "2026-11-10T08:00:00Z"),
+    ]
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert totals["week_start"] == "monday"
+    assert [(b["start"], b["sport_type"], b["count"]) for b in totals["buckets"]] == [
+        ("2026-11-30", "Run", 1),
+        ("2026-11-30", "unknown", 1),
+    ]
+    assert (totals["total"]["count"], totals["total"]["moving_time_s"]) == (2, 1800)
+    # Weeks follow the user's preference (Settings > Preferences): the Sunday starts its own.
+    r = await client.patch(
+        f"{API}/users/me/preferences", json={"week_start": "sunday"}, headers=headers
+    )
+    _decoded(r, USER)
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert totals["week_start"] == "sunday"
+    assert [(b["start"], b["sport_type"]) for b in totals["buckets"]] == [
+        ("2026-11-29", "unknown"),
+        ("2026-12-06", "Run"),
+    ]
+
+    # Nothing matches: no buckets, zero sums, no devices.
+    query = [("period", "month"), ("sport_type", "Yoga")]
+    totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
+    assert (totals["buckets"], totals["total"]["count"], totals["garmin_devices"]) == ([], 0, [])
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):
