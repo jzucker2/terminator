@@ -239,10 +239,10 @@ The server is the source of truth for what notifications say and what each kind 
 A client uses these words as they are: the iOS app takes them from here (and from
 `GET /labels`, which lists each kind's name, see
 [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)), never words of its
-own. A change to them is made here first, then in the app. A test checks this table against
+own for them. A change to them is made here first, then in the app. A test checks this table against
 the code.
 
-| Kind (`aps.category`) | Name (Settings, `GET /labels`) | Title | Body |
+| Kind (`aps.category`) | Name (`GET /labels`; Settings for the four with a switch there) | Title | Body |
 | --- | --- | --- | --- |
 | `terminator.run.shoes` | A run's shoes | The run's name | Which shoes did you wear? |
 | `terminator.run.rename` | A run's name | The run's name | Give it a name? |
@@ -256,8 +256,8 @@ the code.
 - A [sample](#samples)'s title starts with "Sample: ".
 - An activity recorded on a Garmin device has a subtitle, "Garmin" and the device's model
   ("Garmin Forerunner 265"), which Garmin requires wherever its data is shown.
-- The buttons' words are the app's own (each kind has one kind of action: see
-  [Actions](#actions)).
+- The buttons' words are the app's own, not set here: the server says only which action
+  each kind has, if any ([Actions](#actions)).
 
 ### The payload
 
