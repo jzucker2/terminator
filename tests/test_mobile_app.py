@@ -65,7 +65,21 @@ USER = {  # UserDTO
     "time_format": str,
     "notify_new_activities": bool,
     "notify_always": bool,
+    "notify_run_always": bool,  # its 0.14.0
     "daily_step_goal": Opt(int),
+    # Each kind's switch, and when one was last sent (its 0.8.0).
+    "notify_run_shoes": bool,
+    "notify_run_rename": bool,
+    "notify_workout": bool,
+    "notify_yoga": bool,
+    "run_shoes_notified_at": Opt(DATE),
+    "run_rename_notified_at": Opt(DATE),
+    "workout_notified_at": Opt(DATE),
+    "yoga_notified_at": Opt(DATE),
+    # The post-run stretch (its 0.13.0).
+    "stretch_reminders": bool,
+    "stretch_window_h": int,
+    "run_stretch_notified_at": Opt(DATE),
 }
 DEVICE = {  # DeviceDTO
     "id": UUID,
@@ -376,6 +390,19 @@ async def test_logging_in_and_the_settings_screen(client, account):
     me = _decoded(r, USER)
     assert me["daily_step_goal"] is None and me["notify_always"] is True
     assert me["units"] == "imperial"  # left out, so kept
+
+    # Each switch on its own, as the app sends them: a kind, the post-run stretch and its
+    # window, and every run.
+    for update in (
+        {"notify_yoga": False},
+        {"stretch_reminders": False},
+        {"stretch_window_h": 5},
+        {"notify_run_always": True},
+    ):
+        r = await client.patch(f"{API}/users/me/preferences", json=update, headers=headers)
+        me = _decoded(r, USER)
+        assert {k: me[k] for k in update} == update
+    assert me["notify_yoga"] is False and me["stretch_reminders"] is False  # kept
 
     # Devices: this phone, current, sandbox as it said.
     (device,) = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
