@@ -264,7 +264,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   sending anything more (the next send would make a new provider token on the spot). The payload
   (`terminator`, `PAYLOAD_VERSION`) is the iOS app's contract, specified in
   docs/push-notifications.md: bump the version for a change that could break the app, and keep
-  the page in step. Actions call the usual edit endpoints; there are no notification-only
+  the page in step. The page has an example payload of every kind of push (each `Category`,
+  and a sample), exactly as it's sent: `tests/test_push_examples.py` builds each and compares
+  it whole, and fails while a kind has none. The app copies them into its tests, so keep them
+  up to date: a new kind of push adds its example, a payload change updates them, both in the
+  same change, and either gets an issue on the app to copy them again. Actions call the usual edit endpoints; there are no notification-only
   ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
   call Apple.
 - **The iOS app** ([terminator-iOS](https://github.com/jzucker2/terminator-iOS), docs/ios-app.md):

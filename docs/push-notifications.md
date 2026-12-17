@@ -227,7 +227,15 @@ its version, the server holds the new one back from those that don't read it yet
 
 ### The payload
 
-A new run with no shoes and Strava's name gets these two, the shoes first. The shoes:
+There's an example below of every kind of notification the server sends. Each is exactly what
+the server sends for the activity it describes, whole (a test builds them and compares), so a
+client can test against them as they are; the iOS app copies them into its tests.
+
+#### A run: shoes, name and the stretch reminder
+
+A new run with no shoes (Strava's default ones count as none), Strava's name and no stretch
+after it yet (the [post-run stretch](post-run-stretch.md) is on by default), recorded on a
+Garmin, gets two at once, the shoes first, and a stretch reminder later. The shoes:
 
 ```json
 {
@@ -246,7 +254,7 @@ A new run with no shoes and Strava's name gets these two, the shoes first. The s
     "event": "activity.created",
     "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
     "sport_type": "Run",
-    "missing": ["shoes", "name"],
+    "missing": ["shoes", "name", "stretch"],
     "rename_on_strava": true,
     "shoes": [
       {"id": "g12345", "name": "Pegasus 41", "current": true},
@@ -275,12 +283,147 @@ And the name:
     "event": "activity.created",
     "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
     "sport_type": "Run",
-    "missing": ["shoes", "name"],
+    "missing": ["shoes", "name", "stretch"],
     "rename_on_strava": true,
     "rename": true
   }
 }
 ```
+
+The [stretch reminder](post-run-stretch.md#the-reminder), sent while there's still no stretch
+after the run, a while after it ends:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Morning Run",
+      "subtitle": "Garmin Forerunner 265",
+      "body": "Time for your post-run stretch."
+    },
+    "category": "terminator.run.stretch",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "activity.stretch",
+    "activity_id": "6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f",
+    "sport_type": "Run",
+    "missing": ["shoes", "name", "stretch"]
+  }
+}
+```
+
+With the post-run stretch turned off, there's no reminder and `stretch` isn't in `missing`.
+
+#### A workout
+
+A new workout not named with one of the user's presets (here the default ones for `Workout`),
+not recorded on a Garmin, so with no subtitle:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Evening Workout",
+      "body": "Which workout was it?"
+    },
+    "category": "terminator.workout",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "activity.created",
+    "activity_id": "2b7e4f1a-3c5d-4e6f-8a9b-0c1d2e3f4a5b",
+    "sport_type": "Workout",
+    "missing": ["preset"],
+    "rename_on_strava": true,
+    "presets": ["Planks & Abs", "Back & Bis", "Chest & Tris", "Leg Day", "Post Run Stretch"]
+  }
+}
+```
+
+#### Yoga
+
+A new yoga session still named as Strava names new ones:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Morning Yoga",
+      "body": "Give it a name?"
+    },
+    "category": "terminator.yoga",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "activity.created",
+    "activity_id": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
+    "sport_type": "Yoga",
+    "missing": ["name"],
+    "rename_on_strava": true,
+    "rename": true
+  }
+}
+```
+
+#### A sample
+
+A [sample](#samples) is a real activity's notification (here the yoga session's above), with
+"Sample: " before its title and `sample: true`:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Sample: Morning Yoga",
+      "body": "Give it a name?"
+    },
+    "category": "terminator.yoga",
+    "sound": "default",
+    "thread-id": "terminator.activities"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "activity.created",
+    "activity_id": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
+    "sport_type": "Yoga",
+    "missing": ["name"],
+    "rename_on_strava": true,
+    "rename": true,
+    "sample": true
+  }
+}
+```
+
+#### A test notification
+
+A [test notification](#the-switch-and-test-notifications) is about no activity, has no
+actions and no thread:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Notifications work",
+      "body": "This phone gets them."
+    },
+    "category": "terminator.test",
+    "sound": "default"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "test"
+  }
+}
+```
+
+#### What's in them
 
 - `aps.category` is `terminator.run.shoes`, `terminator.run.rename`, `terminator.workout`,
   `terminator.yoga`, `terminator.run.stretch` or `terminator.test`. Each has one kind of
