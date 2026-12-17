@@ -124,7 +124,8 @@ New keys and entries may appear: ignore what you don't know.
 
 For notifications, the server is the source of truth for their words: each kind's name, title
 and body are in [Wording](push-notifications.md#wording), and the app uses them as they are.
-A change to them is made in the server first.
+Since its 0.14.0 its `ServerWordingTests` holds that table, copied as it is, and checks the
+app's names against it. A change to them is made in the server first, then copied there.
 
 ## How the server checks it
 

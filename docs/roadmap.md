@@ -146,9 +146,11 @@ Loose ends of features that are done.
     reminder, and its switch, window and last reminder in Settings, and the shared name
     tidying cases (`tests/name_cases.json`) in its tests (the app's 0.13.0);
   - the "For every run" switch (`notify_run_always`) and sending an activity's notifications
-    again (`POST /activities/{id}/notify`) (the app's 0.14.0,
-    [terminator-iOS#28](https://github.com/jzucker2/terminator-iOS/pull/28)), with servers
-    from 0.61.0 on.
+    again (`POST /activities/{id}/notify`), and notifications' words taken from the server's
+    [Wording](push-notifications.md#wording) table, which its `ServerWordingTests` holds
+    (the app's 0.14.0,
+    [terminator-iOS#28](https://github.com/jzucker2/terminator-iOS/pull/28) and
+    [#29](https://github.com/jzucker2/terminator-iOS/issues/29)), with servers from 0.61.0 on.
 - [x] **Went over a run's shoes notification** (0.61.0): an old pair of shoes offered on new
   runs, already set, was Strava's default (primary) pair, which Strava puts on every new
   activity by itself. Nothing was wrong here: changing the default on Strava fixed it, and
