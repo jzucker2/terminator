@@ -198,28 +198,51 @@ async def test_the_change_and_ending_the_logins_are_one(client, monkeypatch):
     assert await _works(client, other)
 
 
-async def test_the_phones_device_cant_be_removed_during_the_change(client, monkeypatch):
-    """The kept device is held with the user's row: removing it waits for the change to commit
-    (then logs the phone out), never slipping in between the check and the change."""
-    import pytest
+async def _until_it_waits_for_a_lock(task) -> None:
+    """Return once Postgres shows a query of this database waiting for a lock (`task`'s);
+    fail if `task` finishes first, never having waited."""
+    import asyncio
+
     from sqlalchemy import text
-    from sqlalchemy.exc import OperationalError
+
+    for _ in range(500):
+        if task.done():
+            raise AssertionError(f"it didn't wait: {task.result().status_code}")
+        with sync_session() as s:
+            waiting = s.exec(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            ).one()[0]
+        if waiting:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("it never waited for a lock")
+
+
+async def test_removing_the_phone_waits_for_the_change(client, monkeypatch):
+    """Removing a device holds the user's row first, as a password change does: a removal sent
+    during the change waits for it, then logs the phone out; it never slips in between the
+    check and the change. (And the two lock in the same order, so they can't deadlock.)"""
+    import asyncio
 
     from app.services import users
 
     r = await client.post(f"{API}/auth/register", json={"email": EMAIL, "password": PASSWORD})
     assert r.status_code == 201
     phone = await _log_in(client)
+    ipad = await _log_in(client, name="Ada's iPad", push_token=NEW_TOKEN, client_id=IPAD)
     end_logins = users._end_logins
+    removal: list[asyncio.Task] = []
 
     async def remove_the_phone_meanwhile(*args, **kwargs):
-        with sync_session() as s, pytest.raises(OperationalError, match="lock timeout"):
-            s.exec(text("SET LOCAL lock_timeout = '100ms'"))
-            s.exec(
-                text("DELETE FROM devices WHERE id = CAST(:id AS uuid)").bindparams(
-                    id=phone["device_id"]
-                )
+        removal.append(
+            asyncio.create_task(
+                client.delete(f"{API}/devices/{phone['device_id']}", headers=_bearer(ipad))
             )
+        )
+        await _until_it_waits_for_a_lock(removal[0])
         return await end_logins(*args, **kwargs)
 
     monkeypatch.setattr(users, "_end_logins", remove_the_phone_meanwhile)
@@ -227,4 +250,7 @@ async def test_the_phones_device_cant_be_removed_during_the_change(client, monke
         URL, json={"current_password": PASSWORD, "new_password": NEW}, headers=_bearer(phone)
     )
     assert r.status_code == 200, r.text
-    assert await _works(client, r.json())
+    # Then the removal goes ahead (the iPad's login had passed its check before the change),
+    # and the phone is logged out after all.
+    assert (await removal[0]).status_code == 204
+    assert not await _works(client, r.json())
