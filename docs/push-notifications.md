@@ -607,8 +607,9 @@ at once across all users. One the user asked for again ([above](#sending-an-acti
 is a job of its own (`push-again-<activity id>`), under the same limit and retries, so a new
 activity's job still waiting for its details doesn't hold it up.
 
-A sync finishing is a job of its own (`push-sync-done-<user id>`), queued by the sync once it
-completes; a check-in reminder is one per user and day (`push-check-in-<user id>-<day>`),
+A sync finishing is a job of its own, one per sync (`push-sync-done-<sync job id>`), queued by
+the sync once it completes, with the new activities every attempt of the sync stored (kept in
+Redis as it goes, since a retry finds an earlier attempt's activities stored already); a check-in reminder is one per user and day (`push-check-in-<user id>-<day>`),
 queued by that hour's look (`queue_check_in_reminders`, from the worker's maintenance, once an
 hour), at most once a day each. Both are under the same limit and retries.
 

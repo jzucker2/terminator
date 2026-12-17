@@ -6,8 +6,10 @@ maintenance once an hour."""
 import uuid
 from datetime import date, datetime, timedelta
 
+import fakeredis
 import httpx
 import pytest
+from rq import Queue
 from sqlmodel import select
 
 from app.core import counters
@@ -132,6 +134,40 @@ async def test_a_sync_that_fails_says_nothing(client, auth_headers, fake, fake_a
     with pytest.raises(Exception):  # noqa: B017 (whatever Strava's failure, the sync fails)
         jobs.sync_strava_activities(str(_user_id()), False, True)
     assert _sync_dones(fake_apns) == []
+
+
+async def test_a_retried_sync_counts_what_every_attempt_found(
+    auth_headers, fake, fake_apns, monkeypatch
+):
+    """The first attempt stores a batch, then Strava fails; the retry finds only the rest new,
+    but the sync found both, and says so."""
+    _setup(opted_in=False)
+    _set(notify_sync_done=True)
+    monkeypatch.setattr(strava, "BATCH_SIZE", 1)  # each activity stored as it comes
+
+    class TheSyncJob:
+        id = "sync-job-1"
+
+    monkeypatch.setattr(jobs, "get_current_job", lambda: TheSyncJob())
+    fake.fail_after = 1
+    with pytest.raises(Exception):  # noqa: B017 (whatever Strava's failure, the sync fails)
+        jobs.sync_strava_activities(str(_user_id()), False, True)
+    assert _sync_dones(fake_apns) == []
+    fake.fail_after = None
+    assert jobs.sync_strava_activities(str(_user_id()), False, True)["new"] == 1
+    assert [d["new_activities"] for d in _sync_dones(fake_apns)] == [2]
+    assert followups.get_queue().connection.get(followups.sync_new_key("sync-job-1")) is None
+
+
+def test_each_sync_gets_its_own_notification():
+    """One still waiting (rate-limited, retrying) doesn't swallow a later sync's."""
+    queue = Queue("default", connection=fakeredis.FakeRedis())  # jobs wait: nothing runs
+    user_id = uuid.uuid4()
+    assert followups.queue_sync_done(queue, user_id, "sync-a", True, 3)
+    assert followups.queue_sync_done(queue, user_id, "sync-b", False, 1)
+    assert not followups.queue_sync_done(queue, user_id, "sync-b", False, 1)  # the same sync
+    waiting = sorted(job.args[1:] for job in queue.get_jobs())
+    assert waiting == [(False, 1), (True, 3)]
 
 
 async def test_unlinking_strava_forgets_when_one_was_sent_but_not_check_ins(

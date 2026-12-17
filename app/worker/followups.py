@@ -46,7 +46,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import structlog
 from redis import Redis
-from redis.exceptions import LockError, LockNotOwnedError, WatchError
+from redis.exceptions import LockError, LockNotOwnedError, RedisError, WatchError
 from rq import Queue, RateLimit, Retry, get_current_job
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
@@ -1138,6 +1138,38 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
 # each (a Redis claim per user and local date, removed again if queueing fails). Each job
 # checks everything again when it runs.
 CHECK_IN_KEY_TTL_S = 2 * 86400
+# A sync's running count of new activities, kept across its attempts (a failed one's batches
+# are stored, so its retry doesn't see them as new): longer than SYNC_RETRY's intervals.
+SYNC_NEW_TTL_S = 86400
+
+
+def sync_new_key(sync_job_id: str) -> str:
+    return f"push:sync-new:{sync_job_id}"
+
+
+def tally_new(redis: Redis, sync_job_id: str, count: int) -> None:
+    """Add a batch's new activities to the sync's running count. Never raises: a count that
+    couldn't be kept only makes the notification's number low."""
+    key = sync_new_key(sync_job_id)
+    try:
+        pipe = redis.pipeline()
+        pipe.incrby(key, count)
+        pipe.expire(key, SYNC_NEW_TTL_S)
+        pipe.execute()
+    except RedisError:
+        log.warning("push.sync_new_not_counted", job_id=sync_job_id)
+
+
+def take_new(redis: Redis, sync_job_id: str, fallback: int) -> int:
+    """The sync's new activities over all its attempts (removing the count), or `fallback`
+    (this attempt's) if Redis can't say."""
+    key = sync_new_key(sync_job_id)
+    try:
+        stored = redis.get(key)
+        redis.delete(key)
+    except RedisError:
+        return fallback
+    return max(int(stored), fallback) if stored is not None else fallback
 
 
 def send_sync_done(user_id: str, full: bool, new: int) -> str:
@@ -1152,16 +1184,19 @@ def send_sync_done(user_id: str, full: bool, new: int) -> str:
     return _counted("sync_done", run)
 
 
-def sync_done_job_id(user_id: uuid.UUID | str) -> str:
-    return f"push-sync-done-{user_id}"
+def sync_done_job_id(sync_job_id: str) -> str:
+    return f"push-sync-done-{sync_job_id}"
 
 
-def queue_sync_done(queue: Queue, user_id: uuid.UUID | str, full: bool, new: int) -> bool:
-    """Queue the notification that a sync the user started finished (one per user at a time:
-    skipped while one is pending). Returns whether it was queued."""
+def queue_sync_done(
+    queue: Queue, user_id: uuid.UUID | str, sync_job_id: str, full: bool, new: int
+) -> bool:
+    """Queue the notification that a sync the user started finished, one per sync (its job
+    id), so a later sync's isn't lost behind an earlier one still waiting. Returns whether
+    it was queued."""
     job = enqueue_unless_active(
         queue,
-        sync_done_job_id(user_id),
+        sync_done_job_id(sync_job_id),
         send_sync_done,
         str(user_id),
         full,

@@ -9,7 +9,7 @@ from typing import Any
 
 import structlog
 from redis import Redis
-from rq import Queue, RateLimit, Retry
+from rq import Queue, RateLimit, Retry, get_current_job
 from sqlmodel import select
 
 from app.core import counters
@@ -53,6 +53,16 @@ def sync_strava_activities(
     it on); never for nightly syncs."""
     redis = followups.counter_redis()
     kind = "full" if full else "incremental"
+    job = get_current_job()
+    # A sync to announce counts its new activities across its attempts (each batch is stored
+    # as it goes, so a retry doesn't see an earlier attempt's as new).
+    counting = job.id if notify and job is not None else None
+
+    def on_new(user: uuid.UUID, ids: list[uuid.UUID]) -> None:
+        if counting is not None:
+            followups.tally_new(get_queue().connection, counting, len(ids))
+        followups.new_activities(user, ids)
+
     try:
         with sync_session() as session:
             # A sync is full until one has completed, even when not asked for: decided here
@@ -61,7 +71,7 @@ def sync_strava_activities(
             kind = "full" if strava.is_full_sync(account, full) else "incremental"
             try:
                 result = strava.sync_activities(
-                    session, uuid.UUID(user_id), full=full, on_new=followups.new_activities
+                    session, uuid.UUID(user_id), full=full, on_new=on_new
                 )
             except Exception as error:
                 session.rollback()
@@ -79,7 +89,11 @@ def sync_strava_activities(
     counters.add(redis, counters.STRAVA_SYNCS, kind=kind, result=outcome)
     if notify and outcome == "done":
         try:
-            followups.queue_sync_done(get_queue(), user_id, kind == "full", int(result["new"]))
+            new = int(result["new"])
+            sync_id = counting or f"user-{user_id}"
+            if counting is not None:
+                new = followups.take_new(get_queue().connection, counting, new)
+            followups.queue_sync_done(get_queue(), user_id, sync_id, kind == "full", new)
         except Exception:
             # The sync's work is done: a notification that couldn't be queued isn't worth
             # failing it (and syncing again) for.
