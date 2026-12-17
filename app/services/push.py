@@ -96,6 +96,17 @@ class Category(StrEnum):
     test = "terminator.test"
 
 
+# What each kind is called on Settings (and in GET /labels, for the phone app).
+KIND_LABELS = {
+    Category.run_shoes: "A run's shoes",
+    Category.run_rename: "A run's name",
+    Category.workout: "A workout's preset",
+    Category.yoga: "Yoga's name",
+    Category.run_stretch: "Post-run stretch",
+    Category.test: "Test notification",
+}
+
+
 class Missing(StrEnum):
     shoes = "shoes"  # none, or the default ones
     name = "name"  # still the name Strava gave it

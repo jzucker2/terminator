@@ -49,10 +49,6 @@ used fully ([The iOS app](ios-app.md)).
 
 Server work that features on the app's roadmap wait for.
 
-- [ ] **Its icons and terms**: for the app's "Icons and words from the server", a list of the
-  web app's sport types, gear kinds, measurement kinds and notification kinds with their labels
-  and icon names (`app/web/icons.py`), so the app can use the same words. Likely built into the
-  app mostly, with this for what changes without a release.
 - [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
@@ -157,6 +153,15 @@ Loose ends of features that are done.
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
 
 ## Done
+
+- [x] **Its icons and terms** (0.60.0): `GET /labels` lists the web app's sport types, gear
+  kinds, default name presets and kinds of notification with their labels and icon names, so
+  the phone app can use the same words; the web app reads them from the same place
+  (`services/labels.py`). Measurement kinds were already `GET /apple-health/kinds` and
+  `GET /apple-health/daily/kinds`. See [The iOS app](ios-app.md#the-web-apps-words-and-icons).
+- [x] **An example of every kind of push** (0.60.0): the
+  [payload](push-notifications.md#the-payload) section shows each kind exactly as it's sent,
+  the post-run stretch reminder included, and a test compares them with what the server sends.
 
 - [x] **Strava's real quota for full details** (0.58.0): details jobs with a start time check
   Strava's own count of the day's reads (from its answers' headers, whoever made the call)

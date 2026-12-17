@@ -97,6 +97,8 @@ app/
   services/home.py      GET /home: the app's Home tab in one request, from the other services
                         (steps, the week, needs doing, Strava, injuries, rotation), in `tz`
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
+  services/labels.py    The web app's words and icons (sport types, gear kinds, presets,
+                        notification kinds), for pages and the phone app (GET /labels)
   services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
                         clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)
   services/nws.py       Weather from api.weather.gov (httpx, sync; jobs only)
@@ -268,8 +270,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   and a sample), exactly as it's sent: `tests/test_push_examples.py` builds each and compares
   it whole, and fails while a kind has none. The app copies them into its tests, so keep them
   up to date: a new kind of push adds its example, a payload change updates them, both in the
-  same change, and either gets an issue on the app to copy them again. Actions call the usual edit endpoints; there are no notification-only
-  ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
+  same change, and either gets an issue on the app to copy them again. Actions call the usual
+  edit endpoints; there are no notification-only ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
   call Apple.
 - **The iOS app** ([terminator-iOS](https://github.com/jzucker2/terminator-iOS), docs/ios-app.md):
   it uses the public API only. `tests/test_mobile_app.py` sends each request it makes as it
@@ -485,9 +487,12 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   forbids them, and htmx runs with `allowEval: false`. Only `safe_next` decides redirect
   targets from user input. Keep the GUI working without JavaScript where it's cheap.
 - **Icons**: sport types, gear kinds and the default name presets show an icon through the
-  `sport_icon(...)`, `gear_icon(...)` and `preset_icon(...)` template globals. Which symbol each gets is in `app/web/icons.py`; the
-  symbols are in `static/icons.svg` (24 grid, `currentColor` strokes), and a test checks the two
-  match. Icons are decorative (`aria-hidden`): always write the sport or kind beside one.
+  `sport_icon(...)`, `gear_icon(...)` and `preset_icon(...)` template globals (`app/web/icons.py`).
+  Which symbol each gets, and the words for sport types, gear kinds and kinds of notification,
+  are in `services/labels.py` (and `push.KIND_LABELS`), which `GET /labels` gives the phone app:
+  pages read them from there, never their own copies. The symbols are in `static/icons.svg` (24
+  grid, `currentColor` strokes), and a test checks the two match. Icons are decorative
+  (`aria-hidden`): always write the sport or kind beside one.
 - **Service worker** (`/sw.js`, from `templates/sw.js`): never cache pages or anything
   per-user in it; pages are network-only with `/offline` as the fallback. Reference static
   files through `static_url` (content-hashed), and list a new file every page needs in

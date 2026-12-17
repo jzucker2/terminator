@@ -78,6 +78,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
+| `GET /labels` | The web app's words and icons: sport types, gear kinds, the default presets' icons and kinds of notification, each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
 | `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations) |
 

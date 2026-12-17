@@ -14,6 +14,8 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 from app.core.db import sync_session
 from app.core.security import encrypt
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
@@ -46,6 +48,7 @@ def _examples() -> dict[tuple[str, bool], dict]:
     return by_kind
 
 
+@pytest.mark.no_database
 def test_every_kind_has_an_example():
     kinds = {category for category, _ in _examples()}
     assert kinds == {c.value for c in push.Category}

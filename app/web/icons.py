@@ -1,56 +1,17 @@
 """Which icon (a symbol in static/icons.svg) each sport type and gear kind gets, and the markup.
 
 Icons are decorative: the sport type or gear kind is always written beside them, so they're
-hidden from screen readers. A sport type not listed here gets the generic `activity` icon; a
-name preset not listed gets none.
+hidden from screen readers. Which symbol each gets is in `app.services.labels` (shared with
+`GET /labels`, for the phone app): a sport type not listed there gets the generic `activity`
+icon; a name preset not listed gets none.
 """
 
 from markupsafe import Markup
 
-from app.models.strava import GearKind
+from app.services.labels import GEAR_ICONS, GENERIC, PRESET_ICONS, SPORT_ICONS
 
-GENERIC = "activity"
-
-SPORT_ICONS: dict[str, str] = {
-    **dict.fromkeys(("Run", "TrailRun", "VirtualRun"), "run"),
-    "Walk": "walk",
-    **dict.fromkeys(("Hike", "RockClimbing"), "hike"),
-    **dict.fromkeys(
-        (
-            "Ride",
-            "MountainBikeRide",
-            "GravelRide",
-            "EBikeRide",
-            "EMountainBikeRide",
-            "VirtualRide",
-            "Velomobile",
-            "Handcycle",
-        ),
-        "ride",
-    ),
-    "Swim": "swim",
-    **dict.fromkeys(("WeightTraining", "Crossfit"), "weights"),
-    **dict.fromkeys(("Workout", "HighIntensityIntervalTraining"), "workout"),
-    **dict.fromkeys(("Yoga", "Pilates"), "yoga"),
-    **dict.fromkeys(("Rowing", "VirtualRow", "Canoeing", "Kayaking", "StandUpPaddling"), "paddle"),
-    **dict.fromkeys(("AlpineSki", "BackcountrySki", "NordicSki", "Snowboard", "Snowshoe"), "snow"),
-}
-
-GEAR_ICONS: dict[str, str] = {
-    GearKind.shoe: "shoe",
-    GearKind.bike: "ride",
-    GearKind.other: "gear-other",
-}
-
-
-# The default name presets (services/presets.py), by name. Other presets have no icon.
-PRESET_ICONS: dict[str, str] = {
-    "Planks & Abs": "plank",
-    "Back & Bis": "curl",
-    "Chest & Tris": "bench",
-    "Leg Day": "squat",
-    "Post Run Stretch": "stretch",
-}
+__all__ = ["GEAR_ICONS", "GENERIC", "PRESET_ICONS", "SPORT_ICONS", "gear_icon", "icon_svg"]
+__all__ += ["preset_icon", "sport_icon"]
 
 
 def sport_icon(sport_type: str | None) -> str:

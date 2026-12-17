@@ -5,12 +5,12 @@ and loads no map tiles from other sites.
 """
 
 import math
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from app.core import time as server_time
+from app.services import labels
 
 DASH = "\u2013"  # en dash, for missing values
 
@@ -101,11 +101,7 @@ def when(value: datetime | None, time_format: str = H24) -> str:
     return f"{value:%Y-%m-%d %H:%M}"
 
 
-def sport_label(sport: str | None) -> str:
-    """Strava's sport types, spaced: "WeightTraining" -> "Weight Training"."""
-    if not sport:
-        return "Other"
-    return re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", sport)
+sport_label = labels.sport_label  # shared with GET /labels
 
 
 # --- Bar charts ---------------------------------------------------------------------

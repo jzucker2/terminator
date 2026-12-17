@@ -43,7 +43,8 @@ The server has more the app doesn't use yet: adding a measurement by hand
 `POST /bug-reports` to send its bug report to the server's superusers, with a `client_id`
 ([Bug reports](bug-reports.md)); `GET /changes?since=` to pull only what changed since its last
 pull ([Changes since a time](changes.md));
-`GET /home?tz=` for its Home tab in one request ([Home](api.md#home));
+`GET /home?tz=` for its Home tab in one request ([Home](api.md#home)); `GET /labels`, the web
+app's words and icons ([below](#the-web-apps-words-and-icons));
 `?dry_run=true` on
 `POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons
 ([Samples](push-notifications.md#samples)); and each kind of
@@ -94,6 +95,40 @@ app ignores sections and features it doesn't know, so more may be added. If the 
 reached, the app keeps what it read last; a `404` (a server older than 0.46.0) clears what it
 read. Its Developer settings and bug reports say where each switch's value came from.
 `tests/test_mobile_app.py` checks the shape.
+
+### The web app's words and icons
+
+`GET /labels` (logged in, the same for everyone) lists what the web app calls things and which
+icon it draws, so the app can use the same words without copying them by hand:
+
+```json
+{
+  "generic_icon": "activity",
+  "sports": [{"sport_type": "TrailRun", "label": "Trail Run", "icon": "run"}],
+  "gear_kinds": [{"kind": "shoe", "label": "Shoes", "icon": "shoe"}],
+  "presets": [{"name": "Planks & Abs", "icon": "plank"}],
+  "notification_kinds": [
+    {"category": "terminator.run.shoes", "label": "A run's shoes", "switch": "notify_run_shoes"}
+  ]
+}
+```
+
+(Each list is shortened here.)
+
+- `sports` are the sport types with an icon of their own, by label. Any other gets
+  `generic_icon`, and is written with spaces before its capitals ("WeightTraining" as
+  "Weight Training"), as the web app writes every sport type.
+- `icon` is the name of a symbol in the web app's
+  [icons.svg](https://github.com/jzucker2/terminator/blob/master/app/web/static/icons.svg); the
+  app keeps its own drawings of them.
+- `presets` are the default name presets' icons; a preset of the user's own has none.
+- `notification_kinds` has every `aps.category` a [payload](push-notifications.md#the-payload)
+  can have, its `label` on Settings and its `switch` among the preferences
+  (`PATCH /users/me/preferences`; `null` for the test notification).
+- Measurement and daily total kinds are `GET /apple-health/kinds` and
+  `GET /apple-health/daily/kinds` ([Apple Health](apple-health.md)).
+
+New keys and entries may appear: ignore what you don't know.
 
 ## How the server checks it
 
