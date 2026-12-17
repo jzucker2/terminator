@@ -45,7 +45,9 @@ screen uses it), with a
 `client_id` so a retry can't add it twice
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
-([filters](api.md#reading-activities)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
+([filters](api.md#reading-activities)); changing the password
+(`POST /users/me/password`, whose answer is new tokens for the phone, which keeps its device;
+[Accounts](accounts.md#accounts-and-sign-ups)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
 
 How the app reads answers matters as much as the paths:
 

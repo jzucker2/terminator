@@ -2,10 +2,18 @@ import structlog
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import CurrentUser, RedisDep, SessionDep, client_ip
-from app.api.routes.auth import too_many
+from app.api.deps import CurrentLogin, CurrentUser, RedisDep, SessionDep, client_ip
+from app.api.routes.auth import _tokens, too_many
 from app.models import User
-from app.models.user import AccountDeletion, NamePresets, NamePresetsUpdate, Preferences, UserPublic
+from app.models.user import (
+    AccountDeletion,
+    NamePresets,
+    NamePresetsUpdate,
+    PasswordChange,
+    Preferences,
+    TokenPair,
+    UserPublic,
+)
 from app.services import presets, rate_limit, users
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -48,6 +56,39 @@ async def delete_me(
         ) from None
     log.info("users.deleted", user_id=str(user.id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/me/password")
+async def change_password(
+    body: PasswordChange,
+    request: Request,
+    session: SessionDep,
+    redis: RedisDep,
+    login: CurrentLogin,
+) -> TokenPair:
+    """Change your password. Takes the current one too (`403` if it's wrong; wrong ones count
+    against the login limits, so `429` after too many); the new one is 8 to 128 characters.
+    Every login you have ends, as with `POST /auth/logout-all` (other phones' devices are
+    removed), except this one: the answer is new tokens for it, and a phone keeps its device.
+    The tokens you sent stop working."""
+    user = login.user
+    try:
+        right = await run_in_threadpool(
+            rate_limit.password_again,
+            redis,
+            user.email,
+            user.hashed_password,
+            body.current_password,
+            client_ip(request),
+        )
+    except rate_limit.TooManyFailuresError as error:
+        raise too_many(error.wait, "wrong passwords") from None
+    if not right:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong password")
+    device = login.device.id if login.device else None
+    await users.change_password(session, user, body.new_password, keep_device=device)
+    log.info("users.password_changed", user_id=str(user.id), device=device is not None)
+    return _tokens(user, device)
 
 
 @router.patch("/me/preferences", response_model=UserPublic)

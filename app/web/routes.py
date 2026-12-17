@@ -39,7 +39,7 @@ from app.core import auth_events
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.core.security import create_token, hash_password
+from app.core.security import create_token
 from app.core.version import get_version
 from app.models import Device, StravaAccount, StravaActivity, User
 from app.models import apple_health as health_model
@@ -2606,11 +2606,9 @@ async def change_password(
         if wait:
             page.headers["Retry-After"] = str(wait)
         return page
-    user.hashed_password = hash_password(new)
-    session.add(user)
-    await session.commit()
-    # Ends every other login (other browsers, API tokens); this browser gets a new session.
-    await users.log_out_everywhere(session, user)
+    # Ends every other login (other browsers, API tokens, phones); this browser gets a new
+    # session.
+    await users.change_password(session, user, new)
     log.info("web.password_changed", user_id=str(user.id))
     response = redirect("/settings", "password_changed")
     start_session(response, user)

@@ -111,12 +111,16 @@ async def sign_up(
     )
 
 
-async def log_out_everywhere(session: AsyncSession, user: User) -> None:
+async def log_out_everywhere(
+    session: AsyncSession, user: User, keep_device: uuid.UUID | None = None
+) -> None:
     """Invalidate every login and token the user has (see TokenClaims).
 
     Bumped in the database (`session_epoch + 1`), not from the loaded value, so overlapping
     calls each move it on: two can't both write the same number and leave a token issued in
     between still current. `user` gets the new value, for a caller that starts a new session.
+    `keep_device`: a phone's device that stays (it gets new tokens from the caller), as when
+    it changed the password itself.
     """
     epoch = (
         await session.exec(
@@ -127,9 +131,25 @@ async def log_out_everywhere(session: AsyncSession, user: User) -> None:
         )
     ).scalar_one()
     # Devices' logins have just ended too; with them go their push tokens.
-    await session.exec(delete(Device).where(col(Device.user_id) == user.id))
+    gone = delete(Device).where(col(Device.user_id) == user.id)
+    if keep_device is not None:
+        gone = gone.where(col(Device.id) != keep_device)
+    await session.exec(gone)
     await session.commit()
     set_committed_value(user, "session_epoch", epoch)
+
+
+async def change_password(
+    session: AsyncSession, user: User, new: str, keep_device: uuid.UUID | None = None
+) -> None:
+    """Set a new password and end every login the user has (other browsers, the API's tokens,
+    phones), so a stolen one stops working. The caller starts the one it keeps: a web session,
+    or new tokens (for `keep_device`, the phone that changed it). Check the current password
+    first, with `rate_limit.password_again`."""
+    user.hashed_password = hash_password(new)
+    session.add(user)
+    await session.commit()
+    await log_out_everywhere(session, user, keep_device)
 
 
 async def set_preferences(session: AsyncSession, user: User, prefs: Preferences) -> None:
