@@ -8,7 +8,8 @@ A new activity gets a notification when all of these hold:
   (server setting `push_enabled`);
 - its owner turned on `notify_new_activities` (off by default), and is active;
 - it's recent (FOLLOWUP_MAX_AGE_DAYS: never a full sync's history) and of a sport below;
-- the owner set `notify_always`, or something is missing (`missing`);
+- the owner set `notify_always` (or, for a run, `notify_run_always`), or something is missing
+  (`missing`);
 - the owner left that kind on (`notify_run_shoes`, `notify_run_rename`, `notify_workout`,
   `notify_yoga`: all on by default; `KIND_SWITCHES`);
 - the owner has a device with a push token.
@@ -96,13 +97,16 @@ class Category(StrEnum):
     test = "terminator.test"
 
 
-# What each kind is called on Settings (and in GET /labels, for the phone app).
+# What each kind is called: Settings' notification switches (the four that have one there),
+# and GET /labels (all of them), for the phone app. The server is the source of truth for
+# notifications' words (these, BODIES, hello_payload's): docs/push-notifications.md ("Wording")
+# lists them (a test checks it), and the app takes them from there.
 KIND_LABELS = {
     Category.run_shoes: "A run's shoes",
     Category.run_rename: "A run's name",
     Category.workout: "A workout's preset",
-    Category.yoga: "Yoga's name",
-    Category.run_stretch: "Post-run stretch",
+    Category.yoga: "A yoga session's name",
+    Category.run_stretch: "Stretch after a run",
     Category.test: "Test notification",
 }
 
@@ -387,7 +391,7 @@ def build(
     if not chosen and not wants_sport(user, sport):
         return "off"
     gaps = missing(session, user, activity)
-    everything = user.notify_always or chosen
+    everything = user.notify_always or chosen or (sport is Sport.run and user.notify_run_always)
     # A stretch has its own reminder (`remind_stretch`), later: it doesn't make these go.
     if not [g for g in gaps if g is not Missing.stretch] and not everything:
         return "nothing_missing"

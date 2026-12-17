@@ -429,6 +429,32 @@ async def test_always_notifies_even_when_nothing_is_missing(auth_headers):
     assert all(n.missing == [] and n.payload["aps"]["alert"]["title"] == "Zwift" for n in built)
 
 
+async def test_every_run_without_every_activity(auth_headers):
+    """notify_run_always: a run gets its notifications with nothing missing, other sports
+    don't; and the kinds turned off stay off."""
+    _setup()
+    user_id = _user_id()
+    run = _add(user_id, 1, START, sport_type="Run", name="Tempo", gear_id="g2")
+    workout = _add(user_id, 2, START, sport_type="Workout", name="Leg Day")
+    yoga = _add(user_id, 3, START, sport_type="Yoga", name="Flow")
+    assert [_build(a) for a in (run, workout, yoga)] == ["nothing_missing"] * 3
+    with sync_session() as s:
+        user = s.get(User, user_id)
+        user.notify_run_always = True
+        s.add(user)
+        s.commit()
+    built = _build(run)
+    assert _categories(built) == [SHOES, RENAME]  # both, though nothing's missing
+    assert all(n.missing == [] for n in built)
+    assert _build(workout) == _build(yoga) == "nothing_missing"  # runs only
+    with sync_session() as s:
+        user = s.get(User, user_id)
+        user.notify_run_rename = False
+        s.add(user)
+        s.commit()
+    assert _categories(_build(run)) == [SHOES]
+
+
 async def test_without_write_permission_a_run_offers_only_a_name_here(auth_headers):
     _setup()
     activity_id = _add(_user_id(), 1, START, sport_type="Run", name="Morning Run")
@@ -829,15 +855,23 @@ async def _device_headers(client) -> dict[str, str]:
 
 async def test_preferences_through_the_api(client, auth_headers):
     me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
-    assert (me["notify_new_activities"], me["notify_always"]) == (False, False)
+    assert (me["notify_new_activities"], me["notify_always"], me["notify_run_always"]) == (
+        False,
+        False,
+        False,
+    )
     r = await client.patch(
         f"{API}/users/me/preferences",
-        json={"notify_new_activities": True, "notify_always": True},
+        json={"notify_new_activities": True, "notify_always": True, "notify_run_always": True},
         headers=auth_headers,
     )
     assert r.status_code == 200, r.text
     me = (await client.get(f"{API}/users/me", headers=auth_headers)).json()
-    assert (me["notify_new_activities"], me["notify_always"]) == (True, True)
+    assert (me["notify_new_activities"], me["notify_always"], me["notify_run_always"]) == (
+        True,
+        True,
+        True,
+    )
 
 
 async def test_a_test_notification_from_the_app(client, auth_headers, fake_apns, queue):
@@ -880,12 +914,17 @@ async def test_the_settings_and_admin_pages(client, queue):
     assert 'id="notifications"' in page and "hasn't set up Apple" in page
     r = await client.post(
         "/settings/notifications",
-        data={"notify_new_activities": "true", "csrf": csrf(client)},
+        data={"notify_new_activities": "true", "notify_run_always": "true", "csrf": csrf(client)},
     )
     assert r.headers["location"] == "/settings?msg=notifications_saved#notifications"
     with sync_session() as s:
         user = s.get(User, _user_id())
-        assert (user.notify_new_activities, user.notify_always) == (True, False)
+        assert (user.notify_new_activities, user.notify_always, user.notify_run_always) == (
+            True,
+            False,
+            True,
+        )
+    assert 'name="notify_run_always" value="true" checked' in (await client.get("/settings")).text
 
     make_superuser()
     assert 'id="push"' in (await client.get("/admin")).text

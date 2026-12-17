@@ -2429,6 +2429,7 @@ async def save_notifications(
     user: WebUser,
     notify_new_activities: Annotated[bool, Form()] = False,
     notify_always: Annotated[bool, Form()] = False,
+    notify_run_always: Annotated[bool, Form()] = False,
     notify_run_shoes: Annotated[bool, Form()] = False,
     notify_run_rename: Annotated[bool, Form()] = False,
     notify_workout: Annotated[bool, Form()] = False,
@@ -2439,6 +2440,7 @@ async def save_notifications(
     prefs = Preferences(
         notify_new_activities=notify_new_activities,
         notify_always=notify_always,
+        notify_run_always=notify_run_always,
         notify_run_shoes=notify_run_shoes,
         notify_run_rename=notify_run_rename,
         notify_workout=notify_workout,

@@ -49,7 +49,7 @@ app's words and icons ([below](#the-web-apps-words-and-icons));
 `POST /activities/{id}/rename` and `PATCH /activities/{id}`, for a sample's buttons
 ([Samples](push-notifications.md#samples)); and each kind of
 notification on its own, with when each was last sent (`notify_run_shoes`, ... and
-`run_shoes_notified_at`, ... on `GET /users/me` and `PATCH /users/me/preferences`:
+`run_shoes_notified_at`, ...), and notifications for every run (`notify_run_always`), on `GET /users/me` and `PATCH /users/me/preferences`:
 [Turning them on](push-notifications.md#turning-them-on)); and the
 [post-run stretch](post-run-stretch.md): `stretch` in a run's `missing` (the app drops values
 it doesn't know, so a run missing only its stretch shows in its "needs doing" without a reason
@@ -123,12 +123,17 @@ icon it draws, so the app can use the same words without copying them by hand:
   app keeps its own drawings of them.
 - `presets` are the default name presets' icons; a preset of the user's own has none.
 - `notification_kinds` has every `aps.category` a [payload](push-notifications.md#the-payload)
-  can have, its `label` on Settings and the `preference` that turns it on or off
+  can have, its `label` (what Settings calls it, the same words as the app's) and the
+  `preference` that turns it on or off
   (`PATCH /users/me/preferences`; `null` for the test notification).
 - Measurement and daily total kinds are `GET /apple-health/kinds` and
   `GET /apple-health/daily/kinds` ([Apple Health](apple-health.md)).
 
 New keys and entries may appear: ignore what you don't know.
+
+For notifications, the server is the source of truth for their words: each kind's name, title
+and body are in [Wording](push-notifications.md#wording), and the app uses them as they are.
+A change to them is made in the server first.
 
 ## How the server checks it
 

@@ -270,7 +270,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   and a sample), exactly as it's sent: `tests/test_push_examples.py` builds each and compares
   it whole, and fails while a kind has none. The app copies them into its tests, so keep them
   up to date: a new kind of push adds its example, a payload change updates them, both in the
-  same change, and either gets an issue on the app to copy them again. Actions call the usual
+  same change, and either gets an issue on the app to copy them again. The server is also the
+  source of truth for notifications' words: each kind's name (`KIND_LABELS`, on Settings and
+  in `GET /labels`), titles and bodies (`BODIES`, `hello_payload`), listed in the page's
+  "Wording" table (`tests/test_push_examples.py` checks it against the code). The app uses
+  them as they are; a change to them is made here first, then in the app (an issue there). Actions call the usual
   edit endpoints; there are no notification-only ones. Tests use a fake APNs (`httpx.MockTransport`) and a key generated in the test; never
   call Apple.
 - **The iOS app** ([terminator-iOS](https://github.com/jzucker2/terminator-iOS), docs/ios-app.md):

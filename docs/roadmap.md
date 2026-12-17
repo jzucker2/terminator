@@ -39,11 +39,11 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **The shared name tidying cases**: copy `tests/name_cases.json` into its tests in
   place of the cases it copied by hand (`ServerNameTidyingTests`), and again whenever the server
   changes it (0.57.0).
-- [ ] **The same shoe notification controls in the app**: whatever comes of going over a
-  run's shoes notification (under Notifications below), in the app's settings and Gear screen
-  too: the "always send for runs" switch beside its notification switches, and any change to
-  which pairs are offered or why one is set (marking a pair not active, say), so it needn't
-  wait for the web app.
+- [ ] **The same shoe notification controls in the app**: the "For every run" switch
+  (`notify_run_always` in `PATCH /users/me/preferences`, 0.61.0) beside its notification
+  switches, and on its Gear screen which pair is the default (Strava's or its own), since that
+  is the pair Strava puts on every new run, with a note like the web app's (an old pair
+  turning up set on new runs is the default on Strava).
 - [ ] **The post-run stretch in the app** (0.56.0, [Post-run stretch](post-run-stretch.md)):
   `stretch` in its `ActivityGap` (until then a run missing only its stretch shows in "needs
   doing" with no reason), the `terminator.run.stretch` reminder (no actions), and a switch and
@@ -105,20 +105,6 @@ Server work that features on the app's roadmap wait for.
 
 ### Notifications
 
-- [ ] **Go over a run's shoes notification**:
-  - **An old pair offered, and already set:** a run got an old (navy) pair of shoes that
-    shouldn't be in use any more, and its notification offered that pair, marked as the run's
-    current one. Find out why, on the real server. A run's notification offers every pair
-    that counts as active and running here (`push._shoes`). That includes a pair Strava
-    doesn't mark retired, unless it's marked not active on the Gear page. The pair marked
-    current is whatever the run carries: Strava's primary gear (which Strava puts on new
-    activities by itself), or gear Garmin Connect assigned. Check the pair's `retired`,
-    `primary`, `is_active` and `local_default`, and whether Strava's primary or Garmin's gear
-    for runs points at it. Then decide what should change: leave retired-looking pairs out,
-    say why a pair is set, or document marking it not active.
-  - **Always send for runs:** a switch to send a run's notifications whenever run notifications
-    are on, even with nothing missing, as `notify_always` does for every sport today.
-
 - [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
@@ -173,6 +159,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Went over a run's shoes notification** (0.61.0): an old pair of shoes offered on new
+  runs, already set, was Strava's default (primary) pair, which Strava puts on every new
+  activity by itself. Nothing was wrong here: changing the default on Strava fixed it, and
+  [What each sport gets](push-notifications.md#what-each-sport-gets) now says what to do when
+  it happens. And a new switch, `notify_run_always` ("For every run" in Settings ›
+  Notifications), sends a run's notifications for every run, even with nothing missing, as
+  `notify_always` does for every sport.
 - [x] **Its icons and terms** (0.60.0): `GET /labels` lists the web app's sport types, gear
   kinds, default name presets and kinds of notification with their labels and icon names, so
   the phone app can use the same words; the web app reads them from the same place
