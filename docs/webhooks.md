@@ -9,7 +9,7 @@ failed).
 | Endpoint | What it does |
 | --- | --- |
 | `GET /webhooks` | Your webhooks, with how each one's last delivery went (`last_status`, `last_error`, `last_success_at`), its `failed_deliveries` in a row, and `paused_at` |
-| `POST /webhooks` `{"url": "https://...", "description": "..."}` | Add one. The response holds its `secret`, shown only this once |
+| `POST /webhooks` `{"url": "https://...", "description": "..."}` | Add one. The response holds its `secret`, shown only this once (an optional `client_id` makes it [safe to send again](#sending-one-again-safely)) |
 | `POST /webhooks/{id}/test` | Send a `ping` event, signed like the rest (even while it's paused) |
 | `POST /webhooks/{id}/resume` | Unpause one (see [Pausing](#pausing-a-webhook-that-keeps-failing)) |
 | `DELETE /webhooks/{id}` | Remove one; deliveries still queued for it are dropped |
@@ -126,6 +126,32 @@ it's off.
 - **Proxy settings are ignored** (`HTTPS_PROXY` and the like), since the request must go to
   the checked address. A server that can reach the internet only through a proxy can't deliver
   webhooks.
-- **Secrets** are stored encrypted (like Strava tokens) and never shown again. There's no
+- **Secrets** are stored encrypted (like Strava tokens) and never shown again, except to a
+  request sent again with the same `client_id` within 10 minutes (below). There's no
   editing or rotating yet: to change a URL or secret, add the webhook again and remove the old
   one (its id changes). Webhook URLs are never logged, since some carry a token.
+
+## Sending one again safely
+
+A client can't always tell whether a webhook was added: the answer can be lost after the server
+added it (a timeout, a dropped connection, a proxy's `502`). So `POST /webhooks` takes a
+`client_id`: your own id for the webhook, up to 100 characters (a UUID, say), the same on every
+retry.
+
+```json
+{"url": "https://hooks.example.com/terminator", "client_id": "8d0c2f4e-1b7a-4c39-9e55-3f6a2d8b1c07"}
+```
+
+- **New**: added as usual, `201`, with its `secret`.
+- **Sent again within 10 minutes** of the first: that webhook comes back as it is, with its
+  `secret`, and `200`; nothing is added, whatever the rest of the request says. Not even the
+  limit of 10 is checked again, so a retry always gets its answer. Two copies sent at the same
+  moment add one.
+- **Sent again later**: `409`. The webhook is there (in `GET /webhooks`, with its `client_id`),
+  but its secret isn't shown again: remove it and add another if you need the secret.
+- Ids are each user's own. Removing a webhook frees its id: sent again after that, it's added
+  again.
+- Without `client_id`, nothing changes: each request adds one.
+
+The form on Settings sends one of its own, so a double click or a reload adds one webhook.
+

@@ -22,11 +22,11 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)) |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` with only what changed: units, `daily_step_goal` (`0` removes it), notifications (`notify_new_activities`, `notify_always`, each kind's switch, `notify_run_shoes`, ..., with when each was last sent, `run_shoes_notified_at`, ..., since its 0.8.0; `notify_run_always` since its 0.14.0) and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`, with `run_stretch_notified_at`, since its 0.13.0) |
-| Home | `GET /home?tz=` with the phone's time zone, for its Home tab (since its 0.10.0, [Home](api.md#home)) |
+| Home | `GET /home?tz=` with the phone's time zone, for its Home tab (since its 0.10.0, [Home](api.md#home)); since its 0.11.0, its `strava` (`last_synced_at`, `last_event_at`, `webhook`) says why there's no activity today yet |
 | Name presets and the rotation | `GET /users/me/name-presets` (the names to rename to), `GET` and `PUT /rotation/rules` to set up the workout rotation (since its 0.12.0) |
 | Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push`, with a `kind` for a [sample](push-notifications.md#samples) of a run's, workout's or yoga session's notifications (since its 0.8.0) |
 | Activities | `GET /activities?limit=&offset=` (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off), both with `?dry_run=true` for a sample's buttons (since its 0.8.0); since its 0.14.0, `POST /activities/{id}/notify` to send its notifications again ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)) |
-| Gear | `GET /gear` with every field, to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline |
+| Gear | `GET /gear` with every field, to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline; since its 0.15.0, whose default each pair is, from `default`, `local_default` and `primary`, tagged as the web app tags it |
 | Injuries (since its 0.7.0) | `GET /injuries`; `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in changed; `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` |
@@ -43,8 +43,7 @@ screen uses it), with a
 `client_id` so a retry can't add it twice
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
-([filters](api.md#reading-activities)); when the server last heard from Strava
-(`GET /strava/account`: `last_synced_at`, `last_event_at`, `webhook`); `GET /changes?since=` to
+([filters](api.md#reading-activities)); `GET /changes?since=` to
 pull only what changed since its last pull ([Changes since a time](changes.md)); and
 `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
 

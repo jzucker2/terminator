@@ -4,16 +4,18 @@ activities (app/services/webhooks.py)."""
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
 
 URL_MAX = 2000
+CLIENT_ID_MAX = 100  # a client's own id for a webhook it adds (`client_id`), so a retry finds it
 
 
 class Webhook(UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "webhooks"
+    __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_webhooks_client"),)
 
     user_id: uuid.UUID = Field(
         sa_column=Column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -35,12 +37,18 @@ class Webhook(UUIDPrimaryKey, Timestamps, table=True):
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
     paused_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # The id a client gave it when adding it (POST /webhooks' `client_id`), so a retry of that
+    # request finds it rather than adding another.
+    client_id: str | None = Field(default=None, max_length=CLIENT_ID_MAX)
 
 
 class WebhookCreate(SQLModel):
     # https (http only to a private address, where the server allows those)
     url: str = Field(min_length=1, max_length=URL_MAX)
     description: str | None = Field(default=None, max_length=100)
+    # Your own id for this webhook, so sending the request again (its answer lost) gets the
+    # same one back, with its secret for 10 minutes, rather than a second webhook.
+    client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
 
 
 class WebhookPublic(SQLModel):
@@ -54,6 +62,7 @@ class WebhookPublic(SQLModel):
     last_success_at: datetime | None
     failed_deliveries: int  # in a row, each after all its retries
     paused_at: datetime | None  # set: paused after too many failed deliveries; resume it
+    client_id: str | None = None  # as it was added with, if it was
 
 
 class WebhookCreated(WebhookPublic):

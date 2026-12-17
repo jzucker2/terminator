@@ -445,7 +445,24 @@ def _preset_icon(name: str | None) -> Markup:
     return icons.icon_svg(static_url("icons.svg"), symbol) if symbol else Markup("")
 
 
+def _new_client_id() -> str:
+    """A fresh id for a form that adds something (its hidden `client_id`), so sending the form
+    twice (a double click, a reload) adds one."""
+    return str(uuid.uuid4())
+
+
+# What a form that added something already, longer ago than its secret is shown again, gets.
+WEBHOOK_SENT_TWICE = (
+    "This form added a webhook over 10 minutes ago, and its secret isn't shown again: it's in "
+    "the list below. Remove it and add another if you need the secret."
+)
+KEY_SENT_TWICE = (
+    "This form made a key over 10 minutes ago, and it isn't shown again: it's in the list "
+    "below. Revoke it and make another if you need the key."
+)
+
 templates.env.globals.update(
+    new_client_id=_new_client_id,
     static_url=static_url,
     docs_url=docs_url,
     sport_icon=_sport_icon,
@@ -2116,20 +2133,28 @@ async def create_health_key(
     session: SessionDep,
     user: WebUser,
     queue: QueueDep,
+    redis: RedisDep,
     name: Annotated[str, Form()] = "",
+    client_id: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """A key that can only send Apple Health samples as this user, shown once."""
+    """A key that can only send Apple Health samples as this user, shown once (and to the same
+    form sent again, its client_id, for 10 minutes)."""
     name = name.strip()
     error = key = None
-    if not name or len(name) > 100:
+    if not name or len(name) > 100 or len(client_id or "") > 100:
         error = "The name must be 1 to 100 characters."
     else:
         try:
-            row, key = await api_keys.create_own(session, user, name, ApiKeyScope.apple_health)
+            row, key, new = await api_keys.create_own(
+                session, redis, user, name, ApiKeyScope.apple_health, client_id or None
+            )
         except api_keys.ApiKeyError as exc:
             error = str(exc)
+        except api_keys.KeyShownAlready:
+            error = KEY_SENT_TWICE
         else:
-            log.info("web.health_key_created", user_id=str(user.id), prefix=row.prefix)
+            if new:
+                log.info("web.health_key_created", user_id=str(user.id), prefix=row.prefix)
     # The new key is shown in this response only, never again (no redirect).
     response = await _integrations_page(
         request,
@@ -2722,9 +2747,11 @@ async def create_key(
     request: Request,
     session: SessionDep,
     user: WebSuperuser,
+    redis: RedisDep,
     name: Annotated[str, Form()],
     scopes: Annotated[list[ApiKeyScope] | None, Form()] = None,
     days: Annotated[str | None, Form()] = None,
+    client_id: Annotated[str | None, Form()] = None,
 ) -> Response:
     error = None
     expires_in: int | None = None
@@ -2736,18 +2763,21 @@ async def create_key(
             expires_in = 0
         if expires_in < 1:
             error = "Days must be a whole number, 1 or more."
-    if not name or len(name) > 100:
+    if not name or len(name) > 100 or len(client_id or "") > 100:
         error = "The name must be 1 to 100 characters."
     key = None
     if error is None:
         try:
-            row, key = api_keys.new_api_key(user, name, scopes or [], expires_in)
+            row, key, new = await api_keys.create(
+                session, redis, user, name, scopes or [], expires_in, client_id=client_id or None
+            )
         except api_keys.ApiKeyError as exc:
             error = str(exc)
+        except api_keys.KeyShownAlready:
+            error = KEY_SENT_TWICE
         else:
-            session.add(row)
-            await session.commit()
-            log.info("web.api_key_created", user_id=str(user.id), prefix=row.prefix)
+            if new:
+                log.info("web.api_key_created", user_id=str(user.id), prefix=row.prefix)
     # The new key is shown in this response only, never again (no redirect).
     response = render(
         request,
@@ -2778,15 +2808,21 @@ async def create_webhook(
     user: WebUser,
     url: Annotated[str, Form()],
     description: Annotated[str | None, Form()] = None,
+    client_id: Annotated[str | None, Form()] = None,
 ) -> Response:
     error = secret = None
-    if len(url) > URL_MAX or len(description or "") > 100:
+    if len(url) > URL_MAX or len(description or "") > 100 or len(client_id or "") > 100:
         error = "The URL or description is too long."
     else:
         try:
-            _, secret = await webhooks.create(session, user.id, url, description)
+            # The form's client_id: a second click (or a reload) gets the same webhook.
+            _, secret, _ = await webhooks.create(
+                session, user.id, url, description, client_id or None
+            )
         except webhooks.WebhookError as exc:
             error = str(exc)
+        except webhooks.SecretShownAlready:
+            error = WEBHOOK_SENT_TWICE
     # The secret is shown in this response only, never again (no redirect).
     response = render(
         request,
