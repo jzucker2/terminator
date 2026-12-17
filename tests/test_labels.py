@@ -55,6 +55,9 @@ async def test_every_kind_of_notification(client, auth_headers):
         "label": "A run's shoes",
         "preference": "notify_run_shoes",
     }
+    # The iOS app's words (#80).
+    assert kinds["terminator.yoga"]["label"] == "A yoga session's name"
+    assert kinds["terminator.run.stretch"]["label"] == "Stretch after a run"
     assert kinds["terminator.run.stretch"]["preference"] == "stretch_reminders"
     assert kinds["terminator.test"]["preference"] is None  # always sent when asked for
     for kind in kinds.values():  # each is a preference the app can change

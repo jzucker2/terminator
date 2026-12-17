@@ -102,7 +102,7 @@ Each user turns them on for themselves, in Settings › Notifications or with
 | `notify_new_activities` | Notifications for new runs, workouts and yoga sessions |
 | `notify_always` | `false` (the default): only when something is missing (below). `true`: for every one |
 | `notify_run_always` | The same for runs only: `true` sends a run's notifications for every run, even with nothing missing, while workouts and yoga still get theirs only when something is missing. Off by default; with `notify_always` on it changes nothing |
-| `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, yoga's name. All on by default, so `notify_new_activities` alone sends every kind |
+| `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, a yoga session's name. All on by default, so `notify_new_activities` alone sends every kind |
 
 `GET /users/me` also says when one of each kind was last sent (`run_shoes_notified_at`,
 `run_rename_notified_at`, `workout_notified_at`, `yoga_notified_at`: when Apple took it for at

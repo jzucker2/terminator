@@ -97,13 +97,14 @@ class Category(StrEnum):
     test = "terminator.test"
 
 
-# What each kind is called on Settings (and in GET /labels, for the phone app).
+# What each kind is called on Settings (and in GET /labels, for the phone app): the same words
+# as the iOS app's Settings (#80), so change them together.
 KIND_LABELS = {
     Category.run_shoes: "A run's shoes",
     Category.run_rename: "A run's name",
     Category.workout: "A workout's preset",
-    Category.yoga: "Yoga's name",
-    Category.run_stretch: "Post-run stretch",
+    Category.yoga: "A yoga session's name",
+    Category.run_stretch: "Stretch after a run",
     Category.test: "Test notification",
 }
 
