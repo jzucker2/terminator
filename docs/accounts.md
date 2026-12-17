@@ -23,8 +23,13 @@ page or the API.
 
 **Log out everywhere.** Settings › Logins ends every login you have: other browsers, API
 access and refresh tokens, and this browser. `POST /auth/logout-all` does the same from the API.
-Changing your password ends your other logins but keeps the browser you changed it in. A
-forgotten password is reset on the server ([Forgotten passwords](admin.md#forgotten-passwords)). API keys
+Changing your password ends your other logins but keeps the one you changed it in:
+the browser, on Settings, or over the API, `POST /users/me/password` with
+`{"current_password": "...", "new_password": "..."}` (8 to 128 characters), whose answer is new
+access and refresh tokens for that login (the ones sent stop working); a wrong current password
+gets `403`. The new password and the end of the other logins are saved together, never one
+without the other, and of two changes at once only the first goes through: the second's login
+has ended, so it gets `401` and changes nothing. A forgotten password is reset on the server ([Forgotten passwords](admin.md#forgotten-passwords)). API keys
 aren't affected (revoke them separately). Phone app devices are removed too (see below). How it works: each user has a counter that every token
 records when it's issued; bumping it invalidates all older tokens. Tokens from before 0.7.0
 count as 0, so upgrading logs no one out.
@@ -161,7 +166,8 @@ go.
   `push_payload_version` (`push_token: null` stops notifications); `DELETE /devices/current` logs the phone out from the app; and
   `DELETE /devices/{id}` removes one from any login (a lost phone). Settings › Logins lists
   them with a Remove button.
-- Log out everywhere, and changing your password, remove every device.
+- Log out everywhere, and changing your password, remove every device, except a phone that
+  changed the password itself: it keeps its device (and its notifications), with new tokens.
 - A push token belongs to one app install, so if it turns up on another device (a reinstall,
   or someone else logging in on that phone) it moves there, and nobody gets another person's
   notifications.

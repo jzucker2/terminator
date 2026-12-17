@@ -12,6 +12,9 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
+- [ ] **Changing the password in the app**, with `POST /users/me/password` (0.65.0): the
+  current password and the new one; store the tokens in the answer in place of the old ones
+  (which stop working). The phone keeps its device; every other login ends.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -122,6 +125,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Changing the password over the API** (0.65.0): `POST /users/me/password` takes the
+  current password (wrong ones count against the login limits, as on the web) and the new
+  one, ends every other login as the web's Settings does, and answers with new tokens for this
+  one; a phone that changes it keeps its device. The web and the API share
+  `users.change_password` ([Accounts](accounts.md#accounts-and-sign-ups)).
 - [x] **The iOS app pulls only what changed** (0.64.0; the app's 0.16.0,
   [terminator-iOS#31](https://github.com/jzucker2/terminator-iOS/pull/31) for
   [terminator-iOS#14](https://github.com/jzucker2/terminator-iOS/issues/14),

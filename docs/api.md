@@ -36,6 +36,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /users/me` | Current user |
 | `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification, or with `{"kind": "run"}` (`workout`, `yoga`) a [sample](push-notifications.md#samples) of your newest such activity (see [Phone app devices](accounts.md#phone-app-devices)) |
+| `POST /users/me/password` | Change your password (the current one and the new one in the body): ends your other logins and answers with new tokens for this one; see [Accounts](accounts.md#accounts-and-sign-ups) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |

@@ -363,6 +363,13 @@ class TokenPair(SQLModel):
     token_type: str = "bearer"  # noqa: S105
 
 
+class PasswordChange(SQLModel):
+    """Your password again (so a stolen login alone can't change it), and the new one."""
+
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class AccountDeletion(SQLModel):
     """Your password again, so a stolen login alone can't delete the account."""
 

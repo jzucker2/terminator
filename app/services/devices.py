@@ -4,12 +4,13 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import Device, User
 from app.models.device import DeviceInfo, DevicePlatform, DevicePublic
+from app.services import locks
 
 
 async def _release(session: AsyncSession, push_token: str, keep: uuid.UUID | None) -> None:
@@ -130,8 +131,13 @@ async def without_token(session: AsyncSession) -> list[tuple[Device, str]]:
 
 
 async def remove(session: AsyncSession, device: Device) -> None:
-    """Log the device out: its tokens stop working, and its push token goes with it."""
-    await session.delete(device)
+    """Log the device out: its tokens stop working, and its push token goes with it.
+
+    Holds the user's row first, as a password change and log out everywhere do (so they never
+    lock in opposite orders), so a removal can't slip in while a password change checks the
+    phone it keeps. One already gone (logged out everywhere meanwhile) is nothing to do."""
+    await locks.hold_user(session, device.user_id)
+    await session.exec(delete(Device).where(col(Device.id) == device.id))
     await session.commit()
 
 
