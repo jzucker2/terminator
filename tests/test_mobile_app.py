@@ -4,6 +4,7 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
 `API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
+`API/ActivityDetails.swift`,
 `Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
 and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
 missing. Renaming or retyping a field here breaks the app, so a failure in this module means
@@ -98,6 +99,7 @@ USER = {  # UserDTO
     "check_in_reminders": bool,
     "check_in_reminder_hour": int,
     "check_in_notified_at": Opt(DATE),
+    "time_zone": Opt(str),  # its 0.24.0: an IANA name, null for the server's
 }
 DEVICE = {  # DeviceDTO
     "id": UUID,
@@ -133,6 +135,14 @@ ACTIVITY = {  # ActivityDTO
     "missing": Opt([str]),
     # Whether it has its full details, for "Get its full details from Strava" (its 0.23.0).
     "details_fetched_at": Opt(DATE),
+    # What full details add (its 0.24.0), and `raw` (Strava's payload) on `GET /activities/{id}`
+    # and `fetch-details`, from which it reads laps, splits and best efforts leniently
+    # (ActivityDetails: anything missing or of another shape is an empty list), so it only
+    # needs to be an object.
+    "calories_kcal": Opt(float),
+    "average_temp_c": Opt(float),
+    "perceived_exertion": Opt(float),
+    "raw": Opt({}),
 }
 GEAR = {  # GearDTO
     "strava_id": str,
@@ -502,11 +512,19 @@ async def test_logging_in_and_the_settings_screen(client, account):
         {"notify_sync_done": True},
         {"check_in_reminders": True},
         {"check_in_reminder_hour": 7},
+        {"time_zone": "Asia/Tokyo"},  # its 0.24.0, Settings > Preferences
     ):
         r = await client.patch(f"{API}/users/me/preferences", json=update, headers=headers)
         me = _decoded(r, USER)
         assert {k: me[k] for k in update} == update
     assert me["notify_yoga"] is False and me["stretch_reminders"] is False  # kept
+    # The server's zone again is "" (PreferencesUpdate.timeZone(nil)); an unknown one is a 422.
+    r = await client.patch(f"{API}/users/me/preferences", json={"time_zone": ""}, headers=headers)
+    assert _decoded(r, USER)["time_zone"] is None
+    r = await client.patch(
+        f"{API}/users/me/preferences", json={"time_zone": "Mars/Olympus_Mons"}, headers=headers
+    )
+    assert _decoded(r, VALIDATION_ERROR, 422)["detail"][0]["msg"]
 
     # Devices: this phone, current, sandbox as it said.
     (device,) = _decoded(await client.get(f"{API}/devices", headers=headers), [DEVICE])
@@ -914,16 +932,40 @@ async def test_the_profile_tabs_gear(client, account, fake, queue):
 async def test_getting_an_activitys_full_details(client, account, fake, queue):
     """The app's "Get its full details from Strava" on an activity without them (its 0.23.0,
     terminator-iOS#43): `fetch-details` answers with the activity; on a 429 (Strava's limit
-    used up) the app queues a `details-job` instead."""
+    used up) the app queues a `details-job` instead. Since its 0.24.0 (terminator-iOS#44) it
+    reads laps, splits and best efforts from `raw`, reads one's own `GET` for them when its
+    cache lacks them, and offers "Get them again"."""
     run = _add(account, 3, START, name="Morning Run")
     headers = _bearer(await _log_in(client))
     listed = _decoded(await client.get(f"{API}/activities", headers=headers), PAGE)
     assert listed["items"][0]["details_fetched_at"] is None  # so the app offers the button
 
-    fake.detail_extra = {"calories": 640.0}
+    # Strava's laps, splits and best efforts, which the app reads from `raw` (its 0.24.0).
+    breakdown = {
+        "laps": [{"name": "Lap 1", "lap_index": 1, "distance": 1000.0, "moving_time": 300}],
+        "splits_metric": [{"split": 1, "distance": 1000.0, "elevation_difference": 2.5}],
+        "splits_standard": [{"split": 1, "distance": 1609.3, "moving_time": 480}],
+        "best_efforts": [{"name": "1k", "distance": 1000, "elapsed_time": 290, "pr_rank": 1}],
+    }
+    fake.detail_extra = {"calories": 640.0, "average_temp": 14.0, **breakdown}
     r = await client.post(f"{API}/activities/{run}/fetch-details", headers=headers)
     fetched = _decoded(r, ACTIVITY)
     assert fetched["id"] == str(run) and fetched["details_fetched_at"] is not None
+    assert (fetched["calories_kcal"], fetched["average_temp_c"]) == (640.0, 14.0)
+    assert {k: fetched["raw"][k] for k in breakdown} == breakdown
+
+    # Opening one whose cache lacks them (it came with a sync): its own GET, with `raw`.
+    shown = _decoded(await client.get(f"{API}/activities/{run}", headers=headers), ACTIVITY)
+    assert {k: shown["raw"][k] for k in breakdown} == breakdown
+    r = await client.get(f"{API}/activities/{uuid.uuid4()}", headers=headers)
+    assert _decoded(r, ERROR, 404)["detail"]
+
+    # "Get them again from Strava" (its 0.24.0): the same call on one that has them.
+    fake.detail_extra = {"calories": 655.0, **breakdown}
+    again = _decoded(
+        await client.post(f"{API}/activities/{run}/fetch-details", headers=headers), ACTIVITY
+    )
+    assert again["calories_kcal"] == 655.0
 
     def limited(activity_id: int, include_all_efforts: bool = False) -> None:
         raise exc.RateLimitExceeded("Rate limit exceeded")
