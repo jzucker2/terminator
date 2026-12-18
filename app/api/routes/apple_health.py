@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 
 from app.api.deps import CurrentUser, SessionDep, login_or_api_key
 from app.core import apple_health_events
+from app.core import time as server_time
 from app.core.time import with_server_tz
 from app.models import User
 from app.models.api_key import ApiKeyScope
@@ -56,7 +57,7 @@ async def upload_samples(
     `daily.refused`) and the rest are stored; 422, storing nothing, if it would pass the limit
     of measurements."""
     try:
-        result = await apple_health.upload(session, user.id, body)
+        result = await apple_health.upload(session, user.id, body, server_time.zone(user.time_zone))
     except apple_health.MeasurementError as error:
         apple_health_events.samples(request, {"refused": len(body.samples) + len(body.daily)})
         raise _refused(error) from None
@@ -84,10 +85,11 @@ async def list_measurements(
     limit: Annotated[int, Query(ge=1, le=apple_health.LIST_MAX)] = 500,
 ) -> list[MeasurementPublic]:
     """Your measurements, newest first, each in its kind's stored unit: only of `kind`, and
-    measured after `after` and before `before` (without an offset, in the server's
-    TIMEZONE), if given."""
+    measured after `after` and before `before` (without an offset, in your time zone, or the
+    server's TIMEZONE if you haven't set one), if given."""
+    tz = server_time.zone(user.time_zone)
     return await apple_health.list_measurements(
-        session, user.id, kind, with_server_tz(after), with_server_tz(before), limit
+        session, user.id, kind, with_server_tz(after, tz), with_server_tz(before, tz), limit
     )
 
 
@@ -107,7 +109,7 @@ async def add_measurement(
     measurement its own, and send the same one on a retry. If you have a measurement with it
     already, that one is returned with 200 and nothing is stored, whatever the rest says."""
     try:
-        row, new = await apple_health.add(session, user.id, body)
+        row, new = await apple_health.add(session, user.id, body, server_time.zone(user.time_zone))
     except apple_health.MeasurementError as error:
         raise _refused(error) from None
     if not new:

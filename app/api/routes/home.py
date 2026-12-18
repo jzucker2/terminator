@@ -17,5 +17,6 @@ async def read_home(session: SessionDep, user: CurrentUser, tz: TimeZoneDep) -> 
 
     Weeks start on your week start (`week_start`). Today, this week and the rotation's
     yesterday, today and tomorrow are in `tz`, so they match the phone's calendar; without it,
-    in the server's TIMEZONE. 422 for a time zone the server doesn't know."""
+    in your time zone (`time_zone` in PATCH /users/me/preferences), or the server's TIMEZONE if
+    you haven't set one. 422 for a time zone the server doesn't know."""
     return await home.summary(session, user, tz)

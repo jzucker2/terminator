@@ -18,7 +18,8 @@ async def read_status(session: SessionDep, user: CurrentUser, tz: TimeZoneDep) -
     the activities are listed.
 
     Dates (which day is today, and which day each activity falls on) are in `tz`, the same as
-    GET /home's rotation for the same `tz`; without it, in the server's TIMEZONE. A client
+    GET /home's rotation for the same `tz`; without it, in your time zone (`time_zone`), or the
+    server's TIMEZONE if you haven't set one. A client
     that labels them from its own calendar (Yesterday, Today) should send its time zone. 422
     for a time zone the server doesn't know."""
     return await rotation.status(session, user, tz=tz)

@@ -28,6 +28,7 @@ from tests.test_web import csrf, link_strava, signup
 API = "/api/v1"
 # Days are the server's (TIMEZONE, UTC in tests): NOW is 18:00 on 7 December 2026.
 TODAY = NOW.date()
+AT_19 = NOW.replace(hour=19)
 
 
 def _sync_dones(fake_apns) -> list[dict]:
@@ -261,19 +262,19 @@ async def test_not_when_checked_in_off_or_nowhere_to_send(auth_headers, fake_apn
     # Off (the default), checked in already, no phone: none.
     _set(check_in_reminders=False)
     with sync_session() as s:
-        assert push.check_in_due(s, TODAY, 19) == []
+        assert push.check_in_due(s, AT_19) == []
     _set(check_in_reminders=True)
     with sync_session() as s:
         s.add(InjuryCheckIn(injury_id=injury, checked_on=TODAY, feeling="better"))
         s.commit()
-        assert push.check_in_due(s, TODAY, 19) == []
+        assert push.check_in_due(s, AT_19) == []
         # A check-in from yesterday doesn't count for today.
         s.exec(select(InjuryCheckIn)).one().checked_on = TODAY - timedelta(days=1)
         s.commit()
-        assert push.check_in_due(s, TODAY, 19) == [_user_id()]
+        assert push.check_in_due(s, AT_19) == [(_user_id(), TODAY)]
         s.exec(select(Device)).one().push_token = None
         s.commit()
-        assert push.check_in_due(s, TODAY, 19) == []
+        assert push.check_in_due(s, AT_19) == []
 
 
 async def test_the_job_checks_again_when_it_runs(auth_headers, fake_apns, queue, clock, in_worker):

@@ -23,7 +23,7 @@ class HomeSport(ActivitySums):
 class HomeSummary(SQLModel):
     """Today and this week at a glance, what needs doing, and how fresh it is."""
 
-    timezone: str  # the time zone the days and weeks below are in (`tz`, or the server's)
+    timezone: str  # the time zone the days and weeks below are in (`tz`, yours, or the server's)
     today: date
     week_start: date  # this week's first day, on the user's week start
     week_end: date  # its last day

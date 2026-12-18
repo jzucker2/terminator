@@ -13,7 +13,7 @@
 <section class="card">
   <h2>What's kept</h2>
   <ul>
-    <li><strong>Your account</strong>: your email address, your name if you give one, your password (only a one-way hash of it, never the password), and your settings (preferences, name presets, workout rotation).</li>
+    <li><strong>Your account</strong>: your email address, your name if you give one, your password (only a one-way hash of it, never the password), and your settings (preferences, including the time zone you pick, if you do, name presets, workout rotation).</li>
     <li><strong>From Strava</strong>, once you link it: your athlete id, the keys Strava gives us to read your activities (encrypted), and your activities and gear as Strava sends them, including where and when each activity started and its route map. Some activities get their full details too (calories, description, temperature, perceived exertion). Your own changes here (local names, gear marked retired) are kept with them.</li>
     {% if weather or air_quality %}<li><strong>{% if weather and air_quality %}Weather and air quality{% elif weather %}Weather{% else %}Air quality{% endif %}</strong> at the start of your outdoor activities, if you turn {% if weather and air_quality %}the lookups{% else %}it{% endif %} on in Settings (off until you do).</li>{% endif %}
     <li><strong>Injuries</strong> you record: what and where each one is, when it started and ended, your notes, and your check-ins (pain scores, how it feels, notes). This is health information: it's kept only for you, never sent anywhere (not even to your webhooks; a check-in reminder, if you turn them on, says only that there's an injury to check in on, never what it is), and deleted with your account or when you delete the injury.</li>

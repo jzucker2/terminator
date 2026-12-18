@@ -33,7 +33,8 @@ Fill in `.env`:
   can't be read, and everyone has to link Strava again.
 - `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` and `STRAVA_REDIRECT_URI`: from your Strava API
   application. Its "Authorization Callback Domain" must be the host in `STRAVA_REDIRECT_URI`.
-- `TIMEZONE`: your zone, so weekly and monthly totals split where you expect.
+- `TIMEZONE`: your zone, so weekly and monthly totals split where you expect. Each user can
+  pick their own in Settings; this is the one used until they do.
 
 ### Without a `.env` file
 

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
+from app.core import time as server_time
 from app.models.conditions import ActivityConditions
 from app.models.job import DetailsBackfill, LookupQueued
 from app.models.strava import (
@@ -47,11 +48,14 @@ def activity_filters(
     ] = None,
     after: Annotated[
         datetime | None,
-        Query(description="Start time at or after this (ISO 8601; server TIMEZONE if no offset)"),
+        Query(
+            description="Start time at or after this (ISO 8601; without an offset, in your "
+            "time zone, or the server's TIMEZONE if you haven't set one)"
+        ),
     ] = None,
     before: Annotated[
         datetime | None,
-        Query(description="Start time before this (ISO 8601; server TIMEZONE if no offset)"),
+        Query(description="Start time before this (ISO 8601; without an offset, as `after`)"),
     ] = None,
     commute: bool | None = None,
     trainer: Annotated[bool | None, Query(description="Indoor / trainer activities")] = None,
@@ -81,11 +85,12 @@ def activity_filters(
     ] = None,
 ) -> ActivityFilters:
     """Query filters shared by the list, count and totals endpoints."""
+    tz = server_time.zone(user.time_zone)
     return ActivityFilters(
         sport_types=tuple(sport_type or ()),
         gear_ids=tuple(gear_id or ()),
-        after=after,
-        before=before,
+        after=server_time.with_server_tz(after, tz),
+        before=server_time.with_server_tz(before, tz),
         commute=commute,
         trainer=trainer,
         manual=manual,
@@ -153,7 +158,8 @@ async def activity_totals(
 ) -> ActivityTotals:
     """Count, distance, time and elevation per week, month or year, oldest first.
 
-    Periods follow the server TIMEZONE. Weeks start on your preference (Monday unless you
+    Periods follow your time zone (`time_zone` in PATCH /users/me/preferences), or the
+    server's TIMEZONE if you haven't set one. Weeks start on your preference (Monday unless you
     chose Sunday in the GUI's settings), or on `week_start`. Empty periods are left out.
     An activity counts as a preset when it was renamed with it, or is named like it.
     """
@@ -169,6 +175,7 @@ async def activity_totals(
         by_preset=presets.ordered(user) if by_preset else None,
         filters=filters,
         week_start=week_start or user.week_start,
+        tz=server_time.zone(user.time_zone),
     )
 
 

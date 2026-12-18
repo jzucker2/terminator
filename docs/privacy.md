@@ -8,7 +8,8 @@ page's footer and from the sign-up page. It's public, so people can read it befo
 
 The page is written from what the app does, and shows only what applies to the server:
 
-- what's kept: the account, what comes from Strava, weather and air quality (named only when
+- what's kept: the account (with its settings, including the time zone you pick, if you do),
+  what comes from Strava, weather and air quality (named only when
   the server has them configured), injuries and their check-ins (health information: only for
   the user, never sent anywhere, webhooks included), body measurements and daily totals (steps, ...) from Apple Health or
   added by hand (health information too, kept the same way), phone app devices, bug reports

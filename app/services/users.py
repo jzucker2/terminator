@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import delete, update
+from sqlalchemy import column, delete, literal, table, update
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -203,13 +203,31 @@ async def change_password(
     set_committed_value(user, "session_epoch", epoch)
 
 
+class UnknownTimeZoneError(ValueError):
+    """A time zone Postgres doesn't know (Python's does: Preferences checks that), which
+    would make every query that buckets times in it fail."""
+
+
+async def _postgres_knows(session: AsyncSession, name: str) -> bool:
+    names = table("pg_timezone_names", column("name"))
+    found = await session.exec(select(literal(1)).select_from(names).where(names.c.name == name))
+    return found.first() is not None
+
+
 async def set_preferences(session: AsyncSession, user: User, prefs: Preferences) -> None:
-    """Display preferences (week start, units, ...). Fields left None stay as they are."""
+    """Display preferences (week start, units, ...). Fields left None stay as they are.
+    Raises UnknownTimeZoneError for a `time_zone` the database doesn't know, changing
+    nothing."""
+    zone = prefs.time_zone
+    if zone and zone != user.time_zone and not await _postgres_knows(session, zone):
+        raise UnknownTimeZoneError(zone)
     columns = {"activity_columns", "gear_columns"}
     for field, value in prefs.model_dump(exclude_none=True, exclude=columns).items():
         setattr(user, field, value)
     if prefs.daily_step_goal == 0:
         user.daily_step_goal = None  # 0 removes it
+    if prefs.time_zone == "":
+        user.time_zone = None  # back to the server's
     for field in columns:
         picked = getattr(prefs, field)
         if picked is not None:

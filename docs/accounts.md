@@ -67,6 +67,28 @@ sum(rate(terminator_auth_logins_total{result="failure"}[5m]))                   
 increase(terminator_auth_signups_total{result="rate_limited"}[1h]) > 0                 # the sign-up limit was hit
 ```
 
+## Your time zone
+
+Each account can have a time zone of its own: Settings › Preferences, or `time_zone` in
+`PATCH /users/me/preferences` (an IANA name, such as `America/New_York`; `""` goes back to the
+server's). Until you pick one, the server's `TIMEZONE` is used, as before. It's where every
+calendar question is answered for you:
+
+- what's today and this week: Home, Totals, and the daily totals on Measurements
+  ([Today and this week](apple-health.md#today-and-this-week));
+- which week, month or year an activity counts in (Totals, `GET /activities/totals`);
+- injuries: what's today (none can start, end or have a check-in after it) and which day an
+  activity fell on in an injury's course;
+- the times the web app shows, and a time typed without an offset (a measurement, the API's
+  `after` and `before`);
+- the [check-in reminder](push-notifications.md#a-sync-finishing-and-check-in-reminders)'s
+  hour, and its "once a day".
+
+The phone app's Home tab and rotation send the phone's own time zone with each request
+(`tz`), which wins for that request, so travelling with the phone follows it there. A zone the
+server's database doesn't know is refused (`422`, or a message on Settings), since totals are
+worked out there. It's stored with the account and deleted with it.
+
 ## Deleting an account
 
 **Delete account** in Settings (or `DELETE /users/me` with `{"password": "..."}` in the body)

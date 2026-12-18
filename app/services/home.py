@@ -23,8 +23,8 @@ NEEDS_DOING_MAX = 50
 
 async def summary(session: AsyncSession, user: User, tz: tzinfo | None = None) -> HomeSummary:
     """Home for `user`, with today and this week in `tz` (the phone's), or without it in the
-    server's TIMEZONE, as the web app's home page has them."""
-    zone = tz or get_settings().timezone
+    user's time zone (or the server's TIMEZONE), as the web app's home page has them."""
+    zone = tz or server_time.zone(user.time_zone)
     now = server_time.now().astimezone(zone)
     today = now.date()
     start = server_time.week_start(today, WeekStart(user.week_start).weekday)
@@ -55,8 +55,9 @@ async def summary(session: AsyncSession, user: User, tz: tzinfo | None = None) -
         today=today,
         week_start=start,
         week_end=end - timedelta(days=1),
-        # Without a time zone, today is the phone's as near as the server can tell.
-        steps=await _steps(session, user, today if tz else None, start, end),
+        # Without a time zone (the phone's or the user's), today is the phone's as near as
+        # the server can tell.
+        steps=await _steps(session, user, today if tz or user.time_zone else None, start, end),
         total=ActivitySums(
             count=sum(b.count for b in sports),
             distance_m=sum(b.distance_m for b in sports),

@@ -72,7 +72,7 @@ def valid(secret: str, header: str, body: bytes) -> bool:
   (RQ's job timeout), so a receiver can't hold the worker by answering a byte at a time.
   Anything else (a timeout, a 4xx or 5xx, or a redirect, which is never followed) is a failed
   attempt: it's recorded on the webhook
-  (Settings shows it, in the server's time zone) and retried after 1 minute, 10 minutes, 1
+  (Settings shows it, in your time zone) and retried after 1 minute, 10 minutes, 1
   hour and 6 hours. After the last, the job shows as failed in Admin › Jobs (`source`
   `webhooks`, `kind` `webhook`).
 - **It waits for the details and lookups.** A delivery is an RQ job that depends on its

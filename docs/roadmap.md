@@ -21,6 +21,9 @@ used fully ([The iOS app](ios-app.md)).
   returns the activity), and on `429` (Strava's limit used up) queueing
   `POST /activities/{id}/details-job` instead, as the web app's button does
   ([Full details](full-details.md)).
+- [ ] **Your time zone in Settings** (0.69.0): show and change `time_zone` (`""` for the
+  server's) beside the week start, perhaps offering the phone's own zone, so the web app,
+  Totals, injuries' dates and the check-in reminder's hour match the phone.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -37,15 +40,6 @@ Server work that features on the app's roadmap wait for.
 
 ### Apple Health
 
-- [ ] **Configurable "Today" and "This week" for daily totals**: today they're fixed (Today
-  is the phone's day, This week the server's week; see
-  [Today and this week](apple-health.md#today-and-this-week)). A preference could pick the
-  phone's weeks instead, or a time zone of the user's own for every calendar question (Home's
-  weeks, Totals, daily totals). It needs the choice on Settings and in the preferences API,
-  `apple_health.StepDays` to follow it, the note under each card to say which is in use, and
-  tests for each choice (the parity test, extended). A time zone of the user's own would also
-  fix a phone behind the server (the Americas, with the server on UTC), whose evening "Today"
-  is the server's day, one the phone hasn't started, since the server can't tell it's behind.
 - [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a
   decision on how `/activities`, `/count` and `/totals` combine sources (see AGENTS.md).
 
@@ -130,6 +124,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A time zone of your own** (0.69.0): `time_zone` in Settings › Preferences and
+  `PATCH /users/me/preferences` (an IANA name; the server's `TIMEZONE` until picked), for every
+  calendar question asked for you: Today and This week on Home and Measurements (no longer
+  guessed from uploads, so a phone behind the server sees its own Today), Totals' periods,
+  injuries' dates, the times pages show and naive times read, and the check-in reminder's
+  hour. The phone app's `tz` still wins for its requests. A zone the database doesn't know is
+  refused ([Your time zone](accounts.md#your-time-zone)).
 - [x] **More notifications** (0.68.0): a Strava sync the user started finishing (the Sync
   button, `POST /strava/sync`, linking Strava; never the nightly syncs), with how many new
   activities it found, and a daily injury check-in reminder at the hour the user picks, while a

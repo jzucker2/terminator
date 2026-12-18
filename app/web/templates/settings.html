@@ -63,7 +63,7 @@
         <select name="check_in_reminder_hour">
           {% for hour, shown in check_in_hours %}<option value="{{ hour }}" {% if user.check_in_reminder_hour == hour %}selected{% endif %}>{{ shown }}</option>{% endfor %}
         </select>
-        ({{ server_time_zone }})</label>
+        ({{ user_time_zone }})</label>
       <p class="hint muted">Both off by default, and not tied to the switch above. A sync you start here or from the API (or linking Strava) tells your phone when it's done and how many new activities it found; nightly syncs and new activities from Strava's webhook don't. A check-in reminder goes once a day at that hour, when you have a current injury (one that hasn't ended) without a check-in that day, and stops for the day once you've checked in on each. It never names an injury: only that there's one to check in on goes through Apple's push service.</p>
     </fieldset>
     <button type="submit">Save</button>
@@ -194,6 +194,12 @@
       <label class="check"><input type="radio" name="units" value="imperial" {% if units == "imperial" %}checked{% endif %}> Imperial (mi, ft, min/mi)</label>
       <p class="hint muted">How distances, climbing, pace and speed are shown. Your data doesn't change.</p>
     </fieldset>
+    <label>Time zone
+      <select name="time_zone">
+        <option value="server" {% if not user.time_zone %}selected{% endif %}>The server's ({{ server_time_zone }})</option>
+        {% for name in time_zones %}<option value="{{ name }}" {% if user.time_zone == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select></label>
+    <p class="hint muted">Where you are: what's today and this week (on Home, Totals and Measurements), which day an activity or a check-in fell on, the times shown here, and your check-in reminder's hour. Until you pick one, the server's is used. The phone app sends its own for its Home tab.</p>
     <fieldset>
       <legend>Clock</legend>
       <label class="check"><input type="radio" name="time_format" value="24h" {% if time_format == "24h" %}checked{% endif %}> 24-hour (18:30)</label>

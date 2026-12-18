@@ -48,6 +48,9 @@ screen uses it), with a
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
+the `time_zone` preference (since 0.69.0, [Your time zone](accounts.md#your-time-zone)), which the
+web app and requests without `tz` follow (the app sends `tz` on Home and the rotation, so
+its own screens don't need it);
 and (since 0.68.0) two more kinds of notification, a sync the user started finishing
 (`terminator.sync.done`) and a daily injury check-in reminder (`terminator.injury.check_in`,
 with the injuries' ids), with their preferences (`notify_sync_done`, `check_in_reminders`,

@@ -104,7 +104,7 @@ Each user turns them on for themselves, in Settings › Notifications or with
 | `notify_run_always` | The same for runs only: `true` sends a run's notifications for every run, even with nothing missing, while workouts and yoga still get theirs only when something is missing. Off by default; with `notify_always` on it changes nothing |
 | `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, a yoga session's name. All on by default, so `notify_new_activities` alone sends every kind |
 | `notify_sync_done` | A notification when a Strava sync you started finishes ([below](#a-sync-finishing-and-check-in-reminders)). Off by default, and not tied to `notify_new_activities` |
-| `check_in_reminders`, `check_in_reminder_hour` | A daily reminder to check in on a current injury, at that hour (0 to 23, in the server's `TIMEZONE`; 19 until changed) ([below](#a-sync-finishing-and-check-in-reminders)). Off by default, and not tied to `notify_new_activities` |
+| `check_in_reminders`, `check_in_reminder_hour` | A daily reminder to check in on a current injury, at that hour (0 to 23, in your time zone, or the server's `TIMEZONE`; 19 until changed) ([below](#a-sync-finishing-and-check-in-reminders)). Off by default, and not tied to `notify_new_activities` |
 
 `GET /users/me` also says when one of each kind was last sent (`run_shoes_notified_at`,
 `run_rename_notified_at`, `workout_notified_at`, `yoga_notified_at`, `sync_done_notified_at`,
@@ -163,7 +163,7 @@ needs `notify_new_activities`, and that switch doesn't turn them on.
 | Notification | Sent when | Says |
 | --- | --- | --- |
 | A Strava sync finishing (`terminator.sync.done`) | A sync you started finishes: the Sync button on Integrations, `POST /strava/sync`, or linking Strava (its first sync, of everything). Never the nightly syncs, nor new activities from Strava's webhook (each has its own notification) | How many new activities it found, and whether it was a full sync |
-| Checking in on an injury (`terminator.injury.check_in`) | Once a day, at your `check_in_reminder_hour` (the server's `TIMEZONE`), when you have a current injury (started, not ended) without a check-in that day | That there's an injury to check in on, never which: its payload has the injuries' ids only, so no health details go through Apple |
+| Checking in on an injury (`terminator.injury.check_in`) | Once a day, at your `check_in_reminder_hour` (in your time zone, or the server's `TIMEZONE` until you pick one), when you have a current injury (started, not ended) without a check-in that day | That there's an injury to check in on, never which: its payload has the injuries' ids only, so no health details go through Apple |
 
 A sync that fails, or that's still retrying, sends nothing; one you start while another is
 already running (a nightly one, say) isn't queued, so nothing tells you when that one ends. The

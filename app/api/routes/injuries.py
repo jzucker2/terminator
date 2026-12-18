@@ -101,7 +101,7 @@ async def read_course(
     check-in is listed; activities from its start to its end (today while it lasts, or its last
     check-in if later), at most the last 366 days of that; only of these `sport_type`s
     (`unknown`: none) and name `preset`s (renamed with one, or named like one), each
-    repeatable, if given. Dates are in the server's TIMEZONE."""
+    repeatable, if given. Dates are in your time zone (or the server's TIMEZONE)."""
     injury = await _owned(session, user, injury_id)
     return await injuries.course(
         session, injury, tuple(sport_type or ()), tuple(preset) if preset else None

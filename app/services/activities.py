@@ -3,7 +3,7 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
 from sqlalchemy import ColumnElement, literal, literal_column, or_
@@ -354,9 +354,10 @@ async def activity_totals(
     by_preset: Sequence[str] | None = None,
     filters: ActivityFilters | None = None,
     week_start: WeekStart = WeekStart.monday,
+    tz: tzinfo | None = None,
 ) -> ActivityTotals:
-    """Sums per week, month or year (optionally per sport, or per preset), bucketed in the
-    server TIMEZONE. Weeks start on `week_start`.
+    """Sums per week, month or year (optionally per sport, or per preset), bucketed in `tz`
+    (the user's time zone; the server's TIMEZONE without one). Weeks start on `week_start`.
 
     `by_preset` (the user's presets, in order) gives one bucket per period and preset, named
     as spelled there; activities that aren't one of them are left out.
@@ -372,8 +373,8 @@ async def activity_totals(
     if by_preset is not None:
         # No presets at all: nothing counts as one.
         conditions.append(workout_key().in_(spelling) if spelling else literal(False))
-    tz = get_settings().timezone.key
-    local = func.timezone(tz, col(StravaActivity.start_date))
+    zone_name = str(tz or get_settings().timezone)
+    local = func.timezone(zone_name, col(StravaActivity.start_date))
     # Postgres weeks start on Monday. For another first day, shift every time forward so that
     # day lands on a Monday, truncate, and shift the bucket back.
     week_start = WeekStart(week_start)  # the column loads as a plain string
@@ -452,7 +453,7 @@ async def activity_totals(
     )
     return ActivityTotals(
         period=period,
-        timezone=tz,
+        timezone=zone_name,
         week_start=week_start,
         by_sport=by_sport,
         by_preset=by_preset is not None,

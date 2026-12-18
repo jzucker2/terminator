@@ -9,15 +9,14 @@ never sent on (outbound webhooks carry activities only) and never in metrics.
 """
 
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
-from app.core.config import get_settings
-from app.models import StravaActivity
+from app.models import StravaActivity, User
 from app.models.injury import (
     CheckInCreate,
     CheckInPublic,
@@ -46,8 +45,19 @@ class InjuryError(ValueError):
     """Something that can't be saved as given."""
 
 
-def _check_dates(started_on: date, ended_on: date | None) -> None:
-    today = server_time.today()
+async def zone(session: AsyncSession, user_id: uuid.UUID) -> tzinfo:
+    """The user's time zone (or the server's TIMEZONE), which an injury's dates are in: what's
+    today, and which day an activity fell on."""
+    user = await session.get(User, user_id)  # loaded already, as a rule: no query
+    return server_time.zone(user.time_zone if user is not None else None)
+
+
+async def today(session: AsyncSession, user_id: uuid.UUID) -> date:
+    """Today in the user's time zone (see `zone`)."""
+    return server_time.now().astimezone(await zone(session, user_id)).date()
+
+
+def _check_dates(started_on: date, ended_on: date | None, today: date) -> None:
     if started_on > today:
         raise InjuryError("It can't start after today.")
     if ended_on is not None and ended_on < started_on:
@@ -139,7 +149,7 @@ async def create(
     name = blank_to_none(new.name)
     if name is None:
         raise InjuryError("Say what it is.")
-    _check_dates(new.started_on, new.ended_on)
+    _check_dates(new.started_on, new.ended_on, await today(session, user_id))
     count = (await session.exec(select(func.count()).where(col(Injury.user_id) == user_id))).one()
     if count >= MAX_PER_USER:
         # A copy sent at the same moment may have been stored since the look above, and be
@@ -194,7 +204,9 @@ async def update(session: AsyncSession, injury: Injury, changes: InjuryUpdate) -
     if given.get("started_on", injury.started_on) is None:
         raise InjuryError("Say when it started.")
     started_on = given.get("started_on", injury.started_on)
-    _check_dates(started_on, given.get("ended_on", injury.ended_on))
+    _check_dates(
+        started_on, given.get("ended_on", injury.ended_on), await today(session, injury.user_id)
+    )
     if started_on > injury.started_on:
         # Check-ins can't be before it started: moving the start past one would leave it out.
         first = (
@@ -241,8 +253,9 @@ async def add_check_in(
     (a retry), that check-in is returned as it is and nothing is stored. Raises InjuryError."""
     if found := await _check_in_by_client_id(session, injury, new.client_id):
         return found, False
-    on = new.checked_on or server_time.today()
-    if on > server_time.today():
+    now = await today(session, injury.user_id)
+    on = new.checked_on or now
+    if on > now:
         raise InjuryError("A check-in can't be after today.")
     if on < injury.started_on:
         raise InjuryError("A check-in can't be before the injury started.")
@@ -288,10 +301,11 @@ async def delete_check_in(session: AsyncSession, injury: Injury, check_in_id: uu
     return True
 
 
-def activities_from(injury: Injury, last_check_in: date | None) -> tuple[date, date]:
-    """The dates an injury's course shows activities for: from its start to its end (or today
-    while it lasts, or its last check-in if later), at most the last COURSE_DAYS of that."""
-    last = injury.ended_on or server_time.today()
+def activities_from(injury: Injury, last_check_in: date | None, today: date) -> tuple[date, date]:
+    """The dates an injury's course shows activities for: from its start to its end (or
+    `today`, the user's, while it lasts, or its last check-in if later), at most the last
+    COURSE_DAYS of that."""
+    last = injury.ended_on or today
     if last_check_in is not None:
         last = max(last, last_check_in)
     return max(injury.started_on, last - timedelta(days=COURSE_DAYS - 1)), last
@@ -300,13 +314,14 @@ def activities_from(injury: Injury, last_check_in: date | None) -> tuple[date, d
 def _window(
     injury: Injury,
     last_check_in: date | None,
+    tz: tzinfo,
     sport_types: tuple[str, ...] = (),
     presets: tuple[str, ...] | None = None,
 ) -> ActivityFilters:
     """The activities an injury's course may show (see `activities_from`), narrowed to these
-    sport types and presets (as on the Activities and Totals pages)."""
-    first, last = activities_from(injury, last_check_in)
-    tz = get_settings().timezone
+    sport types and presets (as on the Activities and Totals pages), with days in `tz` (the
+    user's time zone)."""
+    first, last = activities_from(injury, last_check_in, server_time.now().astimezone(tz).date())
     return ActivityFilters(
         sport_types=sport_types,
         presets=presets,
@@ -329,16 +344,16 @@ async def course(
 ) -> list[CourseDay]:
     """Each date with check-ins or activities, newest first. Every check-in is listed; the
     activities only for the dates `activities_from` gives (at most COURSE_DAYS), and only those
-    of these sport types and presets if given. Dates are in the server's TIMEZONE. `details`:
-    the injury's, if already loaded."""
+    of these sport types and presets if given. Dates are in the user's time zone (or the
+    server's TIMEZONE). `details`: the injury's, if already loaded."""
     details = details or await detail(session, injury)
-    window = _window(injury, last_check_in(details), sport_types, presets)
+    tz = await zone(session, injury.user_id)
+    window = _window(injury, last_check_in(details), tz, sport_types, presets)
     rows = await session.exec(
         select(StravaActivity)
         .where(*activities.conditions(injury.user_id, window))
         .order_by(col(StravaActivity.start_date), col(StravaActivity.id))
     )
-    tz = get_settings().timezone
     days: dict[date, CourseDay] = {}
 
     def day(on: date) -> CourseDay:
@@ -366,5 +381,5 @@ async def course_sports(
     """How many activities of each sport type its course could show, for its sport filter.
     `details`: the injury's, if already loaded."""
     details = details or await detail(session, injury)
-    window = _window(injury, last_check_in(details))
+    window = _window(injury, last_check_in(details), await zone(session, injury.user_id))
     return (await activities.count_activities(session, injury.user_id, window)).by_sport_type

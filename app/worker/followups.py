@@ -1131,12 +1131,12 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
 # --- A sync finishing, and check-in reminders --------------------------------------------
 #
 # A sync the user started (Integrations' Sync, POST /strava/sync, linking Strava) passes
-# `notify` to the sync job, which queues `send_sync_done` once it completes. Check-in reminders
-# run on the server's clock: worker maintenance queues `queue_check_in_reminders` once an hour
-# (a Redis key per local date and hour, removed again if queueing fails), which queues a
-# reminder for each user whose hour has come that day (`push.check_in_due`), at most once a day
-# each (a Redis claim per user and local date, removed again if queueing fails). Each job
-# checks everything again when it runs.
+# `notify` to the sync job, which queues `send_sync_done` once it completes. Check-in reminders:
+# worker maintenance queues `queue_check_in_reminders` once an hour (a Redis key per UTC hour,
+# removed again if queueing fails), which queues a reminder for each user whose hour has come
+# on their day, in their time zone (`push.check_in_due`), at most once a day each (a Redis
+# claim per user and their date, removed again if queueing fails). Each job checks everything
+# again when it runs.
 CHECK_IN_KEY_TTL_S = 2 * 86400
 # A sync's running count of new activities, kept across its attempts (a failed one's batches
 # are stored, so its retry doesn't see them as new): longer than SYNC_RETRY's intervals.
@@ -1208,8 +1208,9 @@ def queue_sync_done(
     return job is not None
 
 
-def check_in_hour_key(day: str, hour: int) -> str:
-    return f"push:check-in:{day}:{hour}"
+def check_in_hour_key(hour: str) -> str:
+    """The claim on an hour's look (`hour`: the UTC hour, 2026-12-07T18)."""
+    return f"push:check-in-round:{hour}"
 
 
 def check_in_user_key(day: str, user_id: uuid.UUID | str) -> str:
@@ -1222,41 +1223,45 @@ def check_in_job_id(user_id: uuid.UUID | str, day: str) -> str:
 
 def maybe_start_check_in_reminders(queue: Queue, now: datetime | None = None) -> bool:
     """From worker maintenance: queue this hour's look for check-in reminders that are due, if
-    it hasn't been queued yet this hour (the server's TIMEZONE) and APNs is set up. Returns
-    whether it queued it. Cheap when there's nothing to do (one Redis read)."""
+    it hasn't been queued yet this hour and APNs is set up. Hours are UTC's, so one in which
+    the server's TIMEZONE turns its clocks back isn't skipped; each user's own hour is worked
+    out when it runs. Returns whether it queued it. Cheap when there's nothing to do (one Redis
+    read)."""
     if not apns.configured():
         return False
-    local = (now or server_time.now()).astimezone(get_settings().timezone)
-    day = local.date().isoformat()
-    key = check_in_hour_key(day, local.hour)
+    hour = (now or server_time.now()).astimezone(UTC).strftime("%Y-%m-%dT%H")
+    key = check_in_hour_key(hour)
     redis: Redis = queue.connection
     if redis.exists(key):
         return False
     if not redis.set(key, "1", nx=True, ex=CHECK_IN_KEY_TTL_S):  # another worker just did
         return False
     try:
-        enqueue(queue, queue_check_in_reminders, day, local.hour, retry=RETRY)
+        enqueue(queue, queue_check_in_reminders, hour, retry=RETRY)
     except Exception:
         redis.delete(key)  # not queued: the next maintenance run tries again
         raise
     return True
 
 
-def queue_check_in_reminders(day: str, hour: int) -> int:
-    """Queue a check-in reminder for each user it's due for at `hour` on `day`
-    (push.check_in_due), each at most once that day (a claim per user). Returns how many it
-    queued. Safe to run again: the claims keep it to one each."""
+def queue_check_in_reminders(hour: str, *_: object) -> int:
+    """Queue a check-in reminder for each user it's due for now (push.check_in_due: their hour
+    come, in their time zone), each at most once on their day (a claim per user and day).
+    Returns how many it queued. Safe to run again: the claims keep it to one each. `hour` (the
+    UTC hour it was queued for) is for its log; a look queued by 0.68.0 passed the server's
+    date and hour instead, which does the same."""
     queue = get_queue()
     redis: Redis = queue.connection
     with sync_session() as session:
         if not push.enabled(session):
             return 0
-        due = push.check_in_due(session, date.fromisoformat(day), hour)
+        due = push.check_in_due(session, server_time.now())
     queued = 0
-    for user_id in due:
+    for user_id, on in due:
+        day = on.isoformat()
         claim = check_in_user_key(day, user_id)
         if not redis.set(claim, "1", nx=True, ex=CHECK_IN_KEY_TTL_S):
-            continue  # queued already today
+            continue  # queued already on their day
         try:
             enqueue_unless_active(
                 queue,
@@ -1273,7 +1278,7 @@ def queue_check_in_reminders(day: str, hour: int) -> int:
             raise
         queued += 1
     if queued:
-        log.info("push.check_ins_queued", day=day, hour=hour, queued=queued)
+        log.info("push.check_ins_queued", hour=hour, queued=queued)
     return queued
 
 
