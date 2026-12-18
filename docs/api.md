@@ -24,7 +24,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/gear?kind=shoe"                 # s
 curl -H "Authorization: Bearer $TOKEN" "$API/activities/count?gear_id=g28416614" # runs in one pair
 
 curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync"            # incremental
-curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything
+curl -X POST -H "Authorization: Bearer $TOKEN" "$API/strava/sync?full=true"  # everything (superusers)
 curl -H "Authorization: Bearer $TOKEN" $API/jobs/<job_id>                    # job status
 curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" # job counts + recent
 ```
@@ -33,15 +33,15 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `POST /auth/device-login`, `POST /auth/device-pair` | The phone app's login, with a password or a QR code's pairing code: tokens tied to a device (see [Phone app devices](accounts.md#phone-app-devices) and [Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)) |
-| `GET /users/me` | Current user |
-| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, [your time zone](accounts.md#your-time-zone) (`time_zone`, `""` for the server's), list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
+| `GET /users/me` | Current user, with `is_superuser` (only superusers may ask for a full Strava sync) |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, [your time zone](accounts.md#your-time-zone) (`time_zone`, `""` for the server's), list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), goals per measurement kind (`measurement_goals`, merged into yours, `null` removes one; see [Goals](apple-health.md#goals)), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification, or with `{"kind": "run"}` (`workout`, `yoga`) a [sample](push-notifications.md#samples) of your newest such activity (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `POST /users/me/password` | Change your password (the current one and the new one in the body): ends your other logins and answers with new tokens for this one; see [Accounts](accounts.md#accounts-and-sign-ups) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
 | `GET /strava/connect` | Strava consent URL (state is a signed 10-minute JWT) |
 | `GET /strava/callback` | OAuth redirect target; links athlete, queues full sync |
 | `GET/DELETE /strava/account` | Linked athlete, and when the server last heard from Strava about you: the last completed sync (`last_synced_at`), the last webhook event (`last_event_at`, with `webhook` saying whether this server gets them); unlink revokes access at Strava and deletes what was synced from it |
-| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill); one per user at a time |
+| `POST /strava/sync` | Queue a sync job (`full=true` for a backfill, superusers only); one per user at a time |
 | `GET /changes?since=` | What changed since the last pull, for the phone app: activities, measurements and days changed or deleted, gear and injuries whole if they changed, and a `cursor` for next time (see [Changes since a time](changes.md)) |
 | `GET /home` | The phone app's Home tab in one request: today's steps, this week's totals and activities, what needs doing, Strava's freshness, current injuries and the rotation, in your time zone (`tz`; see [Home](#home)) |
 | `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
@@ -62,7 +62,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /bug-reports` | Send a bug report from the phone app, for superusers to read (an optional `client_id` so a retry can't send one twice; see [Bug reports](bug-reports.md)) |
 | `GET/POST /injuries`, `GET/PATCH/DELETE /injuries/{id}`, `GET /injuries/{id}/course`, `POST /injuries/{id}/check-ins` | Your injuries and their check-ins (an optional `client_id` so a retry can't add one twice), and each one's course beside your activities (see [Injuries](injuries.md)) |
 | `POST /apple-health/samples` | Send samples from Apple Health, with your login or an API key with the `apple_health` scope; a sample sent again replaces itself (see [Apple Health](apple-health.md)) |
-| `GET /apple-health/kinds`, `GET/POST /apple-health/measurements`, `DELETE /apple-health/measurements/{id}` | The kinds of measurement kept, with their units; your measurements, newest first, adding one by hand, deleting one |
+| `GET /apple-health/kinds`, `GET/POST /apple-health/measurements`, `DELETE /apple-health/measurements/{id}` | The kinds of measurement kept, with their units and how much counts as kept for a goal (`keep_within`); your measurements, newest first, adding one by hand, deleting one |
 | `GET /apple-health/daily/kinds`, `GET /apple-health/daily`, `DELETE /apple-health/daily/{day}` | The daily totals kept (steps, running steps, distance, flights, active energy); your days, newest first, with walking steps worked out; deleting a day (see [Daily totals](apple-health.md#daily-totals)) |
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
@@ -118,9 +118,13 @@ are upserts keyed on Strava's id, so syncing the same activity twice just update
   (e.g. a watch that synced days after the workout) and edits to recent ones (a new name, a
   changed sport type or gear). Edits to anything older than that window aren't seen; run a
   full sync, or turn on the webhook, to catch them.
-- **Full (`full=true`):** fetches every activity again, newest first. Linking Strava always
-  runs one. Until a sync has completed, every sync is a full one, so a backfill that failed
-  partway is finished by the next run instead of leaving a gap.
+- **Full (`full=true`):** fetches every activity again, newest first. Only superusers may
+  ask for one (anyone else gets `403` "Requires a superuser", and nothing is queued): years of
+  activities can take hours of Strava's rate limit, which every user of the server shares.
+  `GET /users/me`'s `is_superuser` says whether you are one. Linking Strava always runs one,
+  for everyone, and until a sync has completed every sync is a full one, so a backfill that
+  failed partway is finished by the next run instead of leaving a gap; neither needs
+  `full=true`.
 - **Full syncs resume.** A full sync saves its place after each batch (the oldest activity
   it has stored so far, in `strava_accounts.backfill_before`). If it's interrupted (the
   worker restarts, Strava fails) and runs again within a day, by its retry or the next sync,

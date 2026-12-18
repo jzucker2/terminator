@@ -272,11 +272,16 @@ async def unlink(session: SessionDep, user: CurrentUser) -> None:
 async def sync(
     session: SessionDep, user: CurrentUser, queue: QueueDep, full: bool = False
 ) -> JobAccepted:
-    """Queue an activity sync. Incremental by default; `full=true` re-pulls everything.
+    """Queue an activity sync. Incremental by default; `full=true` re-pulls everything, which
+    can take hours of Strava's shared rate limit, so it's for superusers only (403 for anyone
+    else). A first sync after linking, and one finishing a full sync that stopped partway, are
+    full by themselves, for everyone.
 
     Only one sync per user is queued or running at a time. While one is, this returns that
     job with `already_queued: true` instead of queueing another (even if it isn't `full`).
     """
+    if full and not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Requires a superuser")
     await _account(session, user)
     job = enqueue_once(
         queue,

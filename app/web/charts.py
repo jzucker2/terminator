@@ -412,6 +412,27 @@ def measurement(value: float | None, quantity: str, factor: float, units: str = 
     return f"{shown:,.1f} {unit}"
 
 
+def measurement_change(
+    amount: float, percent: float | None, quantity: str, factor: float, units: str = METRIC
+) -> str:
+    """A change since the measurement before, as shown: "▼ 0.4 kg · 0.5%", "▲ 1.2 pts ·
+    6.1%" (body fat: percentage points, then the share of the one before), "No change"."""
+    shown = abs(amount) / factor
+    unit = measurement_unit(quantity, units)
+    if round(shown, 1) == 0:
+        return "No change"
+    arrow = "▲" if amount > 0 else "▼"
+    if unit == "%":
+        text = f"{shown:.1f} pts"
+    elif unit == "count":
+        text = f"{shown:.1f}"
+    else:
+        text = f"{shown:,.1f} {unit}"
+    if percent is not None:
+        text += f" · {abs(percent):.1f}%"
+    return f"{arrow} {text}"
+
+
 # A line chart's drawing width. CSS stretches it to the card's width (svg.line-chart), from a
 # minimum that scrolls on a phone, so text stays readable at both.
 LINE_WIDTH = 800.0

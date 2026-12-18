@@ -40,6 +40,15 @@ class MeasurementKind(StrEnum):
     height = "height"
 
 
+class MeasurementGoal(StrEnum):
+    """What the user is aiming for with a kind (users.measurement_goals): a change since the
+    measurement before reads as toward it or away from it (services/apple_health.verdict)."""
+
+    lose = "lose"  # down is toward it
+    gain = "gain"  # up is toward it
+    keep = "keep"  # within the kind's keep_within either way is toward it
+
+
 class Quantity(StrEnum):
     """What a kind measures, which decides its stored unit, the units it's sent in and how
     it's shown."""
@@ -63,26 +72,34 @@ class KindInfo:
     healthkit: str  # its HKQuantityTypeIdentifier, which uploads may send in place of the kind
     low: float  # the sensible range, in the stored unit; anything outside it is refused
     high: float
+    # A change no bigger than this (in the stored unit) counts as kept, for a `keep` goal:
+    # day-to-day noise (water, a different scale, a tape measured a little differently).
+    keep_within: float
 
 
 KINDS: dict[MeasurementKind, KindInfo] = {
     MeasurementKind.weight: KindInfo(
-        "Weight", Quantity.mass, "HKQuantityTypeIdentifierBodyMass", 1, 650
+        "Weight", Quantity.mass, "HKQuantityTypeIdentifierBodyMass", 1, 650, 0.5
     ),
     MeasurementKind.waist: KindInfo(
-        "Waist", Quantity.length, "HKQuantityTypeIdentifierWaistCircumference", 0.2, 3
+        "Waist", Quantity.length, "HKQuantityTypeIdentifierWaistCircumference", 0.2, 3, 0.01
     ),
     MeasurementKind.body_fat: KindInfo(
-        "Body fat", Quantity.fraction, "HKQuantityTypeIdentifierBodyFatPercentage", 0.01, 0.8
+        "Body fat",
+        Quantity.fraction,
+        "HKQuantityTypeIdentifierBodyFatPercentage",
+        0.01,
+        0.8,
+        0.005,  # half a percentage point
     ),
     MeasurementKind.lean_body_mass: KindInfo(
-        "Lean body mass", Quantity.mass, "HKQuantityTypeIdentifierLeanBodyMass", 1, 400
+        "Lean body mass", Quantity.mass, "HKQuantityTypeIdentifierLeanBodyMass", 1, 400, 0.5
     ),
     MeasurementKind.bmi: KindInfo(
-        "BMI", Quantity.number, "HKQuantityTypeIdentifierBodyMassIndex", 5, 150
+        "BMI", Quantity.number, "HKQuantityTypeIdentifierBodyMassIndex", 5, 150, 0.2
     ),
     MeasurementKind.height: KindInfo(
-        "Height", Quantity.length, "HKQuantityTypeIdentifierHeight", 0.3, 2.8
+        "Height", Quantity.length, "HKQuantityTypeIdentifierHeight", 0.3, 2.8, 0.01
     ),
 }
 
@@ -220,6 +237,9 @@ class KindPublic(SQLModel):
     units: list[str]  # may be sent in any of these
     low: float  # the sensible range, in `unit`
     high: float
+    # For a `keep` goal (GET /users/me's measurement_goals): a change since the measurement
+    # before no bigger than this, in `unit`, counts as kept.
+    keep_within: float
 
 
 # --- Daily totals -------------------------------------------------------------------------

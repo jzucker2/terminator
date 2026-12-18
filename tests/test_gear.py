@@ -13,6 +13,7 @@ from app.models.strava import GearKind, gear_kind
 from app.services import strava
 from tests.fakes import FakeStrava, make_activity, make_gear
 from tests.test_strava import WEBHOOK, _event, _link, _register
+from tests.test_web import make_superuser
 
 GEAR = "/api/v1/gear"
 ACTIVITIES = "/api/v1/activities"
@@ -113,6 +114,7 @@ async def test_incremental_sync_fetches_only_gear_it_saw(client, auth_headers, f
 
 
 async def test_full_sync_refetches_all_gear(client, auth_headers, fake):
+    make_superuser()  # full syncs are theirs only
     await _link(client, auth_headers, fake)
     fake.calls.clear()
     fake.gear["g1"]["name"] = "Renamed"
@@ -151,6 +153,7 @@ async def test_gear_failures_do_not_fail_the_sync(client, auth_headers, fake):
 
 
 async def test_gear_deleted_in_strava_is_recorded_not_retried(client, auth_headers, fake):
+    make_superuser()  # full syncs are theirs only
     await _link(client, auth_headers, fake)
     del fake.gear["g1"]
     await client.post("/api/v1/strava/sync", headers=auth_headers, params={"full": "true"})

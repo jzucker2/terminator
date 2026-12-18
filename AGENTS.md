@@ -596,8 +596,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `tests/test_details_version.py` trips when `detail_values` changes, as a reminder.
 - **Apple Health measurements** (`services/apple_health.py`): a kind is a plain string from
   `MeasurementKind`, described in `KINDS` (`models/apple_health.py`: label, quantity, HealthKit
-  identifier, sensible range in SI), so a new kind is an entry there and a row in the table in
-  docs/apple-health.md, never a migration. Values are stored in SI (kg, m, fractions 0 to 1);
+  identifier, sensible range in SI, `keep_within` for a `keep` goal), so a new kind is an entry
+  there and a row in the table in docs/apple-health.md, never a migration. Users' goals per kind
+  (`users.measurement_goals`) are judged by `apple_health.verdict`, which the phone app applies
+  too: a change to it updates docs/apple-health.md's "Goals" (and an issue on the app). Values are stored in SI (kg, m, fractions 0 to 1);
   uploads say their unit (`UNITS`) and the GUI shows and takes the user's (`measurement_unit`).
   An upload replaces samples by `(user_id, sample_id)`; one added by hand with a `client_id` is
   found again by `(user_id, client_id)` (a retry gets it back, `200`). An upload refuses bad samples one by one, and is

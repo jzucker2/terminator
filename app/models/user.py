@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.core.time import known_zones
+from app.models.apple_health import MeasurementGoal, MeasurementKind
 from app.models.base import Timestamps, UUIDPrimaryKey
 
 
@@ -252,6 +253,12 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     )
     # A daily step goal, drawn on the steps chart (Measurements); None: no goal.
     daily_step_goal: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # What the user is aiming for with each measurement kind, {"weight": "lose", ...}: a
+    # MeasurementGoal by MeasurementKind; a kind left out has none (no change is judged).
+    measurement_goals: dict[str, str] = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False, server_default="{}"),
+    )
     # Steps on the home page (the week's, from Apple Health's daily totals), when there are
     # any: on until the user turns it off (Integrations).
     show_steps_on_home: bool = Field(
@@ -302,6 +309,7 @@ class AdminUserUpdate(SQLModel):
 class UserPublic(UserBase):
     id: uuid.UUID
     is_active: bool
+    is_superuser: bool  # one of the server's admins (a full Strava sync is theirs only)
     week_start: WeekStart
     units: Units
     time_format: TimeFormat
@@ -339,6 +347,9 @@ class UserPublic(UserBase):
     check_in_reminder_hour: int
     check_in_notified_at: datetime | None
     daily_step_goal: int | None  # steps a day, drawn on the steps chart; null: none
+    # What you're aiming for with each measurement kind ("lose", "gain" or "keep"), so a
+    # change since the measurement before reads as toward it or away; a kind left out has none.
+    measurement_goals: dict[str, MeasurementGoal]
     show_steps_on_home: bool  # the week's steps on the GUI's home page, when there are any
     # The GUI's activity list columns, in order (the defaults until changed).
     activity_columns: list[ActivityColumn]
@@ -400,6 +411,9 @@ class Preferences(SQLModel):
     check_in_reminder_hour: int | None = Field(default=None, ge=0, le=23)
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
+    # Goals by measurement kind, merged into yours: {"weight": "lose"} sets weight's and keeps
+    # the others; null removes a kind's ({"weight": null}).
+    measurement_goals: dict[MeasurementKind, MeasurementGoal | None] | None = None
     # The week's steps on the GUI's home page (from Apple Health), when there are any.
     show_steps_on_home: bool | None = None
 

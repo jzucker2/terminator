@@ -29,7 +29,7 @@ For API clients:
   you get a full sync, which covers more.) The response doesn't say which kind the existing
   job is. Once it finishes, its result (`GET /jobs/{job_id}`) does: `"full": true` or
   `false`. A sync stopped by a relink or unlink reports `"aborted"` instead.
-- To make sure a full resync happens:
+- To make sure a full resync happens (superusers only: `full=true` is a `403` for anyone else):
 
   ```text
   r = POST /strava/sync?full=true

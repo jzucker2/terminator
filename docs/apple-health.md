@@ -17,18 +17,19 @@ which, or "Added here by hand" for ones typed into the form. The API has the sam
 (`health` or `manual`) and `source_name`. Values are stored in SI
 units, and shown in yours (Settings: metric or imperial):
 
-| Kind | HealthKit type | Stored in | Sent in | Shown in |
-| --- | --- | --- | --- | --- |
-| `weight` | `HKQuantityTypeIdentifierBodyMass` | kg | kg, g, lb, st | kg or lb |
-| `waist` | `HKQuantityTypeIdentifierWaistCircumference` | m | m, cm, mm, in, ft | cm or in |
-| `body_fat` | `HKQuantityTypeIdentifierBodyFatPercentage` | fraction (0 to 1) | `fraction`, `%` (0 to 100) | % |
-| `lean_body_mass` | `HKQuantityTypeIdentifierLeanBodyMass` | kg | kg, g, lb, st | kg or lb |
-| `bmi` | `HKQuantityTypeIdentifierBodyMassIndex` | count | count | a number |
-| `height` | `HKQuantityTypeIdentifierHeight` | m | m, cm, mm, in, ft | cm or in |
+| Kind | HealthKit type | Stored in | Sent in | Shown in | Kept within ([goals](#goals)) |
+| --- | --- | --- | --- | --- | --- |
+| `weight` | `HKQuantityTypeIdentifierBodyMass` | kg | kg, g, lb, st | kg or lb | 0.5 kg |
+| `waist` | `HKQuantityTypeIdentifierWaistCircumference` | m | m, cm, mm, in, ft | cm or in | 0.01 m (1 cm) |
+| `body_fat` | `HKQuantityTypeIdentifierBodyFatPercentage` | fraction (0 to 1) | `fraction`, `%` (0 to 100) | % | 0.005 (half a point) |
+| `lean_body_mass` | `HKQuantityTypeIdentifierLeanBodyMass` | kg | kg, g, lb, st | kg or lb | 0.5 kg |
+| `bmi` | `HKQuantityTypeIdentifierBodyMassIndex` | count | count | a number | 0.2 |
+| `height` | `HKQuantityTypeIdentifierHeight` | m | m, cm, mm, in, ft | cm or in | 0.01 m (1 cm) |
 
 Each kind has a sensible range (a weight from 1 to 650 kg, body fat from 1% to 80%, ...), and
 anything outside it is refused, which catches a value sent in the wrong unit.
-`GET /apple-health/kinds` lists the kinds with their units and ranges.
+`GET /apple-health/kinds` lists the kinds with their units, ranges and `keep_within` (in the
+stored unit).
 
 Like injuries, measurements are health data: kept only for you, never sent anywhere (outbound
 webhooks carry activities only), and deleted with your account (see
@@ -204,6 +205,39 @@ then, just as Home's activities from those hours fall in the server's new week.
 The phone app's Home tab sends the phone's own time zone with each request (`tz`), so there
 Today and This week are always the phone's. The rule is `apple_health.StepDays`, which both
 pages use, and tests check they agree, with and without a time zone of your own.
+
+## Goals
+
+Each kind can have a goal: what you're aiming for with it, `lose`, `gain` or `keep` (none until
+you pick one). Pick them on Settings › Measurement goals, or send `measurement_goals` in
+`PATCH /users/me/preferences`; `GET /users/me` has them:
+
+```json
+{"measurement_goals": {"weight": "lose", "waist": "keep"}}
+```
+
+A `PATCH` is merged into yours: the kinds it names change and the others stay, and `null`
+removes one (`{"waist": null}`). A kind left out of `GET /users/me`'s map has no goal.
+
+The Measurements page shows each measurement's change since the one before of its kind (in
+**Latest**, and in each kind's list): an arrow, the amount in your units (body fat in
+percentage points) and the change as a share of the one before, "▼ 0.4 kg · 0.5%". With a goal
+it's coloured, green toward it and red away from it, and says which in words too. The phone app
+shows the same, by the same rule:
+
+| Goal | Toward it | Away from it | Neither |
+| --- | --- | --- | --- |
+| none | | | any change |
+| `lose` | down | up | no change |
+| `gain` | up | down | no change |
+| `keep` | a change no bigger than the kind's `keep_within`, either way | a bigger one | |
+
+`keep_within` (the table [above](#whats-kept), and `GET /apple-health/kinds`) is there because
+measurements wobble from day to day: water, a different scale, a tape held a little
+differently. A change exactly at it counts as kept. Changes are worked out from the values as
+stored (SI), before they're rounded for showing. One too small to show at one decimal in your
+units reads "No change", and is coloured only for `keep` (it's kept), never as a rise or a fall
+you can't see.
 
 ## By hand
 

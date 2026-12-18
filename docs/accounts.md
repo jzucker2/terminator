@@ -17,7 +17,9 @@ With `invite` or `closed`, make the first account on the server:
 can deactivate or reactivate one, or end all of its logins. A deactivated user can't log in and
 their current logins stop working at once; their data is kept. The API is the same:
 `GET /admin/users`, `PATCH /admin/users/{id}` with `{"is_active": false}`,
-`POST /admin/users/{id}/logout-all`, and `GET`/`POST`/`DELETE /admin/invites`. Superuser rights
+`POST /admin/users/{id}/logout-all`, and `GET`/`POST`/`DELETE /admin/invites`. A full Strava sync
+(`POST /strava/sync?full=true`, or the Integrations page's "Full sync") is theirs only too, and
+`GET /users/me`'s `is_superuser` says whether you're one (the phone app reads it). Superuser rights
 still come only from the server ([`superuser`](reference/commands.md#superuser)), never from the
 page or the API.
 

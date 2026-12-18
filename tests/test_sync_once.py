@@ -17,6 +17,7 @@ from app.worker import jobs
 from app.worker.queue import CLAIM_GRACE_S, enqueue, enqueue_once, get_queue
 from tests.fakes import FakeStrava, make_activity
 from tests.test_strava import WEBHOOK, _link, _register
+from tests.test_web import make_superuser
 
 SYNC_URL = "/api/v1/strava/sync"
 
@@ -140,6 +141,7 @@ async def test_sync_reuses_the_link_backfill(client, auth_headers, fake, async_q
 
 
 async def test_sync_after_finish_queues_a_new_job(client, auth_headers, fake, async_queue):
+    make_superuser()  # full syncs are theirs only
     linked = await _link(client, auth_headers, fake)
     run_jobs(async_queue)
     r = await client.post(SYNC_URL, headers=auth_headers)
@@ -150,6 +152,32 @@ async def test_sync_after_finish_queues_a_new_job(client, auth_headers, fake, as
     r = await client.post(SYNC_URL, headers=auth_headers, params={"full": "true"})
     assert r.json()["job_id"] == body["job_id"]
     assert r.json()["already_queued"] is True
+
+
+async def test_a_full_sync_is_for_superusers_only(client, auth_headers, fake, async_queue):
+    """A full sync can take hours of Strava's shared rate limit, so only the server's admins
+    may ask for one; anyone may sync what's recent. The phone app reads `is_superuser` to know
+    whether to offer it."""
+    await _link(client, auth_headers, fake)  # linking's own first sync is full, for everyone
+    assert async_queue.count == 1
+    run_jobs(async_queue)
+    me = (await client.get("/api/v1/users/me", headers=auth_headers)).json()
+    assert me["is_superuser"] is False
+
+    r = await client.post(SYNC_URL, headers=auth_headers, params={"full": "true"})
+    assert (r.status_code, r.json()["detail"]) == (403, "Requires a superuser")
+    assert async_queue.count == 0  # nothing queued
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    assert r.status_code == 202 and r.json()["already_queued"] is False
+    run_jobs(async_queue)
+
+    make_superuser()
+    me = (await client.get("/api/v1/users/me", headers=auth_headers)).json()
+    assert me["is_superuser"] is True
+    r = await client.post(SYNC_URL, headers=auth_headers, params={"full": "true"})
+    assert r.status_code == 202
+    job = Job.fetch(r.json()["job_id"], connection=async_queue.connection)
+    assert job.args[1] is True  # full
 
 
 async def test_concurrent_syncs_queue_one_job(client, auth_headers, fake, async_queue):

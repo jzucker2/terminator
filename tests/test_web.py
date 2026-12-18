@@ -339,6 +339,13 @@ async def test_sync_from_the_account_page(client, fake):
     assert r.headers["location"] == "/integrations?msg=not_linked"
 
     await link_strava(client)
+    # A full sync is the server's admins' only (hours of Strava's shared rate limit): the box
+    # isn't offered, and asking anyway queues nothing.
+    assert 'name="full"' not in (await client.get("/integrations")).text
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client), "full": "true"})
+    assert r.headers["location"] == "/integrations?msg=sync_full_superusers"
+    make_superuser()
+    assert 'name="full"' in (await client.get("/integrations")).text
     r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client), "full": "true"})
     assert r.status_code == 303
     location = urlparse(r.headers["location"])

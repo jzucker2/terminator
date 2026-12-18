@@ -45,7 +45,7 @@ from app.models import Device, StravaAccount, StravaActivity, User
 from app.models import apple_health as health_model
 from app.models import injury as injury_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
-from app.models.apple_health import MeasurementCreate, MeasurementKind
+from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
 from app.models.device import SampleKind
 from app.models.injury import (
     CheckInCreate,
@@ -167,6 +167,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "not_linked": ("error", "Link your Strava account first."),
     "sync_queued": ("ok", "Sync queued."),
+    "sync_full_superusers": (
+        "error",
+        "Only the server's admins can start a full sync. Nothing was queued.",
+    ),
     "gear_refresh_queued": (
         "ok",
         "Fetching your gear from Strava again: its distances update in a moment (Recent jobs, "
@@ -197,6 +201,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "details_backfill_running": ("ok", "Full details are already being queued."),
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
+    "measurement_goals_saved": ("ok", "Measurement goals saved."),
+    "measurement_goals_invalid": ("error", "That isn't a goal: pick lose, gain, keep or none."),
     "step_goal_invalid": ("error", "The step goal is a whole number of steps, up to 100,000."),
     "time_zone_invalid": ("error", "That time zone isn't one this server knows. Nothing changed."),
     "day_deleted": ("ok", "That day's totals were deleted."),
@@ -373,8 +379,18 @@ def _measurement(ctx: Context, value: float | None, kind: str) -> str:
     return charts.measurement(value, quantity, factor, units)
 
 
+@pass_context
+def _measurement_change(ctx: Context, change: apple_health.Change, kind: str) -> str:
+    """A measurement's change since the one before, in the viewer's units (▼ 0.4 kg · 0.5%)."""
+    units = ctx.get("units", Units.metric)
+    quantity = health_model.KINDS[health_model.MeasurementKind(kind)].quantity
+    factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
+    return charts.measurement_change(change.amount, change.percent, quantity, factor, units)
+
+
 templates.env.filters.update(
     measurement=_measurement,
+    measurement_change=_measurement_change,
     distance=_distance,
     duration=charts.duration,
     hours=charts.hours,
@@ -1967,6 +1983,10 @@ async def _measurements_page(
     latest = await apple_health.latest(session, user.id)
     if kind is None:
         kind = next(iter(latest), MeasurementKind.weight)
+    # Each latest one's change since the one before, and each listed one's (by its goal).
+    latest_changes = {
+        k: (await apple_health.changes(session, user, k, [m]))[0] for k, m in latest.items()
+    }
     days = days if days in MEASUREMENT_SPANS else 365
     since = server_time.now() - timedelta(days=days) if days else None
     points = await apple_health.series(session, user.id, kind, since)
@@ -1974,6 +1994,9 @@ async def _measurements_page(
     units = user.units
     factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
     tz = server_time.zone(user.time_zone)
+    rows = await apple_health.list_measurements(
+        session, user.id, kind, after=since, limit=MEASUREMENT_LIST
+    )
     chart = charts.line_chart(
         points,
         lambda v: charts.measurement(v, quantity, factor, units),
@@ -1990,9 +2013,10 @@ async def _measurements_page(
         chart=chart,
         days=days,
         spans=MEASUREMENT_SPANS,
-        rows=await apple_health.list_measurements(
-            session, user.id, kind, after=since, limit=MEASUREMENT_LIST
-        ),
+        rows=rows,
+        row_changes=await apple_health.changes(session, user, kind, rows),
+        latest_changes=latest_changes,
+        goals=user.measurement_goals or {},
         list_max=MEASUREMENT_LIST,
         shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},
         # The form's time is read in it, as every time in the GUI is shown in it.
@@ -2229,6 +2253,8 @@ async def strava_sync(
     queue: QueueDep,
     full: Annotated[bool, Form()] = False,
 ) -> Response:
+    if full and not user.is_superuser:  # hours of Strava's shared rate limit
+        return redirect("/integrations", "sync_full_superusers")
     if await _account(session, user) is None:
         return redirect("/integrations", "not_linked")
     queued = enqueue_once(
@@ -2389,6 +2415,8 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "time_zones": sorted(server_time.known_zones()),
         "stretch_windows": range(1, STRETCH_WINDOW_MAX_H + 1),
         "check_in_hours": _hours(user),
+        "measurement_kinds": health_model.KINDS,
+        "measurement_goals": user.measurement_goals or {},
         "missing_details": await activities.count_missing_details(session, user.id),
         "backfill_counts": BACKFILL_COUNTS,
         "details_spacing_s": followups.DETAILS_SPACING_S,
@@ -2602,6 +2630,23 @@ async def save_preferences(
     except users.UnknownTimeZoneError:
         return redirect("/settings", "time_zone_invalid", _anchor="preferences")
     return redirect("/settings", "preferences_saved", _anchor="preferences")
+
+
+@router.post("/settings/measurement-goals", dependencies=[CSRFChecked])
+async def save_measurement_goals(request: Request, session: SessionDep, user: WebUser) -> Response:
+    """Each measurement kind's goal, from a `goal_<kind>` field each: `lose`, `gain`, `keep`,
+    or blank for none. A kind the form left out keeps its goal."""
+    form = await request.form()
+    goals: dict[MeasurementKind, MeasurementGoal | None] = {}
+    for kind in health_model.KINDS:
+        picked = form.get(f"goal_{kind.value}")
+        if picked is None:
+            continue
+        if not isinstance(picked, str) or picked not in ("", *MeasurementGoal):
+            return redirect("/settings", "measurement_goals_invalid", _anchor="measurement-goals")
+        goals[kind] = MeasurementGoal(picked) if picked else None
+    await users.set_preferences(session, user, Preferences(measurement_goals=goals))
+    return redirect("/settings", "measurement_goals_saved", _anchor="measurement-goals")
 
 
 TOO_MANY_WRONG = "Too many wrong passwords. Wait a few minutes, then try again."
