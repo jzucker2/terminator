@@ -268,8 +268,13 @@ async def test_a_retry_keeps_a_sync_full(client, auth_headers, fake, async_queue
 
     attempt = Attempt()
     monkeypatch.setattr(jobs, "get_current_job", lambda: attempt)
-    assert jobs.sync_strava_activities(_user_id_of(auth_headers), False)["full"] is False
+    announced = []
+    monkeypatch.setattr(jobs.followups, "queue_sync_done", lambda *args: announced.append(args[3]))
+    # The user started it (notify): its "sync done" says it got everything, as the job does.
+    result = jobs.sync_strava_activities(_user_id_of(auth_headers), False, True)
+    assert result["full"] is False  # what this attempt did
     assert attempt.meta[jobs.SYNC_FULL_META] is True
+    assert announced == [True]
 
 
 async def test_a_sync_still_being_queued_answers_without_full(
