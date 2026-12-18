@@ -12,16 +12,10 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Measurement changes coloured by goal** (0.71.0): read `measurement_goals`
-  (`GET /users/me`) and each kind's `keep_within` (`GET /apple-health/kinds`), colour the
-  change beside each measurement by [the rule](apple-health.md#goals) (toward it green, away
-  red, never by colour alone), and let Settings pick each kind's goal.
-- [ ] **"Get everything from Strava again", for admins** (0.71.0): show the button only when
-  `GET /users/me`'s `is_superuser` is true, and read a `403` as "only the server's admins can".
-- [ ] **This week against last, and the last 8 weeks, on Home** (0.72.0): `GET /home`'s
-  `recent_weeks` for each sport's change since last week (distance, or time for a sport without
-  it) and a small chart of the weeks, with runs of every kind together by `GET /labels`'
-  `sport_groups`, as the web app's Home has.
+- [ ] **Changes over a week and a month on measurements** (0.74.0): beside the change since
+  the one before, worked out from the cache by
+  [the rule](apple-health.md#against-a-week-and-a-month-ago), checked against
+  `tests/measurement_change_cases.json` copied into the app's tests.
 - [ ] **Paging past the cache** (0.73.0): activities as you scroll past the newest the app
   keeps, with `GET /activities`' `next_cursor` ([Paging](api.md#paging)); and health charts'
   "All" past what's cached, with measurements' `Link` header and daily totals' `until`
@@ -138,6 +132,17 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Measurements over a week and a month** (0.74.0,
+  [#99](https://github.com/jzucker2/terminator/issues/99)): beside the change since the one
+  before, each measurement's change against the last one on or before the day 7 and 30 days
+  back (in your time zone), or after a gap one up to 10 and 45 days back, saying how many days
+  it covers; coloured by goal the same way. On the web app's Measurements page; the phone app
+  works them out from its cache by the same rule, written down case by case in
+  `tests/measurement_change_cases.json`.
+- [x] **The iOS app caught up with 0.72.0** (0.74.0; the app's 0.27.0 and 0.28.0): measurement
+  changes coloured by goal, with goals in its Settings, and "Get everything from Strava again"
+  for admins only (0.27.0); this week against last and the last 8 weeks on Home (0.28.0),
+  worked out from its cache rather than `recent_weeks`, so they show offline.
 - [x] **Paging for the app's longer syncs** (0.73.0): `GET /activities` (and
   `/strava/activities`) take a `cursor`, from the page before's `next_cursor`, so activities
   added or deleted while paging don't repeat or go missing; `GET /apple-health/measurements`

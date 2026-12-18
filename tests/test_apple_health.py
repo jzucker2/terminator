@@ -525,5 +525,5 @@ async def test_the_page_says_where_each_measurement_came_from(client):
     page = (await client.get("/measurements?kind=weight")).text
     rows = page.split('id="chart"')[1]
     assert 'RENPHO<span class="muted">, via Apple Health</span>' in rows
-    assert "<td>Apple Health</td>" in rows
+    assert '<td class="nowrap">Apple Health</td>' in rows
     assert "Added here by hand" in rows

@@ -599,7 +599,12 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   identifier, sensible range in SI, `keep_within` for a `keep` goal), so a new kind is an entry
   there and a row in the table in docs/apple-health.md, never a migration. Users' goals per kind
   (`users.measurement_goals`) are judged by `apple_health.verdict`, which the phone app applies
-  too: a change to it updates docs/apple-health.md's "Goals" (and an issue on the app). Values are stored in SI (kg, m, fractions 0 to 1);
+  too: a change to it updates docs/apple-health.md's "Goals" (and an issue on the app). A
+  measurement's change over a week and a month (`apple_health.change_over`, `LOOKBACKS`) is
+  worked out by the app from its cache too, by the rule written down case by case in
+  `tests/measurement_change_cases.json` (the app copies it): a change to the rule adds its cases
+  there and updates "Against a week and a month ago" (and an issue on the app to copy the file
+  again). Values are stored in SI (kg, m, fractions 0 to 1);
   uploads say their unit (`UNITS`) and the GUI shows and takes the user's (`measurement_unit`).
   An upload replaces samples by `(user_id, sample_id)`; one added by hand with a `client_id` is
   found again by `(user_id, client_id)` (a retry gets it back, `200`). An upload refuses bad samples one by one, and is

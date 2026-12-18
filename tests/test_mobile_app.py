@@ -69,6 +69,7 @@ TOKENS = {"access_token": str, "refresh_token": str}  # TokenPair
 DEVICE_TOKENS = {**TOKENS, "device_id": UUID}  # DeviceTokens
 VERSION = {"version": str}  # ServerVersion
 JOB = {"job_id": str, "status": str, "already_queued": bool}  # JobAccepted
+JOB_STATUS = {"job_id": str, "status": str, "error": Opt(str)}  # JobStatusDTO
 USER = {  # UserDTO
     "id": UUID,
     "email": str,
@@ -100,7 +101,11 @@ USER = {  # UserDTO
     "check_in_reminder_hour": int,
     "check_in_notified_at": Opt(DATE),
     "time_zone": Opt(str),  # its 0.24.0: an IANA name, null for the server's
+    # Its 0.27.0: "Get everything from Strava again" for admins only, and each kind's goal.
+    "is_superuser": bool,
+    "measurement_goals": Map(str),
 }
+MEASUREMENT_KIND = {"kind": str, "keep_within": float}  # MeasurementKindDTO
 DEVICE = {  # DeviceDTO
     "id": UUID,
     "name": str,
@@ -518,6 +523,16 @@ async def test_logging_in_and_the_settings_screen(client, account):
         me = _decoded(r, USER)
         assert {k: me[k] for k in update} == update
     assert me["notify_yoga"] is False and me["stretch_reminders"] is False  # kept
+
+    # Its 0.27.0, Settings > Measurement goals: MeasurementGoalChanges, a kind's goal or null
+    # to remove it, merged into the user's.
+    assert me["is_superuser"] is False and me["measurement_goals"] == {}
+    goals = {"measurement_goals": {"weight": "lose", "waist": "keep"}}
+    r = await client.patch(f"{API}/users/me/preferences", json=goals, headers=headers)
+    assert _decoded(r, USER)["measurement_goals"] == {"weight": "lose", "waist": "keep"}
+    goals = {"measurement_goals": {"waist": None}}
+    r = await client.patch(f"{API}/users/me/preferences", json=goals, headers=headers)
+    assert _decoded(r, USER)["measurement_goals"] == {"weight": "lose"}
     # The server's zone again is "" (PreferencesUpdate.timeZone(nil)); an unknown one is a 422.
     r = await client.patch(f"{API}/users/me/preferences", json={"time_zone": ""}, headers=headers)
     assert _decoded(r, USER)["time_zone"] is None
@@ -594,6 +609,18 @@ async def test_a_test_notification(client, account, fake_apns):
     assert str(request.url) == f"{apns.SANDBOX}/3/device/{TOKEN}"  # push_sandbox: true
     r = await client.get(f"{API}/jobs/{job['job_id']}", headers=headers)
     assert r.json()["result"] == "sent"
+
+
+async def test_a_strava_sync_and_its_job(client, account, fake):
+    """Its 0.26.0's "Get everything from Strava again" (offered to admins only since its
+    0.27.0, by `is_superuser`), and its job's state, read with `GET /jobs/{id}`."""
+    headers = _bearer(await _log_in(client))
+    # Not an admin: a 403, which it reads as "only the server's admins can".
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    assert _decoded(r, ERROR, 403)["detail"] == "Requires a superuser"
+    job = _decoded(await client.post(f"{API}/strava/sync", headers=headers), JOB, 202)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert state["status"] == "finished" and state["error"] is None
 
 
 async def test_the_servers_feature_switches(client, account):
@@ -1092,6 +1119,12 @@ async def test_apple_health_upload_and_screens(client, account):
         7000,
     )
     assert days[1]["walking_steps"] == 9000  # 0 running steps sent, so walking is worked out
+
+    # Its 0.27.0: each kind's keep_within, for colouring a change by a keep goal.
+    kinds = _decoded(
+        await client.get(f"{API}/apple-health/kinds", headers=headers), [MEASUREMENT_KIND]
+    )
+    assert {k["kind"] for k in kinds} >= {"weight", "waist", "body_fat"}
 
     # One added by hand, as the app's API client sends it (MeasurementCreate: no client_id;
     # no screen uses it yet), and deleting.

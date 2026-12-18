@@ -105,7 +105,8 @@ Integrations is where your data comes from, a section for each source: Strava fo
 activities, Apple Health for body measurements and daily totals (steps and more). In Apple
 Health's section you make keys for a Shortcut (or an app that exports Health data) to send
 them with, and revoke them (see [Apple Health](apple-health.md)); they're on the
-**Measurements** page, each with its change since the one before, coloured by your goal for it
+**Measurements** page, each with its change since the one before and over about a week and a
+month ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)), coloured by your goal for it
 when you've picked one in Settings ([Goals](apple-health.md#goals)). "Show steps on Home" (on until you turn it off) puts the week's steps
 beside Home's activities. In Strava's section you link your account (you're sent to Strava to
 approve access, then back), allow editing activities, start a sync (recent activities, or, for
