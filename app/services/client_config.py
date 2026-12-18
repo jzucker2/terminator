@@ -1,5 +1,6 @@
 """The phone app's configuration from the server (GET /client-config): its features, on or
-off for everyone, kept as server settings so superusers change them at runtime (Admin)."""
+off for everyone, kept as server settings so superusers change them at runtime (Admin), and
+whether the server has its web app (`web_app`, from WEB_ENABLED)."""
 
 import uuid
 
@@ -22,8 +23,9 @@ async def features(session: AsyncSession) -> ClientFeatures:
     return ClientFeatures(**{name: bool(values[key]) for name, key in FEATURES.items()})
 
 
-async def config(session: AsyncSession) -> ClientConfig:
-    return ClientConfig(features=await features(session))
+async def config(session: AsyncSession, web_app: bool) -> ClientConfig:
+    """`web_app`: whether this server has its web app (the app's `WEB_ENABLED`)."""
+    return ClientConfig(features=await features(session), web_app=web_app)
 
 
 async def set_features(

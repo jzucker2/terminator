@@ -90,6 +90,9 @@ class ClientConfig(SQLModel):
     be added: the app ignores what it doesn't know."""
 
     features: ClientFeatures
+    # Whether this server has its web app (WEB_ENABLED): without it, the web app's pages answer
+    # 404, so the phone app hides its "Open on the server" links.
+    web_app: bool
 
 
 class ApnsCheck(SQLModel):

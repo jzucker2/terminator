@@ -1,0 +1,103 @@
+{
+  "about": "The web app's \"Open in the app\" links (app/services/app_links.py; docs: ios-app.md, \"Open in the app\"), case by case. Each of `links` is one the server makes for `server` and `page`, and the screen it opens in the app: `screen` (activity, injury, gear, measurements, rotation, totals) and `id` (an activity's or injury's id, a piece of gear's Strava id; null for a list). The app opens one only when `server` is the server it's logged in to. Each of `refused` is one the app opens nothing for, and says why (`because`). tests/test_app_links.py checks the server against both; the phone app copies this file into its tests. A change to the format adds its cases here first.",
+  "links": [
+    {
+      "note": "an activity",
+      "server": "https://terminator.example.com",
+      "page": "activities/0b6a3c58-1e2f-4d7a-9c41-5f8e2d6b7a90",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=activities%2F0b6a3c58-1e2f-4d7a-9c41-5f8e2d6b7a90",
+      "screen": "activity",
+      "id": "0b6a3c58-1e2f-4d7a-9c41-5f8e2d6b7a90"
+    },
+    {
+      "note": "an injury",
+      "server": "https://terminator.example.com",
+      "page": "injuries/7d1e9a20-3b4c-4f5d-8e6f-a1b2c3d4e5f6",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=injuries%2F7d1e9a20-3b4c-4f5d-8e6f-a1b2c3d4e5f6",
+      "screen": "injury",
+      "id": "7d1e9a20-3b4c-4f5d-8e6f-a1b2c3d4e5f6"
+    },
+    {
+      "note": "a piece of gear, by Strava's id for it",
+      "server": "https://terminator.example.com",
+      "page": "gear/g12345",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=gear%2Fg12345",
+      "screen": "gear",
+      "id": "g12345"
+    },
+    {
+      "note": "measurements: a list, no id",
+      "server": "https://terminator.example.com",
+      "page": "measurements",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=measurements",
+      "screen": "measurements",
+      "id": null
+    },
+    {
+      "note": "the workout rotation",
+      "server": "https://terminator.example.com",
+      "page": "rotation",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=rotation",
+      "screen": "rotation",
+      "id": null
+    },
+    {
+      "note": "totals",
+      "server": "https://terminator.example.com",
+      "page": "totals",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=totals",
+      "screen": "totals",
+      "id": null
+    },
+    {
+      "note": "a server on a home network, with a port, over http",
+      "server": "http://192.168.1.20:8847",
+      "page": "totals",
+      "link": "terminator://open?v=1&server=http%3A%2F%2F192.168.1.20%3A8847&page=totals",
+      "screen": "totals",
+      "id": null
+    },
+    {
+      "note": "a server behind a proxy's sub-path, its trailing slash left off",
+      "server": "https://example.com/terminator/",
+      "page": "rotation",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fexample.com%2Fterminator&page=rotation",
+      "screen": "rotation",
+      "id": null
+    }
+  ],
+  "refused": [
+    {
+      "because": "a version the app doesn't know",
+      "link": "terminator://open?v=2&server=https%3A%2F%2Fterminator.example.com&page=totals"
+    },
+    {
+      "because": "no version",
+      "link": "terminator://open?server=https%3A%2F%2Fterminator.example.com&page=totals"
+    },
+    {
+      "because": "no server",
+      "link": "terminator://open?v=1&page=totals"
+    },
+    {
+      "because": "a page the app has no screen for",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=settings"
+    },
+    {
+      "because": "an activity without its id",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=activities"
+    },
+    {
+      "because": "an activity's id that isn't one",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=activities%2Fnot-an-id"
+    },
+    {
+      "because": "a list with an id after it",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=totals%2Fextra"
+    },
+    {
+      "because": "another scheme's link",
+      "link": "https://terminator.example.com/totals"
+    }
+  ]
+}

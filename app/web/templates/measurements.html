@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Measurements{% endblock %}
 {% block content %}
+{% from "_open_in_app.html" import open_in_app %}
 {#- Where a measurement came from: the app or device that recorded it, via Apple Health
     ("RENPHO, via Apple Health"), Apple Health alone when it didn't say, or this form. #}
 {%- macro came_from(m) %}{% if m.source.value == "manual" %}Added here by hand{% elif m.source_name %}{{ m.source_name }}<span class="muted">, via Apple Health</span>{% else %}Apple Health{% endif %}{% endmacro %}
@@ -10,7 +11,10 @@
 {%- macro change_cell(c, k, back=none) %}{% if c %}{% set text = c | measurement_change(k) %}{#- One too small to show reads "No change": judged only for keep (it's kept), never as a
     rise or fall nobody can see. #}{% set v = c.verdict if (text != "No change" or goals.get(k) == "keep") else none %}<span class="change {{ v or '' }}">{{ text }}{% if back and c.days != back %}<span class="muted"> in {{ c.days }} days</span>{% endif %}{% if v %}<span class="change-word"> ({{ "toward your goal" if v == "toward" else "away from your goal" }})</span>{% endif %}</span>{% else %}<span class="muted">–</span>{% endif %}{% endmacro %}
 {%- macro value(field, current) %}{{ form[field] if field in form else (current if current is not none else "") }}{% endmacro %}
-<h1>Measurements <a class="docs-link" href="{{ docs_url('apple-health') }}" target="_blank" rel="noopener" title="More about Measurements in the docs (opens in a new tab)">Docs</a></h1>
+<div class="title-row">
+  <h1>Measurements <a class="docs-link" href="{{ docs_url('apple-health') }}" target="_blank" rel="noopener" title="More about Measurements in the docs (opens in a new tab)">Docs</a></h1>
+  {{ open_in_app(app_link) }}
+</div>
 <p class="muted">Body measurements and daily totals (steps, distance, flights, active energy), sent from Apple Health (set it up on <a href="/integrations#apple-health">Integrations</a>), and measurements added by hand. Kept only for you: they're never sent anywhere, and they're deleted with your account (see <a href="/privacy">Privacy</a>).</p>
 
 <section class="card">

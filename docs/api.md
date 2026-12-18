@@ -78,7 +78,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET/PATCH /admin/details-trickle` `{"per_night": 50}` | Superusers: full details for this many older activities every night, users taking turns (`0`, the default, is off; see [Full details](full-details.md)) |
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
-| `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
+| `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone, and `web_app`, whether the server has its web app (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
 | `GET /labels` | The web app's words and icons: sport types, gear kinds, the default presets' icons, kinds of notification and sport groups (Running: every kind of run), each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
 | `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations); an optional `client_id` so a retry can't make one twice (see [API keys](admin.md#sending-one-again-safely)) |

@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Rotation{% endblock %}
 {% block content %}
-<h1>Workout rotation <a class="docs-link" href="{{ docs_url('api', 'workout-rotation') }}" target="_blank" rel="noopener" title="More about the workout rotation in the docs (opens in a new tab)">Docs</a></h1>
+{% from "_open_in_app.html" import open_in_app %}
+<div class="title-row">
+  <h1>Workout rotation <a class="docs-link" href="{{ docs_url('api', 'workout-rotation') }}" target="_blank" rel="noopener" title="More about the workout rotation in the docs (opens in a new tab)">Docs</a></h1>
+  {{ open_in_app(app_link) }}
+</div>
 {% if rotation.days %}
 {% include "_rotation.html" %}
 {% else %}

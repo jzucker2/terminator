@@ -85,6 +85,7 @@ app/
   services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere,
                         deleting an account
   services/devices.py   Phone app devices: register at device login, push tokens, remove
+  services/app_links.py  "Open in the app" links (terminator://open) from the web app's pages
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/locks.py     hold_user(): the user's row, FOR NO KEY UPDATE (password changes, removing
                         a device), never FOR UPDATE, which deadlocks with a device login
@@ -297,6 +298,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   which `tests/test_rename.py` checks the server against and the app copies into its tests: a
   change to `names.tidy` adds its cases there (never only in a test), and an issue on the app to
   copy the file again.
+  The web app's "Open in the app" links (`services/app_links.py`, `terminator://open`, shown
+  only to users with a device) are written down the same way in `tests/app_link_cases.json`:
+  a new page with a screen in the app adds its `Page`, its link on the page and its cases; a
+  change to the format bumps `LINK_VERSION` if it could break the app.
 - **Safe to send again (`client_id`)**: the app queues changes offline and retries any whose
   answer was lost (a timeout, a dropped connection), so an endpoint the app uses to add
   something must not add it twice. Uploads with their own natural key use it (Apple Health

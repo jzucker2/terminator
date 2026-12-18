@@ -1,0 +1,4 @@
+{#- "Open in the app": this page's link to the same thing in the phone app (app_links), only
+    for users with the app (`app_link` is none otherwise). A custom scheme, so Safari asks
+    before opening it. #}
+{%- macro open_in_app(link) %}{% if link %}<a class="button secondary" href="{{ link }}" title="Open this in the Terminator app on your iPhone">Open in the app</a>{% endif %}{% endmacro %}

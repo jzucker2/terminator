@@ -61,7 +61,9 @@ from its cache instead, so they show offline, with runs together by a copy of `G
 `sport_groups` that a test checks against the server's; and since 0.74.0, each
 measurement's change over about a week and a month, which the app would work out from its
 cache by the same rule, written down case by case in `tests/measurement_change_cases.json`
-([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)).
+([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago));
+and since 0.75.0, the web app's "Open in the app" links ([below](#open-in-the-app)) and
+`web_app` in `GET /client-config` ([above](#the-servers-feature-switches)).
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 
@@ -92,7 +94,8 @@ defaults for its feature switches, so a feature can be turned off for everyone w
 
 ```json
 {"features": {"health_sync": true, "background_refresh": true,
-              "notification_actions": true, "verbose_logging": false}}
+              "notification_actions": true, "verbose_logging": false},
+ "web_app": true}
 ```
 
 Each matches one of the app's switches in Settings › Developer (`FeatureFlag`: `healthSync`,
@@ -103,6 +106,60 @@ app ignores sections and features it doesn't know, so more may be added. If the 
 reached, the app keeps what it read last; a `404` (a server older than 0.46.0) clears what it
 read. Its Developer settings and bug reports say where each switch's value came from.
 `tests/test_mobile_app.py` checks the shape.
+
+Since 0.75.0 it also says whether the server has its web app (`web_app`, the server's
+`WEB_ENABLED`). Without one, every web app page answers `404`, so the app can hide its "Open on
+the server" links (not used by the app yet).
+
+## Open in the app
+
+Since 0.75.0 the web app's pages that have a screen in the app link to it: **Open in the app**,
+beside the page's title. Only users with the app see it (a device logged in with it, listed on
+Settings › Logins), so nobody gets a link that does nothing. Each link is
+
+```text
+terminator://open?v=1&server=<the server's address>&page=<the page's path>
+```
+
+| Page | `page` | Opens |
+| --- | --- | --- |
+| An activity | `activities/<id>` | The activity, by the server's id |
+| An injury | `injuries/<id>` | The injury, by its server id |
+| A piece of gear | `gear/<Strava id>` | The gear (`g12345`) |
+| Measurements | `measurements` | Health |
+| The workout rotation | `rotation` | The rotation |
+| Totals | `totals` | Totals |
+
+`page` is the web app page's own path, the one the app's `ServerPage` builds for "Open on the
+server", read the other way. `server` is the address the page was reached at, as in the QR
+code's login link, so the app can check the link is for the server it's logged in to; a link
+for another server, a version it doesn't know (`v`), or a page it has no screen for opens
+nothing. A link holds ids and the server's address only, never a token. Safari asks "Open in
+Terminator?" before opening one.
+
+`tests/app_link_cases.json` writes the format down case by case: links the server makes, with
+the screen each opens, and links that open nothing, with why. `tests/test_app_links.py` checks
+the server against it, and the app copies it into its tests, as it does
+`tests/name_cases.json`. A change to the format bumps `v` (`app_links.LINK_VERSION`) if it
+could break the app, adds its cases there first, and gets an issue on the app to copy the file
+again. The app doesn't open these links yet: it reads only its `terminator://pair` login
+links.
+
+### Why a custom scheme, not universal links
+
+Universal links, where the page's own address opens the app, were the other way, and were left
+for later (the roadmap's "Universal links"):
+
+| | A custom scheme (`terminator://`) | Universal links (`https://<server>/...`) |
+| --- | --- | --- |
+| Which servers | Any: one on a home network, behind a VPN, without a public domain | Only those whose domain is in the app's associated domains, fixed when it's built |
+| What the server serves | Nothing new | `/.well-known/apple-app-site-association` (the app's team and bundle id), over public HTTPS, since Apple fetches it; every reverse proxy setup letting it through |
+| Opening | Safari asks first | Opens straight away, and falls back to the page without the app |
+| On the page | A separate link, only for users with the app | The page's own links |
+
+A self-hosted server's domain is its owner's own, so universal links would work only for a
+server built into the app, and not at all for one on a home network. They could come later,
+beside the custom scheme, for one known server: the links would stay the same.
 
 ## The web app's words and icons
 

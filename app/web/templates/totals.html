@@ -1,8 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Totals{% endblock %}
 {% block content %}
+{% from "_open_in_app.html" import open_in_app %}
 {% from "_clear_filters.html" import clear_filters %}
-<h1>Totals <a class="docs-link" href="{{ docs_url('api', 'totals') }}" target="_blank" rel="noopener" title="More about totals in the docs (opens in a new tab)">Docs</a></h1>
+<div class="title-row">
+  <h1>Totals <a class="docs-link" href="{{ docs_url('api', 'totals') }}" target="_blank" rel="noopener" title="More about totals in the docs (opens in a new tab)">Docs</a></h1>
+  {{ open_in_app(app_link) }}
+</div>
 <form class="filters" method="get" action="/totals"
       hx-get="/totals" hx-target="#totals" hx-push-url="true" hx-trigger="change, submit">
   <label>Per

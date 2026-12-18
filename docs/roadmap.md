@@ -16,8 +16,13 @@ used fully ([The iOS app](ios-app.md)).
   the one before, worked out from the cache by
   [the rule](apple-health.md#against-a-week-and-a-month-ago), checked against
   `tests/measurement_change_cases.json` copied into the app's tests.
-- [ ] **Opening the web app's links in the app**: an activity, a measurement, an injury and
-  the rest opened from the web app's "Open in the app" links (below) on the matching screen.
+- [ ] **Opening the web app's links in the app** (0.75.0): `terminator://open` links, from
+  the web app's "Open in the app", opened on the matching screen (an activity, an injury, a
+  piece of gear, Health, the rotation, Totals) when they're for the server it's logged in to,
+  by [the format](ios-app.md#open-in-the-app), checked against `tests/app_link_cases.json`
+  copied into the app's tests.
+- [ ] **Hide "Open on the server" when the web app is off** (0.75.0): `GET /client-config`'s
+  `web_app` says whether the server has its web app; without it, every page is a `404`.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -26,12 +31,13 @@ used fully ([The iOS app](ios-app.md)).
 
 Server work that features on the app's roadmap wait for.
 
-- [ ] **"Open in the app" on the web app's pages**: an activity's, a measurement's, an
-  injury's (and other pages the app has a screen for) link to the same thing in the app. A
-  custom scheme (`terminator://activities/<id>`) works with any server but asks before
-  opening; universal links (the page's own address opening the app) need each server's domain
-  in the app's associated domains and `/.well-known/apple-app-site-association` served here,
-  so suit one known server better. To decide with the app; ids only, never tokens in a link.
+- [ ] **Universal links, to revisit**: the page's own address opening the app, without
+  Safari asking, beside the `terminator://open` links (0.75.0), which stay as they are. Needs
+  `/.well-known/apple-app-site-association` served here (settings for the app's team and bundle
+  id), every reverse proxy setup letting it through, public HTTPS (Apple fetches it), and the
+  server's domain in the app's associated domains, fixed when it's built: so only for a server
+  built into the app, never one on a home network. Left for later for that reason
+  ([Why a custom scheme](ios-app.md#why-a-custom-scheme-not-universal-links)).
 - [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
@@ -125,6 +131,14 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **"Open in the app" on the web app's pages** (0.75.0): an activity's, an injury's, a
+  piece of gear's, Measurements, the rotation and Totals link to the same thing in the app
+  with a `terminator://open` link, shown only to users with the app; the format is written
+  down case by case in `tests/app_link_cases.json` for the app to copy. A custom scheme rather
+  than universal links, so it works with any server
+  ([Why](ios-app.md#why-a-custom-scheme-not-universal-links)).
+- [x] **Whether the server has its web app** (0.75.0): `web_app` in `GET /client-config`
+  (`WEB_ENABLED`), for the app to hide "Open on the server" links that would be a `404`.
 - [x] **Measurements over a week and a month** (0.74.0,
   [#99](https://github.com/jzucker2/terminator/issues/99)): beside the change since the one
   before, each measurement's change against the last one on or before the day 7 and 30 days
