@@ -17,7 +17,7 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import and_, delete, func, or_
 from sqlalchemy.dialects.postgresql import distinct_on, insert
@@ -496,6 +496,92 @@ async def changes(
         else:
             before = await value_before(session, user.id, kind, m)
         found.append(None if before is None else change(kind, m.value, before, goal))
+    return found
+
+
+# A measurement's change against about a week and a month ago (beside the one since the one
+# before): the last one of its kind on or before the day `days` back (in the user's time zone),
+# or, after a gap, an older one up to `most` days back, its change then saying how many days
+# it covers. The phone app works these out from its cache by the same rule, which
+# tests/measurement_change_cases.json writes down case by case.
+@dataclass(frozen=True)
+class Lookback:
+    days: int  # how far back
+    most: int  # the furthest back an earlier one may be (after a gap in measuring)
+
+
+LOOKBACKS: dict[str, Lookback] = {"week": Lookback(7, 10), "month": Lookback(30, 45)}
+
+
+@dataclass(frozen=True)
+class ChangeOver(Change):
+    days: int  # the days between the two (their days in the user's time zone)
+
+
+def change_over(
+    kind: MeasurementKind,
+    goal: str | None,
+    value: float,
+    day: date,
+    earlier: Sequence[tuple[date, float]],
+    back: Lookback,
+) -> ChangeOver | None:
+    """A measurement's change (`value`, on `day`) against the last of `earlier` (the ones
+    before it in the lists' order, newest first: their days and values) on or before the day
+    `back.days` back; None if there's none, or it's more than `back.most` days back."""
+    target = day - timedelta(days=back.days)
+    for then, before in earlier:
+        if then <= target:
+            span = (day - then).days
+            if span > back.most:
+                return None
+            found = change(kind, value, before, goal)
+            return ChangeOver(found.amount, found.percent, found.verdict, span)
+    return None
+
+
+async def changes_over(
+    session: AsyncSession,
+    user: User,
+    kind: MeasurementKind,
+    newest_first: Sequence[MeasurementPublic],
+    zone: tzinfo,
+) -> list[dict[str, ChangeOver | None]]:
+    """Each measurement's change against about a week and a month ago (LOOKBACKS, by name),
+    judged by the user's goal for `kind`, with one query for those and what's before them."""
+    if not newest_first:
+        return []
+    # From the start of the earliest day (in `zone`) any lookback can reach: days, not elapsed
+    # time, so a late measurement and an early one 45 days apart (and a clock change between
+    # them) are still in it.
+    furthest = max(back.most for back in LOOKBACKS.values())
+    oldest_day = newest_first[-1].measured_at.astimezone(zone).date()
+    since = datetime.combine(oldest_day - timedelta(days=furthest), time(), zone)
+    when = col(AppleHealthMeasurement.measured_at)
+    rows = list(
+        await session.exec(
+            select(AppleHealthMeasurement.id, when, AppleHealthMeasurement.value)
+            .where(AppleHealthMeasurement.user_id == user.id)
+            .where(AppleHealthMeasurement.kind == kind.value)
+            .where(when <= newest_first[0].measured_at)
+            .where(when >= since)
+            .order_by(when.desc(), col(AppleHealthMeasurement.id))
+        )
+    )
+    days = [(row_when.astimezone(zone).date(), value) for _, row_when, value in rows]
+    place = {row_id: i for i, (row_id, _, _) in enumerate(rows)}
+    goal = (user.measurement_goals or {}).get(kind.value)
+    found = []
+    for m in newest_first:
+        i = place.get(m.id)
+        earlier = days[i + 1 :] if i is not None else []
+        day = m.measured_at.astimezone(zone).date()
+        found.append(
+            {
+                name: change_over(kind, goal, m.value, day, earlier, back)
+                for name, back in LOOKBACKS.items()
+            }
+        )
     return found
 
 

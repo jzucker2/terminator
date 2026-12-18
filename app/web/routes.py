@@ -2089,9 +2089,15 @@ async def _measurements_page(
     latest = await apple_health.latest(session, user.id)
     if kind is None:
         kind = next(iter(latest), MeasurementKind.weight)
-    # Each latest one's change since the one before, and each listed one's (by its goal).
+    tz = server_time.zone(user.time_zone)
+    # Each latest one's change since the one before, and against about a week and a month
+    # ago; the same for each listed one (all judged by the kind's goal).
     latest_changes = {
         k: (await apple_health.changes(session, user, k, [m]))[0] for k, m in latest.items()
+    }
+    latest_over = {
+        k: (await apple_health.changes_over(session, user, k, [m], tz))[0]
+        for k, m in latest.items()
     }
     days = days if days in MEASUREMENT_SPANS else 365
     since = server_time.now() - timedelta(days=days) if days else None
@@ -2099,7 +2105,6 @@ async def _measurements_page(
     quantity = health_model.KINDS[kind].quantity
     units = user.units
     factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
-    tz = server_time.zone(user.time_zone)
     rows = await apple_health.list_measurements(
         session, user.id, kind, after=since, limit=MEASUREMENT_LIST
     )
@@ -2121,7 +2126,10 @@ async def _measurements_page(
         spans=MEASUREMENT_SPANS,
         rows=rows,
         row_changes=await apple_health.changes(session, user, kind, rows),
+        row_over=await apple_health.changes_over(session, user, kind, rows, tz),
         latest_changes=latest_changes,
+        latest_over=latest_over,
+        lookbacks={name: back.days for name, back in apple_health.LOOKBACKS.items()},
         goals=user.measurement_goals or {},
         list_max=MEASUREMENT_LIST,
         shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},

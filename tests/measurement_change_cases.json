@@ -1,0 +1,135 @@
+{
+  "about": "How a measurement's change against about a week and a month ago is worked out (apple_health.change_over, app/services/apple_health.py), case by case. Each case: a measurement's kind, its day (in the user's time zone) and value (in the kind's stored unit, SI), the user's goal for the kind (null: none), and the measurements of that kind before it, newest first as the lists order them (newest first, then by id), as [day, value]. Expected for each of week (7 days back, at most 10) and month (30 days back, at most 45): null, or the change against the last one on or before the day that many days back: amount (this less that one), percent (of that one; null if it was 0), verdict (toward, away or null, by the goal, as apple_health.verdict) and days (between the two). Compare amounts and percents to within 1e-6. tests/test_measurement_change_cases.py checks the server against every case; the iOS app copies this file into its tests. Add a case here when either side changes the rule, and copy the file to the app.",
+  "cases": [
+    {
+      "note": "daily weigh-ins: exactly a week and a month back",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 79.2,
+      "earlier": [["2026-12-17", 79.5], ["2026-12-11", 80.0], ["2026-12-04", 80.4], ["2026-11-18", 82.5], ["2026-11-10", 83.0]],
+      "week": {"amount": -0.8, "percent": -1.0, "verdict": "toward", "days": 7},
+      "month": {"amount": -3.3, "percent": -4.0, "verdict": "toward", "days": 30}
+    },
+    {
+      "note": "after a gap: the week against 9 days back (says so), the month's too far back",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 79.2,
+      "earlier": [["2026-12-16", 79.5], ["2026-12-09", 80.0], ["2026-11-20", 81.0], ["2026-11-01", 82.0]],
+      "week": {"amount": -0.8, "percent": -1.0, "verdict": "toward", "days": 9},
+      "month": null
+    },
+    {
+      "note": "the furthest each may go: 10 days for a week, 45 for a month",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 80.8,
+      "earlier": [["2026-12-15", 80.5], ["2026-12-08", 80.0], ["2026-11-03", 80.0]],
+      "week": {"amount": 0.8, "percent": 1.0, "verdict": "away", "days": 10},
+      "month": {"amount": 0.8, "percent": 1.0, "verdict": "away", "days": 45}
+    },
+    {
+      "note": "one day too far back for either: nothing",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 80.0,
+      "earlier": [["2026-12-14", 80.5], ["2026-12-07", 80.4], ["2026-11-02", 81.0]],
+      "week": null,
+      "month": null
+    },
+    {
+      "note": "a newer one than the day back doesn't count, however close",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 80.0,
+      "earlier": [["2026-12-12", 80.5]],
+      "week": null,
+      "month": null
+    },
+    {
+      "note": "nothing before it at all",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 80.0,
+      "earlier": [],
+      "week": null,
+      "month": null
+    },
+    {
+      "note": "two on the day back: the later of them (first in the lists' order)",
+      "kind": "weight",
+      "goal": "gain",
+      "day": "2026-12-18",
+      "value": 80.8,
+      "earlier": [["2026-12-15", 80.5], ["2026-12-11", 80.0], ["2026-12-11", 79.0]],
+      "week": {"amount": 0.8, "percent": 1.0, "verdict": "toward", "days": 7},
+      "month": null
+    },
+    {
+      "note": "another on the same day as this one counts as nothing back",
+      "kind": "weight",
+      "goal": null,
+      "day": "2026-12-18",
+      "value": 80.0,
+      "earlier": [["2026-12-18", 81.0], ["2026-11-18", 80.0]],
+      "week": null,
+      "month": {"amount": 0.0, "percent": 0.0, "verdict": null, "days": 30}
+    },
+    {
+      "note": "no goal: a change, judged neither way",
+      "kind": "weight",
+      "goal": null,
+      "day": "2026-12-18",
+      "value": 79.2,
+      "earlier": [["2026-12-11", 80.0]],
+      "week": {"amount": -0.8, "percent": -1.0, "verdict": null, "days": 7},
+      "month": null
+    },
+    {
+      "note": "keep: within keep_within (waist, 0.01 m) either way is toward",
+      "kind": "waist",
+      "goal": "keep",
+      "day": "2026-12-18",
+      "value": 0.8,
+      "earlier": [["2026-12-11", 0.805], ["2026-11-15", 0.83]],
+      "week": {"amount": -0.005, "percent": -0.621118012, "verdict": "toward", "days": 7},
+      "month": {"amount": -0.03, "percent": -3.614457831, "verdict": "away", "days": 33}
+    },
+    {
+      "note": "body fat, a fraction: the amount in fractions, the percent of the one before",
+      "kind": "body_fat",
+      "goal": "lose",
+      "day": "2026-12-18",
+      "value": 0.19,
+      "earlier": [["2026-12-10", 0.2]],
+      "week": {"amount": -0.01, "percent": -5.0, "verdict": "toward", "days": 8},
+      "month": null
+    },
+    {
+      "note": "the one before was 0: no percent",
+      "kind": "weight",
+      "goal": null,
+      "day": "2026-12-18",
+      "value": 80.0,
+      "earlier": [["2026-12-11", 0.0]],
+      "week": {"amount": 80.0, "percent": null, "verdict": null, "days": 7},
+      "month": null
+    },
+    {
+      "note": "across a year's end",
+      "kind": "weight",
+      "goal": "lose",
+      "day": "2027-01-03",
+      "value": 79.2,
+      "earlier": [["2026-12-27", 80.0], ["2026-12-04", 82.5]],
+      "week": {"amount": -0.8, "percent": -1.0, "verdict": "toward", "days": 7},
+      "month": {"amount": -3.3, "percent": -4.0, "verdict": "toward", "days": 30}
+    }
+  ]
+}

@@ -240,6 +240,28 @@ units reads "No change", and is coloured only for `keep` (it's kept), never as a
 you can't see. "The one before" follows the lists' order (newest first, then by `id`), so of two
 measured at the same moment, the one listed second is the one before the other.
 
+### Against a week and a month ago
+
+Beside the change since the one before, the Measurements page shows each one's change over
+about a week and a month (in **Latest**, and in each kind's list), as daily weigh-ins wobble
+too much for the one before to say much. Each is against an earlier measurement of the same
+kind:
+
+- **The one it's against**: the last one on or before the day 7 days back (a week) or 30 days
+  back (a month), going by days in your time zone. Of several that day, the later (the lists'
+  order: newest first, then by `id`). A newer one than that day doesn't count, however close.
+- **After a gap** in measuring, the last one on or before that day can be further back: the
+  change then says how many days it covers ("▼ 1.2 kg · 1.5% in 9 days"). Further back than
+  10 days for a week, or 45 for a month, it shows nothing.
+- **Shown and coloured** as the change since the one before is: the amount, the share of the
+  earlier one, and toward or away from your goal by the same rule (the table above).
+
+The phone app works them out the same way from what it keeps, so they show offline too. The
+rule is written down case by case in
+[measurement_change_cases.json](https://github.com/jzucker2/terminator/blob/master/tests/measurement_change_cases.json),
+which the server's tests check it against and the app copies into its own: a change to the rule
+adds its cases there, then the app copies the file again.
+
 ## By hand
 
 The **Measurements** page's form adds one: pick the kind, type the value in your units (the

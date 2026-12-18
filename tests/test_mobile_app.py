@@ -14,9 +14,9 @@ with the app's DTOs.
 
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse, urlsplit
 
 import pytest
 from sqlmodel import select
@@ -32,6 +32,7 @@ from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
 from tests.test_push_examples import _examples
+from tests.test_sync_once import async_queue, run_jobs  # noqa: F401 (a fixture)
 
 API = "/api/v1"
 # The notification payload version the app reads and sends with its device (its
@@ -68,7 +69,9 @@ class Map:
 TOKENS = {"access_token": str, "refresh_token": str}  # TokenPair
 DEVICE_TOKENS = {**TOKENS, "device_id": UUID}  # DeviceTokens
 VERSION = {"version": str}  # ServerVersion
-JOB = {"job_id": str, "status": str, "already_queued": bool}  # JobAccepted
+# JobAccepted; `full` since its 0.29.0 (a Strava sync's: whether it gets everything).
+JOB = {"job_id": str, "status": str, "already_queued": bool, "full": Opt(bool)}
+JOB_STATUS = {"job_id": str, "status": str, "error": Opt(str), "full": Opt(bool)}  # JobStatusDTO
 USER = {  # UserDTO
     "id": UUID,
     "email": str,
@@ -100,7 +103,11 @@ USER = {  # UserDTO
     "check_in_reminder_hour": int,
     "check_in_notified_at": Opt(DATE),
     "time_zone": Opt(str),  # its 0.24.0: an IANA name, null for the server's
+    # Its 0.27.0: "Get everything from Strava again" for admins only, and each kind's goal.
+    "is_superuser": bool,
+    "measurement_goals": Map(str),
 }
+MEASUREMENT_KIND = {"kind": str, "keep_within": float}  # MeasurementKindDTO
 DEVICE = {  # DeviceDTO
     "id": UUID,
     "name": str,
@@ -181,7 +188,8 @@ TOTALS = {  # ActivityTotalsDTO: every key required but a bucket's `sport_type`
     "total": SUMS,
     "garmin_devices": [str],
 }
-PAGE = {"items": [ACTIVITY], "total": int, "limit": int, "offset": int}  # ActivityPage
+# ActivityPage: since its 0.29.0 only these (it pages by `next_cursor`, no longer `offset`).
+PAGE = {"items": [ACTIVITY], "total": int, "next_cursor": Opt(str)}
 CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "id": UUID,
     "checked_on": DAY,
@@ -518,6 +526,16 @@ async def test_logging_in_and_the_settings_screen(client, account):
         me = _decoded(r, USER)
         assert {k: me[k] for k in update} == update
     assert me["notify_yoga"] is False and me["stretch_reminders"] is False  # kept
+
+    # Its 0.27.0, Settings > Measurement goals: MeasurementGoalChanges, a kind's goal or null
+    # to remove it, merged into the user's.
+    assert me["is_superuser"] is False and me["measurement_goals"] == {}
+    goals = {"measurement_goals": {"weight": "lose", "waist": "keep"}}
+    r = await client.patch(f"{API}/users/me/preferences", json=goals, headers=headers)
+    assert _decoded(r, USER)["measurement_goals"] == {"weight": "lose", "waist": "keep"}
+    goals = {"measurement_goals": {"waist": None}}
+    r = await client.patch(f"{API}/users/me/preferences", json=goals, headers=headers)
+    assert _decoded(r, USER)["measurement_goals"] == {"weight": "lose"}
     # The server's zone again is "" (PreferencesUpdate.timeZone(nil)); an unknown one is a 422.
     r = await client.patch(f"{API}/users/me/preferences", json={"time_zone": ""}, headers=headers)
     assert _decoded(r, USER)["time_zone"] is None
@@ -594,6 +612,64 @@ async def test_a_test_notification(client, account, fake_apns):
     assert str(request.url) == f"{apns.SANDBOX}/3/device/{TOKEN}"  # push_sandbox: true
     r = await client.get(f"{API}/jobs/{job['job_id']}", headers=headers)
     assert r.json()["result"] == "sent"
+
+
+async def test_a_strava_sync_and_its_job(client, account, fake):
+    """Its 0.26.0's "Get everything from Strava again" (offered to admins only since its
+    0.27.0, by `is_superuser`), and its job's state, read with `GET /jobs/{id}`."""
+    headers = _bearer(await _log_in(client))
+    # Not an admin: a 403, which it reads as "only the server's admins can".
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    assert _decoded(r, ERROR, 403)["detail"] == "Requires a superuser"
+    job = _decoded(await client.post(f"{API}/strava/sync", headers=headers), JOB, 202)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert state["status"] == "finished" and state["error"] is None
+    # The account's first sync: full though not asked for, as `full` says.
+    assert job["full"] is True and state["full"] is True
+
+    # An admin's full sync (its 0.29.0 reads `full`: false would mean an update was already
+    # under way, which it follows, then asks again once).
+    with sync_session() as s:
+        user = s.get(User, account)
+        user.is_superuser = True
+        s.add(user)
+        s.commit()
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    job = _decoded(r, JOB, 202)
+    assert job["full"] is True
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert state["full"] is True
+
+
+async def test_a_full_sync_asked_for_during_an_update(client, account, fake, async_queue):
+    """Its 0.29.0: a full sync asked for while an ordinary update is queued gets that job,
+    `full` false, in the answer and from `GET /jobs/{id}`; it follows the job until it's done,
+    then asks for the full sync again once, which is a full one."""
+    with sync_session() as s:
+        user = s.get(User, account)
+        user.is_superuser = True
+        s.add(user)
+        s.commit()
+    headers = _bearer(await _log_in(client))
+    await client.post(f"{API}/strava/sync", headers=headers)  # the first sync: a full one
+    run_jobs(async_queue)
+    update = _decoded(await client.post(f"{API}/strava/sync", headers=headers), JOB, 202)
+    assert (update["full"], update["already_queued"]) == (False, False)
+
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    job = _decoded(r, JOB, 202)
+    assert job["job_id"] == update["job_id"]
+    assert (job["full"], job["already_queued"]) == (False, True)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert (state["status"], state["full"]) == ("queued", False)
+    run_jobs(async_queue)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert (state["status"], state["full"]) == ("finished", False)
+
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    again = _decoded(r, JOB, 202)
+    assert again["job_id"] != job["job_id"]
+    assert (again["full"], again["already_queued"]) == (True, False)
 
 
 async def test_the_servers_feature_switches(client, account):
@@ -710,17 +786,18 @@ async def test_activities_and_renaming(client, account, fake):
     _add(user_id, 1, None, name=None, sport_type=None, distance_m=None)  # nearly empty
     headers = _bearer(await _log_in(client))
 
-    # Paged as the app pages, newest first.
-    page = _decoded(await client.get(f"{API}/activities?limit=2&offset=0", headers=headers), PAGE)
-    assert (page["total"], page["limit"], page["offset"], len(page["items"])) == (3, 2, 0, 2)
+    # Paged as the app pages (its 0.29.0), newest first: the next page by `next_cursor`.
+    page = _decoded(await client.get(f"{API}/activities?limit=2", headers=headers), PAGE)
+    assert (page["total"], len(page["items"])) == (3, 2) and page["next_cursor"]
     first = page["items"][0]
     assert first["id"] == str(garmin) and first["strava_id"] == 3
     assert first["attribution"] == "Garmin Forerunner 265"  # Garmin's, wherever it's shown
     assert first["generic_name"] is True and first["gear_id"] == "g1"
     # Strava's primary shoes (the default), its name, no post-run stretch after it.
     assert first["missing"] == ["shoes", "name", "stretch"]
-    rest = _decoded(await client.get(f"{API}/activities?limit=2&offset=2", headers=headers), PAGE)
-    assert [a["strava_id"] for a in rest["items"]] == [1]
+    url = f"{API}/activities?limit=2&cursor={page['next_cursor']}"
+    rest = _decoded(await client.get(url, headers=headers), PAGE)
+    assert [a["strava_id"] for a in rest["items"]] == [1] and rest["next_cursor"] is None
 
     # Renamed here only: Strava isn't called.
     r = await client.post(
@@ -1086,12 +1163,28 @@ async def test_apple_health_upload_and_screens(client, account):
         await client.get(f"{API}/apple-health/daily?limit=30", headers=headers), [DAY_TOTALS]
     )
     assert [d["day"] for d in days] == ["2026-12-07", "2026-12-06"]
+    # Its 0.29.0 pages both (5000 at a time; 1 here, so it takes every page).
+    paged = await _measurements(client, headers, "limit=1")
+    assert len(rows) > 1 and sorted(m["id"] for m in paged) == sorted(m["id"] for m in rows)
+    weights = await _measurements(client, headers, "kind=weight&limit=1")
+    assert {m["kind"] for m in weights} == {"weight"}
+    assert len(weights) == sum(m["kind"] == "weight" for m in rows)
+    assert [d["day"] for d in await _daily_totals(client, headers, 1)] == [
+        "2026-12-07",
+        "2026-12-06",
+    ]
     assert (days[0]["steps"], days[0]["running_steps"], days[0]["walking_steps"]) == (
         12000,
         5000,
         7000,
     )
     assert days[1]["walking_steps"] == 9000  # 0 running steps sent, so walking is worked out
+
+    # Its 0.27.0: each kind's keep_within, for colouring a change by a keep goal.
+    kinds = _decoded(
+        await client.get(f"{API}/apple-health/kinds", headers=headers), [MEASUREMENT_KIND]
+    )
+    assert {k["kind"] for k in kinds} >= {"weight", "waist", "body_fat"}
 
     # One added by hand, as the app's API client sends it (MeasurementCreate: no client_id;
     # no screen uses it yet), and deleting.
@@ -1544,14 +1637,51 @@ async def _sync(client, headers: dict[str, str], since: str | None = None) -> di
 
 
 async def _activities(client, headers: dict[str, str]) -> list[dict]:
-    """Every activity, paged as the app pages (after a `reset` or `refetch_activities`)."""
+    """Every activity, paged as the app pages (after a `reset` or `refetch_activities`): by
+    `next_cursor`, with the same `limit`, until it's null (its 0.29.0)."""
     got: list[dict] = []
+    url = f"{API}/activities?limit=2"
     while True:
-        url = f"{API}/activities?limit=2&offset={len(got)}"
         page = _decoded(await client.get(url, headers=headers), PAGE)
         got += page["items"]
-        if not page["items"] or len(got) >= page["total"]:
+        if page["next_cursor"] is None:
             return got
+        url = f"{API}/activities?limit=2&cursor={page['next_cursor']}"
+
+
+async def _measurements(client, headers: dict[str, str], query: str) -> list[dict]:
+    """Measurements as the app reads them (its 0.29.0): following the `Link` header's next
+    page, which it resolves against the request and follows only on the same scheme, host and
+    port, until an answer has none."""
+    url = f"http://test{API}/apple-health/measurements?{query}"
+    got: list[dict] = []
+    while True:
+        r = await client.get(url, headers=headers)
+        got += _decoded(r, [MEASUREMENT])
+        link = r.headers.get("link")
+        if link is None:
+            return got
+        target, rel = link.split(";", 1)
+        assert rel.strip() == 'rel="next"' and target.startswith("<") and target.endswith(">")
+        assert target.startswith(f"<{API}/apple-health/measurements?")  # relative to the server
+        following = urljoin(url, target[1:-1])
+        assert urlsplit(following)[:2] == urlsplit(url)[:2]  # the same server
+        url = following
+
+
+async def _daily_totals(client, headers: dict[str, str], limit: int) -> list[dict]:
+    """Daily totals as the app reads them (its 0.29.0): `limit`, then `until` the day before the
+    oldest one received, until a page comes back short."""
+    got: list[dict] = []
+    query = f"limit={limit}"
+    while True:
+        r = await client.get(f"{API}/apple-health/daily?{query}", headers=headers)
+        page = _decoded(r, [DAY_TOTALS])
+        got += page
+        if len(page) < limit:
+            return got
+        oldest = date.fromisoformat(page[-1]["day"])
+        query = f"limit={limit}&until={(oldest - timedelta(days=1)).isoformat()}"
 
 
 async def _injury_check_ins(client, headers: dict[str, str], injuries: list[dict]) -> dict:
@@ -1606,10 +1736,9 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
     assert (first["activities"], first["gear"], first["injuries"]) == ([], None, None)
     # So the app pulls everything the usual way, then keeps the reset answer's cursor.
     assert {a["id"] for a in await _activities(client, headers)} == {str(run), str(gone)}
-    r = await client.get(f"{API}/apple-health/measurements?limit=100", headers=headers)
-    assert len(_decoded(r, [MEASUREMENT])) == 1
-    r = await client.get(f"{API}/apple-health/daily?limit=30", headers=headers)
-    assert [d["day"] for d in _decoded(r, [DAY_TOTALS])] == ["2026-12-07", "2026-12-06"]
+    assert len(await _measurements(client, headers, "limit=5000")) == 1
+    days = await _daily_totals(client, headers, 5000)
+    assert [d["day"] for d in days] == ["2026-12-07", "2026-12-06"]
     assert len(_decoded(await client.get(f"{API}/gear", headers=headers), [GEAR])) == 2
     injuries = _decoded(await client.get(f"{API}/injuries", headers=headers), [INJURY])
     assert await _injury_check_ins(client, headers, injuries) == {injury["id"]: [first_check_in]}
