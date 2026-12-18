@@ -230,6 +230,48 @@ async def test_a_full_sync_is_for_superusers_only(client, auth_headers, fake, as
     assert job.args[1] is True  # full
 
 
+async def test_a_finished_sync_without_the_record_says_what_its_result_does(
+    client, auth_headers, fake, async_queue
+):
+    """A sync finished by a version that didn't record `full` when it started (a deploy
+    between the two): its result says, though the account now has a completed sync."""
+    await _link(client, auth_headers, fake)
+    run_jobs(async_queue)
+    with sync_session() as s:  # no completed sync: the next is full, though not asked to be
+        account = s.exec(select(StravaAccount)).one()
+        account.last_synced_at = None
+        s.add(account)
+        s.commit()
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    run_jobs(async_queue)
+    job = Job.fetch(r.json()["job_id"], connection=async_queue.connection)
+    del job.meta[jobs.SYNC_FULL_META]
+    job.save_meta()
+    r = await client.get(f"/api/v1/jobs/{job.id}", headers=auth_headers)
+    assert r.json()["full"] is True
+
+
+async def test_a_retry_keeps_a_sync_full(client, auth_headers, fake, async_queue, monkeypatch):
+    """The first attempt of a first sync completed, and the worker died before RQ heard: the
+    retry is incremental (the account has a completed sync), but the job got everything."""
+    await _link(client, auth_headers, fake)
+    run_jobs(async_queue)  # the account now has a completed sync
+
+    class Attempt:
+        id = "retried-sync"
+
+        def __init__(self) -> None:
+            self.meta: dict = {jobs.SYNC_FULL_META: True}  # the first attempt's
+
+        def save_meta(self) -> None:
+            pass
+
+    attempt = Attempt()
+    monkeypatch.setattr(jobs, "get_current_job", lambda: attempt)
+    assert jobs.sync_strava_activities(_user_id_of(auth_headers), False)["full"] is False
+    assert attempt.meta[jobs.SYNC_FULL_META] is True
+
+
 async def test_a_sync_still_being_queued_answers_without_full(
     client, auth_headers, fake, async_queue
 ):

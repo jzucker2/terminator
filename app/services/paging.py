@@ -46,5 +46,6 @@ def decode(cursor: str) -> Cursor:
         if parsed is not None and parsed.tzinfo is None:
             raise CursorError("not a cursor")
         return Cursor(when=parsed, id=uuid.UUID(data["id"]))
-    except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError):
+    # AttributeError: uuid.UUID given a number or a list rather than a string.
+    except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
         raise CursorError("not a cursor") from None

@@ -3,6 +3,8 @@ measurements by cursor (each page right after the last one's last row, so nothin
 or skipped while rows are added or deleted, and rows sharing a time aren't split and lost),
 daily totals by `until`."""
 
+import base64
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -24,7 +26,12 @@ def test_cursors_go_both_ways_and_refuse_anything_else():
     assert paging.decode(paging.encode(at, row)) == paging.Cursor(at, row)
     assert paging.decode(paging.encode(None, row)) == paging.Cursor(None, row)
     naive = paging.encode(at.replace(tzinfo=None), row)
-    for bad in ("", "nope", "!!!", "e30", "W10", naive, paging.encode(at, row)[:-3]):
+
+    def made_up(data: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
+
+    odd_ids = [made_up({"t": None, "id": value}) for value in (123, [1], {"a": 1}, None)]
+    for bad in ("", "nope", "!!!", "e30", "W10", naive, paging.encode(at, row)[:-3], *odd_ids):
         with pytest.raises(paging.CursorError):
             paging.decode(bad)
 

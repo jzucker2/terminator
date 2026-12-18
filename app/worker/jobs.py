@@ -73,7 +73,10 @@ def sync_strava_activities(
             account = strava.get_account(session, uuid.UUID(user_id))
             kind = "full" if strava.is_full_sync(account, full) else "incremental"
             if job is not None:  # for GET /jobs/{id}'s `full` (job_service.sync_full)
-                job.meta[SYNC_FULL_META] = kind == "full"
+                # Full if any attempt was: a retry after a first sync that completed (the
+                # worker died before RQ heard) is incremental, but the job got everything.
+                earlier = bool(job.meta.get(SYNC_FULL_META))
+                job.meta[SYNC_FULL_META] = earlier or kind == "full"
                 job.save_meta()  # type: ignore[no-untyped-call]
             try:
                 result = strava.sync_activities(

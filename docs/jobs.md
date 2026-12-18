@@ -33,7 +33,7 @@ For API clients:
   sync runs gets the incremental job, and no full sync happens. (The reverse is harmless:
   you get a full sync, which covers more.) The answer's `full` says which kind the job is, as
   does `GET /jobs/{job_id}`'s `full` while it's queued or running (as it decided when it
-  started, once it has) and after; `null` for jobs that aren't syncs. Its result says so
+  started, once it has; full if any attempt was, should it be retried) and after; `null` for jobs that aren't syncs. Its result says so
   too once it finishes (`"full": true` or `false`). A sync stopped by a relink or unlink
   reports `"aborted"` instead.
 - To make sure a full resync happens (superusers only: `full=true` is a `403` for anyone else):

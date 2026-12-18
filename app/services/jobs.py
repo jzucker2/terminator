@@ -204,7 +204,8 @@ def kind_counts(queue: Queue) -> list[JobKindCounts]:
 
 
 def sync_full(job: Job, account: StravaAccount | None) -> bool | None:
-    """Whether a Strava sync job gets everything: as it decided when it started, or, still
+    """Whether a Strava sync job gets everything: as it decided when it started (full if any
+    attempt was), or as its result says (a sync finished before it recorded that), or, still
     queued, as it will (asked for, or `account` has no completed sync yet). None for other
     jobs."""
     if describe(job.func_name)[1] != "strava_sync":
@@ -212,6 +213,10 @@ def sync_full(job: Job, account: StravaAccount | None) -> bool | None:
     started = job.meta.get(job_functions.SYNC_FULL_META)
     if started is not None:
         return bool(started)
+    if job.is_finished:
+        result = job.return_value()
+        if isinstance(result, dict) and isinstance(result.get("full"), bool):
+            return bool(result["full"])
     asked = job.args[1] if len(job.args) > 1 else job.kwargs.get("full", False)
     return strava.is_full_sync(account, bool(asked))
 
