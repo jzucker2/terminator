@@ -12,18 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **A sync finishing, and check-in reminders** (0.68.0): register the two categories
-  (`terminator.sync.done`, `terminator.injury.check_in`), open the injuries a reminder names
-  (`injury_ids`) on a tap, and their switches and hour in Settings, with their examples from
-  [Push notifications](push-notifications.md#the-payload) in its tests.
-- [ ] **Getting an activity's full details from the app**: a button on an activity without
-  them (no `details_fetched_at`) calling `POST /activities/{id}/fetch-details` (one Strava call,
-  returns the activity), and on `429` (Strava's limit used up) queueing
-  `POST /activities/{id}/details-job` instead, as the web app's button does
-  ([Full details](full-details.md)).
-- [ ] **Your time zone in Settings** (0.69.0): show and change `time_zone` (`""` for the
-  server's) beside the week start, perhaps offering the phone's own zone, so the web app,
-  Totals, injuries' dates and the check-in reminder's hour match the phone.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -46,8 +34,9 @@ Server work that features on the app's roadmap wait for.
 ### Activities and workouts
 
 - [ ] **Activity breakdowns**: laps, splits (per km and per mile) and best efforts, from an
-  activity's full details. They're stored in `raw` today ("Get full details from Strava") but
-  not shown or queryable. Likely tables of their own (`strava_activity_laps`,
+  activity's full details. They're stored in `raw` today ("Get full details from Strava"), and
+  the phone app shows an activity's from there (its 0.24.0), but the web app doesn't and they
+  aren't queryable. Likely tables of their own (`strava_activity_laps`,
   `strava_activity_splits`, `strava_activity_best_efforts`), keyed to the activity and
   replaced whole whenever full details are stored, filled from `raw` in the migration; then
   tables on the activity page, and best efforts across activities (fastest 5k this year).
@@ -124,6 +113,25 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.69.0** (0.70.0; the app's 0.22.0 to 0.24.0,
+  [terminator-iOS#39](https://github.com/jzucker2/terminator-iOS/pull/39),
+  [#43](https://github.com/jzucker2/terminator-iOS/pull/43) and
+  [#44](https://github.com/jzucker2/terminator-iOS/pull/44)):
+  [The iOS app](ios-app.md) and the app contract test (`tests/test_mobile_app.py`) now cover
+  what it uses since:
+  - a sync finishing and injury check-in reminders: both categories registered (a tap opens
+    Activities, or the injury in `injury_ids`, Profile's list for several), their switches and
+    hour in Settings › Notifications (`notify_sync_done`, `check_in_reminders`,
+    `check_in_reminder_hour`), and every documented payload checked as the app decodes it (its
+    `ServerPayloadTests` hold the examples);
+  - getting an activity's full details: "Get its full details from Strava" on one without
+    `details_fetched_at` calls `POST /activities/{id}/fetch-details`, and on a `429` queues
+    `POST /activities/{id}/details-job`; since the app's 0.24.0, "Get them again", the three
+    values full details add, and laps, splits and best efforts read from `raw`
+    (`GET /activities/{id}` when its cache lacks them);
+  - your time zone in Settings › Preferences (`time_zone`, the app's 0.24.0): the server's
+    (`""`), the phone's, or the account's own;
+  - preferences changed offline, queued and sent a setting at a time (the app's 0.22.0).
 - [x] **A time zone of your own** (0.69.0): `time_zone` in Settings › Preferences and
   `PATCH /users/me/preferences` (an IANA name; the server's `TIMEZONE` until picked), for every
   calendar question asked for you: Today and This week on Home and Measurements (no longer
