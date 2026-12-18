@@ -18,6 +18,7 @@
   <label>Sport
     <select name="sport">
       <option value="">All</option>
+      {% for name, n in sport_groups.items() %}<option value="{{ name }}" {% if sport == name %}selected{% endif %}>{{ name }}, every kind</option>{% endfor %}
       {% for name, n in sports.items() %}<option value="{{ name }}" {% if sport == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
     </select>
   </label>

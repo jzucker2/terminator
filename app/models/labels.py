@@ -9,6 +9,17 @@ class SportLabel(SQLModel):
     icon: str  # a symbol in the web app's static/icons.svg
 
 
+class SportGroupLabel(SQLModel):
+    """Sport types the web app counts together: Home's week-to-week comparison and its 8 weeks
+    (GET /home's `recent_weeks` list each sport type; add a group's up), and a choice of its own
+    in its sport filters."""
+
+    group: str  # its name, never a Strava sport type ("Running")
+    label: str  # as the web app writes it
+    icon: str
+    sport_types: list[str]  # Strava's ("Run", "TrailRun", "VirtualRun")
+
+
 class GearKindLabel(SQLModel):
     kind: str  # shoe, bike, other
     label: str  # "Shoes"
@@ -32,4 +43,5 @@ class Labels(SQLModel):
     sports: list[SportLabel]
     gear_kinds: list[GearKindLabel]
     presets: list[PresetLabel]
+    sport_groups: list[SportGroupLabel]
     notification_kinds: list[NotificationKindLabel]

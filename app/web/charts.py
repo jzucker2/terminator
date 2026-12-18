@@ -433,6 +433,69 @@ def measurement_change(
     return f"{arrow} {text}"
 
 
+# --- Week against week (Home) ------------------------------------------------------------
+
+
+def versus(this: float, before: float, measure: str, before_label: str, units: str = METRIC) -> str:
+    """A week's `measure` (`distance`, metres, or `time`, seconds) against the week before's,
+    in words: "▲ 4.2 km vs last week", "▼ 15:00 vs last week", "Same as last week", "None
+    last week"; "" when both are none."""
+    if not this and not before:
+        return ""
+    if not before:
+        return f"None {before_label}"
+    delta = this - before
+    shown = distance(abs(delta), 1, units) if measure == "distance" else duration(abs(delta))
+    if shown in (distance(0, 1, units), duration(0)):
+        return f"Same as {before_label}"
+    return f"{'▲' if delta > 0 else '▼'} {shown} vs {before_label}"
+
+
+MINI_BAR = 12.0  # a small chart's bar width
+MINI_GAP = 4.0  # and the gap between bars
+MINI_HEIGHT = 36.0
+
+
+@dataclass(frozen=True)
+class MiniBar:
+    x: float
+    y: float
+    width: float
+    height: float
+    title: str  # tooltip: the week and its value
+    shown: bool  # the week the page shows (emphasised)
+
+
+@dataclass(frozen=True)
+class MiniBars:
+    """A small bar chart, one bar a week, no axes: Home's last weeks for one sport."""
+
+    width: float
+    height: float
+    bars: list[MiniBar]
+
+
+def mini_bars(values: list[float], titles: list[str], shown: int) -> MiniBars:
+    """Bars for `values` (one a week, oldest first), scaled to the largest; `shown` is the
+    index of the week the page shows. A week with none has no bar (the baseline shows)."""
+    top = max(values, default=0) or 1.0
+    bars = []
+    for i, (value, title) in enumerate(zip(values, titles, strict=True)):
+        height = max(value / top * MINI_HEIGHT, 2.0) if value > 0 else 0.0
+        bars.append(
+            MiniBar(
+                x=i * (MINI_BAR + MINI_GAP),
+                y=MINI_HEIGHT - height,
+                width=MINI_BAR,
+                height=height,
+                title=title,
+                shown=i == shown,
+            )
+        )
+    width = len(values) * (MINI_BAR + MINI_GAP) - MINI_GAP
+    return MiniBars(width=max(width, 0.0), height=MINI_HEIGHT, bars=bars)
+
+
 # A line chart's drawing width. CSS stretches it to the card's width (svg.line-chart), from a
 # minimum that scrolls on a phone, so text stays readable at both.
 LINE_WIDTH = 800.0
