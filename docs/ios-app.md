@@ -6,7 +6,8 @@ This server is built to work with an iPhone and iPad app,
 them for offline use), renames and edits activities, keeps your gear's settings and your
 injuries and check-ins (queued offline, since its 0.7.0), sends Apple Health measurements and daily
 totals in the background, and gets the server's [push notifications](push-notifications.md) for
-new activities, with their actions (shoes, presets, a name). Its README says how to build it and point it at a server, a local one included
+new activities, with their actions (shoes, presets, a name), and (since its 0.23.0) for a sync
+finishing and injury check-in reminders. Its README says how to build it and point it at a server, a local one included
 (`make up`, then log in to `http://localhost:8847`).
 
 The app uses only the public API ([API](api.md)); there are no app-only endpoints. This page
@@ -22,12 +23,12 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | Changing the password (since its 0.18.0) | `POST /users/me/password` with `current_password` and `new_password` from Settings › Account, online only and never sent again by itself; it stores the answer's tokens in place of its old ones and keeps its device, and every other login ends. A wrong current password is a `403`; it checks the new one's length (8 to 128 characters) first ([Accounts](accounts.md#accounts-and-sign-ups)) |
 | About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)) |
-| Settings | `GET /users/me`, `PATCH /users/me/preferences` with only what changed: units, `week_start` (since its 0.19.0, Settings › Preferences), `daily_step_goal` (`0` removes it), notifications (`notify_new_activities`, `notify_always`, each kind's switch, `notify_run_shoes`, ..., with when each was last sent, `run_shoes_notified_at`, ..., since its 0.8.0; `notify_run_always` since its 0.14.0) and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`, with `run_stretch_notified_at`, since its 0.13.0) |
+| Settings | `GET /users/me`, `PATCH /users/me/preferences` with only what changed (since its 0.22.0, a change made offline is queued and sent a setting at a time, one field per request): units, `week_start` (since its 0.19.0, Settings › Preferences), `daily_step_goal` (`0` removes it), notifications (`notify_new_activities`, `notify_always`, each kind's switch, `notify_run_shoes`, ..., with when each was last sent, `run_shoes_notified_at`, ..., since its 0.8.0; `notify_run_always` since its 0.14.0) and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`, with `run_stretch_notified_at`, since its 0.13.0); since its 0.23.0, in Settings › Notifications, a sync finishing (`notify_sync_done`, with `sync_done_notified_at`) and the injury check-in reminder and its hour (`check_in_reminders`, `check_in_reminder_hour`, with `check_in_notified_at`) |
 | Syncing (since its 0.16.0) | Each sync: `GET /users/me`, then `GET /changes?since=` with its last cursor ([Changes since a time](changes.md)), then `GET /rotation/rules` and `GET /home?tz=`. It applies `deleted` first, then stores `activities`, `measurements` and `days` by id; `gear` and `injuries`, when not null, replace its lists; since its 0.19.0 it stores `check_ins` by id under their injury and removes those in `deleted.check_ins` (an injury's go when it leaves the list), where its 0.16.0 to 0.18.0 fetched `GET /injuries/{id}` for each injury with a check-in whenever `injuries` wasn't null; `refetch_activities` pulls activities again. It keeps the cursor only once everything is stored, and forgets it on log out and whenever the server refuses one of its queued changes. A queued rename or edit of an activity the server answers `404` for (deleted on Strava or the web) drops that activity from the phone, since `/changes` lists a deletion only once. It asks without a cursor (getting `reset`, then pulls everything the usual way) the first time after logging in, with a new cache, after the server refused one of its changes (it has forgotten the cursor), and on pull to refresh |
 | Home | `GET /home?tz=` with the phone's time zone, for its Home tab (since its 0.10.0, [Home](api.md#home)); since its 0.11.0, its `strava` (`last_synced_at`, `last_event_at`, `webhook`) says why there's no activity today yet |
 | Name presets and the rotation | `GET /users/me/name-presets` (the names to rename to); since its 0.19.0, edited in Settings › Preferences, online only: `PUT /users/me/name-presets/{sport_type}` with a sport type's names whole (none removes it), `DELETE /users/me/name-presets/{sport_type}`, `DELETE /users/me/name-presets` (back to the defaults), each keeping the answer, and showing a `422`'s `detail`; `GET` and `PUT /rotation/rules` to set up the workout rotation (since its 0.12.0) |
 | Devices | `GET /devices`, `PATCH /devices/current` on each launch (a new APNs token with `push_payload_version`, `null` to stop notifications), `DELETE /devices/{id}`, `POST /devices/current/test-push`, with a `kind` for a [sample](push-notifications.md#samples) of a run's, workout's or yoga session's notifications (since its 0.8.0) |
-| Activities | `GET /activities?limit=&offset=`, in full only on a `reset` or `refetch_activities` since its 0.16.0 (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off), both with `?dry_run=true` for a sample's buttons (since its 0.8.0); since its 0.14.0, `POST /activities/{id}/notify` to send its notifications again ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)); since its 0.20.0, the same rename (with a preset), gear and send-again from a list's context menu; since its 0.21.0, its list filtered by sport type, gear and a date range (on the phone, from its cache), and `GET /activities/totals` for the same filter, online only and not cached: `period`, `by_sport=true` when split by sport, `sport_type` (`unknown`: none) and `gear_id` (`none`: none) each repeated, and `after` with an offset ([Totals](api.md#totals)) |
+| Activities | `GET /activities?limit=&offset=`, in full only on a `reset` or `refetch_activities` since its 0.16.0 (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off), both with `?dry_run=true` for a sample's buttons (since its 0.8.0); since its 0.14.0, `POST /activities/{id}/notify` to send its notifications again ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)); since its 0.20.0, the same rename (with a preset), gear and send-again from a list's context menu; since its 0.21.0, its list filtered by sport type, gear and a date range (on the phone, from its cache), and `GET /activities/totals` for the same filter, online only and not cached: `period`, `by_sport=true` when split by sport, `sport_type` (`unknown`: none) and `gear_id` (`none`: none) each repeated, and `after` with an offset ([Totals](api.md#totals)); since its 0.23.0, "Get its full details from Strava" on an activity without them (no `details_fetched_at`): `POST /activities/{id}/fetch-details`, keeping the activity it answers with, and on a `429` (Strava's limit used up) `POST /activities/{id}/details-job` instead ([Full details](full-details.md)) |
 | Gear | `GET /gear` with every field (on a `reset` since its 0.16.0, else from `/changes`), to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline; since its 0.15.0, whose default each pair is, from `default`, `local_default` and `primary`, tagged as the web app tags it |
 | Injuries (since its 0.7.0) | `GET /injuries` (on a `reset` since its 0.16.0, else from `/changes`); `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in isn't the one it has, on a `reset` (otherwise they come from `/changes` since its 0.19.0); since its 0.20.0, `GET /injuries/{id}/course` for an injury's course, online only and not cached, with `sport_type` (`unknown`: none) and `preset`, each repeated, to narrow it ([The course](injuries.md#the-course)); `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
@@ -36,10 +37,15 @@ Paths are under `/api/v1` unless they start with `/version`.
 
 It also shows the [post-run stretch](post-run-stretch.md) (since its 0.13.0): `stretch` in a
 run's `missing` ("Needs a stretch" on Home and in its "needs doing"), and the
-`terminator.run.stretch` reminder, which has no actions (a tap opens the run). Each release
-needs a server at least as new as its README's "Which server each release needs" says: its
-0.18.0 needs 0.65.0 (changing the password), and its 0.19.0 and later 0.66.0 (check-ins from
-`/changes`).
+`terminator.run.stretch` reminder, which has no actions (a tap opens the run). Since its 0.23.0
+it registers the [two notifications that aren't about an
+activity](push-notifications.md#a-sync-finishing-and-check-in-reminders), neither with actions:
+a sync finishing (`terminator.sync.done`; a tap opens Activities) and the check-in reminder
+(`terminator.injury.check_in`; a tap opens the injury in `injury_ids`, or Profile's list of
+injuries when it names several). Each release needs a server at least as new as its README's
+"Which server each release needs" says: its 0.18.0 needs 0.65.0 (changing the password), its
+0.19.0 to 0.22.0 need 0.66.0 (check-ins from `/changes`), and its 0.23.0 and later 0.68.0 (the
+two notifications, and an activity's full details).
 
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
@@ -50,13 +56,7 @@ screen uses it), with a
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
 the `time_zone` preference (since 0.69.0, [Your time zone](accounts.md#your-time-zone)), which the
 web app and requests without `tz` follow (the app sends `tz` on Home and the rotation, so
-its own screens don't need it);
-and (since 0.68.0) two more kinds of notification, a sync the user started finishing
-(`terminator.sync.done`) and a daily injury check-in reminder (`terminator.injury.check_in`,
-with the injuries' ids), with their preferences (`notify_sync_done`, `check_in_reminders`,
-`check_in_reminder_hour`, and `sync_done_notified_at`, `check_in_notified_at`)
-([A sync finishing, and check-in reminders](push-notifications.md#a-sync-finishing-and-check-in-reminders)).
-Both have no actions; the app shows them as plain alerts until it registers the categories.
+its own screens don't need it).
 
 How the app reads answers matters as much as the paths:
 

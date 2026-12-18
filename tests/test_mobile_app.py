@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from sqlmodel import select
+from stravalib import exc
 
 from app.core.db import sync_session
 from app.core.security import encrypt
@@ -29,6 +30,7 @@ from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
+from tests.test_push_examples import _examples
 
 API = "/api/v1"
 # The notification payload version the app reads and sends with its device (its
@@ -90,6 +92,12 @@ USER = {  # UserDTO
     "stretch_reminders": bool,
     "stretch_window_h": int,
     "run_stretch_notified_at": Opt(DATE),
+    # A sync finishing and the injury check-in reminder (its 0.23.0, the server's 0.68.0).
+    "notify_sync_done": bool,
+    "sync_done_notified_at": Opt(DATE),
+    "check_in_reminders": bool,
+    "check_in_reminder_hour": int,
+    "check_in_notified_at": Opt(DATE),
 }
 DEVICE = {  # DeviceDTO
     "id": UUID,
@@ -123,6 +131,8 @@ ACTIVITY = {  # ActivityDTO
     "generic_name": Opt(bool),
     # What it's missing (#56), for the app's Home tab; read as optional, so older servers work.
     "missing": Opt([str]),
+    # Whether it has its full details, for "Get its full details from Strava" (its 0.23.0).
+    "details_fetched_at": Opt(DATE),
 }
 GEAR = {  # GearDTO
     "strava_id": str,
@@ -232,6 +242,7 @@ PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
     "shoes": Opt([{"id": str, "name": str, "current": bool}]),
     "presets": Opt([str]),
     "rename": Opt(bool),
+    "injury_ids": Opt([UUID]),  # a check-in reminder's (its 0.23.0)
 }
 # FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
 CLIENT_CONFIG = {  # ClientConfig: not in the app yet (its roadmap's server-driven switches)
@@ -487,6 +498,10 @@ async def test_logging_in_and_the_settings_screen(client, account):
         {"stretch_reminders": False},
         {"stretch_window_h": 5},
         {"notify_run_always": True},
+        # Its 0.23.0: a sync finishing, and the check-in reminder and its hour.
+        {"notify_sync_done": True},
+        {"check_in_reminders": True},
+        {"check_in_reminder_hour": 7},
     ):
         r = await client.patch(f"{API}/users/me/preferences", json=update, headers=headers)
         me = _decoded(r, USER)
@@ -535,6 +550,17 @@ async def test_logging_in_and_the_settings_screen(client, account):
 def _payload_version(tokens: dict) -> int | None:
     with sync_session() as s:
         return s.get(Device, uuid.UUID(tokens["device_id"])).push_payload_version
+
+
+@pytest.mark.no_database
+def test_every_documented_payload_decodes_as_the_app_reads_it():
+    """Every kind's example in docs/push-notifications.md (which tests/test_push_examples.py
+    checks is what's sent), the two of its 0.23.0 (a sync finishing, a check-in reminder's
+    `injury_ids`) included."""
+    examples = _examples()
+    assert {category for category, _ in examples} == {c.value for c in push.Category}
+    for (category, _), example in examples.items():
+        _check(example["terminator"], PUSH_PAYLOAD, category)
 
 
 def test_the_app_reads_the_servers_payload_version():
@@ -882,6 +908,32 @@ async def test_the_profile_tabs_gear(client, account, fake, queue):
     gear = await gear_by_id()
     assert (gear["g2"]["name"], gear["g2"]["distance_m"]) == ("Vaporfly 3 (old)", 420000.0)
     r = await client.post(f"{API}/gear/g999/refresh", headers=headers)
+    assert _decoded(r, ERROR, 404)["detail"]
+
+
+async def test_getting_an_activitys_full_details(client, account, fake, queue):
+    """The app's "Get its full details from Strava" on an activity without them (its 0.23.0,
+    terminator-iOS#43): `fetch-details` answers with the activity; on a 429 (Strava's limit
+    used up) the app queues a `details-job` instead."""
+    run = _add(account, 3, START, name="Morning Run")
+    headers = _bearer(await _log_in(client))
+    listed = _decoded(await client.get(f"{API}/activities", headers=headers), PAGE)
+    assert listed["items"][0]["details_fetched_at"] is None  # so the app offers the button
+
+    fake.detail_extra = {"calories": 640.0}
+    r = await client.post(f"{API}/activities/{run}/fetch-details", headers=headers)
+    fetched = _decoded(r, ACTIVITY)
+    assert fetched["id"] == str(run) and fetched["details_fetched_at"] is not None
+
+    def limited(activity_id: int, include_all_efforts: bool = False) -> None:
+        raise exc.RateLimitExceeded("Rate limit exceeded")
+
+    fake.get_activity = limited  # type: ignore[method-assign]
+    r = await client.post(f"{API}/activities/{run}/fetch-details", headers=headers)
+    assert _decoded(r, ERROR, 429)["detail"]
+    r = await client.post(f"{API}/activities/{run}/details-job", headers=headers)
+    assert _decoded(r, JOB, 202)["job_id"]
+    r = await client.post(f"{API}/activities/{uuid.uuid4()}/fetch-details", headers=headers)
     assert _decoded(r, ERROR, 404)["detail"]
 
 
