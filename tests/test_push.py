@@ -1370,8 +1370,10 @@ KINDS = ("run_shoes", "run_rename", "workout", "yoga")
 def test_every_kind_has_a_switch_and_a_time():
     sendable = set(push.Category) - {push.Category.test}
     assert set(push.KIND_SWITCHES) == set(push.KIND_SENT) == sendable
-    # The stretch reminder isn't a new activity's notification: it has its own job.
-    new_activitys = sendable - {push.Category.run_stretch}
+    # The stretch reminder, a sync finishing and check-in reminders aren't a new activity's
+    # notifications: each has its own job.
+    others = {push.Category.run_stretch, push.Category.sync_done, push.Category.injury_check_in}
+    new_activitys = sendable - others
     assert {c for cs in push.SPORT_CATEGORIES.values() for c in cs} == new_activitys
     for category in sendable:
         assert hasattr(User, push.KIND_SWITCHES[category])
@@ -1457,7 +1459,7 @@ async def test_kinds_on_the_settings_page(client, queue):
     await signup(client)
     page = (await client.get("/settings")).text
     assert 'name="notify_run_shoes" value="true" checked' in page
-    assert page.count("last sent never") == 4
+    assert page.count("last sent never") == 6  # four kinds, a sync, check-in reminders
     # Not linked with permission to edit on Strava: says why a run's shoes won't come.
     assert "offered only with permission to edit on Strava" in page
 
@@ -1473,7 +1475,7 @@ async def test_kinds_on_the_settings_page(client, queue):
         s.add(user)
         s.commit()
     page = (await client.get("/settings")).text
-    assert page.count("last sent never") == 3
+    assert page.count("last sent never") == 5
     # Shoes off: nothing to explain.
     assert "offered only with permission to edit on Strava" not in page
 

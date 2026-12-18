@@ -33,6 +33,16 @@ notifications go. With notifications on, a recent run also gets a reminder of it
 (`remind_stretch`, terminator.run.stretch), a while after it ends (`stretch_reminder_at`), sent
 only if there's still no stretch and the window hasn't passed.
 
+Two more kinds, each off until the user turns it on, and not tied to `notify_new_activities`:
+
+- a Strava sync the user started (Integrations' Sync, POST /strava/sync, linking Strava)
+  finishing (`notify_sync_done`, terminator.sync.done): how many new activities it found.
+  Never the nightly syncs or webhook events (each new activity has its own).
+- a daily reminder to check in on an injury (`check_in_reminders`, terminator.injury.check_in),
+  at the user's `check_in_reminder_hour` in the server's TIMEZONE, when they have a current
+  injury without a check-in that day. It never names an injury (health data): the payload
+  has only their ids.
+
 The payload says what to offer (`terminator` in it, PAYLOAD_VERSION); the app calls the usual
 endpoints with what was picked (docs/push-notifications.md). Names of the activity, shoes and
 presets go to Apple to reach the phone: that's on the privacy page.
@@ -41,21 +51,30 @@ presets go to Apple to reach the phone: that's on the privacy page.
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from functools import partial
 from typing import Any, Protocol
 
 import structlog
 from redis import Redis
-from sqlalchemy import ColumnElement, false, func, literal_column, update
+from sqlalchemy import ColumnElement, false, func, literal_column, or_, update
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core import time as server_time
-from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
+from app.core.config import get_settings
+from app.models import (
+    Device,
+    Injury,
+    InjuryCheckIn,
+    StravaAccount,
+    StravaActivity,
+    StravaGear,
+    User,
+)
 from app.models.device import SampleKind
 from app.models.strava import garmin_attribution, is_generic_name
 from app.models.user import NOTIFIED_AT_COLUMNS
@@ -73,6 +92,8 @@ YOGA_SPORTS = frozenset({"Yoga"})
 SHOES_MAX = 6  # a notification shows only a few actions
 PRESETS_MAX = 8
 THREAD = "terminator.activities"  # groups them in Notification Center
+SYNC_THREAD = "terminator.sync"
+INJURY_THREAD = "terminator.injuries"
 STRETCH_WORD = "stretch"  # in a workout's name or preset: it's a post-run stretch
 # The stretch reminder goes this long after the run ends, or halfway through a shorter window.
 STRETCH_REMIND_AFTER = timedelta(hours=1)
@@ -94,6 +115,8 @@ class Category(StrEnum):
     workout = "terminator.workout"
     yoga = "terminator.yoga"
     run_stretch = "terminator.run.stretch"  # the post-run stretch reminder: no actions
+    sync_done = "terminator.sync.done"  # a sync the user started finished: no actions
+    injury_check_in = "terminator.injury.check_in"  # a reminder to check in on an injury
     test = "terminator.test"
 
 
@@ -107,6 +130,8 @@ KIND_LABELS = {
     Category.workout: "A workout's preset",
     Category.yoga: "A yoga session's name",
     Category.run_stretch: "Stretch after a run",
+    Category.sync_done: "A Strava sync finishing",
+    Category.injury_check_in: "Checking in on an injury",
     Category.test: "Test notification",
 }
 
@@ -118,14 +143,18 @@ class Missing(StrEnum):
     stretch = "stretch"  # a run with no post-run stretch after it (`stretched`)
 
 
-# Each kind of notification's switch (a User column, on by default) and when one was last sent
-# (a User column, set when Apple takes one; samples don't count).
+# Each kind of notification's switch (a User column: a new activity's kinds and the stretch on
+# by default, with notify_new_activities; a sync finishing and check-in reminders off, on their
+# own) and when one was last sent (a User column, set when Apple takes one; samples don't
+# count). Those derived from Strava (NOTIFIED_AT_COLUMNS) are cleared when it's unlinked.
 KIND_SWITCHES = {
     Category.run_shoes: "notify_run_shoes",
     Category.run_rename: "notify_run_rename",
     Category.workout: "notify_workout",
     Category.yoga: "notify_yoga",
     Category.run_stretch: "stretch_reminders",  # also whether runs miss a stretch at all
+    Category.sync_done: "notify_sync_done",
+    Category.injury_check_in: "check_in_reminders",
 }
 KIND_SENT = dict(
     zip(
@@ -135,11 +164,12 @@ KIND_SENT = dict(
             Category.workout,
             Category.yoga,
             Category.run_stretch,
+            Category.sync_done,
         ),
         NOTIFIED_AT_COLUMNS,
         strict=True,
     )
-)
+) | {Category.injury_check_in: "check_in_notified_at"}
 SPORT_CATEGORIES = {
     Sport.run: (Category.run_shoes, Category.run_rename),
     Sport.workout: (Category.workout,),
@@ -366,6 +396,13 @@ BODIES = {
     Category.workout: "Which workout was it?",
     Category.yoga: "Give it a name?",
     Category.run_stretch: "Time for your post-run stretch.",
+    Category.sync_done: "New activities: {count}.",  # how many the sync found
+    Category.injury_check_in: "How are you feeling today?",
+}
+# The titles of the kinds that aren't about one activity (those have its name).
+TITLES = {
+    Category.sync_done: "Strava sync done",
+    Category.injury_check_in: "Injury check-in",
 }
 
 
@@ -750,6 +787,202 @@ def _stretch_payload(activity: StravaActivity, gaps: list[Missing]) -> dict[str,
             "missing": [m.value for m in gaps],
         },
     }
+
+
+# --- A sync finishing, and check-in reminders -------------------------------------------
+
+
+def _alert_only(category: Category, thread: str, body: str, ours: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "aps": {
+            "alert": {"title": TITLES[category], "body": body},
+            "category": category.value,
+            "sound": "default",
+            "thread-id": thread,
+        },
+        "terminator": {"v": PAYLOAD_VERSION, **ours},
+    }
+
+
+def sync_done_payload(full: bool, new: int) -> dict[str, Any]:
+    body = BODIES[Category.sync_done].format(count=new)
+    ours = {"event": "sync.done", "full": full, "new_activities": new}
+    return _alert_only(Category.sync_done, SYNC_THREAD, body, ours)
+
+
+def check_in_payload(injury_ids: list[uuid.UUID], day: date) -> dict[str, Any]:
+    ours = {
+        "event": "injury.check_in",
+        "day": day.isoformat(),
+        "injury_ids": [str(i) for i in injury_ids],
+    }
+    body = BODIES[Category.injury_check_in]
+    return _alert_only(Category.injury_check_in, INJURY_THREAD, body, ours)
+
+
+def _reachable(session: Session, user_id: uuid.UUID) -> list[Device] | str:
+    """The user's devices to send to, or why there are none: `no_device`, or `old_app` (every
+    phone's app reads only an older payload)."""
+    found = _devices(session, user_id)
+    if not found:
+        return "no_device"
+    found = [d for d in found if reads_payload(d)]
+    return found or "old_app"
+
+
+def notify_sync_done(
+    session: Session, redis: Redis, user_id: uuid.UUID, full: bool, new: int
+) -> str:
+    """The sync-done job's work: a sync the user started finished, having found `new` new
+    activities. Returns the result counted for it: `off` (APNs, the superusers' switch or
+    `notify_sync_done`), `inactive`, `gone` (Strava unlinked meanwhile), `no_device`,
+    `old_app`, or how sending went."""
+    if not enabled(session):
+        return "off"
+    user = session.get(User, user_id)
+    if user is None or not user.is_active:
+        return "inactive"
+    if not wants(user, Category.sync_done):
+        return "off"
+    account = session.exec(select(StravaAccount).where(StravaAccount.user_id == user.id)).first()
+    if account is None:
+        return "gone"
+    devices = _reachable(session, user.id)
+    if isinstance(devices, str):
+        return devices
+    built = [Notification(Category.sync_done, [], sync_done_payload(full, new), "sync-done")]
+    return _send_each(
+        session, redis, user.id, devices, built, "push.sync_done_sent", note_for=account.id
+    )
+
+
+def _day_start(day: date) -> datetime:
+    """The start of `day` in the server's TIMEZONE."""
+    return datetime.combine(day, time.min, tzinfo=get_settings().timezone)
+
+
+def unchecked_injuries(session: Session, user_id: uuid.UUID, day: date) -> list[uuid.UUID]:
+    """The user's current injuries (started by `day`, not ended) without a check-in on `day`,
+    oldest first: what a check-in reminder is about."""
+    checked = (
+        select(InjuryCheckIn.id)
+        .where(col(InjuryCheckIn.injury_id) == col(Injury.id), col(InjuryCheckIn.checked_on) == day)
+        .exists()
+    )
+    return list(
+        session.exec(
+            select(Injury.id)
+            .where(
+                col(Injury.user_id) == user_id,
+                col(Injury.ended_on).is_(None),
+                col(Injury.started_on) <= day,
+                ~checked,
+            )
+            .order_by(col(Injury.started_on), col(Injury.id))
+        )
+    )
+
+
+def check_in_due(session: Session, day: date, hour: int) -> list[uuid.UUID]:
+    """Users a check-in reminder is due for at `hour` on `day` (the server's TIMEZONE): active,
+    reminders on, their hour come, none sent yet that day, a current injury without a check-in
+    that day, and a phone with a push token. (Each job checks again when it runs.)"""
+    unchecked = (
+        select(Injury.id)
+        .where(
+            col(Injury.user_id) == col(User.id),
+            col(Injury.ended_on).is_(None),
+            col(Injury.started_on) <= day,
+            ~select(InjuryCheckIn.id)
+            .where(
+                col(InjuryCheckIn.injury_id) == col(Injury.id),
+                col(InjuryCheckIn.checked_on) == day,
+            )
+            .exists(),
+        )
+        .exists()
+    )
+    phone = (
+        select(Device.id)
+        .where(col(Device.user_id) == col(User.id), col(Device.push_token).is_not(None))
+        .exists()
+    )
+    start = _day_start(day)
+    return list(
+        session.exec(
+            select(User.id)
+            .where(
+                col(User.is_active),
+                col(User.check_in_reminders),
+                col(User.check_in_reminder_hour) <= hour,
+                or_(
+                    col(User.check_in_notified_at).is_(None), col(User.check_in_notified_at) < start
+                ),
+                unchecked,
+                phone,
+            )
+            .order_by(col(User.id))
+        )
+    )
+
+
+def remind_check_in(
+    session: Session,
+    redis: Redis,
+    user_id: uuid.UUID,
+    day: date,
+    now: datetime | None = None,
+    *,
+    retrying: bool = False,
+) -> str:
+    """The check-in reminder job's work, for `day` (the server's TIMEZONE). Returns the result
+    counted for it: `off` (APNs, the superusers' switch or `check_in_reminders`), `inactive`,
+    `too_late` (the day is over: a retry past midnight), `already_sent` (one went that day),
+    `checked_in` (no current injury without a check-in that day), `no_device`, `old_app`, or
+    how sending went.
+
+    `retrying`: this job's own retry, after a phone couldn't be reached. One phone may have
+    taken it already (noting it sent), so it's sent again to every phone (replacing it there:
+    the same collapse id) rather than counted `already_sent`, which is only for another job
+    the same day (the day's claim in Redis lost)."""
+    if not enabled(session):
+        return "off"
+    user = session.get(User, user_id)
+    if user is None or not user.is_active:
+        return "inactive"
+    if not wants(user, Category.injury_check_in):
+        return "off"
+    local = (now or server_time.now()).astimezone(get_settings().timezone)
+    if local.date() != day:
+        return "too_late"
+    sent = user.check_in_notified_at
+    if not retrying and sent is not None and sent >= _day_start(day):
+        return "already_sent"
+    injuries = unchecked_injuries(session, user.id, day)
+    if not injuries:
+        return "checked_in"
+    devices = _reachable(session, user.id)
+    if isinstance(devices, str):
+        return devices
+
+    def noted() -> None:
+        session.exec(
+            update(User)
+            .where(col(User.id) == user.id)
+            .values(check_in_notified_at=server_time.now())
+        )
+        session.commit()
+
+    payload = check_in_payload(injuries, day)
+    result = deliver(session, redis, devices, payload, "check-in", noted)
+    log.info(
+        "push.check_in_sent",
+        user_id=str(user.id),
+        injuries=len(injuries),
+        devices=len(devices),
+        result=result,
+    )
+    return result
 
 
 def _send_each(

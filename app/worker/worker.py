@@ -71,8 +71,9 @@ class TerminatorWorker(Worker):
     def run_maintenance_tasks(self) -> None:
         """RQ's maintenance, then the nightly syncs (if STRAVA_NIGHTLY_SYNCS is on and the
         Strava webhook off, see jobs.maybe_start_nightly_syncs) and the full details trickle (see
-        followups.maybe_start_trickle) if they're due, and clearing deletion records over 30
-        days old (changes.purge, hourly). A failure in one must not stop maintenance, or the
+        followups.maybe_start_trickle) if they're due, the hour's injury check-in reminders
+        (followups.maybe_start_check_in_reminders), and clearing deletion records over 30 days
+        old (changes.purge, hourly). A failure in one must not stop maintenance, or the
         others."""
         super().run_maintenance_tasks()  # type: ignore[no-untyped-call]
         # Imported here: the worker module stays light to import.
@@ -86,6 +87,10 @@ class TerminatorWorker(Worker):
             followups.maybe_start_trickle(self.queues[0])
         except Exception:
             self.log.exception("Worker %s: starting the full details trickle failed", self.name)
+        try:
+            followups.maybe_start_check_in_reminders(self.queues[0])
+        except Exception:
+            self.log.exception("Worker %s: starting check-in reminders failed", self.name)
         try:
             from app.core.db import sync_session
             from app.services import changes

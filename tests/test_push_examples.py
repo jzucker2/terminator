@@ -18,7 +18,7 @@ import pytest
 
 from app.core.db import sync_session
 from app.core.security import encrypt
-from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
+from app.models import Device, Injury, StravaAccount, StravaActivity, StravaGear, User
 from app.services import push
 from app.worker import followups
 from tests.test_activities import _user_id
@@ -30,6 +30,11 @@ DOCS = Path(__file__).resolve().parent.parent / "docs" / "push-notifications.md"
 RUN_ID = uuid.UUID("6f0c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f")
 WORKOUT_ID = uuid.UUID("2b7e4f1a-3c5d-4e6f-8a9b-0c1d2e3f4a5b")
 YOGA_ID = uuid.UUID("9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a")
+# The check-in reminder's two current injuries, oldest first.
+INJURY_IDS = (
+    uuid.UUID("4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"),
+    uuid.UUID("7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b"),
+)
 
 
 def _kind(payload: dict) -> tuple[str, bool]:
@@ -66,6 +71,8 @@ def test_the_wording_table_is_what_the_server_says():
             assert (title, body) == (hello["title"], hello["body"])
         else:
             assert body == push.BODIES[category], category
+        if category in push.TITLES:  # not about one activity: a title of its own
+            assert title == push.TITLES[category], category
     assert '"Sample: "' in section and push.SAMPLE_TITLE == "Sample: "
 
 
@@ -86,6 +93,16 @@ def _the_activities() -> uuid.UUID:
         user = s.get(User, user_id)
         user.notify_new_activities = True
         assert user.stretch_reminders  # on by default
+        user.notify_sync_done = user.check_in_reminders = True
+        for injury_id, days in zip(INJURY_IDS, (30, 4), strict=True):
+            s.add(
+                Injury(
+                    id=injury_id,
+                    user_id=user_id,
+                    name="Sprained ankle",
+                    started_on=NOW.date() - timedelta(days=days),
+                )
+            )
         s.add(user)
         s.add(
             StravaAccount(
@@ -163,6 +180,8 @@ async def test_the_documented_payloads_are_what_is_sent(auth_headers, fake_apns,
     user_id = str(_user_id())
     assert followups.send_test_push(user_id, str(device_id), "yoga") == "sent"  # a sample
     assert followups.send_test_push(user_id, str(device_id)) == "sent"
+    assert followups.send_sync_done(user_id, True, 12) == "sent"  # a full sync, 12 new
+    assert followups.send_check_in_reminder(user_id, NOW.date().isoformat()) == "sent"
     sent = fake_apns.bodies()
     assert {_kind(p): p for p in sent} == _examples()
     assert len(sent) == len(_examples())

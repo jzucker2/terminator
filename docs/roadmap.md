@@ -12,6 +12,15 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
+- [ ] **A sync finishing, and check-in reminders** (0.68.0): register the two categories
+  (`terminator.sync.done`, `terminator.injury.check_in`), open the injuries a reminder names
+  (`injury_ids`) on a tap, and their switches and hour in Settings, with their examples from
+  [Push notifications](push-notifications.md#the-payload) in its tests.
+- [ ] **Getting an activity's full details from the app**: a button on an activity without
+  them (no `details_fetched_at`) calling `POST /activities/{id}/fetch-details` (one Strava call,
+  returns the activity), and on `429` (Strava's limit used up) queueing
+  `POST /activities/{id}/details-job` instead, as the web app's button does
+  ([Full details](full-details.md)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -71,7 +80,6 @@ Server work that features on the app's roadmap wait for.
 
 ### Notifications
 
-- [ ] **More notifications**: a sync finishing, an injury check-in reminder.
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
 
@@ -122,6 +130,15 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **More notifications** (0.68.0): a Strava sync the user started finishing (the Sync
+  button, `POST /strava/sync`, linking Strava; never the nightly syncs), with how many new
+  activities it found, and a daily injury check-in reminder at the hour the user picks, while a
+  current injury has no check-in that day, never naming it. Each has its own switch, off by
+  default, apart from new activities' ([A sync finishing, and check-in
+  reminders](push-notifications.md#a-sync-finishing-and-check-in-reminders)).
+- [x] **Adding a webhook or an API key no longer blocks a phone logging in** (0.68.0): both
+  locked the user's row `FOR UPDATE`, which a device login waits on; they now take
+  `locks.hold_user` (`FOR NO KEY UPDATE`), as a password change does.
 - [x] **The iOS app caught up again** (0.67.0; the app's 0.18.0 to 0.21.0,
   [terminator-iOS#34](https://github.com/jzucker2/terminator-iOS/pull/34),
   [#36](https://github.com/jzucker2/terminator-iOS/pull/36),

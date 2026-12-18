@@ -103,10 +103,13 @@ Each user turns them on for themselves, in Settings › Notifications or with
 | `notify_always` | `false` (the default): only when something is missing (below). `true`: for every one |
 | `notify_run_always` | The same for runs only: `true` sends a run's notifications for every run, even with nothing missing, while workouts and yoga still get theirs only when something is missing. Off by default; with `notify_always` on it changes nothing |
 | `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga` | Each kind of notification (below) on its own: a run's shoes, a run's name, a workout's preset, a yoga session's name. All on by default, so `notify_new_activities` alone sends every kind |
+| `notify_sync_done` | A notification when a Strava sync you started finishes ([below](#a-sync-finishing-and-check-in-reminders)). Off by default, and not tied to `notify_new_activities` |
+| `check_in_reminders`, `check_in_reminder_hour` | A daily reminder to check in on a current injury, at that hour (0 to 23, in the server's `TIMEZONE`; 19 until changed) ([below](#a-sync-finishing-and-check-in-reminders)). Off by default, and not tied to `notify_new_activities` |
 
 `GET /users/me` also says when one of each kind was last sent (`run_shoes_notified_at`,
-`run_rename_notified_at`, `workout_notified_at`, `yoga_notified_at`: when Apple took it for at
-least one of your phones; `null` until one is). Samples don't count. Settings › Notifications
+`run_rename_notified_at`, `workout_notified_at`, `yoga_notified_at`, `sync_done_notified_at`,
+`check_in_notified_at`: when Apple took it for at least one of your phones; `null` until one
+is). Samples don't count. Settings › Notifications
 shows each kind's switch with that time beside it, and says so when a run's shoes can't be
 offered because Strava's edit permission is missing.
 
@@ -151,6 +154,23 @@ Strava puts its default on every new activity by itself. Change the default on S
 retire the old pair there), or set a default of your own here on the Gear page, which is
 also counted as missing shoes. A pair you no longer use stays in the list of shoes offered
 until Strava marks it retired or you mark it not active on the Gear page.
+
+## A sync finishing, and check-in reminders
+
+Two kinds aren't about a new activity. Each is off until you turn it on, by itself: neither
+needs `notify_new_activities`, and that switch doesn't turn them on.
+
+| Notification | Sent when | Says |
+| --- | --- | --- |
+| A Strava sync finishing (`terminator.sync.done`) | A sync you started finishes: the Sync button on Integrations, `POST /strava/sync`, or linking Strava (its first sync, of everything). Never the nightly syncs, nor new activities from Strava's webhook (each has its own notification) | How many new activities it found, and whether it was a full sync |
+| Checking in on an injury (`terminator.injury.check_in`) | Once a day, at your `check_in_reminder_hour` (the server's `TIMEZONE`), when you have a current injury (started, not ended) without a check-in that day | That there's an injury to check in on, never which: its payload has the injuries' ids only, so no health details go through Apple |
+
+A sync that fails, or that's still retrying, sends nothing; one you start while another is
+already running (a nightly one, say) isn't queued, so nothing tells you when that one ends. The
+check-in reminder is looked for once an hour by the worker's maintenance: if no worker was
+running at your hour, it goes at the first look after, the same day. Once you've checked in on
+each current injury that day, it isn't sent. Neither has actions; a tap opens the app (the
+check-in reminder's `injury_ids` say which injuries to offer).
 
 ## For the phone app
 
@@ -242,17 +262,21 @@ A client uses these words as they are: the iOS app takes them from here (and fro
 own for them. A change to them is made here first, then in the app. A test checks this table against
 the code.
 
-| Kind (`aps.category`) | Name (`GET /labels`; Settings for the four with a switch there) | Title | Body |
+| Kind (`aps.category`) | Name (`GET /labels`; Settings, beside each one's switch) | Title | Body |
 | --- | --- | --- | --- |
 | `terminator.run.shoes` | A run's shoes | The run's name | Which shoes did you wear? |
 | `terminator.run.rename` | A run's name | The run's name | Give it a name? |
 | `terminator.workout` | A workout's preset | The workout's name | Which workout was it? |
 | `terminator.yoga` | A yoga session's name | The session's name | Give it a name? |
 | `terminator.run.stretch` | Stretch after a run | The run's name | Time for your post-run stretch. |
+| `terminator.sync.done` | A Strava sync finishing | Strava sync done | New activities: {count}. |
+| `terminator.injury.check_in` | Checking in on an injury | Injury check-in | How are you feeling today? |
 | `terminator.test` | Test notification | Notifications work | This phone gets them. |
 
 - The title is the activity's name as the user sees it (its name here if it was renamed here
   only), or "New activity" without one ("Your run" for the stretch reminder).
+- `{count}` is how many new activities the sync found (`new_activities` in the payload, `0`
+  when none).
 - A [sample](#samples)'s title starts with "Sample: ".
 - An activity recorded on a Garmin device has a subtitle, "Garmin" and the device's model
   ("Garmin Forerunner 265"), which Garmin requires wherever its data is shown.
@@ -435,6 +459,58 @@ A [sample](#samples) is a real activity's notification (here the yoga session's 
 }
 ```
 
+#### A sync finishing
+
+A full sync you started (here linking Strava) that found 12 new activities. No activity, no
+actions:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Strava sync done",
+      "body": "New activities: 12."
+    },
+    "category": "terminator.sync.done",
+    "sound": "default",
+    "thread-id": "terminator.sync"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "sync.done",
+    "full": true,
+    "new_activities": 12
+  }
+}
+```
+
+#### A check-in reminder
+
+Two current injuries without a check-in on 7 December, oldest first. Their names aren't in it:
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "Injury check-in",
+      "body": "How are you feeling today?"
+    },
+    "category": "terminator.injury.check_in",
+    "sound": "default",
+    "thread-id": "terminator.injuries"
+  },
+  "terminator": {
+    "v": 2,
+    "event": "injury.check_in",
+    "day": "2026-12-07",
+    "injury_ids": [
+      "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b"
+    ]
+  }
+}
+```
+
 #### A test notification
 
 A [test notification](#the-switch-and-test-notifications) is about no activity, has no
@@ -460,8 +536,9 @@ actions and no thread:
 #### What's in them
 
 - `aps.category` is `terminator.run.shoes`, `terminator.run.rename`, `terminator.workout`,
-  `terminator.yoga`, `terminator.run.stretch` or `terminator.test`. Each has one kind of
-  action, except the stretch reminder and the test, which have none.
+  `terminator.yoga`, `terminator.run.stretch`, `terminator.sync.done`,
+  `terminator.injury.check_in` or `terminator.test`. Each has one kind of action, except the
+  stretch reminder, a sync finishing, the check-in reminder and the test, which have none.
 - `subtitle` is there only for activities recorded on a Garmin device: Garmin requires that
   attribution wherever its data is shown.
 - `terminator.v` is the payload's version. It goes up only for changes that could break the
@@ -470,7 +547,10 @@ actions and no thread:
   into `terminator.run.shoes` and `terminator.run.rename`.
 - `sample: true` is there only on a [sample](#samples): the app can say so, or ignore it.
 - `event` is `activity.created` for a new activity's notifications, `activity.stretch` for a
-  run's [stretch reminder](post-run-stretch.md#the-reminder) and `test` for a test.
+  run's [stretch reminder](post-run-stretch.md#the-reminder), `sync.done` for a sync finishing
+  (with `full` and `new_activities`), `injury.check_in` for a check-in reminder (with `day`,
+  the server's date it's for, and `injury_ids`, the current injuries without a check-in that
+  day, oldest first) and `test` for a test.
 - `missing` lists everything missing from the activity (`shoes`, `name`, `preset`, `stretch`),
   not only what this notification offers. It's empty when the user asked for every activity
   and nothing was.
@@ -483,7 +563,8 @@ actions and no thread:
 - Each notification has a collapse id, so a resend replaces the earlier one rather than adding
   another: the activity's id for a workout or yoga, and the activity's id followed by `:shoes`
   or `:rename` for a run's two (`:stretch` for its stretch reminder), so neither replaces the
-  other. Both of a run's share the
+  other; `sync-done` for a sync finishing and `check-in` for a check-in reminder, so a new one
+  replaces the last. Both of a run's share the
   `thread-id`, so they're grouped together. Each expires after a day if the phone can't be
   reached.
 
@@ -526,6 +607,12 @@ at once across all users. One the user asked for again ([above](#sending-an-acti
 is a job of its own (`push-again-<activity id>`), under the same limit and retries, so a new
 activity's job still waiting for its details doesn't hold it up.
 
+A sync finishing is a job of its own, one per sync (`push-sync-done-<sync job id>`), queued by
+the sync once it completes, with the new activities every attempt of the sync stored (kept in
+Redis as it goes, since a retry finds an earlier attempt's activities stored already); a check-in reminder is one per user and day (`push-check-in-<user id>-<day>`),
+queued by that hour's look (`queue_check_in_reminders`, from the worker's maintenance, once an
+hour), at most once a day each. Both are under the same limit and retries.
+
 | What happens | Result | What then |
 | --- | --- | --- |
 | Apple took it (either of a run's two) on at least one device | `sent` | Done |
@@ -536,6 +623,8 @@ activity's job still waiting for its details doesn't hold it up.
 | Every phone's app reads only an older payload version ([Payload versions per phone](#payload-versions-per-phone)) | `old_app` | Done: nothing is sent until the app is updated |
 | Nothing to send | `nothing_missing`, `not_eligible`, `no_device`, `off`, `inactive`, `gone` | Done |
 | A [sample](#samples) whose activity is gone by the time its job runs | `no_activity` | Done |
+| A sync finishing, with Strava unlinked by the time its job runs | `gone` | Done |
+| A check-in reminder no longer needed when its job runs: each current injury has a check-in that day, another job sent one that day already (only if Redis lost the day's claim: the job's own retry, after a phone couldn't be reached, sends to every phone again, replacing it where it arrived), or the day is over (a retry past midnight) | `checked_in`, `already_sent`, `too_late` | Done |
 
 Requests are signed in with a provider token made from the key. Apple wants it renewed no more
 often than every 20 minutes and no less than every 60, so there's one for every 40 minutes of
@@ -549,12 +638,17 @@ later try works.
 
 To reach the phone, a notification carries the activity's name and sport type, and your shoes'
 or presets' names, through Apple's push service. Nothing else about the activity is in it (no
-location, no times, no numbers). It goes only to your own devices, and only once you turn
-notifications on. The [privacy page](privacy.md) says so.
+location, no times, no numbers). A sync finishing carries only how many new activities it
+found; a check-in reminder, only that there's an injury to check in on and the injuries' ids,
+never their names or anything you wrote about them. It goes only to your own devices, and only
+once you turn notifications on. The [privacy page](privacy.md) says so.
 
 ## Metrics
 
 `terminator_push_notifications_total{result}` counts each run, with the results above plus
 `error` (tests and samples add `no_activity`); `terminator_stretch_reminders_total{result}`
 counts the [stretch reminders](post-run-stretch.md#when-something-fails);
+`terminator_sync_done_notifications_total{result}` and
+`terminator_check_in_reminders_total{result}` count a sync finishing and the check-in
+reminders ([above](#a-sync-finishing-and-check-in-reminders)), with their results above;
 `terminator_apns_checks_total{result}` counts the checks of the key from Admin. See [Metrics](metrics.md) and [Prometheus](prometheus/index.md).

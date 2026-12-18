@@ -90,6 +90,21 @@ STRETCH_REMINDERS = Counter(
     "APNs couldn't be reached, retried); retries count again",
     ("result",),
 )
+SYNC_DONE_NOTIFICATIONS = Counter(
+    "sync_done_notifications",
+    "Notifications that a Strava sync the user started finished, job runs by result (gone: "
+    "Strava unlinked meanwhile; auth_failed: Apple refused the APNs key; unavailable: APNs "
+    "couldn't be reached, retried); retries count again",
+    ("result",),
+)
+CHECK_IN_REMINDERS = Counter(
+    "check_in_reminders",
+    "Injury check-in reminder job runs, by result (checked_in: no current injury without a "
+    "check-in that day by then; already_sent: another job sent one that day; too_late: the day "
+    "was over; auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, "
+    "retried); retries count again",
+    ("result",),
+)
 APNS_CHECKS = Counter(
     "apns_checks",
     "Checks that Apple takes the APNs key (Admin > Push notifications), by result (accepted, "
@@ -164,6 +179,8 @@ COUNTERS = (
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
     STRETCH_REMINDERS,
+    SYNC_DONE_NOTIFICATIONS,
+    CHECK_IN_REMINDERS,
     APNS_CHECKS,
     DETAILS_QUEUED,
     DETAILS_NO_SLOT,
@@ -262,6 +279,34 @@ FOLLOWUP_RESULTS["stretch"] = (
     "unavailable",
     "error",
 )
+FOLLOWUP_RESULTS["sync_done"] = (
+    "sent",
+    "no_device",
+    "old_app",
+    "off",
+    "inactive",
+    "gone",
+    "unregistered",
+    "refused",
+    "auth_failed",
+    "unavailable",
+    "error",
+)
+FOLLOWUP_RESULTS["check_in"] = (
+    "sent",
+    "checked_in",
+    "already_sent",
+    "too_late",
+    "no_device",
+    "old_app",
+    "off",
+    "inactive",
+    "unregistered",
+    "refused",
+    "auth_failed",
+    "unavailable",
+    "error",
+)
 FOLLOWUP_RESULTS["apns_check"] = (
     "accepted",
     "auth_failed",
@@ -280,6 +325,8 @@ FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "push": (PUSH_NOTIFICATIONS, {}),
     "push_test": (PUSH_NOTIFICATIONS, {}),
     "stretch": (STRETCH_REMINDERS, {}),
+    "sync_done": (SYNC_DONE_NOTIFICATIONS, {}),
+    "check_in": (CHECK_IN_REMINDERS, {}),
     "apns_check": (APNS_CHECKS, {}),
 }
 
@@ -310,6 +357,8 @@ KNOWN: dict[str, list[dict[str, str]]] = {
         WEBHOOK_DELIVERIES,
         PUSH_NOTIFICATIONS,
         STRETCH_REMINDERS,
+        SYNC_DONE_NOTIFICATIONS,
+        CHECK_IN_REMINDERS,
         APNS_CHECKS,
     )
 } | {

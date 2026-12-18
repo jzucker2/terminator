@@ -55,7 +55,7 @@ from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User
 from app.models.conditions import AirQualityPublic, WeatherPublic
 from app.models.strava import ActivityPublic
 from app.models.webhook import WebhookPublic
-from app.services import server_settings
+from app.services import locks, server_settings
 
 log = structlog.get_logger(__name__)
 
@@ -230,7 +230,7 @@ async def create(
     checked = await run_in_threadpool(target, url)  # DNS: off the event loop, before any lock
     # Count and add holding the user's row, so adds at the same moment go one at a time and
     # can't each see room under the cap. The commit below releases it.
-    await session.exec(select(User.id).where(col(User.id) == user_id).with_for_update())
+    await locks.hold_user(session, user_id)  # never FOR UPDATE: a phone logging in waits on it
     # A copy of this request sent at the same moment may have added it while this one waited
     # for the lock: a retry gets that one, never a second (or a refusal at the cap).
     if found := await _by_client_id(session, user_id, client_id):

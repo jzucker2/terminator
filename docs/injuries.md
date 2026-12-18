@@ -25,6 +25,16 @@ the same, worse) and a **note**. A check-in can't be after today or before the i
 started; one after it's over is fine (a follow-up). Check in as often as you like, more than
 once a day too; delete one you got wrong.
 
+### A daily reminder
+
+With **check-in reminders** on (Settings › Notifications, or `check_in_reminders` with
+`PATCH /users/me/preferences`; off by default), the phone app gets a notification once a day
+at the hour you pick (`check_in_reminder_hour`, 7 pm until changed, in the server's time zone)
+when you have a current injury without a check-in that day. Once you've checked in on each, it
+isn't sent that day. It never names the injury: only that there's one to check in on goes
+through Apple's push service, with the injuries' ids for the app
+([Push notifications](push-notifications.md#a-sync-finishing-and-check-in-reminders)).
+
 ## The course
 
 An injury's page shows its **course**: each day with a check-in or an activity, newest first,
