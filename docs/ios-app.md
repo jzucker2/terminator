@@ -137,6 +137,11 @@ for another server, a version it doesn't know (`v`), or a page it has no screen 
 nothing. A link holds ids and the server's address only, never a token. Safari asks "Open in
 Terminator?" before opening one.
 
+The address is the one the browser used, which the app can't tell from another address of the
+same server: a server reached at two (a public domain, and its address on a home network) gives
+links that open nothing in an app logged in at the other one. Opening the web app at the
+address the app logged in to (its Settings › Account › Server) avoids it.
+
 `tests/app_link_cases.json` writes the format down case by case: links the server makes, with
 the screen each opens, and links that open nothing, with why. `tests/test_app_links.py` checks
 the server against it, and the app copies it into its tests, as it does
