@@ -12,6 +12,12 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
+- [ ] **Measurement changes coloured by goal** (0.71.0): read `measurement_goals`
+  (`GET /users/me`) and each kind's `keep_within` (`GET /apple-health/kinds`), colour the
+  change beside each measurement by [the rule](apple-health.md#goals) (toward it green, away
+  red, never by colour alone), and let Settings pick each kind's goal.
+- [ ] **"Get everything from Strava again", for admins** (0.71.0): show the button only when
+  `GET /users/me`'s `is_superuser` is true, and read a `403` as "only the server's admins can".
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -113,6 +119,18 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A goal per measurement kind** (0.71.0,
+  [#95](https://github.com/jzucker2/terminator/issues/95)): `lose`, `gain` or `keep` for each
+  kind, in Settings › Measurement goals and `measurement_goals` in `PATCH /users/me/preferences`
+  (merged; `null` removes one). Measurements shows each measurement's change since the one
+  before, coloured toward or away from the goal and said in words; `keep` counts a change within
+  the kind's `keep_within` (in `GET /apple-health/kinds`) as kept
+  ([Goals](apple-health.md#goals)).
+- [x] **A full Strava sync is the server's admins' only** (0.71.0,
+  [#96](https://github.com/jzucker2/terminator/issues/96)): `POST /strava/sync?full=true` is a
+  `403` for anyone else, and the Integrations page's "Full sync" box shows only to superusers;
+  a first sync after linking, and finishing one that stopped partway, stay full for everyone.
+  `GET /users/me` has `is_superuser`, so the phone app knows whether to offer it.
 - [x] **The iOS app caught up with 0.69.0** (0.70.0; the app's 0.22.0 to 0.24.0,
   [terminator-iOS#39](https://github.com/jzucker2/terminator-iOS/pull/39),
   [#43](https://github.com/jzucker2/terminator-iOS/pull/43) and

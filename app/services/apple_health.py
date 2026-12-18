@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 
-from sqlalchemy import delete, func
+from sqlalchemy import and_, delete, func, or_
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -45,6 +45,7 @@ from app.models.apple_health import (
     HealthUploadResult,
     KindPublic,
     MeasurementCreate,
+    MeasurementGoal,
     MeasurementKind,
     MeasurementPublic,
     SampleIn,
@@ -75,6 +76,7 @@ def kinds() -> list[KindPublic]:
             units=list(UNITS[info.quantity]),
             low=info.low,
             high=info.high,
+            keep_within=info.keep_within,
         )
         for kind, info in KINDS.items()
     ]
@@ -359,7 +361,12 @@ async def latest(
         .where(AppleHealthMeasurement.user_id == user_id)
         .where(col(AppleHealthMeasurement.kind).in_([k.value for k in KINDS]))
         .ext(distinct_on(col(AppleHealthMeasurement.kind)))
-        .order_by(col(AppleHealthMeasurement.kind), col(AppleHealthMeasurement.measured_at).desc())
+        # Ties in the lists' order (list_measurements), so Latest is the one listed first.
+        .order_by(
+            col(AppleHealthMeasurement.kind),
+            col(AppleHealthMeasurement.measured_at).desc(),
+            col(AppleHealthMeasurement.id),
+        )
     )
     found = {MeasurementKind(row.kind): public(row) for row in rows}
     return {kind: found[kind] for kind in KINDS if kind in found}
@@ -380,6 +387,85 @@ async def series(
     if since is not None:
         query = query.where(col(AppleHealthMeasurement.measured_at) >= since)
     return [(when, value) for when, value in await session.exec(query)][::-1]
+
+
+# --- Changes and goals --------------------------------------------------------------------
+# A measurement's change since the one before of its kind, judged against the user's goal for
+# the kind (users.measurement_goals). The phone app applies the same rule (docs/apple-health.md,
+# "Goals"), with each kind's keep_within from GET /apple-health/kinds.
+
+TOWARD = "toward"  # the way the goal wants (or, for `keep`, within keep_within)
+AWAY = "away"
+# Floating point: a change this close to a limit counts as at it.
+_EPSILON = 1e-9
+
+
+def verdict(kind: MeasurementKind, goal: str | None, change: float) -> str | None:
+    """Whether a change (this measurement less the one before, in the stored unit) is toward
+    the goal or away from it. None without a goal, or for `lose` and `gain` when nothing
+    changed. For `keep`, a change no bigger than the kind's keep_within is toward it."""
+    if not goal:
+        return None
+    if goal == MeasurementGoal.keep:
+        return TOWARD if abs(change) <= KINDS[kind].keep_within + _EPSILON else AWAY
+    if abs(change) <= _EPSILON:
+        return None
+    return TOWARD if (change < 0) == (goal == MeasurementGoal.lose) else AWAY
+
+
+@dataclass(frozen=True)
+class Change:
+    amount: float  # this one less the one before, in the stored unit
+    percent: float | None  # the amount as a percentage of the one before (None if it was 0)
+    verdict: str | None  # TOWARD, AWAY or None (see verdict)
+
+
+def change(kind: MeasurementKind, value: float, before: float, goal: str | None) -> Change:
+    amount = value - before
+    percent = amount / before * 100 if before else None
+    return Change(amount, percent, verdict(kind, goal, amount))
+
+
+async def value_before(
+    session: AsyncSession, user_id: uuid.UUID, kind: MeasurementKind, m: MeasurementPublic
+) -> float | None:
+    """The value of the user's measurement of `kind` just before `m`, if any: the next one in
+    the lists' order (newest first, then by id), so one measured at the same time counts."""
+    when = col(AppleHealthMeasurement.measured_at)
+    found = await session.exec(
+        select(AppleHealthMeasurement.value)
+        .where(AppleHealthMeasurement.user_id == user_id)
+        .where(AppleHealthMeasurement.kind == kind.value)
+        .where(
+            or_(
+                when < m.measured_at,
+                and_(when == m.measured_at, col(AppleHealthMeasurement.id) > m.id),
+            )
+        )
+        .order_by(when.desc(), col(AppleHealthMeasurement.id))
+        .limit(1)
+    )
+    return found.first()
+
+
+async def changes(
+    session: AsyncSession,
+    user: User,
+    kind: MeasurementKind,
+    newest_first: Sequence[MeasurementPublic],
+) -> list[Change | None]:
+    """Each measurement's change since the one before it (the next in the list, or for the
+    last, the one before it in the database), judged by the user's goal for `kind`; None for
+    the first ever."""
+    goal = (user.measurement_goals or {}).get(kind.value)
+    found: list[Change | None] = []
+    for i, m in enumerate(newest_first):
+        if i + 1 < len(newest_first):
+            before: float | None = newest_first[i + 1].value
+        else:
+            before = await value_before(session, user.id, kind, m)
+        found.append(None if before is None else change(kind, m.value, before, goal))
+    return found
 
 
 # --- Daily totals --------------------------------------------------------------------------

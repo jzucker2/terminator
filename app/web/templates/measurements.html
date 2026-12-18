@@ -4,6 +4,10 @@
 {#- Where a measurement came from: the app or device that recorded it, via Apple Health
     ("RENPHO, via Apple Health"), Apple Health alone when it didn't say, or this form. #}
 {%- macro came_from(m) %}{% if m.source.value == "manual" %}Added here by hand{% elif m.source_name %}{{ m.source_name }}<span class="muted">, via Apple Health</span>{% else %}Apple Health{% endif %}{% endmacro %}
+{#- A change since the measurement before: coloured by the kind's goal, and always said in
+    words too (never by colour alone). #}
+{%- macro change_cell(c, k) %}{% if c %}{% set text = c | measurement_change(k) %}{#- One too small to show reads "No change": judged only for keep (it's kept), never as a
+    rise or fall nobody can see. #}{% set v = c.verdict if (text != "No change" or goals.get(k) == "keep") else none %}<span class="change {{ v or '' }}">{{ text }}{% if v %}<span class="change-word"> ({{ "toward your goal" if v == "toward" else "away from your goal" }})</span>{% endif %}</span>{% else %}<span class="muted">–</span>{% endif %}{% endmacro %}
 {%- macro value(field, current) %}{{ form[field] if field in form else (current if current is not none else "") }}{% endmacro %}
 <h1>Measurements <a class="docs-link" href="{{ docs_url('apple-health') }}" target="_blank" rel="noopener" title="More about Measurements in the docs (opens in a new tab)">Docs</a></h1>
 <p class="muted">Body measurements and daily totals (steps, distance, flights, active energy), sent from Apple Health (set it up on <a href="/integrations#apple-health">Integrations</a>), and measurements added by hand. Kept only for you: they're never sent anywhere, and they're deleted with your account (see <a href="/privacy">Privacy</a>).</p>
@@ -12,7 +16,7 @@
   <h2>Latest</h2>
   <div class="scroll">
   <table>
-    <thead><tr><th>Measurement</th><th>Latest</th><th>When</th><th>From</th></tr></thead>
+    <thead><tr><th>Measurement</th><th>Latest</th><th>Change</th><th>When</th><th>From</th></tr></thead>
     <tbody>
     {% for k, info in kinds.items() %}
     {% set m = latest.get(k) %}
@@ -20,16 +24,18 @@
       <td><a href="/measurements?kind={{ k.value }}" {% if k == kind %}aria-current="page"{% endif %}>{{ info.label }}</a></td>
       {% if m %}
       <td class="nowrap">{{ m.value | measurement(k.value) }}</td>
+      <td>{{ change_cell(latest_changes.get(k), k.value) }}</td>
       <td class="nowrap">{{ m.measured_at | local }}</td>
       <td>{{ came_from(m) }}</td>
       {% else %}
-      <td colspan="3" class="muted">none yet</td>
+      <td colspan="4" class="muted">none yet</td>
       {% endif %}
     </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+  <p class="hint muted">Each change is since the measurement before. {% if goals %}It's coloured by your goal for that measurement{% else %}Pick a goal for each measurement (lose, gain or keep) in <a href="/settings#measurement-goals">Settings</a>, and changes say whether they're toward it{% endif %} (<a href="{{ docs_url('apple-health', 'goals') }}" target="_blank" rel="noopener">Goals</a> in the docs).</p>
 </section>
 
 <section class="card" id="daily">
@@ -130,12 +136,13 @@
   {% if rows %}
   <div class="scroll">
   <table>
-    <thead><tr><th>When</th><th>{{ kinds[kind].label }}</th><th>From</th><th></th></tr></thead>
+    <thead><tr><th>When</th><th>{{ kinds[kind].label }}</th><th>Change</th><th>From</th><th></th></tr></thead>
     <tbody>
     {% for m in rows %}
     <tr>
       <td class="nowrap">{{ m.measured_at | local }}</td>
       <td class="nowrap">{{ m.value | measurement(m.kind.value) }}</td>
+      <td>{{ change_cell(row_changes[loop.index0], m.kind.value) }}</td>
       <td>{{ came_from(m) }}</td>
       <td>
         <form method="post" action="/measurements/{{ m.id }}/delete">

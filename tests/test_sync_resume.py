@@ -11,6 +11,7 @@ from app.models import StravaAccount, StravaActivity
 from app.services import strava
 from tests.fakes import FakeStrava, make_activity
 from tests.test_strava import _link
+from tests.test_web import make_superuser
 
 SYNC = "/api/v1/strava/sync"
 
@@ -93,6 +94,7 @@ async def test_it_resumes_again_if_it_stops_again(client, auth_headers, fake):
 
 
 async def test_an_incremental_sync_leaves_an_unfinished_full_sync_alone(client, auth_headers, fake):
+    make_superuser()  # full syncs are theirs only
     await _link(client, auth_headers, fake)  # a full sync that finished
     fake.fail_after = 3
     await client.post(SYNC, headers=auth_headers, params={"full": "true"})  # one that didn't

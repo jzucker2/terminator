@@ -222,8 +222,17 @@ async def set_preferences(session: AsyncSession, user: User, prefs: Preferences)
     if zone and zone != user.time_zone and not await _postgres_knows(session, zone):
         raise UnknownTimeZoneError(zone)
     columns = {"activity_columns", "gear_columns"}
-    for field, value in prefs.model_dump(exclude_none=True, exclude=columns).items():
+    exclude = columns | {"measurement_goals"}
+    for field, value in prefs.model_dump(exclude_none=True, exclude=exclude).items():
         setattr(user, field, value)
+    if prefs.measurement_goals is not None:
+        goals = dict(user.measurement_goals or {})  # a new dict, so the change is saved
+        for kind, goal in prefs.measurement_goals.items():
+            if goal is None:
+                goals.pop(kind.value, None)
+            else:
+                goals[kind.value] = goal.value
+        user.measurement_goals = goals
     if prefs.daily_step_goal == 0:
         user.daily_step_goal = None  # 0 removes it
     if prefs.time_zone == "":

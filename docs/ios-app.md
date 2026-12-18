@@ -53,7 +53,13 @@ screen uses it), with a
 `client_id` so a retry can't add it twice
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
-([filters](api.md#reading-activities)); and `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons)).
+([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
+since 0.71.0, a goal per measurement kind (`measurement_goals` in `GET /users/me` and
+`PATCH /users/me/preferences`, and each kind's `keep_within` in `GET /apple-health/kinds`), by
+which a change since the measurement before is toward the goal or away from it
+([Goals](apple-health.md#goals)), for colouring the change its 0.26.0 shows; and
+`is_superuser` in `GET /users/me`, for offering "Get everything from Strava again"
+(`POST /strava/sync?full=true`) to the server's admins only, since anyone else gets a `403`.
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 

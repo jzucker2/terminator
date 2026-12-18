@@ -14,7 +14,7 @@
   <form method="post" action="/integrations/strava/sync" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <button type="submit">Sync now</button>
-    <label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities)</label>
+    {% if user.is_superuser %}<label class="check"><input type="checkbox" name="full" value="true"> Full sync (everything, not just recent activities; admins only, since it can use hours of Strava's rate limit)</label>{% endif %}
   </form>
   <form method="post" action="/integrations/strava/gear" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">

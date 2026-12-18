@@ -217,6 +217,11 @@ button.clear-rotation:hover, button.clear-rotation:focus-visible { background: v
 /* A job's answer in words (Admin › Push notifications): the words say it, colour helps. */
 .answer.ok { color: var(--ok-text); }
 .answer.error { color: var(--error-text); }
+/* A measurement's change since the one before, by the user's goal (said in words too). */
+.change { white-space: nowrap; }
+.change.toward { color: var(--ok-text); }
+.change.away { color: var(--error-text); }
+.change-word { font-size: 0.85em; }
 .flash ul { margin: 0; padding-left: 1.2rem; }
 .page-flash { display: flex; align-items: center; justify-content: space-between; gap: 1rem; transition: opacity 0.4s; }
 .page-flash.leaving { opacity: 0; }
