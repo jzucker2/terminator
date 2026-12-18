@@ -8,14 +8,16 @@ icon; a name preset not listed gets none.
 
 from markupsafe import Markup
 
-from app.services.labels import GEAR_ICONS, GENERIC, PRESET_ICONS, SPORT_ICONS
+from app.services.labels import GEAR_ICONS, GENERIC, GROUP_ICONS, PRESET_ICONS, SPORT_ICONS
 
 __all__ = ["GEAR_ICONS", "GENERIC", "PRESET_ICONS", "SPORT_ICONS", "gear_icon", "icon_svg"]
 __all__ += ["preset_icon", "sport_icon"]
 
 
 def sport_icon(sport_type: str | None) -> str:
-    return SPORT_ICONS.get(sport_type or "", GENERIC)
+    """A sport type's icon, or a group's (labels.SPORT_GROUPS: "Running")."""
+    key = sport_type or ""
+    return SPORT_ICONS.get(key) or GROUP_ICONS.get(key, GENERIC)
 
 
 def gear_icon(kind: str | None) -> str:

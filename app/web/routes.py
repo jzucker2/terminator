@@ -13,6 +13,7 @@ import hashlib
 import platform
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -47,6 +48,7 @@ from app.models import injury as injury_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
 from app.models.device import SampleKind
+from app.models.home import HomeWeek
 from app.models.injury import (
     CheckInCreate,
     Feeling,
@@ -106,6 +108,7 @@ from app.services import (
     users,
     webhooks,
 )
+from app.services import home as home_service
 from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.gear import GearFilters
@@ -609,6 +612,85 @@ async def favicon() -> RedirectResponse:
     return RedirectResponse("/static/favicon.svg", status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
 
+@dataclass(frozen=True)
+class WeekCard:
+    """A sport's (or a group's: runs together) week on Home, against the week before."""
+
+    sport_type: str
+    count: int
+    moving_time_s: int
+    distance_m: float
+    total_elevation_gain_m: float
+    versus: str  # charts.versus: its distance (or, without any, its time) against the week before
+
+
+def _measure(*sums: ActivitySums) -> str:
+    """What a sport's weeks are compared by: distance if it has any, else time."""
+    return "distance" if any(s.distance_m for s in sums) else "time"
+
+
+def _week_card(
+    name: str, sums: ActivitySums, before: ActivitySums | None, before_label: str, units: str
+) -> WeekCard:
+    before = before or ActivitySums(
+        count=0, distance_m=0, moving_time_s=0, elapsed_time_s=0, total_elevation_gain_m=0
+    )
+    measure = _measure(sums, before)
+    field = "distance_m" if measure == "distance" else "moving_time_s"
+    return WeekCard(
+        sport_type=name,
+        count=sums.count,
+        moving_time_s=sums.moving_time_s,
+        distance_m=sums.distance_m,
+        total_elevation_gain_m=sums.total_elevation_gain_m,
+        versus=charts.versus(
+            getattr(sums, field), getattr(before, field), before.count, measure, before_label, units
+        ),
+    )
+
+
+TREND_SPORTS = 3  # at most this many small charts on Home, so it stays calm
+
+
+def _week_trend(weeks: list[HomeWeek], units: str) -> list[dict[str, Any]]:
+    """Home's small charts: the sports (runs together) with the most activities over `weeks`,
+    at most TREND_SPORTS, each by its distance (or, without any, its time) a week."""
+    grouped = [home_service.by_group(w) for w in weeks]
+    counts: dict[str, int] = {}
+    for g in grouped:
+        for name, week_sums in g.items():
+            counts[name] = counts.get(name, 0) + week_sums.count
+    ranked = sorted(counts, key=lambda name: (-counts[name], name))[:TREND_SPORTS]
+    found = []
+    for name in ranked:
+        sums = [g.get(name) for g in grouped]
+        measure = _measure(*(s for s in sums if s is not None))
+        values = [
+            0.0 if s is None else float(s.distance_m if measure == "distance" else s.moving_time_s)
+            for s in sums
+        ]
+
+        def shown(value: float, measure: str = measure) -> str:
+            if measure == "distance":
+                return charts.distance(value, 1, units)
+            return charts.duration(value)
+
+        titles = [
+            f"Week of {w.week_start.strftime('%-d %b')}: {shown(v)}"
+            for w, v in zip(weeks, values, strict=True)
+        ]
+        found.append(
+            {
+                "sport": name,
+                "measure": "Distance" if measure == "distance" else "Time",
+                "chart": charts.mini_bars(values, titles, len(values) - 1),
+                "value": shown(values[-1]),
+                "titles": titles,
+            }
+        )
+    return found
+
+
 @router.get("/")
 async def home(
     request: Request,
@@ -637,15 +719,17 @@ async def home(
         after=datetime.combine(start, datetime.min.time(), zone),
         before=datetime.combine(end, datetime.min.time(), zone),
     )
-    # Summed directly over the chosen days: Postgres's weeks always start on Monday.
-    sports = await activities.sums_by_sport(session, user.id, filters)
-    total = ActivitySums(
-        count=sum(b.count for b in sports),
-        distance_m=sum(b.distance_m for b in sports),
-        moving_time_s=sum(b.moving_time_s for b in sports),
-        elapsed_time_s=sum(b.elapsed_time_s for b in sports),
-        total_elevation_gain_m=sum(b.total_elevation_gain_m for b in sports),
-    )
+    # The shown week and the 7 before it: its cards (runs together) each against the week
+    # before, and the small chart of the last weeks.
+    weeks = await home_service.recent_weeks(session, user, start, zone)
+    shown_week, week_before = weeks[-1], weeks[-2]
+    before_label = "last week" if start == this_week else "the week before"
+    before_groups = home_service.by_group(week_before)
+    sports = [
+        _week_card(name, sums, before_groups.get(name), before_label, user.units)
+        for name, sums in home_service.by_group(shown_week).items()
+    ]
+    total = shown_week.total
     listed = await activities.list_activities(
         session, user.id, limit=100, offset=0, filters=filters
     )
@@ -658,6 +742,12 @@ async def home(
         "next_week": end.isoformat() if start < this_week else None,
         "sports": sports,
         "total": total,
+        "total_before": week_before.total,
+        "before_label": before_label,
+        "trend": _week_trend(weeks, user.units),
+        "trend_garmin_devices": await home_service.recent_garmin_devices(
+            session, user, start, zone
+        ),
         "garmin_devices": await activities.garmin_devices(
             session, user.id, activities.conditions(user.id, filters)
         ),
@@ -900,6 +990,18 @@ async def save_activity_columns(
     return redirect(safe_next(next, "/activities"), "columns_saved")
 
 
+def _group_counts(by_sport_type: dict[str, int], chosen: str | None) -> dict[str, int]:
+    """Each sport group (labels.SPORT_GROUPS) the user has activities of, with how many: a
+    choice of its own in a sport filter ("Running", all runs), when it has more than one type,
+    or is the one `chosen` (Home's cards link to a group whatever its types)."""
+    found: dict[str, int] = {}
+    for group, types in labels.SPORT_GROUPS.items():
+        present = [t for t in types if by_sport_type.get(t)]
+        if len(present) > 1 or group == chosen:
+            found[group] = sum(by_sport_type[t] for t in present)
+    return found
+
+
 @router.get("/activities")
 async def activities_page(
     request: Request,
@@ -915,7 +1017,7 @@ async def activities_page(
     zone = server_time.zone(user.time_zone)
     before_day = _parse_day(before, zone)
     filters = ActivityFilters(
-        sport_types=(sport,) if sport else (),
+        sport_types=labels.sport_types_for(sport) if sport else (),
         gear_ids=(gear_id,) if gear_id else (),
         after=_parse_day(after, zone),
         # The form's "to" date is inclusive; the filter's `before` isn't.
@@ -953,6 +1055,7 @@ async def activities_page(
         "activities.html",
         user,
         sports=sports.by_sport_type,
+        sport_groups=_group_counts(sports.by_sport_type, sport),
         gear_list=await gear.list_gear(session, user.id),
         no_gear=NO_GEAR,
         filters={
@@ -1257,7 +1360,9 @@ async def totals_page(
         chosen = tuple(all_presets)  # none at all: nothing counts
     else:
         chosen = None
-    filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after, presets=chosen)
+    filters = ActivityFilters(
+        sport_types=labels.sport_types_for(sport) if sport else (), after=after, presets=chosen
+    )
     totals = await activities.activity_totals(
         session, user.id, period, filters=filters, week_start=user.week_start, tz=zone
     )
@@ -1335,6 +1440,7 @@ async def totals_page(
         "periods": [p.value for p in Period],
         "sport": sport,
         "sports": sports.by_sport_type,
+        "sport_groups": _group_counts(sports.by_sport_type, sport),
         "split": split,
         "preset": preset,
         "all_presets": all_presets,

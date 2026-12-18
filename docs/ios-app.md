@@ -59,7 +59,11 @@ since 0.71.0, a goal per measurement kind (`measurement_goals` in `GET /users/me
 which a change since the measurement before is toward the goal or away from it
 ([Goals](apple-health.md#goals)), for colouring the change its 0.26.0 shows; and
 `is_superuser` in `GET /users/me`, for offering "Get everything from Strava again"
-(`POST /strava/sync?full=true`) to the server's admins only, since anyone else gets a `403`.
+(`POST /strava/sync?full=true`) to the server's admins only, since anyone else gets a `403`;
+and since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
+`recent_garmin_devices` to name beside them) and
+`sport_groups` in `GET /labels` (Running: Run, Trail Run and Virtual Run together), for this
+week against last on each sport and a small chart of the weeks, as the web app's Home has.
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 
@@ -115,6 +119,10 @@ icon it draws, so the app can use the same words without copying them by hand:
   "presets": [{"name": "Planks & Abs", "icon": "plank"}],
   "notification_kinds": [
     {"category": "terminator.run.shoes", "label": "A run's shoes", "preference": "notify_run_shoes"}
+  ],
+  "sport_groups": [
+    {"group": "Running", "label": "Running", "icon": "run",
+     "sport_types": ["Run", "TrailRun", "VirtualRun"]}
   ]
 }
 ```
@@ -128,6 +136,9 @@ icon it draws, so the app can use the same words without copying them by hand:
   [icons.svg](https://github.com/jzucker2/terminator/blob/master/app/web/static/icons.svg); the
   app keeps its own drawings of them.
 - `presets` are the default name presets' icons; a preset of the user's own has none.
+- `sport_groups` are sport types the web app counts together: Home's cards and chart show
+  one "Running" for runs of every kind, and the Activities and Totals filters offer it.
+  A group's name is never a sport type of Strava's.
 - `notification_kinds` has every `aps.category` a [payload](push-notifications.md#the-payload)
   can have, its `label` (what Settings calls it, the same words as the app's) and the
   `preference` that turns it on or off

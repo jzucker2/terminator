@@ -45,6 +45,8 @@
   {% if total.distance_m %}<div><dt>Distance</dt><dd>{{ total.distance_m | distance(1) }}</dd></div>{% endif %}
   {% if total.total_elevation_gain_m %}<div><dt>Elevation gain</dt><dd>{{ total.total_elevation_gain_m | elevation }}</dd></div>{% endif %}
 </dl>
+{#- The week before, whole, for comparing (each card says its own). #}
+<p class="muted week-before">{% if total_before.count %}{{ before_label | capitalize }}: {{ total_before.count }} {{ "activity" if total_before.count == 1 else "activities" }} · {{ total_before.moving_time_s | duration }}{% if total_before.distance_m %} · {{ total_before.distance_m | distance(1) }}{% endif %}{% else %}Nothing {{ before_label }}.{% endif %}</p>
 
 <div class="sport-cards">
   {% for b in sports %}
@@ -56,12 +58,16 @@
       {% if b.distance_m %}<div><dt>Distance</dt><dd>{{ b.distance_m | distance(1) }}</dd></div>{% endif %}
       {% if b.total_elevation_gain_m %}<div><dt>Elevation</dt><dd>{{ b.total_elevation_gain_m | elevation }}</dd></div>{% endif %}
     </dl>
+    {% if b.versus %}<p class="versus muted">{{ b.versus }}</p>{% endif %}
   </a>
   {% endfor %}
 </div>
+
+{% include "_trend.html" %}
 
 <h2>Activities this week</h2>
 {% include "_activity_rows.html" %}
 {% else %}
 <p class="card">No activities this week.</p>
+{% include "_trend.html" %}
 {% endif %}

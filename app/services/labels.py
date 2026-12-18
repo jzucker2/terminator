@@ -1,5 +1,6 @@
 """The web app's words and icons for what it shows, for the phone app to use the same
-(`GET /labels`): sport types, gear kinds, the default name presets and kinds of notification.
+(`GET /labels`): sport types, the groups of them counted together (runs), gear kinds, the
+default name presets and kinds of notification.
 
 The web app reads them from here too (`app.web.icons`, `charts.sport_label`, the gear page,
 Settings), so the two can't drift apart. Icons are names of symbols in the web app's
@@ -8,7 +9,14 @@ Settings), so the two can't drift apart. Icons are names of symbols in the web a
 
 import re
 
-from app.models.labels import GearKindLabel, Labels, NotificationKindLabel, PresetLabel, SportLabel
+from app.models.labels import (
+    GearKindLabel,
+    Labels,
+    NotificationKindLabel,
+    PresetLabel,
+    SportGroupLabel,
+    SportLabel,
+)
 from app.models.strava import GearKind
 from app.services import push
 
@@ -38,6 +46,28 @@ SPORT_ICONS: dict[str, str] = {
     **dict.fromkeys(("Rowing", "VirtualRow", "Canoeing", "Kayaking", "StandUpPaddling"), "paddle"),
     **dict.fromkeys(("AlpineSki", "BackcountrySki", "NordicSki", "Snowboard", "Snowshoe"), "snow"),
 }
+
+# Sport types counted together where the web app compares weeks (Home) and as one choice in its
+# sport filters (Activities, Totals): a group's name is never a Strava sport type, so a filter
+# given one means all of its types.
+SPORT_GROUPS: dict[str, tuple[str, ...]] = {
+    "Running": ("Run", "TrailRun", "VirtualRun"),
+}
+GROUP_ICONS: dict[str, str] = {"Running": "run"}
+
+
+def sport_types_for(sport: str) -> tuple[str, ...]:
+    """The sport types a filter's `sport` means: a group's, or just that one."""
+    return SPORT_GROUPS.get(sport, (sport,))
+
+
+def group_of(sport_type: str) -> str:
+    """The group a sport type counts in, or the sport type itself."""
+    for group, types in SPORT_GROUPS.items():
+        if sport_type in types:
+            return group
+    return sport_type
+
 
 GEAR_ICONS: dict[str, str] = {
     GearKind.shoe: "shoe",
@@ -83,6 +113,10 @@ def labels() -> Labels:
             for kind in GearKind
         ],
         presets=[PresetLabel(name=name, icon=icon) for name, icon in PRESET_ICONS.items()],
+        sport_groups=[
+            SportGroupLabel(group=group, label=group, icon=GROUP_ICONS[group], sport_types=list(t))
+            for group, t in SPORT_GROUPS.items()
+        ],
         notification_kinds=[
             NotificationKindLabel(
                 category=c, label=push.KIND_LABELS[c], preference=push.KIND_SWITCHES.get(c)

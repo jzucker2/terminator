@@ -79,7 +79,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
-| `GET /labels` | The web app's words and icons: sport types, gear kinds, the default presets' icons and kinds of notification, each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
+| `GET /labels` | The web app's words and icons: sport types, gear kinds, the default presets' icons, kinds of notification and sport groups (Running: every kind of run), each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
 | `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations); an optional `client_id` so a retry can't make one twice (see [API keys](admin.md#sending-one-again-safely)) |
 
@@ -195,7 +195,7 @@ combined with AND:
 - `garmin_devices`: the Garmin devices that recorded any of the activities summed, which Garmin
   asks totals built from its devices' data to name; empty if none.
 
-- `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
+- `period` is `week` (starting on your week start: Monday, or Sunday if you pick it), `month` (default) or `year`. `start` is the first day of
   each period in your time zone (`timezone` says which: yours, or the server's `TIMEZONE`
   until you pick one), so an activity counts in the week, month or year it started in there.
 - `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
@@ -221,6 +221,8 @@ and the web app's home page already work out:
 | `week_start`, `week_end` | This week's first and last days, on your week start (`week_start` preference) |
 | `steps` | `day` (today), its `steps` (null until the phone sends them), your `goal` (null: none), and the `week`'s steps so far |
 | `total`, `by_sport` | This week's count, distance, time and elevation, all together and per sport type (most activities first; `unknown` without one) |
+| `recent_weeks` | The last 8 weeks, oldest first and ending with this one, each with its `week_start`, `week_end`, `total` and `by_sport` as above (a week without activities has zeros and an empty `by_sport`), for comparing this week with last and charting them; combine sport types into groups (all runs) with `GET /labels`' `sport_groups` |
+| `recent_garmin_devices` | The Garmin devices that recorded any of `recent_weeks`' activities, to name beside comparisons and charts built from them |
 | `garmin_devices` | The Garmin devices that recorded any of this week's activities, to name beside its totals ([Garmin attribution](#reading-activities)) |
 | `activities` | This week's activities, newest first (at most 100; `total` counts them all), each with its `missing` |
 | `needs_doing` | Activities from the last 7 days still missing something (shoes, a name, a preset), newest first, at most 50 |

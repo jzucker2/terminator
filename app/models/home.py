@@ -20,6 +20,15 @@ class HomeSport(ActivitySums):
     sport_type: str  # "unknown" for activities without one
 
 
+class HomeWeek(SQLModel):
+    """One week's activities, all together and per sport type (most activities first)."""
+
+    week_start: date  # its first day, on the user's week start
+    week_end: date  # its last day
+    total: ActivitySums
+    by_sport: list[HomeSport]  # only sport types with activities that week
+
+
 class HomeSummary(SQLModel):
     """Today and this week at a glance, what needs doing, and how fresh it is."""
 
@@ -30,6 +39,13 @@ class HomeSummary(SQLModel):
     steps: HomeSteps
     total: ActivitySums  # this week's activities, all together
     by_sport: list[HomeSport]  # each sport type's, most activities first
+    # The last RECENT_WEEKS weeks, oldest first, ending with this one (the same as `total` and
+    # `by_sport`), each whole and weeks without activities included: this week against last is
+    # the last two. GET /labels' sport_groups says which sport types the web app adds up.
+    recent_weeks: list[HomeWeek]
+    # The Garmin devices that recorded any of recent_weeks' activities, to name beside
+    # comparisons and charts built from them, as garmin_devices is for this week's.
+    recent_garmin_devices: list[str]
     # The Garmin devices that recorded any of this week's activities ("Garmin Forerunner
     # 265"): Garmin asks totals built from its devices' data to name them. Empty if none.
     garmin_devices: list[str]

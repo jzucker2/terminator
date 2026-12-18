@@ -322,6 +322,15 @@ circle.end, .dot.end { fill: var(--text); background: var(--text); }
 svg.chart { display: block; }
 svg.chart rect { fill: var(--bar); }
 svg.chart rect:hover { opacity: 0.75; }
+/* Home: each week against the week before, and the last weeks as small bars (one hue; the
+   shown week full, the others lighter). */
+.week-before { margin: -0.5rem 0 1rem; font-size: 0.9rem; }
+.sport-card .versus { margin: 0.5rem 0 0; font-size: 0.85rem; }
+.trend-sports { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; }
+.trend-sport h3 { font-size: 0.95rem; margin: 0 0 0.5rem; }
+.trend-sport p { margin: 0.35rem 0 0; font-size: 0.85rem; }
+svg.mini-bars rect.past { opacity: 0.45; }
+svg.mini-bars rect.past:hover { opacity: 0.75; }
 svg.chart .axis { fill: var(--muted); font-size: 11px; }
 svg.chart .base { stroke: var(--border); }
 svg.chart .grid { stroke: var(--border); stroke-dasharray: 3 3; }

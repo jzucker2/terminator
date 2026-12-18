@@ -18,6 +18,12 @@ used fully ([The iOS app](ios-app.md)).
   red, never by colour alone), and let Settings pick each kind's goal.
 - [ ] **"Get everything from Strava again", for admins** (0.71.0): show the button only when
   `GET /users/me`'s `is_superuser` is true, and read a `403` as "only the server's admins can".
+- [ ] **This week against last, and the last 8 weeks, on Home** (0.72.0): `GET /home`'s
+  `recent_weeks` for each sport's change since last week (distance, or time for a sport without
+  it) and a small chart of the weeks, with runs of every kind together by `GET /labels`'
+  `sport_groups`, as the web app's Home has.
+- [ ] **Opening the web app's links in the app**: an activity, a measurement, an injury and
+  the rest opened from the web app's "Open in the app" links (below) on the matching screen.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -26,6 +32,12 @@ used fully ([The iOS app](ios-app.md)).
 
 Server work that features on the app's roadmap wait for.
 
+- [ ] **"Open in the app" on the web app's pages**: an activity's, a measurement's, an
+  injury's (and other pages the app has a screen for) link to the same thing in the app. A
+  custom scheme (`terminator://activities/<id>`) works with any server but asks before
+  opening; universal links (the page's own address opening the app) need each server's domain
+  in the app's associated domains and `/.well-known/apple-app-site-association` served here,
+  so suit one known server better. To decide with the app; ids only, never tokens in a link.
 - [ ] **The app's telemetry, if through the server**: the app plans opt-in OpenTelemetry (logs,
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
@@ -119,6 +131,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **This week against last, and the last 8 weeks** (0.72.0): Home's cards each say how
+  this week compares with the whole of last week (▲ or ▼ by how much distance, or time for a
+  sport without distance), and a small chart shows your three main sports over the last 8 weeks.
+  Runs of every kind count together as "Running", on Home and as a choice in the Activities and
+  Totals sport filters. `GET /home` adds `recent_weeks` and `GET /labels` `sport_groups`, for
+  the app.
 - [x] **A goal per measurement kind** (0.71.0,
   [#95](https://github.com/jzucker2/terminator/issues/95)): `lose`, `gain` or `keep` for each
   kind, in Settings › Measurement goals and `measurement_goals` in `PATCH /users/me/preferences`
