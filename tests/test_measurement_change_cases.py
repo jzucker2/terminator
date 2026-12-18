@@ -5,8 +5,9 @@ its cache), and the Measurements page showing them."""
 import json
 import math
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlmodel import select
@@ -149,3 +150,21 @@ async def test_changes_over_reaches_past_the_listed_ones(client, auth_headers, c
     assert len(newest) == 1
     assert found[0]["week"] is not None and found[0]["week"].days == 7
     assert found[0]["month"] is None
+
+
+async def test_a_month_back_across_a_clock_change(client, auth_headers):
+    """45 days back by the calendar in Los Angeles, from late on one day to early on the other,
+    with the clock going back in between: over 46 days of elapsed time, still found."""
+    zone = ZoneInfo("America/Los_Angeles")  # back an hour on 1 November 2026
+    with sync_session() as s:
+        user_id = s.exec(select(User)).one().id
+    _weigh(user_id, datetime(2026, 12, 10, 23, 50, tzinfo=zone), 79.2)
+    _weigh(user_id, datetime(2026, 10, 26, 0, 5, tzinfo=zone), 82.5)
+    async for session in get_async_session():
+        user = await session.get(User, user_id)
+        newest = await apple_health.list_measurements(session, user_id, MeasurementKind.weight)
+        found = await apple_health.changes_over(
+            session, user, MeasurementKind.weight, newest[:1], zone
+        )
+    assert newest[0].measured_at - newest[1].measured_at > timedelta(days=46)
+    assert found[0]["month"] is not None and found[0]["month"].days == 45

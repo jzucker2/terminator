@@ -17,7 +17,7 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import and_, delete, func, or_
 from sqlalchemy.dialects.postgresql import distinct_on, insert
@@ -551,7 +551,12 @@ async def changes_over(
     judged by the user's goal for `kind`, with one query for those and what's before them."""
     if not newest_first:
         return []
-    furthest = max(back.most for back in LOOKBACKS.values()) + 1  # a day's slack for zones
+    # From the start of the earliest day (in `zone`) any lookback can reach: days, not elapsed
+    # time, so a late measurement and an early one 45 days apart (and a clock change between
+    # them) are still in it.
+    furthest = max(back.most for back in LOOKBACKS.values())
+    oldest_day = newest_first[-1].measured_at.astimezone(zone).date()
+    since = datetime.combine(oldest_day - timedelta(days=furthest), time(), zone)
     when = col(AppleHealthMeasurement.measured_at)
     rows = list(
         await session.exec(
@@ -559,7 +564,7 @@ async def changes_over(
             .where(AppleHealthMeasurement.user_id == user.id)
             .where(AppleHealthMeasurement.kind == kind.value)
             .where(when <= newest_first[0].measured_at)
-            .where(when >= newest_first[-1].measured_at - timedelta(days=furthest))
+            .where(when >= since)
             .order_by(when.desc(), col(AppleHealthMeasurement.id))
         )
     )

@@ -16,13 +16,6 @@ used fully ([The iOS app](ios-app.md)).
   the one before, worked out from the cache by
   [the rule](apple-health.md#against-a-week-and-a-month-ago), checked against
   `tests/measurement_change_cases.json` copied into the app's tests.
-- [ ] **Paging past the cache** (0.73.0): activities as you scroll past the newest the app
-  keeps, with `GET /activities`' `next_cursor` ([Paging](api.md#paging)); and health charts'
-  "All" past what's cached, with measurements' `Link` header and daily totals' `until`
-  ([Reading them](apple-health.md#reading-them)).
-- [ ] **Say whether a Strava sync is a full one** (0.73.0): read `full` in
-  `POST /strava/sync`'s answer (and `GET /jobs/{id}`), so "Get everything from Strava" says
-  whether it's getting everything when it follows a sync already under way.
 - [ ] **Opening the web app's links in the app**: an activity, a measurement, an injury and
   the rest opened from the web app's "Open in the app" links (below) on the matching screen.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
@@ -139,6 +132,11 @@ Loose ends of features that are done.
   it covers; coloured by goal the same way. On the web app's Measurements page; the phone app
   works them out from its cache by the same rule, written down case by case in
   `tests/measurement_change_cases.json`.
+- [x] **The iOS app caught up with 0.73.0** (0.74.0, the app's 0.29.0;
+  [#101](https://github.com/jzucker2/terminator/issues/101)): it pages activities by
+  `next_cursor`, measurements by the `Link` header and daily totals by `until`, and reads a
+  sync's `full`. The app contract test (`tests/test_mobile_app.py`) checks each, and its
+  `ActivityPage` now decodes only `items`, `total` and `next_cursor`.
 - [x] **The iOS app caught up with 0.72.0** (0.74.0; the app's 0.27.0 and 0.28.0): measurement
   changes coloured by goal, with goals in its Settings, and "Get everything from Strava again"
   for admins only (0.27.0); this week against last and the last 8 weeks on Home (0.28.0),
