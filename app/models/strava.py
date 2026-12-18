@@ -439,6 +439,9 @@ class ActivityPage(SQLModel):
     total: int
     limit: int
     offset: int
+    # Send as `cursor` for the next page (right after this one's last, whatever was added or
+    # deleted meanwhile); null on the last page.
+    next_cursor: str | None = None
 
 
 class JobAccepted(SQLModel):
@@ -447,6 +450,10 @@ class JobAccepted(SQLModel):
     # True when an earlier job for the same work was still queued or running, and is
     # returned instead of a new one.
     already_queued: bool = False
+    # A Strava sync's: whether it gets everything (asked for, or the account's first), which
+    # may differ from what was asked when an earlier sync is returned. Null for other jobs, and
+    # for a sync another request is still queueing.
+    full: bool | None = None
 
 
 class JobStatus(SQLModel):
@@ -454,3 +461,6 @@ class JobStatus(SQLModel):
     status: str
     result: Any | None = None
     error: str | None = None
+    # A Strava sync's, as in JobAccepted (as it decided when it started, once it has). Null
+    # for other jobs.
+    full: bool | None = None

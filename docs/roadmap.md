@@ -22,6 +22,13 @@ used fully ([The iOS app](ios-app.md)).
   `recent_weeks` for each sport's change since last week (distance, or time for a sport without
   it) and a small chart of the weeks, with runs of every kind together by `GET /labels`'
   `sport_groups`, as the web app's Home has.
+- [ ] **Paging past the cache** (0.73.0): activities as you scroll past the newest the app
+  keeps, with `GET /activities`' `next_cursor` ([Paging](api.md#paging)); and health charts'
+  "All" past what's cached, with measurements' `Link` header and daily totals' `until`
+  ([Reading them](apple-health.md#reading-them)).
+- [ ] **Say whether a Strava sync is a full one** (0.73.0): read `full` in
+  `POST /strava/sync`'s answer (and `GET /jobs/{id}`), so "Get everything from Strava" says
+  whether it's getting everything when it follows a sync already under way.
 - [ ] **Opening the web app's links in the app**: an activity, a measurement, an injury and
   the rest opened from the web app's "Open in the app" links (below) on the matching screen.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
@@ -131,6 +138,14 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Paging for the app's longer syncs** (0.73.0): `GET /activities` (and
+  `/strava/activities`) take a `cursor`, from the page before's `next_cursor`, so activities
+  added or deleted while paging don't repeat or go missing; `GET /apple-health/measurements`
+  takes one too, from its `Link` header, so a page ending among a scale's readings measured at
+  the same moment loses none; daily totals page back by `until`, now documented and tested.
+- [x] **Whether a Strava sync is a full one** (0.73.0): `POST /strava/sync`'s answer and
+  `GET /jobs/{id}` say `full`, whether the sync (perhaps one already under way, returned
+  instead of a new one) gets everything; the job records what it decided when it starts.
 - [x] **This week against last, and the last 8 weeks** (0.72.0): Home's cards each say how
   this week compares with the whole of last week (▲ or ▼ by how much distance, or time for a
   sport without distance), and a small chart shows your three main sports over the last 8 weeks.

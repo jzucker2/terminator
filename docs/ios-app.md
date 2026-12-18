@@ -63,7 +63,13 @@ which a change since the measurement before is toward the goal or away from it
 and since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them) and
 `sport_groups` in `GET /labels` (Running: Run, Trail Run and Virtual Run together), for this
-week against last on each sport and a small chart of the weeks, as the web app's Home has.
+week against last on each sport and a small chart of the weeks, as the web app's Home has;
+and since 0.73.0, paging through everything: `GET /activities`' `next_cursor` (sent back as
+`cursor`, [Paging](api.md#paging)) for activities past the newest the app keeps, and
+`GET /apple-health/measurements`' `Link` header and `GET /apple-health/daily`'s `until`
+([Reading them](apple-health.md#reading-them)) for health charts past what's cached; and
+`full` in `POST /strava/sync`'s answer and `GET /jobs/{id}`, whether the sync it gets (one
+already under way, perhaps) is a full one ([Jobs](jobs.md)).
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 

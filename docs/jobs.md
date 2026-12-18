@@ -8,8 +8,13 @@ Syncs and webhook events run as background jobs.
 returns that job instead, with `"already_queued": true`:
 
 ```json
-{"job_id": "3f2a…", "status": "started", "already_queued": true}
+{"job_id": "3f2a…", "status": "started", "already_queued": true, "full": false}
 ```
+
+`full` says whether that job gets everything (since 0.73.0): asked for with `full=true`, or
+the account's first sync (linking, or one before any sync has completed). It's about the job
+returned, not what was asked, so it's how a client knows whether a full sync is coming. It's
+`null` in the split second another request is still queueing that job (see below).
 
 Poll `GET /jobs/{job_id}`, and once it has finished, sync again. A `full=true` request made
 while an incremental sync is in progress also gets the running job, so repeat it afterwards.
@@ -26,16 +31,18 @@ For API clients:
 - The returned `status` can already be `started`, not just `queued`.
 - The job may not be the kind you asked for. Asking for `full=true` while an incremental
   sync runs gets the incremental job, and no full sync happens. (The reverse is harmless:
-  you get a full sync, which covers more.) The response doesn't say which kind the existing
-  job is. Once it finishes, its result (`GET /jobs/{job_id}`) does: `"full": true` or
-  `false`. A sync stopped by a relink or unlink reports `"aborted"` instead.
+  you get a full sync, which covers more.) The answer's `full` says which kind the job is, as
+  does `GET /jobs/{job_id}`'s `full` while it's queued or running (as it decided when it
+  started, once it has; full if any attempt was, should it be retried) and after; `null` for jobs that aren't syncs. Its result says so
+  too once it finishes (`"full": true` or `false`). A sync stopped by a relink or unlink
+  reports `"aborted"` instead.
 - To make sure a full resync happens (superusers only: `full=true` is a `403` for anyone else):
 
   ```text
   r = POST /strava/sync?full=true
-  if r.already_queued:
+  if not r.full:
       poll GET /jobs/{r.job_id} until status is "finished" or "failed"
-      if its result isn't {"full": true, ...}: POST /strava/sync?full=true again
+      POST /strava/sync?full=true again
   ```
 
 - If two requests arrive within a split second, the second can get a `job_id` that the first

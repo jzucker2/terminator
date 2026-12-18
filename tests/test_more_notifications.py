@@ -149,6 +149,12 @@ async def test_a_retried_sync_counts_what_every_attempt_found(
     class TheSyncJob:
         id = "sync-job-1"
 
+        def __init__(self) -> None:
+            self.meta: dict = {}
+
+        def save_meta(self) -> None:
+            pass
+
     monkeypatch.setattr(jobs, "get_current_job", lambda: TheSyncJob())
     fake.fail_after = 1
     with pytest.raises(Exception):  # noqa: B017 (whatever Strava's failure, the sync fails)

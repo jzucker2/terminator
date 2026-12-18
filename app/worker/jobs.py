@@ -42,6 +42,9 @@ SYNC_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
+SYNC_FULL_META = "full"  # job.meta: whether a started sync is a full one
+
+
 def sync_strava_activities(
     user_id: str, full: bool = False, notify: bool = False
 ) -> dict[str, Any]:
@@ -54,6 +57,7 @@ def sync_strava_activities(
     redis = followups.counter_redis()
     kind = "full" if full else "incremental"
     job = get_current_job()
+    got_everything = full  # across the job's attempts: for GET /jobs/{id} and the notification
     # A sync to announce counts its new activities across its attempts (each batch is stored
     # as it goes, so a retry doesn't see an earlier attempt's as new).
     counting = job.id if notify and job is not None else None
@@ -69,6 +73,13 @@ def sync_strava_activities(
             # as sync_activities decides it, so aborted and failed ones are labelled right.
             account = strava.get_account(session, uuid.UUID(user_id))
             kind = "full" if strava.is_full_sync(account, full) else "incremental"
+            # Full if any attempt was: a retry after a first sync that completed (the worker
+            # died before RQ heard) is incremental, but the job got everything.
+            earlier = bool(job.meta.get(SYNC_FULL_META)) if job is not None else False
+            got_everything = earlier or kind == "full"
+            if job is not None:  # for GET /jobs/{id}'s `full` (job_service.sync_full)
+                job.meta[SYNC_FULL_META] = got_everything
+                job.save_meta()  # type: ignore[no-untyped-call]
             try:
                 result = strava.sync_activities(
                     session, uuid.UUID(user_id), full=full, on_new=on_new
@@ -93,7 +104,7 @@ def sync_strava_activities(
             sync_id = counting or f"user-{user_id}"
             if counting is not None:
                 new = followups.take_new(get_queue().connection, counting, new)
-            followups.queue_sync_done(get_queue(), user_id, sync_id, kind == "full", new)
+            followups.queue_sync_done(get_queue(), user_id, sync_id, got_everything, new)
         except Exception:
             # The sync's work is done: a notification that couldn't be queued isn't worth
             # failing it (and syncing again) for.

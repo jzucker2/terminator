@@ -4,18 +4,22 @@ from typing import Annotated, Any
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
+from rq.exceptions import NoSuchJobError
+from rq.job import Job
 from sqlalchemy import delete
 from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
+from app.api.routes.activities import paged
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.core.security import InvalidTokenError, create_token, decode_token
 from app.core.urls import safe_path
 from app.models import StravaAccount, StravaActivity, StravaGear
 from app.models.strava import ActivityPage, JobAccepted, StravaAccountPublic
-from app.services import activities, strava
+from app.services import activities, paging, strava
+from app.services import jobs as job_service
 from app.services.activities import ActivityFilters
 from app.worker import jobs
 from app.worker.queue import enqueue_once
@@ -279,10 +283,11 @@ async def sync(
 
     Only one sync per user is queued or running at a time. While one is, this returns that
     job with `already_queued: true` instead of queueing another (even if it isn't `full`).
+    The answer's `full` says whether the job returned gets everything, whatever was asked.
     """
     if full and not user.is_superuser:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Requires a superuser")
-    await _account(session, user)
+    account = await _account(session, user)
     job = enqueue_once(
         queue,
         jobs.strava_sync_key(user.id),
@@ -294,7 +299,15 @@ async def sync(
         rate_limit=jobs.strava_sync_limit(),
         retry=jobs.SYNC_RETRY,
     )
-    return JobAccepted(job_id=job.job_id, status=job.status, already_queued=not job.created)
+    try:
+        found = await run_in_threadpool(Job.fetch, job.job_id, connection=queue.connection)
+    except NoSuchJobError:  # another request's, still being queued: not known yet
+        gets_all = None
+    else:
+        gets_all = job_service.sync_full(found, account)
+    return JobAccepted(
+        job_id=job.job_id, status=job.status, already_queued=not job.created, full=gets_all
+    )
 
 
 @router.get("/activities")
@@ -304,10 +317,9 @@ async def list_activities(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     sport_type: str | None = None,
+    cursor: Annotated[str | None, Query(max_length=500, description=paging.CURSOR_HELP)] = None,
 ) -> ActivityPage:
     """Synced Strava activities from the local database. Same data as `GET /activities`."""
     filters = ActivityFilters(sport_types=(sport_type,) if sport_type else ())
-    page = await activities.list_activities(
-        session, user.id, limit=limit, offset=offset, filters=filters
-    )
+    page = await paged(session, user.id, limit, offset, cursor, filters)
     return await activities.with_missing(session, user, page)

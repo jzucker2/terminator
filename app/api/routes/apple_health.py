@@ -23,7 +23,7 @@ from app.models.apple_health import (
     MeasurementKind,
     MeasurementPublic,
 )
-from app.services import apple_health
+from app.services import apple_health, paging
 
 router = APIRouter(prefix="/apple-health", tags=["apple-health"])
 
@@ -79,18 +79,46 @@ async def upload_samples(
 async def list_measurements(
     session: SessionDep,
     user: CurrentUser,
+    request: Request,
+    response: Response,
     kind: MeasurementKind | None = None,
     after: datetime | None = None,
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=apple_health.LIST_MAX)] = 500,
+    cursor: Annotated[str | None, Query(max_length=500, description=paging.CURSOR_HELP)] = None,
 ) -> list[MeasurementPublic]:
     """Your measurements, newest first, each in its kind's stored unit: only of `kind`, and
     measured after `after` and before `before` (without an offset, in your time zone, or the
-    server's TIMEZONE if you haven't set one), if given."""
+    server's TIMEZONE if you haven't set one), if given.
+
+    When there's more, a `Link` header gives the next page (`<...>; rel="next"`): this request
+    again with a `cursor`, which starts right after this page's last measurement, so none are
+    lost or repeated, even several measured at the same moment."""
     tz = server_time.zone(user.time_zone)
-    return await apple_health.list_measurements(
-        session, user.id, kind, with_server_tz(after, tz), with_server_tz(before, tz), limit
-    )
+    try:
+        found, next_cursor = await apple_health.measurement_page(
+            session,
+            user.id,
+            kind,
+            with_server_tz(after, tz),
+            with_server_tz(before, tz),
+            limit,
+            cursor,
+        )
+    except paging.CursorError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a cursor this server gave"
+        ) from None
+    if next_cursor is not None:
+        response.headers["Link"] = f'<{next_link(request, next_cursor)}>; rel="next"'
+    return found
+
+
+def next_link(request: Request, cursor: str) -> str:
+    """This request's path and query with `cursor` in place of any it had: relative, so it
+    holds behind a proxy that changes the host or scheme."""
+    query = request.url.include_query_params(cursor=cursor).query
+    return f"{request.url.path}?{query}"
 
 
 @router.post(

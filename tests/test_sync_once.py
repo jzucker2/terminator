@@ -10,8 +10,11 @@ import fakeredis
 import pytest
 from rq import Queue, SimpleWorker
 from rq.job import Job
+from sqlmodel import select
 
 from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import StravaAccount, User
 from app.services import strava
 from app.worker import jobs
 from app.worker.queue import CLAIM_GRACE_S, enqueue, enqueue_once, get_queue
@@ -43,6 +46,11 @@ def async_queue(app, queue) -> Queue:
     q = Queue("test-async", connection=fakeredis.FakeRedis(), is_async=True)
     app.dependency_overrides[get_queue] = lambda: q
     return q
+
+
+def _user_id_of(headers) -> str:
+    with sync_session() as s:
+        return str(s.exec(select(User)).first().id)
 
 
 def run_jobs(q: Queue) -> None:
@@ -136,7 +144,12 @@ async def test_sync_reuses_the_link_backfill(client, auth_headers, fake, async_q
     r = await client.post(SYNC_URL, headers=auth_headers)
     assert r.status_code == 202
     body = r.json()
-    assert body == {"job_id": linked["sync_job_id"], "status": "queued", "already_queued": True}
+    assert body == {
+        "job_id": linked["sync_job_id"],
+        "status": "queued",
+        "already_queued": True,
+        "full": True,  # the link's backfill
+    }
     assert async_queue.count == 1
 
 
@@ -148,10 +161,47 @@ async def test_sync_after_finish_queues_a_new_job(client, auth_headers, fake, as
     body = r.json()
     assert body["already_queued"] is False
     assert body["job_id"] != linked["sync_job_id"]
-    # A full sync requested while that one is queued gets the same job back.
+    # A full sync requested while that one is queued gets the same job back, and is told
+    # it isn't a full one.
     r = await client.post(SYNC_URL, headers=auth_headers, params={"full": "true"})
     assert r.json()["job_id"] == body["job_id"]
-    assert r.json()["already_queued"] is True
+    assert r.json()["already_queued"] is True and r.json()["full"] is False
+
+
+async def test_a_sync_says_whether_it_gets_everything(client, auth_headers, fake, async_queue):
+    """`full` in POST /strava/sync's answer and GET /jobs/{id}: what the job does, which the
+    phone app shows ("getting everything" or not), whatever was asked."""
+    make_superuser()
+    linked = await _link(client, auth_headers, fake)
+    job_url = f"/api/v1/jobs/{linked['sync_job_id']}"
+    assert (await client.get(job_url, headers=auth_headers)).json()["full"] is True
+    run_jobs(async_queue)
+    assert (await client.get(job_url, headers=auth_headers)).json()["full"] is True
+
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    assert r.json()["full"] is False and r.json()["already_queued"] is False
+    run_jobs(async_queue)
+    r = await client.post(SYNC_URL, headers=auth_headers, params={"full": "true"})
+    assert r.json()["full"] is True and r.json()["already_queued"] is False
+    run_jobs(async_queue)
+
+    # Not asked for, but full: the account has no completed sync (a backfill that never
+    # finished). Once it has run, it still says so, though the account now has one.
+    with sync_session() as s:
+        account = s.exec(select(StravaAccount)).one()
+        account.last_synced_at = None
+        s.add(account)
+        s.commit()
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    assert r.json()["full"] is True
+    run_jobs(async_queue)
+    job_url = f"/api/v1/jobs/{r.json()['job_id']}"
+    assert (await client.get(job_url, headers=auth_headers)).json()["full"] is True
+
+    # Other jobs say nothing.
+    other = enqueue(async_queue, noop, user_id=_user_id_of(auth_headers))
+    body = (await client.get(f"/api/v1/jobs/{other.id}", headers=auth_headers)).json()
+    assert body["full"] is None
 
 
 async def test_a_full_sync_is_for_superusers_only(client, auth_headers, fake, async_queue):
@@ -178,6 +228,72 @@ async def test_a_full_sync_is_for_superusers_only(client, auth_headers, fake, as
     assert r.status_code == 202
     job = Job.fetch(r.json()["job_id"], connection=async_queue.connection)
     assert job.args[1] is True  # full
+
+
+async def test_a_finished_sync_without_the_record_says_what_its_result_does(
+    client, auth_headers, fake, async_queue
+):
+    """A sync finished by a version that didn't record `full` when it started (a deploy
+    between the two): its result says, though the account now has a completed sync."""
+    await _link(client, auth_headers, fake)
+    run_jobs(async_queue)
+    with sync_session() as s:  # no completed sync: the next is full, though not asked to be
+        account = s.exec(select(StravaAccount)).one()
+        account.last_synced_at = None
+        s.add(account)
+        s.commit()
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    run_jobs(async_queue)
+    job = Job.fetch(r.json()["job_id"], connection=async_queue.connection)
+    del job.meta[jobs.SYNC_FULL_META]
+    job.save_meta()
+    r = await client.get(f"/api/v1/jobs/{job.id}", headers=auth_headers)
+    assert r.json()["full"] is True
+
+
+async def test_a_retry_keeps_a_sync_full(client, auth_headers, fake, async_queue, monkeypatch):
+    """The first attempt of a first sync completed, and the worker died before RQ heard: the
+    retry is incremental (the account has a completed sync), but the job got everything."""
+    await _link(client, auth_headers, fake)
+    run_jobs(async_queue)  # the account now has a completed sync
+
+    class Attempt:
+        id = "retried-sync"
+
+        def __init__(self) -> None:
+            self.meta: dict = {jobs.SYNC_FULL_META: True}  # the first attempt's
+
+        def save_meta(self) -> None:
+            pass
+
+    attempt = Attempt()
+    monkeypatch.setattr(jobs, "get_current_job", lambda: attempt)
+    announced = []
+    monkeypatch.setattr(jobs.followups, "queue_sync_done", lambda *args: announced.append(args[3]))
+    # The user started it (notify): its "sync done" says it got everything, as the job does.
+    result = jobs.sync_strava_activities(_user_id_of(auth_headers), False, True)
+    assert result["full"] is False  # what this attempt did
+    assert attempt.meta[jobs.SYNC_FULL_META] is True
+    assert announced == [True]
+
+
+async def test_a_sync_still_being_queued_answers_without_full(
+    client, auth_headers, fake, async_queue
+):
+    """Another request has claimed the user's sync and not queued its job yet: the answer is
+    that job (already_queued), with `full` unknown (null) rather than an error."""
+    await _link(client, auth_headers, fake)
+    run_jobs(async_queue)
+    key = jobs.strava_sync_key(_user_id_of(auth_headers))
+    async_queue.connection.set(key, "in-flight", ex=CLAIM_GRACE_S)
+    r = await client.post(SYNC_URL, headers=auth_headers)
+    assert r.status_code == 202
+    assert r.json() == {
+        "job_id": "in-flight",
+        "status": "queued",
+        "already_queued": True,
+        "full": None,
+    }
 
 
 async def test_concurrent_syncs_queue_one_job(client, auth_headers, fake, async_queue):

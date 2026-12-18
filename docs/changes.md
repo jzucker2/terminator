@@ -50,7 +50,8 @@ missed). Storing by id makes that harmless.
 ### Starting again (`reset`)
 
 `reset: true` means the answer has nothing else in it: pull everything the usual way
-(`GET /activities` and the rest), then keep this answer's `cursor`. It was taken before that
+(`GET /activities` and the rest, a page at a time: [Paging](api.md#paging)), then keep this
+answer's `cursor`. It was taken before that
 pull, so nothing changed in between is missed. It happens:
 
 - without `since`: the first sync, or after logging in again;

@@ -17,7 +17,9 @@ from rq.registry import clean_registries
 
 from app.core.config import get_settings
 from app.core.time import with_server_tz
+from app.models import StravaAccount
 from app.models.job import JobInfo, JobKindCounts, JobSummary
+from app.services import strava
 from app.worker import followups
 from app.worker import jobs as job_functions
 from app.worker.jobs import JOB_KINDS, describe
@@ -199,6 +201,24 @@ def kind_counts(queue: Queue) -> list[JobKindCounts]:
         elif info.status == "finished":
             row.finished += 1
     return list(counts.values())
+
+
+def sync_full(job: Job, account: StravaAccount | None) -> bool | None:
+    """Whether a Strava sync job gets everything: as it decided when it started (full if any
+    attempt was), or as its result says (a sync finished before it recorded that), or, still
+    queued, as it will (asked for, or `account` has no completed sync yet). None for other
+    jobs."""
+    if describe(job.func_name)[1] != "strava_sync":
+        return None
+    started = job.meta.get(job_functions.SYNC_FULL_META)
+    if started is not None:
+        return bool(started)
+    if job.is_finished:
+        result = job.return_value()
+        if isinstance(result, dict) and isinstance(result.get("full"), bool):
+            return bool(result["full"])
+    asked = job.args[1] if len(job.args) > 1 else job.kwargs.get("full", False)
+    return strava.is_full_sync(account, bool(asked))
 
 
 def _resubmit(queue: Queue, job: Job) -> None:
