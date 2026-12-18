@@ -100,9 +100,9 @@ SYNC_DONE_NOTIFICATIONS = Counter(
 CHECK_IN_REMINDERS = Counter(
     "check_in_reminders",
     "Injury check-in reminder job runs, by result (checked_in: no current injury without a "
-    "check-in that day by then; already_sent: one went that day; too_late: the day was over; "
-    "auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, retried); "
-    "retries count again",
+    "check-in that day by then; already_sent: another job sent one that day; too_late: the day "
+    "was over; auth_failed: Apple refused the APNs key; unavailable: APNs couldn't be reached, "
+    "retried); retries count again",
     ("result",),
 )
 APNS_CHECKS = Counter(
