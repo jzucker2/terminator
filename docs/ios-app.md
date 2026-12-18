@@ -58,9 +58,9 @@ screen uses it), with a
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'
-`sport_groups` that a test checks against the server's; and since 0.74.0, each measurement's change over about a week and a month,
-which the app would work out from its cache by the same rule, written down case by case in
-`tests/measurement_change_cases.json`
+`sport_groups` that a test checks against the server's; and since 0.74.0, each
+measurement's change over about a week and a month, which the app would work out from its
+cache by the same rule, written down case by case in `tests/measurement_change_cases.json`
 ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)).
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.

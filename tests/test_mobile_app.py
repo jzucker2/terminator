@@ -32,6 +32,7 @@ from tests.test_activities import _add, _user_id
 from tests.test_conditions import NOW
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
 from tests.test_push_examples import _examples
+from tests.test_sync_once import async_queue, run_jobs  # noqa: F401 (a fixture)
 
 API = "/api/v1"
 # The notification payload version the app reads and sends with its device (its
@@ -640,6 +641,37 @@ async def test_a_strava_sync_and_its_job(client, account, fake):
     assert state["full"] is True
 
 
+async def test_a_full_sync_asked_for_during_an_update(client, account, fake, async_queue):
+    """Its 0.29.0: a full sync asked for while an ordinary update is queued gets that job,
+    `full` false, in the answer and from `GET /jobs/{id}`; it follows the job until it's done,
+    then asks for the full sync again once, which is a full one."""
+    with sync_session() as s:
+        user = s.get(User, account)
+        user.is_superuser = True
+        s.add(user)
+        s.commit()
+    headers = _bearer(await _log_in(client))
+    await client.post(f"{API}/strava/sync", headers=headers)  # the first sync: a full one
+    run_jobs(async_queue)
+    update = _decoded(await client.post(f"{API}/strava/sync", headers=headers), JOB, 202)
+    assert (update["full"], update["already_queued"]) == (False, False)
+
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    job = _decoded(r, JOB, 202)
+    assert job["job_id"] == update["job_id"]
+    assert (job["full"], job["already_queued"]) == (False, True)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert (state["status"], state["full"]) == ("queued", False)
+    run_jobs(async_queue)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert (state["status"], state["full"]) == ("finished", False)
+
+    r = await client.post(f"{API}/strava/sync", params={"full": "true"}, headers=headers)
+    again = _decoded(r, JOB, 202)
+    assert again["job_id"] != job["job_id"]
+    assert (again["full"], again["already_queued"]) == (True, False)
+
+
 async def test_the_servers_feature_switches(client, account):
     """Not in the app yet (docs: ios-app.md): read at launch, after logging in, as defaults for
     its FeatureFlag switches, which Settings > Developer can still override."""
@@ -1133,9 +1165,10 @@ async def test_apple_health_upload_and_screens(client, account):
     assert [d["day"] for d in days] == ["2026-12-07", "2026-12-06"]
     # Its 0.29.0 pages both (5000 at a time; 1 here, so it takes every page).
     paged = await _measurements(client, headers, "limit=1")
-    assert sorted(m["id"] for m in paged) == sorted(m["id"] for m in rows)
+    assert len(rows) > 1 and sorted(m["id"] for m in paged) == sorted(m["id"] for m in rows)
     weights = await _measurements(client, headers, "kind=weight&limit=1")
-    assert [m["kind"] for m in weights] == ["weight"]
+    assert {m["kind"] for m in weights} == {"weight"}
+    assert len(weights) == sum(m["kind"] == "weight" for m in rows)
     assert [d["day"] for d in await _daily_totals(client, headers, 1)] == [
         "2026-12-07",
         "2026-12-06",
@@ -1630,6 +1663,7 @@ async def _measurements(client, headers: dict[str, str], query: str) -> list[dic
             return got
         target, rel = link.split(";", 1)
         assert rel.strip() == 'rel="next"' and target.startswith("<") and target.endswith(">")
+        assert target.startswith(f"<{API}/apple-health/measurements?")  # relative to the server
         following = urljoin(url, target[1:-1])
         assert urlsplit(following)[:2] == urlsplit(url)[:2]  # the same server
         url = following
