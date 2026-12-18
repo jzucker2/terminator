@@ -7,7 +7,7 @@
   <div class="trend-sports">
     {% for t in trend %}
     <div class="trend-sport">
-      <h3>{{ sport_icon(t.sport) }}{{ sport_label(t.sport) }} <span class="muted">{{ t.measure | lower }}</span></h3>
+      <h3>{{ sport_icon(t.sport) }}{{ sport_label(t.sport if t.sport != "unknown" else None) }} <span class="muted">{{ t.measure | lower }}</span></h3>
       <svg class="chart mini-bars" width="{{ t.chart.width }}" height="{{ t.chart.height }}" viewBox="0 0 {{ t.chart.width }} {{ t.chart.height }}" aria-hidden="true">
         <line class="base" x1="0" x2="{{ t.chart.width }}" y1="{{ t.chart.height - 0.5 }}" y2="{{ t.chart.height - 0.5 }}"/>
         {% for bar in t.chart.bars %}{% if bar.height %}<rect class="{{ 'shown' if bar.shown else 'past' }}" x="{{ "%.1f" | format(bar.x) }}" y="{{ "%.1f" | format(bar.y) }}" width="{{ "%.1f" | format(bar.width) }}" height="{{ "%.1f" | format(bar.height) }}" rx="2"><title>{{ bar.title }}</title></rect>{% endif %}{% endfor %}

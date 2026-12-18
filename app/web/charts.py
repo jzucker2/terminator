@@ -436,13 +436,19 @@ def measurement_change(
 # --- Week against week (Home) ------------------------------------------------------------
 
 
-def versus(this: float, before: float, measure: str, before_label: str, units: str = METRIC) -> str:
+def versus(
+    this: float,
+    before: float,
+    before_count: int,
+    measure: str,
+    before_label: str,
+    units: str = METRIC,
+) -> str:
     """A week's `measure` (`distance`, metres, or `time`, seconds) against the week before's,
-    in words: "▲ 4.2 km vs last week", "▼ 15:00 vs last week", "Same as last week", "None
-    last week"; "" when both are none."""
-    if not this and not before:
-        return ""
-    if not before:
+    in words: "▲ 4.2 km vs last week", "▼ 15:00 vs last week", "Same as last week", or "None
+    last week" when the week before had no activities (`before_count`); a week before with
+    activities but none of the measure (a run without a distance) is compared as zero."""
+    if not before_count:
         return f"None {before_label}"
     delta = this - before
     shown = distance(abs(delta), 1, units) if measure == "distance" else duration(abs(delta))

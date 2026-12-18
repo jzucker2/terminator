@@ -43,13 +43,15 @@ def _activities() -> None:
 
 @pytest.mark.no_database
 def test_a_week_against_the_one_before_in_words():
-    assert charts.versus(15000, 8000, "distance", "last week") == "▲ 7.0 km vs last week"
-    assert charts.versus(3600, 5400, "time", "last week") == "▼ 30:00 vs last week"
-    assert charts.versus(8000, 8020, "distance", "last week") == "Same as last week"
-    assert charts.versus(5000, 0, "distance", "the week before") == "None the week before"
-    assert charts.versus(0, 0, "distance", "last week") == ""
-    assert charts.versus(0, 8000, "distance", "last week") == "▼ 8.0 km vs last week"
-    assert charts.versus(16093.44, 0.0 + 8046.72, "distance", "last week", "imperial") == (
+    assert charts.versus(15000, 8000, 1, "distance", "last week") == "▲ 7.0 km vs last week"
+    assert charts.versus(3600, 5400, 1, "time", "last week") == "▼ 30:00 vs last week"
+    assert charts.versus(8000, 8020, 2, "distance", "last week") == "Same as last week"
+    assert charts.versus(5000, 0, 0, "distance", "the week before") == "None the week before"
+    # Activities the week before without any of the measure (a run with no distance): zero.
+    assert charts.versus(5000, 0, 1, "distance", "last week") == "▲ 5.0 km vs last week"
+    assert charts.versus(0, 0, 1, "distance", "last week") == "Same as last week"
+    assert charts.versus(0, 8000, 1, "distance", "last week") == "▼ 8.0 km vs last week"
+    assert charts.versus(16093.44, 8046.72, 1, "distance", "last week", "imperial") == (
         "▲ 5.0 mi vs last week"
     )
 
@@ -170,3 +172,12 @@ async def test_weeks_follow_the_users_week_start(client, auth_headers, clock):
     assert (weeks[-1]["week_start"], weeks[-1]["week_end"]) == ("2026-12-06", "2026-12-12")
     assert weeks[0]["week_start"] == "2026-10-18"
     assert [w["total"]["count"] for w in weeks[-2:]] == [1, 1]
+
+
+async def test_activities_without_a_sport_type_are_other_on_the_chart_too(client, clock):
+    clock(NOW)
+    await signup(client)
+    _add(_user_id(), 1, _day(2026, 12, 8), sport_type=None)
+    page = (await client.get("/")).text
+    trend = page[page.index('class="card trend"') :]
+    assert "Other" in trend and "unknown" not in trend

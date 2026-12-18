@@ -644,7 +644,7 @@ def _week_card(
         distance_m=sums.distance_m,
         total_elevation_gain_m=sums.total_elevation_gain_m,
         versus=charts.versus(
-            getattr(sums, field), getattr(before, field), measure, before_label, units
+            getattr(sums, field), getattr(before, field), before.count, measure, before_label, units
         ),
     )
 
