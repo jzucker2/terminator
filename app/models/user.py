@@ -8,6 +8,7 @@ from sqlalchemy import Boolean, Column, DateTime, Integer, String, false, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.core.time import known_zones
 from app.models.base import Timestamps, UUIDPrimaryKey
 
 
@@ -98,7 +99,7 @@ NOTIFIED_AT_COLUMNS = (
     "run_stretch_notified_at",
     "sync_done_notified_at",
 )
-# The injury check-in reminder's hour (check_in_reminder_hour), in the server's TIMEZONE.
+# The injury check-in reminder's hour (check_in_reminder_hour), in the user's time zone.
 CHECK_IN_HOUR_DEFAULT = 19
 # The post-run stretch window (stretch_window_h): a stretch workout must start within this many
 # hours of the run's end.
@@ -138,6 +139,7 @@ class UserBase(SQLModel):
 
 
 STEP_GOAL_MAX = 100_000
+TIME_ZONE_MAX = 64  # characters in an IANA time zone's name (the longest is about 30)
 
 
 class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
@@ -166,6 +168,10 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
         default=TimeFormat.h24,
         sa_column=Column(String(10), nullable=False, server_default=TimeFormat.h24.value),
     )
+    # The user's own time zone (IANA, "America/New_York"), for every calendar question asked
+    # for them: today, this week, which day something fell on, times shown, the check-in
+    # reminder's hour (app.core.time.zone). None: the server's TIMEZONE.
+    time_zone: str | None = Field(default=None, max_length=TIME_ZONE_MAX)
     # Off by default, so no edit removes an activity's gear by accident: while it's off the
     # GUI and the API refuse to. Changed only in the GUI's settings, not the API.
     allow_gear_removal: bool = Field(
@@ -224,7 +230,7 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
     # A daily reminder to check in on a current injury without a check-in that day, at
-    # check_in_reminder_hour (0 to 23, in the server's TIMEZONE). Off by default. When the
+    # check_in_reminder_hour (0 to 23, in the user's time zone). Off by default. When the
     # last one was sent: not derived from Strava, so unlinking keeps it.
     check_in_reminders: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
@@ -299,6 +305,9 @@ class UserPublic(UserBase):
     week_start: WeekStart
     units: Units
     time_format: TimeFormat
+    # Your time zone (IANA) for today, this week and the days things fell on; null: the
+    # server's TIMEZONE (GET /home's `timezone` says which zone it answered in).
+    time_zone: str | None
     allow_gear_removal: bool  # set in the GUI's settings only
     look_up_weather: bool  # the weather (NWS) for new outdoor activities
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
@@ -325,7 +334,7 @@ class UserPublic(UserBase):
     notify_sync_done: bool
     sync_done_notified_at: datetime | None
     # A daily reminder to check in on a current injury without a check-in that day, at
-    # check_in_reminder_hour (0 to 23, the server's time zone), and when the last was sent.
+    # check_in_reminder_hour (0 to 23, in your time zone), and when the last was sent.
     check_in_reminders: bool
     check_in_reminder_hour: int
     check_in_notified_at: datetime | None
@@ -352,6 +361,10 @@ class Preferences(SQLModel):
     week_start: WeekStart | None = None  # first day of a week, for weekly totals
     units: Units | None = None  # how the GUI shows distances (the API always returns SI)
     time_format: TimeFormat | None = None  # 24h or 12h clock in the GUI (the API returns ISO)
+    # Your time zone (IANA, e.g. America/New_York), for today, this week, totals' periods, the
+    # days things fell on, times on pages and the check-in reminder's hour; "" goes back to
+    # the server's. A `tz` sent with a request (GET /home, GET /rotation) still wins for it.
+    time_zone: str | None = Field(default=None, max_length=TIME_ZONE_MAX)
     # Columns of the GUI's activity lists, in order; repeats are dropped. [] restores the
     # defaults.
     activity_columns: list[ActivityColumn] | None = Field(default=None, max_length=50)
@@ -382,14 +395,23 @@ class Preferences(SQLModel):
     # A notification when a Strava sync you started finishes (off until turned on).
     notify_sync_done: bool | None = None
     # A daily reminder to check in on a current injury without a check-in that day (off until
-    # turned on), at `check_in_reminder_hour` (0 to 23, in the server's time zone; 19 until
-    # changed).
+    # turned on), at `check_in_reminder_hour` (0 to 23, in your time zone; 19 until changed).
     check_in_reminders: bool | None = None
     check_in_reminder_hour: int | None = Field(default=None, ge=0, le=23)
     # Steps a day, drawn on the steps chart (Measurements); 0 removes the goal.
     daily_step_goal: int | None = Field(default=None, ge=0, le=STEP_GOAL_MAX)
     # The week's steps on the GUI's home page (from Apple Health), when there are any.
     show_steps_on_home: bool | None = None
+
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if value and value not in known_zones():
+            raise ValueError("Unknown time zone: use an IANA name, such as America/New_York")
+        return value
 
 
 class TokenPair(SQLModel):

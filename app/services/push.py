@@ -39,7 +39,7 @@ Two more kinds, each off until the user turns it on, and not tied to `notify_new
   finishing (`notify_sync_done`, terminator.sync.done): how many new activities it found.
   Never the nightly syncs or webhook events (each new activity has its own).
 - a daily reminder to check in on an injury (`check_in_reminders`, terminator.injury.check_in),
-  at the user's `check_in_reminder_hour` in the server's TIMEZONE, when they have a current
+  at the user's `check_in_reminder_hour` in their time zone, when they have a current
   injury without a check-in that day. It never names an injury (health data): the payload
   has only their ids.
 
@@ -51,21 +51,20 @@ presets go to Apple to reach the phone: that's on the privacy page.
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 from functools import partial
 from typing import Any, Protocol
 
 import structlog
 from redis import Redis
-from sqlalchemy import ColumnElement, false, func, literal_column, or_, update
+from sqlalchemy import ColumnElement, false, func, literal_column, update
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core import time as server_time
-from app.core.config import get_settings
 from app.models import (
     Device,
     Injury,
@@ -856,9 +855,9 @@ def notify_sync_done(
     )
 
 
-def _day_start(day: date) -> datetime:
-    """The start of `day` in the server's TIMEZONE."""
-    return datetime.combine(day, time.min, tzinfo=get_settings().timezone)
+def _day_start(day: date, tz: tzinfo) -> datetime:
+    """The start of `day` in `tz` (the user's time zone)."""
+    return datetime.combine(day, time.min, tzinfo=tz)
 
 
 def unchecked_injuries(session: Session, user_id: uuid.UUID, day: date) -> list[uuid.UUID]:
@@ -883,47 +882,37 @@ def unchecked_injuries(session: Session, user_id: uuid.UUID, day: date) -> list[
     )
 
 
-def check_in_due(session: Session, day: date, hour: int) -> list[uuid.UUID]:
-    """Users a check-in reminder is due for at `hour` on `day` (the server's TIMEZONE): active,
-    reminders on, their hour come, none sent yet that day, a current injury without a check-in
-    that day, and a phone with a push token. (Each job checks again when it runs.)"""
-    unchecked = (
-        select(Injury.id)
-        .where(
-            col(Injury.user_id) == col(User.id),
-            col(Injury.ended_on).is_(None),
-            col(Injury.started_on) <= day,
-            ~select(InjuryCheckIn.id)
-            .where(
-                col(InjuryCheckIn.injury_id) == col(Injury.id),
-                col(InjuryCheckIn.checked_on) == day,
-            )
-            .exists(),
-        )
-        .exists()
-    )
+def check_in_due(session: Session, now: datetime) -> list[tuple[uuid.UUID, date]]:
+    """Users a check-in reminder is due for at `now`, each with the day it's for (theirs):
+    active, reminders on, a phone with a push token, and, in their own time zone (or the
+    server's TIMEZONE), their hour come, none sent yet that day and a current injury without a
+    check-in that day. The first come from one query; the rest are worked out per user, in
+    Python (so no zone name reaches the database). Each job checks again when it runs."""
     phone = (
         select(Device.id)
         .where(col(Device.user_id) == col(User.id), col(Device.push_token).is_not(None))
         .exists()
     )
-    start = _day_start(day)
-    return list(
-        session.exec(
-            select(User.id)
-            .where(
-                col(User.is_active),
-                col(User.check_in_reminders),
-                col(User.check_in_reminder_hour) <= hour,
-                or_(
-                    col(User.check_in_notified_at).is_(None), col(User.check_in_notified_at) < start
-                ),
-                unchecked,
-                phone,
-            )
-            .order_by(col(User.id))
-        )
+    current = (
+        select(Injury.id)
+        .where(col(Injury.user_id) == col(User.id), col(Injury.ended_on).is_(None))
+        .exists()
     )
+    candidates = session.exec(
+        select(User.id, User.time_zone, User.check_in_reminder_hour, User.check_in_notified_at)
+        .where(col(User.is_active), col(User.check_in_reminders), phone, current)
+        .order_by(col(User.id))
+    ).all()
+    due = []
+    for user_id, zone_name, hour, sent in candidates:
+        tz = server_time.zone(zone_name)
+        local = now.astimezone(tz)
+        day = local.date()
+        if local.hour < hour or (sent is not None and sent >= _day_start(day, tz)):
+            continue
+        if unchecked_injuries(session, user_id, day):
+            due.append((user_id, day))
+    return due
 
 
 def remind_check_in(
@@ -935,7 +924,8 @@ def remind_check_in(
     *,
     retrying: bool = False,
 ) -> str:
-    """The check-in reminder job's work, for `day` (the server's TIMEZONE). Returns the result
+    """The check-in reminder job's work, for `day` (the user's, in their time zone or the
+    server's TIMEZONE). Returns the result
     counted for it: `off` (APNs, the superusers' switch or `check_in_reminders`), `inactive`,
     `too_late` (the day is over: a retry past midnight), `already_sent` (one went that day),
     `checked_in` (no current injury without a check-in that day), `no_device`, `old_app`, or
@@ -952,11 +942,11 @@ def remind_check_in(
         return "inactive"
     if not wants(user, Category.injury_check_in):
         return "off"
-    local = (now or server_time.now()).astimezone(get_settings().timezone)
-    if local.date() != day:
+    tz = server_time.zone(user.time_zone)
+    if (now or server_time.now()).astimezone(tz).date() != day:
         return "too_late"
     sent = user.check_in_notified_at
-    if not retrying and sent is not None and sent >= _day_start(day):
+    if not retrying and sent is not None and sent >= _day_start(day, tz):
         return "already_sent"
     injuries = unchecked_injuries(session, user.id, day)
     if not injuries:

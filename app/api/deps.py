@@ -89,12 +89,13 @@ def get_time_zone(
         Query(
             max_length=64,
             description="Your time zone (IANA, e.g. America/New_York), for what's today and "
-            "which day each activity falls on; the server's TIMEZONE without it.",
+            "which day each activity falls on; without it, your time_zone preference, or the "
+            "server's TIMEZONE.",
         ),
     ] = None,
 ) -> tzinfo | None:
     """The `tz` query parameter as a time zone, or None without one (callers then use the
-    server's TIMEZONE). 422 for one the server doesn't know."""
+    user's time zone, or the server's TIMEZONE). 422 for one the server doesn't know."""
     if not tz:
         return None
     try:

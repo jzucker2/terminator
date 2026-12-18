@@ -17,7 +17,7 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import distinct_on, insert
@@ -108,9 +108,10 @@ def to_stored(kind: MeasurementKind, value: float, unit: str | None) -> float:
     return stored
 
 
-def _when(value: datetime | None) -> datetime:
-    """A measurement's time, aware and in UTC; now if None. Raises MeasurementError."""
-    when = server_time.with_server_tz(value) if value is not None else server_time.now()
+def _when(value: datetime | None, tz: tzinfo | None = None) -> datetime:
+    """A measurement's time, aware and in UTC; now if None. One without an offset is read in
+    `tz` (the user's time zone; the server's TIMEZONE without one). Raises MeasurementError."""
+    when = server_time.with_server_tz(value, tz) if value is not None else server_time.now()
     assert when is not None
     if when > server_time.now() + FUTURE_SLACK:
         raise MeasurementError("It can't be measured in the future.")
@@ -141,11 +142,11 @@ class _Row:
     source_name: str | None
 
 
-def _parse(sample: SampleIn) -> _Row:
+def _parse(sample: SampleIn, tz: tzinfo | None = None) -> _Row:
     kind = kind_for(sample.type)
     if kind is None:
         raise MeasurementError(f"Unknown type {sample.type!r}.")
-    when = _when(sample.date)
+    when = _when(sample.date, tz)
     return _Row(
         sample_id=sample.id or f"{kind.value}@{when.isoformat()}",
         kind=kind,
@@ -161,17 +162,19 @@ async def count(session: AsyncSession, user_id: uuid.UUID) -> int:
 
 
 async def upload(
-    session: AsyncSession, user_id: uuid.UUID, body: HealthUpload
+    session: AsyncSession, user_id: uuid.UUID, body: HealthUpload, tz: tzinfo | None = None
 ) -> HealthUploadResult:
     """Store an upload from Apple Health: deletions first, then the samples, each new one
     added and each sent before replaced. A sample that can't be stored (an unknown type or
     unit, a value outside its kind's range) is refused alone; the rest are stored. Raises
-    MeasurementError, storing nothing, if it would take the user past MAX_PER_USER."""
+    MeasurementError, storing nothing, if it would take the user past MAX_PER_USER. A sample's
+    `date` without an offset is in `tz` (the user's time zone; the server's TIMEZONE without
+    one)."""
     refused: list[SampleRefused] = []
     rows: dict[str, _Row] = {}  # by sample id; a later one wins
     for index, sample in enumerate(body.samples):
         try:
-            row = _parse(sample)
+            row = _parse(sample, tz)
         except MeasurementError as error:
             refused.append(SampleRefused(index=index, id=sample.id, error=str(error)))
             continue
@@ -263,11 +266,13 @@ async def _by_client_id(
 
 
 async def add(
-    session: AsyncSession, user_id: uuid.UUID, body: MeasurementCreate
+    session: AsyncSession, user_id: uuid.UUID, body: MeasurementCreate, tz: tzinfo | None = None
 ) -> tuple[AppleHealthMeasurement, bool]:
-    """Add a measurement by hand: the row, and whether it's new. With a `client_id` the user
-    has stored already (a retry whose answer was lost), that measurement is returned as it is,
-    whatever the rest of the request says, and nothing is stored. Raises MeasurementError."""
+    """Add a measurement by hand: the row, and whether it's new. A `measured_at` without an
+    offset is in `tz` (the user's time zone; the server's TIMEZONE without one). With a
+    `client_id` the user has stored already (a retry whose answer was lost), that measurement
+    is returned as it is, whatever the rest of the request says, and nothing is stored.
+    Raises MeasurementError."""
     if body.client_id is not None and (
         found := await _by_client_id(session, user_id, body.client_id)
     ):
@@ -286,7 +291,7 @@ async def add(
         "user_id": user_id,
         "kind": body.kind.value,
         "value": to_stored(body.kind, body.value, body.unit),
-        "measured_at": _when(body.measured_at),
+        "measured_at": _when(body.measured_at, tz),
         "source": Source.manual.value,
         "client_id": body.client_id,
     }
@@ -536,6 +541,10 @@ class StepDays:
     """Which day is "today" and which week is "this week" for daily totals: the one rule
     Home and Measurements both use (docs: apple-health.md, "Today and this week").
 
+    With the user's own time zone (`own_zone`), both are simply that zone's: today there, and
+    the week holding it, starting on the user's week start.
+
+    Without one:
     - `today` is the phone's day (`phone_today`): the server's today, or tomorrow once the
       phone has sent totals for it.
     - This week is the server's: the week holding the server's today (in TIMEZONE), starting
@@ -546,6 +555,7 @@ class StepDays:
     today: date
     week_start: date
     timezone: str
+    own_zone: bool = False
 
     @property
     def week_end(self) -> date:
@@ -554,6 +564,15 @@ class StepDays:
 
 
 async def step_days(session: AsyncSession, user: User) -> StepDays:
+    first_day = WeekStart(user.week_start).weekday
+    if user.time_zone:
+        today = server_time.today(user.time_zone)
+        return StepDays(
+            today=today,
+            week_start=server_time.week_start(today, first_day),
+            timezone=str(server_time.zone(user.time_zone)),
+            own_zone=True,
+        )
     return StepDays(
         today=await phone_today(session, user.id),
         week_start=server_time.week_start(server_time.today(), WeekStart(user.week_start).weekday),

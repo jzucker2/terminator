@@ -79,8 +79,9 @@ and an automation can run it every day.
 - **`source_name`** is the app or device that recorded it (a scale's app, such as RENPHO or
   Withings; "Ada's iPhone" for one typed into Health): HealthKit's `sourceRevision.source.name`,
   or the sample's Source in a Shortcut. Send it, so the page can say where each came from.
-- **`date`** is when it was measured. Without an offset, it's read in the server's
-  `TIMEZONE`. Not more than a day ahead.
+- **`date`** is when it was measured. Without an offset, it's read in your time zone (the
+  server's `TIMEZONE` until you pick one, see [Your time zone](accounts.md#your-time-zone)).
+  Not more than a day ahead.
 - **`id`** is the sample's UUID in Apple Health. A sample sent again with the same id replaces
   itself, so uploads can overlap (send the last week every day, say). Without an id, the kind
   and time stand in: a sample of the same kind at the same moment replaces it.
@@ -168,7 +169,16 @@ until you turn it off; the API's `show_steps_on_home` preference) hides it.
 ### Today and this week
 
 Home and Measurements count "Today" and "This week" the same way, and both cards say so in a
-line under their figures ("Today: your phone's day ... This week: the server's, from ..."):
+line under their figures.
+
+**With your own time zone** (Settings › Preferences, or `time_zone` in
+`PATCH /users/me/preferences`; see [Your time zone](accounts.md#your-time-zone)), both are
+simply yours: Today is your day there, and This week the week holding it, starting on your
+week's first day. It's the same week as Home's activities and totals. The line says "Today:
+Sat 12 Dec · This week: from Mon 7 Dec (your time zone, ...)".
+
+**Until you pick one**, the server can only guess, and the line says "Today: your phone's
+day ... This week: the server's, from ...":
 
 - **Today is your phone's day, as near as the server can tell.** A day's totals are dated by
   the phone's calendar, which is yours, not by the server's `TIMEZONE`. Where you're ahead of
@@ -178,8 +188,8 @@ line under their figures ("Today: your phone's day ... This week: the server's, 
   Where you're behind the server (in the Americas with the server on UTC, in your evening),
   the server can't tell: an upload holds the server's yesterday, which is normal there every
   morning too. So "Today" stays the server's day, which your phone hasn't started: Home's
-  Today is empty, and your phone's today shows as yesterday, until midnight on your phone. Set
-  `TIMEZONE` to yours ([settings](reference/settings.md)) and the two agree.
+  Today is empty, and your phone's today shows as yesterday, until midnight on your phone.
+  Picking your time zone fixes it.
 - **This week is the server's week**: the week holding the server's today (in `TIMEZONE`),
   starting on your week's first day (Settings › Preferences). It's the same week as Home's
   activities and totals, so the steps beside them always cover the same days.
@@ -191,16 +201,16 @@ Measurements' chart) all the same. Where your phone is behind, the server's week
 hours before yours does, and your last day of the week (by your phone) isn't counted in it
 then, just as Home's activities from those hours fall in the server's new week.
 
-This is fixed for now; making it a choice (your phone's weeks, or a time zone of your own) is
-[on the roadmap](roadmap.md#apple-health). The rule is `apple_health.StepDays`, which both
-pages use, and a test checks they agree.
+The phone app's Home tab sends the phone's own time zone with each request (`tz`), so there
+Today and This week are always the phone's. The rule is `apple_health.StepDays`, which both
+pages use, and tests check they agree, with and without a time zone of your own.
 
 ## By hand
 
 The **Measurements** page's form adds one: pick the kind, type the value in your units (the
-unit is beside each kind), and leave the time blank for now. A time you type is in the
-server's `TIMEZONE` (the form names it), like every time the GUI shows, whatever your
-browser's time zone. Over the API it's
+unit is beside each kind), and leave the time blank for now. A time you type is in your time
+zone (the server's `TIMEZONE` until you pick one; the form names it), like every time the GUI
+shows, whatever your browser's time zone. Over the API it's
 `POST /apple-health/measurements` with `kind`, `value`, `unit` and `measured_at`. Delete a
 wrong one from the list under the chart (or `DELETE /apple-health/measurements/{id}`). One
 from Apple Health comes back if it's sent again: delete it in the Health app too.

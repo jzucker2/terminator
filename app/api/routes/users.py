@@ -111,11 +111,17 @@ async def change_password(
 @router.patch("/me/preferences", response_model=UserPublic)
 async def update_preferences(body: Preferences, session: SessionDep, user: CurrentUser) -> User:
     """Change your display preferences: `week_start` (weekly totals, here and in the GUI),
-    `units` (how the GUI shows distances), `time_format`, and `activity_columns` (the GUI's
+    `units` (how the GUI shows distances), `time_format`, `time_zone` (yours, for today, this
+    week and the days things fell on; `""` for the server's), and `activity_columns` (the GUI's
     activity list columns, in order; `[]` restores the defaults). Omitted fields stay as they
-    are. The API always
-    returns SI units (metres, seconds, m/s) whatever `units` says."""
-    await users.set_preferences(session, user, body)
+    are. 422 for a time zone the server doesn't know. The API always returns SI units (metres,
+    seconds, m/s) whatever `units` says."""
+    try:
+        await users.set_preferences(session, user, body)
+    except users.UnknownTimeZoneError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The database doesn't know that time zone"
+        ) from None
     return user
 
 

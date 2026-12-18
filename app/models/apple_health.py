@@ -156,7 +156,7 @@ class SampleIn(SQLModel):
     type: str = Field(min_length=1, max_length=TYPE_MAX)
     value: float
     unit: str | None = None  # one of the kind's units; the stored unit if left out
-    date: datetime  # when it was measured; without an offset, the server's TIMEZONE
+    date: datetime  # when it was measured; without an offset, in the owner's time zone
     source_name: str | None = Field(default=None, max_length=SOURCE_NAME_MAX)
 
 
@@ -194,7 +194,7 @@ class MeasurementCreate(SQLModel):
     kind: MeasurementKind
     value: float
     unit: str | None = None  # one of the kind's units; the stored unit if left out
-    measured_at: datetime | None = None  # now if left out; without an offset, TIMEZONE
+    measured_at: datetime | None = None  # now if left out; without an offset, your time zone
     # The client's own id for it (the phone app's local id), the same on every retry: if you
     # have a measurement with it already, that one is returned (200) and nothing is stored.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)

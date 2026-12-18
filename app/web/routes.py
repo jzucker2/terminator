@@ -13,7 +13,7 @@ import hashlib
 import platform
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -70,6 +70,7 @@ from app.models.strava import (
 from app.models.user import (
     STEP_GOAL_MAX,
     STRETCH_WINDOW_MAX_H,
+    TIME_ZONE_MAX,
     ActivityColumn,
     GearColumn,
     Preferences,
@@ -197,6 +198,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_saved": ("ok", "Name presets saved."),
     "preferences_saved": ("ok", "Preferences saved."),
     "step_goal_invalid": ("error", "The step goal is a whole number of steps, up to 100,000."),
+    "time_zone_invalid": ("error", "That time zone isn't one this server knows. Nothing changed."),
     "day_deleted": ("ok", "That day's totals were deleted."),
     "steps_home_saved": ("ok", "Steps on Home saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
@@ -310,10 +312,12 @@ DEFAULT_SPAN = {Period.week: timedelta(weeks=52), Period.month: timedelta(days=3
 
 @pass_context
 def _local(ctx: Context, value: datetime | None) -> str:
-    """An aware datetime in the server's TIMEZONE, on the viewer's clock (24h or 12h)."""
+    """An aware datetime in the viewer's time zone (or the server's TIMEZONE), on their clock
+    (24h or 12h)."""
     if value is None:
         return charts.DASH
-    return charts.when(value.astimezone(get_settings().timezone), ctx.get("time_format", "24h"))
+    zone = ctx.get("zone") or get_settings().timezone
+    return charts.when(value.astimezone(zone), ctx.get("time_format", "24h"))
 
 
 @pass_context
@@ -534,8 +538,11 @@ def render(
             "activity_columns": activity_columns(user.activity_columns if user else None),
             "gear_columns": gear_columns(user.gear_columns if user else None),
             "gear_names": {},
-            # In TIMEZONE; activity lists mark the rows whose local start date is today.
-            "today": server_time.today(),
+            # In the user's time zone (or TIMEZONE); activity lists mark the rows whose local
+            # start date is today.
+            "today": server_time.today(user.time_zone if user else None),
+            # Times are shown in it (the `local` filter).
+            "zone": server_time.zone(user.time_zone if user else None),
             "csrf": token,
             "msg": msg,
             "project_name": settings.project_name,
@@ -595,12 +602,13 @@ async def home(
 ) -> Response:
     """The main page: one week's totals per sport type, and its activities. `week` is any
     day of the week to show (yyyy-mm-dd). Weeks start on the user's chosen day (Monday by
-    default), in TIMEZONE."""
+    default), in their time zone (or TIMEZONE)."""
     if user is None:
         return redirect("/login")
     first_day = WeekStart(user.week_start).weekday
-    # The server's week, as apple_health.StepDays has it for the steps card.
-    this_week = server_time.week_start(server_time.today(), first_day)
+    zone = server_time.zone(user.time_zone)
+    # The user's week (or the server's), as apple_health.StepDays has it for the steps card.
+    this_week = server_time.week_start(server_time.today(user.time_zone), first_day)
     start = this_week
     if week:
         try:
@@ -610,8 +618,8 @@ async def home(
             start = this_week
     end = start + timedelta(weeks=1)
     filters = ActivityFilters(
-        after=datetime.combine(start, datetime.min.time()),
-        before=datetime.combine(end, datetime.min.time()),
+        after=datetime.combine(start, datetime.min.time(), zone),
+        before=datetime.combine(end, datetime.min.time(), zone),
     )
     # Summed directly over the chosen days: Postgres's weeks always start on Monday.
     sports = await activities.sums_by_sport(session, user.id, filters)
@@ -844,12 +852,12 @@ async def logout() -> Response:
 # --- Activities ---------------------------------------------------------------------
 
 
-def _parse_day(value: str | None) -> datetime | None:
-    """A yyyy-mm-dd from a date input, as naive midnight (read in TIMEZONE), or None."""
+def _parse_day(value: str | None, zone: tzinfo) -> datetime | None:
+    """A yyyy-mm-dd from a date input, as midnight in `zone` (the user's), or None."""
     if not value:
         return None
     try:
-        return datetime.combine(date.fromisoformat(value), datetime.min.time())
+        return datetime.combine(date.fromisoformat(value), datetime.min.time(), zone)
     except ValueError:
         return None
 
@@ -888,11 +896,12 @@ async def activities_page(
     named: Annotated[str | None, Query(pattern="^(generic|renamed)?$")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
-    before_day = _parse_day(before)
+    zone = server_time.zone(user.time_zone)
+    before_day = _parse_day(before, zone)
     filters = ActivityFilters(
         sport_types=(sport,) if sport else (),
         gear_ids=(gear_id,) if gear_id else (),
-        after=_parse_day(after),
+        after=_parse_day(after, zone),
         # The form's "to" date is inclusive; the filter's `before` isn't.
         before=before_day + timedelta(days=1) if before_day else None,
         generic_name={"generic": True, "renamed": False}.get(named or ""),
@@ -1220,9 +1229,10 @@ async def totals_page(
         or period != Period.month
         or metric != default_metric
     )
-    today = server_time.today()
+    zone = server_time.zone(user.time_zone)
+    today = server_time.today(user.time_zone)
     window = DEFAULT_SPAN.get(period) if span == "default" else None
-    after = datetime.combine(today - window, datetime.min.time()) if window else None
+    after = datetime.combine(today - window, datetime.min.time(), zone) if window else None
     all_presets = presets.ordered(user)
     # By preset, only activities that are one count, in the chart and in the sums alike.
     if preset:
@@ -1233,7 +1243,7 @@ async def totals_page(
         chosen = None
     filters = ActivityFilters(sport_types=(sport,) if sport else (), after=after, presets=chosen)
     totals = await activities.activity_totals(
-        session, user.id, period, filters=filters, week_start=user.week_start
+        session, user.id, period, filters=filters, week_start=user.week_start, tz=zone
     )
     label, field = METRICS[metric]
     values = {b.start: float(getattr(b, field)) for b in totals.buckets}
@@ -1272,6 +1282,7 @@ async def totals_page(
                 by_preset=all_presets if split == "preset" else None,
                 filters=filters,
                 week_start=user.week_start,
+                tz=zone,
             )
             per: dict[date, list[float]] = {}
             for b in split_totals.buckets:
@@ -1488,7 +1499,7 @@ async def add_injury(
                     "name": name,
                     "body_part": body_part or None,
                     "side": side or None,
-                    "started_on": start or server_time.today(),
+                    "started_on": start or server_time.today(user.time_zone),
                     "ended_on": _form_date(ended_on, "The end"),
                     "note": note or None,
                 }
@@ -1516,7 +1527,9 @@ async def _injury_page(
     `preset` narrow), a check-in form, and its details to edit (`form`: as given on an
     error)."""
     details = await injuries.detail(session, injury)
-    activities_from, _ = injuries.activities_from(injury, injuries.last_check_in(details))
+    activities_from, _ = injuries.activities_from(
+        injury, injuries.last_check_in(details), server_time.today(user.time_zone)
+    )
     return render(
         request,
         "injury.html",
@@ -1603,7 +1616,7 @@ async def save_injury(
 async def injury_over(session: SessionDep, user: WebUser, injury_id: uuid.UUID) -> Response:
     """It's over today."""
     injury = await _owned_injury(session, user, injury_id)
-    await injuries.update(session, injury, InjuryUpdate(ended_on=server_time.today()))
+    await injuries.update(session, injury, InjuryUpdate(ended_on=server_time.today(user.time_zone)))
     return redirect(f"/injuries/{injury.id}", "injury_over")
 
 
@@ -1960,7 +1973,7 @@ async def _measurements_page(
     quantity = health_model.KINDS[kind].quantity
     units = user.units
     factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
-    tz = get_settings().timezone
+    tz = server_time.zone(user.time_zone)
     chart = charts.line_chart(
         points,
         lambda v: charts.measurement(v, quantity, factor, units),
@@ -1983,7 +1996,7 @@ async def _measurements_page(
         list_max=MEASUREMENT_LIST,
         shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},
         # The form's time is read in it, as every time in the GUI is shown in it.
-        timezone=str(get_settings().timezone),
+        timezone=str(tz),
         measurement_error=error,
         form=form or {},
         **await _daily_context(session, user, daily, daily_days),
@@ -2051,7 +2064,7 @@ async def add_measurement(
             raise apple_health.MeasurementError(
                 str(exc.errors()[0].get("msg", "Invalid value.")).removeprefix("Value error, ")
             ) from None
-        await apple_health.add(session, user.id, body)
+        await apple_health.add(session, user.id, body, server_time.zone(user.time_zone))
     except apple_health.MeasurementError as error:
         return await _measurements_page(request, session, user, chosen, error=str(error), form=form)
     assert chosen is not None
@@ -2370,7 +2383,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
             "sync_done": push.KIND_LABELS[push.Category.sync_done],
             "check_in": push.KIND_LABELS[push.Category.injury_check_in],
         },
+        # The check-in reminder's hour is in the user's time zone (or the server's).
+        "user_time_zone": str(server_time.zone(user.time_zone)),
         "server_time_zone": settings.timezone.key,
+        "time_zones": sorted(server_time.known_zones()),
         "stretch_windows": range(1, STRETCH_WINDOW_MAX_H + 1),
         "check_in_hours": _hours(user),
         "missing_details": await activities.count_missing_details(session, user.id),
@@ -2541,6 +2557,10 @@ async def backfill_details(
     return redirect("/settings", msg, _anchor="details")
 
 
+# The time zone picker's "the server's" (a blank field would read as left out).
+SERVER_ZONE = "server"
+
+
 @router.post("/settings/preferences", dependencies=[CSRFChecked])
 async def save_preferences(
     session: SessionDep,
@@ -2550,11 +2570,16 @@ async def save_preferences(
     time_format: Annotated[TimeFormat | None, Form()] = None,
     daily_step_goal: Annotated[str | None, Form()] = None,
     step_goal_shown: Annotated[str | None, Form()] = None,
+    time_zone: Annotated[str | None, Form(max_length=TIME_ZONE_MAX)] = None,
 ) -> Response:
-    """Display preferences, and the daily step goal (blank: none; left out: unchanged).
+    """Display preferences, your time zone (`server`: the server's; left out: unchanged), and
+    the daily step goal (blank: none; left out: unchanged).
 
     FastAPI reads a blank field as left out, so the form says it showed the goal
     (`step_goal_shown`), and a blank one there removes it."""
+    zone = None if time_zone is None else ("" if time_zone == SERVER_ZONE else time_zone)
+    if zone and zone not in server_time.known_zones():
+        return redirect("/settings", "time_zone_invalid", _anchor="preferences")
     goal: int | None = None
     if daily_step_goal is None and step_goal_shown:
         goal = 0
@@ -2566,9 +2591,16 @@ async def save_preferences(
         if not 0 <= goal <= STEP_GOAL_MAX:
             return redirect("/settings", "step_goal_invalid", _anchor="preferences")
     prefs = Preferences(
-        week_start=week_start, units=units, time_format=time_format, daily_step_goal=goal
+        week_start=week_start,
+        units=units,
+        time_format=time_format,
+        daily_step_goal=goal,
+        time_zone=zone,
     )
-    await users.set_preferences(session, user, prefs)
+    try:
+        await users.set_preferences(session, user, prefs)
+    except users.UnknownTimeZoneError:
+        return redirect("/settings", "time_zone_invalid", _anchor="preferences")
     return redirect("/settings", "preferences_saved", _anchor="preferences")
 
 

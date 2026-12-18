@@ -34,7 +34,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
 | `POST /auth/device-login`, `POST /auth/device-pair` | The phone app's login, with a password or a QR code's pairing code: tokens tied to a device (see [Phone app devices](accounts.md#phone-app-devices) and [Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)) |
 | `GET /users/me` | Current user |
-| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
+| `PATCH /users/me/preferences` | Your preferences: units, week start, clock, [your time zone](accounts.md#your-time-zone) (`time_zone`, `""` for the server's), list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
 | `GET /devices`, `PATCH/DELETE /devices/current`, `DELETE /devices/{id}`, `POST /devices/current/test-push` | Phone app devices, their push tokens, and a test notification, or with `{"kind": "run"}` (`workout`, `yoga`) a [sample](push-notifications.md#samples) of your newest such activity (see [Phone app devices](accounts.md#phone-app-devices)) |
 | `POST /users/me/password` | Change your password (the current one and the new one in the body): ends your other logins and answers with new tokens for this one; see [Accounts](accounts.md#accounts-and-sign-ups) |
 | `DELETE /users/me` | Delete your account and everything of yours (your password in the body); see [Deleting an account](accounts.md#deleting-an-account) |
@@ -163,7 +163,8 @@ combined with AND:
 | `missing` | `missing=shoes&missing=name` | Missing any of these, as each activity's `missing` says (`shoes`, `name`, `preset`, `stretch`: see [Reading activities](#reading-activities)); repeat for several |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
-  the server's `TIMEZONE` (see below); add one (`Z`, `-05:00`) to be explicit.
+  your time zone, or the server's `TIMEZONE` until you pick one (see below); add one (`Z`,
+  `-05:00`) to be explicit.
 - A flag filter skips activities where Strava didn't report that flag at all.
 - The count response looks like `{"count": 412, "by_sport_type": {"Run": 300, "Ride": 112}}`,
   largest first. Activities with no sport type are counted under `unknown`. The sport type
@@ -191,8 +192,8 @@ combined with AND:
   asks totals built from its devices' data to name; empty if none.
 
 - `period` is `week` (starting Monday), `month` (default) or `year`. `start` is the first day of
-  each period in the server's `TIMEZONE`, so an activity counts in the week, month or year it
-  started in there.
+  each period in your time zone (`timezone` says which: yours, or the server's `TIMEZONE`
+  until you pick one), so an activity counts in the week, month or year it started in there.
 - `by_sport=true` gives one bucket per period and sport type (`unknown` when Strava gave none).
 - `by_preset=true` gives one bucket per period and name preset, in `preset`, spelled as in your
   presets and in their order within a period. An activity counts as a preset when it was
@@ -225,9 +226,10 @@ and the web app's home page already work out:
 
 Send the phone's time zone as `tz` (an IANA name, such as `Asia/Tokyo`), and today, this
 week and the rotation's yesterday, today and tomorrow follow the phone's calendar: on Sunday
-evening in New York it's already Monday in Tokyo, a new week there. Without it they're in the
-server's `TIMEZONE`, as on the web app's home page, and today's steps are the phone's today as
-near as the server can tell (tomorrow's, once the phone has sent them). A client that labels
+evening in New York it's already Monday in Tokyo, a new week there. Without it they're in your
+time zone (`time_zone`), as on the web app's home page; until you pick one, in the server's
+`TIMEZONE`, and today's steps are then the phone's today as near as the server can tell
+(tomorrow's, once the phone has sent them). A client that labels
 dates from its own calendar (Today, Yesterday) should always send `tz`: near midnight, or in
 another zone, the server's today can be the phone's yesterday or tomorrow. An unknown time
 zone is `422`.
@@ -271,8 +273,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
   rotation.
 - Dates (which day is today, and which day each activity falls on) are in the time zone you
-  send as `tz` (`GET /rotation?tz=Asia/Tokyo`), as on [Home](#home); without it, in the
-  server's `TIMEZONE`, as for weekly totals and on the web app's pages. Send it if you label
+  send as `tz` (`GET /rotation?tz=Asia/Tokyo`), as on [Home](#home); without it, in your time
+  zone (or the server's `TIMEZONE`), as for weekly totals and on the web app's pages. Send it if you label
   the days from your own calendar. An unknown time zone is `422`.
 
 ## Gear
@@ -348,8 +350,12 @@ gear needs no extra Strava permission beyond what linking asks for.
 
 ## Timezone
 
-Set `TIMEZONE` in `.env` to an IANA name such as `America/New_York` (default `UTC`). Query
-times without an offset are read in that zone, with daylight saving applied, so
-`after=2026-01-01` means midnight there. A name that doesn't exist stops the app at startup.
-Storage and responses stay in UTC. Each activity also carries Strava's own `start_date_local`
-and `timezone`.
+Each user can pick their own time zone (`time_zone` in `PATCH /users/me/preferences`, an IANA
+name such as `America/New_York`; `""` goes back to the server's), and until they do, the
+server's `TIMEZONE` (in `.env`, default `UTC`) is used. Query times without an offset are read
+in it, with daylight saving applied, so `after=2026-01-01` means midnight there; today, this
+week, totals' periods and the days things fell on are worked out in it too
+([Your time zone](accounts.md#your-time-zone)). A `TIMEZONE` that doesn't exist stops the app
+at startup; a `time_zone` the server or its database doesn't know is `422`. Storage and
+responses stay in UTC. Each activity also carries Strava's own `start_date_local` and
+`timezone`. `GET /jobs`' `since` stays in the server's `TIMEZONE`.

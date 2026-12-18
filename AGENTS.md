@@ -67,7 +67,8 @@ app/
   core/config.py        Settings (pydantic-settings, env vars). get_settings() is cached.
   core/db.py            Lazy async engine (API) + sync engine (worker, Alembic). Same psycopg URL.
   core/version.py       get_version() from the VERSION file; served at GET /version
-  core/time.py          with_server_tz(): naive query datetimes -> TIMEZONE setting
+  core/time.py          zone(): a user's time zone (TIMEZONE until they pick one), today(),
+                        with_server_tz(): naive query datetimes -> that zone
   core/security.py      JWT (access/refresh/strava_state), argon2 hashing, Fernet encryption
   core/metrics.py       Prometheus metrics via prometheus-fastapi-instrumentator, and /metrics
   core/apple_health_events.py  Counts Apple Health samples received (API metrics, by result)
@@ -236,7 +237,8 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   The nightly syncs (`jobs.maybe_start_nightly_syncs`, only while `STRAVA_NIGHTLY_SYNCS` is on
   and the Strava webhook off) start the same way: a full sync of every linked account, under each user's sync claim.
   Injury check-in reminders (`followups.maybe_start_check_in_reminders`, only with APNs set
-  up) start the same way, once per local date and hour, with a claim per user and day.
+  up) start the same way, once per UTC hour (each user's hour and day are their own time
+  zone's), with a claim per user and their day.
   Nothing else in the app runs on a clock: add timed work there, guarded the same way.
   Maintenance runs in the worker's own process, which forks a work horse per job: anything it
   does with the database relies on `core/db.py`'s `_after_fork`, which makes a horse drop the
@@ -566,8 +568,15 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   and `scripts/gcp/strava-webhook.sh` show addresses through `shown`.
 - **Secrets**: third-party tokens are Fernet-encrypted (`encrypt`/`decrypt`) before they
   hit the DB. Settings secrets are `SecretStr`. Never log tokens.
-- **Time**: store and return aware UTC datetimes. Datetimes from query params go through
-  `app.core.time.with_server_tz`, so values without an offset use the `TIMEZONE` setting.
+- **Time**: store and return aware UTC datetimes. Every calendar question asked for a user
+  (today, this week, a period, which day something fell on, times shown or read) is answered
+  in their zone, `app.core.time.zone(user.time_zone)` (`today(user.time_zone)`), which is the
+  `TIMEZONE` setting until they pick one; never `TIMEZONE` directly for them (server-wide
+  things, such as the nightly jobs, keep it). Datetimes from query params go through
+  `app.core.time.with_server_tz(value, zone)`, so values without an offset are read in it. A
+  zone name never reaches SQL unchecked: `users.set_preferences` refuses one the database
+  doesn't know, and per-user zones in a query over many users are worked out in Python (as
+  `push.check_in_due` does).
 - **Units**: store SI units with the unit in the column name (`distance_m`,
   `moving_time_s`, `average_speed_mps`). Keep Strava's full payload in `raw` (JSONB).
   The API always returns SI. The user's `units` preference (metric or imperial) is display

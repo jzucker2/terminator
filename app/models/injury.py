@@ -108,7 +108,7 @@ class InjuryUpdate(SQLModel):
 class CheckInCreate(SQLModel):
     """At least one of `pain`, `feeling` and `note`."""
 
-    checked_on: dt.date | None = None  # today (in TIMEZONE) if left out
+    checked_on: dt.date | None = None  # today (in your time zone) if left out
     pain: int | None = Field(default=None, ge=0, le=PAIN_MAX)
     feeling: Feeling | None = None
     note: str | None = Field(default=None, max_length=NOTE_MAX)

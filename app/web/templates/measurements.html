@@ -169,7 +169,7 @@
       <label>Value <input type="text" name="value" inputmode="decimal" value="{{ value('value', none) }}" required class="short"></label>
       <label>When <input type="datetime-local" name="measured_at" value="{{ value('measured_at', none) }}"></label>
     </div>
-    <p class="hint muted">In the unit shown beside each measurement (your units are set in <a href="/settings">Settings</a>). "When" is in this server's time zone, {{ timezone }}, like every time shown here; leave it blank for now.</p>
+    <p class="hint muted">In the unit shown beside each measurement (your units are set in <a href="/settings">Settings</a>). "When" is in your time zone, {{ timezone }} (set in <a href="/settings#preferences">Settings</a>), like every time shown here; leave it blank for now.</p>
     <button type="submit">Add measurement</button>
   </form>
 </section>

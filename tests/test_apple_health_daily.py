@@ -513,3 +513,36 @@ async def test_a_phone_behind_the_server_keeps_the_servers_today(client, clock):
     assert "<dt>Today</dt>" not in home  # no steps yet on the server's Sunday
     # Monday weeks: Mon 7 to Sun 13, holding the phone's Saturday.
     assert _figure(home, "This week") == _figure(measurements, "This week") == "6,000"
+
+
+async def test_with_a_time_zone_of_your_own_today_and_this_week_are_yours(client, clock):
+    """The phone behind the server, as above, but with the user's own time zone set: Today is
+    their day (Saturday, with its steps), not the server's Sunday, on both pages and on the
+    phone's Home without a `tz` alike."""
+    clock(datetime(2026, 12, 13, 0, 30, tzinfo=UTC))  # Sat 12, 16:30 in Los Angeles
+    headers = await _page_user(client)
+    r = await client.patch(
+        "/api/v1/users/me/preferences", headers=headers, json={"time_zone": "America/Los_Angeles"}
+    )
+    assert r.status_code == 200 and r.json()["time_zone"] == "America/Los_Angeles"
+    await _upload(
+        client,
+        headers,
+        [_total("steps", "2026-12-07", 2000), _total("steps", "2026-12-12", 4000)],
+    )
+    home = (await client.get("/")).text
+    measurements = (await client.get("/measurements")).text
+    assert _note(home) == _note(measurements)
+    note = _note(home)
+    assert (
+        "Today: Sat 12 Dec · This week: from Mon 7 Dec (your time zone, America/Los_Angeles)"
+        in note
+    )
+    assert _figure(home, "Today") == "4,000"
+    assert _figure(home, "This week") == _figure(measurements, "This week") == "6,000"
+    summary = (await client.get("/api/v1/home", headers=headers)).json()
+    assert summary["timezone"] == "America/Los_Angeles" and summary["today"] == "2026-12-12"
+    assert (summary["steps"]["day"], summary["steps"]["steps"]) == ("2026-12-12", 4000)
+    # The phone's own zone still wins for its request.
+    tokyo = (await client.get("/api/v1/home?tz=Asia/Tokyo", headers=headers)).json()
+    assert (tokyo["timezone"], tokyo["today"]) == ("Asia/Tokyo", "2026-12-13")

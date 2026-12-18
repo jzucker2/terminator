@@ -13,7 +13,8 @@ Dates already done still count as the days they were, paused workouts included.
 
 A date counts as a rotation day when any of that day's workouts was done on it. A workout can be
 in only one day, so a date rarely matches two; when it does, the day with the most workouts done
-wins (the earlier day on a tie). Dates are in the server's TIMEZONE, as for weekly totals.
+wins (the earlier day on a tie). Dates are in the caller's `tz`, else the user's time zone (or
+the server's TIMEZONE), as for weekly totals.
 """
 
 from collections.abc import Iterable, Sequence
@@ -23,7 +24,6 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
-from app.core.config import get_settings
 from app.models import StravaActivity, User
 from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
 from app.models.strava import garmin_attribution, is_generic_name
@@ -193,9 +193,9 @@ def _day(
 async def status(
     session: AsyncSession, user: User, today: date | None = None, tz: tzinfo | None = None
 ) -> RotationStatus:
-    """The rotation's yesterday, today and tomorrow, with days in `tz` (the server's TIMEZONE
-    unless given: GET /rotation and GET /home pass the caller's `tz`)."""
-    tz = tz or get_settings().timezone
+    """The rotation's yesterday, today and tomorrow, with days in `tz` (GET /rotation and
+    GET /home pass the caller's `tz`), else the user's time zone (or the server's TIMEZONE)."""
+    tz = tz or server_time.zone(user.time_zone)
     today = today or server_time.now().astimezone(tz).date()
     current = rules(user)
     days = current.days

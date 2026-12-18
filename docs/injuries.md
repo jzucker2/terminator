@@ -29,7 +29,7 @@ once a day too; delete one you got wrong.
 
 With **check-in reminders** on (Settings › Notifications, or `check_in_reminders` with
 `PATCH /users/me/preferences`; off by default), the phone app gets a notification once a day
-at the hour you pick (`check_in_reminder_hour`, 7 pm until changed, in the server's time zone)
+at the hour you pick (`check_in_reminder_hour`, 7 pm until changed, in your time zone)
 when you have a current injury without a check-in that day. Once you've checked in on each, it
 isn't sent that day. It never names the injury: only that there's one to check in on goes
 through Apple's push service, with the injuries' ids for the app
@@ -44,8 +44,9 @@ it was over (today while it lasts), or to its last check-in if that's later: at 
 year of that, and the page says from when if it's less than all of it. Above it, **Sport**
 and **Preset** narrow the activities to one sport type or one name preset (renamed with it,
 or named like it, as on the Totals page), to see how the runs, or the leg days, went with it;
-the check-ins all stay. Dates are in the server's
-`TIMEZONE`, as everywhere else.
+the check-ins all stay. Dates are in your time zone (the server's `TIMEZONE` until you pick
+one, [Your time zone](accounts.md#your-time-zone)), as everywhere else: what's today (an
+injury can't start, end or have a check-in after it), and which day an activity fell on.
 
 When it's over, "It's over today" on its page ends it today; or set the day it was over in
 its details. Clearing that day makes it current again.

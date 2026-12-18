@@ -415,14 +415,14 @@ class ActivitySums(SQLModel):
 
 
 class ActivityTotalsBucket(ActivitySums):
-    start: date  # first day of the period, in the server's TIMEZONE
+    start: date  # first day of the period, in `timezone` (yours, or the server's)
     sport_type: str | None = None  # set when by_sport=true ("unknown" if missing)
     preset: str | None = None  # set when by_preset=true: the name preset, as you spell it
 
 
 class ActivityTotals(SQLModel):
     period: Period
-    timezone: str
+    timezone: str  # the time zone the periods are in: yours, or the server's TIMEZONE
     week_start: str  # first day of a week bucket: "monday" or "sunday"
     by_sport: bool
     by_preset: bool = False  # buckets per preset; activities that aren't one are left out
