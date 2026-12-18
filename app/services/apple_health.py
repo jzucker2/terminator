@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 
-from sqlalchemy import delete, func
+from sqlalchemy import and_, delete, func, or_
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -361,7 +361,12 @@ async def latest(
         .where(AppleHealthMeasurement.user_id == user_id)
         .where(col(AppleHealthMeasurement.kind).in_([k.value for k in KINDS]))
         .ext(distinct_on(col(AppleHealthMeasurement.kind)))
-        .order_by(col(AppleHealthMeasurement.kind), col(AppleHealthMeasurement.measured_at).desc())
+        # Ties in the lists' order (list_measurements), so Latest is the one listed first.
+        .order_by(
+            col(AppleHealthMeasurement.kind),
+            col(AppleHealthMeasurement.measured_at).desc(),
+            col(AppleHealthMeasurement.id),
+        )
     )
     found = {MeasurementKind(row.kind): public(row) for row in rows}
     return {kind: found[kind] for kind in KINDS if kind in found}
@@ -422,15 +427,22 @@ def change(kind: MeasurementKind, value: float, before: float, goal: str | None)
 
 
 async def value_before(
-    session: AsyncSession, user_id: uuid.UUID, kind: MeasurementKind, when: datetime
+    session: AsyncSession, user_id: uuid.UUID, kind: MeasurementKind, m: MeasurementPublic
 ) -> float | None:
-    """The value of the user's latest measurement of `kind` from before `when`, if any."""
+    """The value of the user's measurement of `kind` just before `m`, if any: the next one in
+    the lists' order (newest first, then by id), so one measured at the same time counts."""
+    when = col(AppleHealthMeasurement.measured_at)
     found = await session.exec(
         select(AppleHealthMeasurement.value)
         .where(AppleHealthMeasurement.user_id == user_id)
         .where(AppleHealthMeasurement.kind == kind.value)
-        .where(col(AppleHealthMeasurement.measured_at) < when)
-        .order_by(col(AppleHealthMeasurement.measured_at).desc())
+        .where(
+            or_(
+                when < m.measured_at,
+                and_(when == m.measured_at, col(AppleHealthMeasurement.id) > m.id),
+            )
+        )
+        .order_by(when.desc(), col(AppleHealthMeasurement.id))
         .limit(1)
     )
     return found.first()
@@ -451,7 +463,7 @@ async def changes(
         if i + 1 < len(newest_first):
             before: float | None = newest_first[i + 1].value
         else:
-            before = await value_before(session, user.id, kind, m.measured_at)
+            before = await value_before(session, user.id, kind, m)
         found.append(None if before is None else change(kind, m.value, before, goal))
     return found
 

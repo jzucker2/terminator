@@ -6,9 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import get_settings
-from app.core.db import sync_session
+from app.core.db import get_async_engine, sync_session
 from app.models import User
 from app.models.apple_health import KINDS, MeasurementGoal, MeasurementKind
 from app.services import apple_health
@@ -103,6 +104,32 @@ async def test_goals_in_preferences_and_the_kinds(client, auth_headers):
 def _goals() -> dict[str, str]:
     with sync_session() as s:
         return s.exec(select(User)).one().measurement_goals
+
+
+async def test_measurements_at_the_same_time_follow_the_lists_order(client):
+    """Two measured at the same moment (one by hand as Apple Health sends one): the one before
+    each is the next in the list (newest first, then by id), and Latest is the first listed,
+    so Latest's change is the list's."""
+    await signup(client)
+    for value, when in (("80.0", "2026-12-01T08:00"), ("81.0", "2026-12-10T08:00")):
+        await _add(client, "weight", value, when)
+    await _add(client, "weight", "82.0", "2026-12-10T08:00")
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+    async with AsyncSession(get_async_engine()) as session:
+        rows = await apple_health.list_measurements(session, user.id, WEIGHT)
+        listed = await apple_health.changes(session, user, WEIGHT, rows)
+        latest = (await apple_health.latest(session, user.id))[WEIGHT]
+        assert latest.id == rows[0].id
+        # Each one alone (as Latest and a list's last row are) gets the change it has listed.
+        for i, row in enumerate(rows):
+            alone = (await apple_health.changes(session, user, WEIGHT, [row]))[0]
+            assert alone == listed[i], i
+    assert [c.amount if c else None for c in listed] == [
+        rows[0].value - rows[1].value,
+        rows[1].value - 80.0,
+        None,
+    ]
 
 
 async def _add(client, kind: str, value: str, when: str) -> None:

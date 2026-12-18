@@ -237,7 +237,8 @@ measurements wobble from day to day: water, a different scale, a tape held a lit
 differently. A change exactly at it counts as kept. Changes are worked out from the values as
 stored (SI), before they're rounded for showing. One too small to show at one decimal in your
 units reads "No change", and is coloured only for `keep` (it's kept), never as a rise or a fall
-you can't see.
+you can't see. "The one before" follows the lists' order (newest first, then by `id`), so of two
+measured at the same moment, the one listed second is the one before the other.
 
 ## By hand
 
