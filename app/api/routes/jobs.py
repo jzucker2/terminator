@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Annotated
 
@@ -5,13 +6,16 @@ from fastapi import APIRouter, HTTPException, Query, status
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
 from rq.job import JobStatus as RQJobStatus
+from sqlmodel import select
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import CurrentUser, QueueDep
+from app.api.deps import CurrentUser, QueueDep, SessionDep
+from app.models import StravaAccount
 from app.models.job import JobSummary
 from app.models.strava import JobStatus
 from app.services import jobs as job_service
 from app.services.jobs import JobFilters
+from app.worker.jobs import describe
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -50,7 +54,11 @@ async def list_jobs(
 
 
 @router.get("/{job_id}")
-async def get_job(job_id: str, user: CurrentUser, queue: QueueDep) -> JobStatus:
+async def get_job(
+    job_id: str, user: CurrentUser, queue: QueueDep, session: SessionDep
+) -> JobStatus:
+    """A job of yours: its status, result and error; and, for a Strava sync, whether it gets
+    everything (`full`)."""
     try:
         job = Job.fetch(job_id, connection=queue.connection)
     except NoSuchJobError:
@@ -60,4 +68,14 @@ async def get_job(job_id: str, user: CurrentUser, queue: QueueDep) -> JobStatus:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
     status_ = job.get_status().value
     error = job_service.error_line(job) if status_ == "failed" else None
-    return JobStatus(job_id=job.id, status=status_, result=job.return_value(), error=error)
+    full = None
+    if describe(job.func_name)[1] == "strava_sync":
+        owner = job.meta.get("user_id")
+        account = None
+        if owner:
+            query = select(StravaAccount).where(StravaAccount.user_id == uuid.UUID(owner))
+            account = (await session.exec(query)).first()
+        full = job_service.sync_full(job, account)
+    return JobStatus(
+        job_id=job.id, status=status_, result=job.return_value(), error=error, full=full
+    )

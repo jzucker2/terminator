@@ -277,3 +277,19 @@ the same on every retry.
 `GET /apple-health/measurements` lists yours, newest first, each with its value in the
 kind's stored unit: `kind` narrows it to one, and `after` and `before` to a time range. The
 [API reference](reference/api.md) has the details.
+
+It gives at most `limit` (500 by default, up to 5000). When there are more, a `Link` header
+gives the next page: the same request with a `cursor`, as a path on this server.
+
+```text
+Link: </api/v1/apple-health/measurements?kind=weight&limit=500&cursor=eyJ0Ijo...>; rel="next"
+```
+
+Follow it until an answer has no `Link`. A cursor starts right after the last page's last
+measurement, so a page that ends among several measured at the same moment (a scale's weight,
+body fat and BMI) loses none of them, as asking again with `before` would. A cursor is
+opaque; one this server didn't give is a `422`.
+
+Daily totals (`GET /apple-health/daily`) page by day instead: `limit` counts days (366 by
+default, up to 5000), and a page has each of its days whole, every kind. For the next page,
+ask again with `until` set to the day before the oldest one you got, until a page is empty.

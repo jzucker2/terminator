@@ -44,7 +44,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `POST /strava/sync` | Queue a sync job (`full=true` for a backfill, superusers only); one per user at a time |
 | `GET /changes?since=` | What changed since the last pull, for the phone app: activities, measurements and days changed or deleted, gear and injuries whole if they changed, and a `cursor` for next time (see [Changes since a time](changes.md)) |
 | `GET /home` | The phone app's Home tab in one request: today's steps, this week's totals and activities, what needs doing, Strava's freshness, current injuries and the rotation, in your time zone (`tz`; see [Home](#home)) |
-| `GET /activities` | Synced activities from the local DB, newest first (`limit`, `offset`, plus the filters below) |
+| `GET /activities` | Synced activities from the local DB, newest first (`limit`, then `cursor` or `offset`, plus the filters below; see [Paging](#paging)) |
 | `GET /activities/count` | How many synced activities match the filters, total and per sport type |
 | `GET /activities/totals` | Count, distance, time and elevation per `week`, `month` or `year` (`period`, `by_sport`, plus the filters) |
 | `POST /activities/conditions/lookup-missing` | Queue weather and air quality lookups for your recent activities that lack them, without calling Strava (see [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)); one per user at a time |
@@ -135,7 +135,9 @@ are upserts keyed on Strava's id, so syncing the same activity twice just update
   activities uploaded meanwhile aren't missed. Relinking to a different athlete clears it.
 
 The look-back is `INCREMENTAL_OVERLAP` in `app/services/strava.py`. A sync also fetches gear
-(see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](jobs.md)).
+(see [Gear](#gear)). Only one sync per user runs at a time (see [Jobs](jobs.md)): while one
+is, you get that one back (`already_queued`), and the answer's `full` says whether it gets
+everything, whatever you asked for.
 
 ## Reading activities
 
@@ -179,6 +181,23 @@ combined with AND:
 - `attribution` is "Garmin [device model]" (`"Garmin Forerunner 265"`) for an activity recorded
   on a Garmin device, else `null`. Garmin asks that it's shown with the data wherever it's shown
   or passed on ([Garmin attribution](web-gui.md#garmin-attribution)).
+
+### Paging
+
+`GET /activities` gives at most `limit` activities (50 by default, up to 200). For the next
+page, send the answer's `next_cursor` as `cursor`, with the same filters, until
+`next_cursor` is `null`:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=200"
+curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=200&cursor=<next_cursor>"
+```
+
+A cursor starts right after the last page's last activity, so activities added or deleted
+while you page don't make one come twice or go missing, as they can with `offset` (which still
+works; not both at once). `total` counts everything matching the filters. A cursor is opaque:
+don't build or change one; one this server didn't give is a `422`. Measurements and daily
+totals page too ([Apple Health](apple-health.md#reading-them)).
 
 ## Totals
 

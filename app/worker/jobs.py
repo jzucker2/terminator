@@ -42,6 +42,9 @@ SYNC_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 WEBHOOK_RETRY = Retry(max=3, interval=[60, 15 * 60, 60 * 60])
 
 
+SYNC_FULL_META = "full"  # job.meta: whether a started sync is a full one
+
+
 def sync_strava_activities(
     user_id: str, full: bool = False, notify: bool = False
 ) -> dict[str, Any]:
@@ -69,6 +72,9 @@ def sync_strava_activities(
             # as sync_activities decides it, so aborted and failed ones are labelled right.
             account = strava.get_account(session, uuid.UUID(user_id))
             kind = "full" if strava.is_full_sync(account, full) else "incremental"
+            if job is not None:  # for GET /jobs/{id}'s `full` (job_service.sync_full)
+                job.meta[SYNC_FULL_META] = kind == "full"
+                job.save_meta()  # type: ignore[no-untyped-call]
             try:
                 result = strava.sync_activities(
                     session, uuid.UUID(user_id), full=full, on_new=on_new

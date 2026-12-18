@@ -55,6 +55,7 @@ from app.models.apple_health import (
     kind_for,
 )
 from app.models.user import User, WeekStart
+from app.services import paging
 
 MAX_PER_USER = 100_000
 # How far ahead of now a measurement may be dated (clocks differ a little).
@@ -339,6 +340,23 @@ async def list_measurements(
 ) -> list[MeasurementPublic]:
     """The user's measurements, newest first: only of `kind`, measured after `after` and
     before `before`, if given; at most `limit`."""
+    found, _ = await measurement_page(session, user_id, kind, after, before, limit)
+    return found
+
+
+async def measurement_page(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    kind: MeasurementKind | None = None,
+    after: datetime | None = None,
+    before: datetime | None = None,
+    limit: int = 500,
+    cursor: str | None = None,
+) -> tuple[list[MeasurementPublic], str | None]:
+    """A page of list_measurements, right after `cursor` if given (raises
+    paging.CursorError for one it didn't give), and the next page's cursor (None on the last).
+    Measurements sharing a time (a scale's weight, body fat and BMI) are ordered by id, so a
+    page ending among them loses none."""
     query = select(AppleHealthMeasurement).where(AppleHealthMeasurement.user_id == user_id)
     if kind is not None:
         query = query.where(AppleHealthMeasurement.kind == kind.value)
@@ -346,10 +364,23 @@ async def list_measurements(
         query = query.where(col(AppleHealthMeasurement.measured_at) > after)
     if before is not None:
         query = query.where(col(AppleHealthMeasurement.measured_at) < before)
-    query = query.order_by(
-        col(AppleHealthMeasurement.measured_at).desc(), col(AppleHealthMeasurement.id)
-    ).limit(min(limit, LIST_MAX))
-    return [public(row) for row in await session.exec(query)]
+    if cursor is not None:
+        at = paging.decode(cursor)
+        when, row_id = col(AppleHealthMeasurement.measured_at), col(AppleHealthMeasurement.id)
+        if at.when is None:  # measurements always have a time
+            raise paging.CursorError("not a measurements cursor")
+        query = query.where(or_(when < at.when, and_(when == at.when, row_id > at.id)))
+    limit = min(limit, LIST_MAX)
+    rows = list(
+        await session.exec(
+            query.order_by(
+                col(AppleHealthMeasurement.measured_at).desc(), col(AppleHealthMeasurement.id)
+            ).limit(limit + 1)  # one more, to know whether there's a next page
+        )
+    )
+    page, more = rows[:limit], len(rows) > limit
+    next_cursor = paging.encode(page[-1].measured_at, page[-1].id) if more else None
+    return [public(row) for row in page], next_cursor
 
 
 async def latest(

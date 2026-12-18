@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any
 
-from sqlalchemy import ColumnElement, literal, literal_column, or_
+from sqlalchemy import ColumnElement, and_, literal, literal_column, or_
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -28,7 +28,7 @@ from app.models.strava import (
     garmin_attribution,
 )
 from app.models.user import User, WeekStart
-from app.services import names, push
+from app.services import names, paging, push
 from app.services import presets as preset_service
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
@@ -194,22 +194,42 @@ async def list_activities(
     limit: int,
     offset: int,
     filters: ActivityFilters | None = None,
+    cursor: str | None = None,
 ) -> ActivityPage:
-    """A page of the user's activities, newest first."""
+    """A page of the user's activities, newest first: from `offset`, or right after `cursor`
+    (a page's `next_cursor`; raises paging.CursorError for one it didn't give). `total` counts
+    everything matching `filters`, cursor or not."""
     query = select(StravaActivity).where(*_conditions(user_id, filters or ActivityFilters()))
     total = (await session.exec(select(func.count()).select_from(query.subquery()))).one()
-    rows = await session.exec(
-        # id breaks ties so offset pagination is stable; NULL dates go last, not first.
-        query.order_by(col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id))
-        .limit(limit)
-        .offset(offset)
+    if cursor is not None:
+        query = query.where(_after_cursor(paging.decode(cursor)))
+    found = list(
+        await session.exec(
+            # id breaks ties so paging is stable; NULL dates go last, not first.
+            query.order_by(
+                col(StravaActivity.start_date).desc().nulls_last(), col(StravaActivity.id)
+            )
+            .limit(limit + 1)  # one more, to know whether there's a next page
+            .offset(offset)
+        )
     )
+    rows, more = found[:limit], len(found) > limit
     return ActivityPage(
         items=[ActivityPublic.model_validate(r) for r in rows],
         total=total,
         limit=limit,
         offset=offset,
+        next_cursor=paging.encode(rows[-1].start_date, rows[-1].id) if more else None,
     )
+
+
+def _after_cursor(at: paging.Cursor) -> ColumnElement[bool]:
+    """Activities after `at` in the list's order (start time newest first, those without one
+    last, then id)."""
+    start, row_id = col(StravaActivity.start_date), col(StravaActivity.id)
+    if at.when is None:  # among those without a start time, at the end
+        return and_(start.is_(None), row_id > at.id)
+    return or_(start < at.when, and_(start == at.when, row_id > at.id), start.is_(None))
 
 
 async def fill_missing(session: AsyncSession, user: User, items: Sequence[ActivityPublic]) -> None:

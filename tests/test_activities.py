@@ -70,7 +70,7 @@ async def test_requires_auth(client):
 async def test_empty(client, auth_headers):
     r = await client.get(URL, headers=auth_headers)
     assert r.status_code == 200
-    assert r.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
+    assert r.json() == {"items": [], "total": 0, "limit": 50, "offset": 0, "next_cursor": None}
 
 
 async def test_newest_first_with_undated_last(client, auth_headers, seeded):

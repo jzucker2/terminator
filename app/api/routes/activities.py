@@ -22,7 +22,7 @@ from app.models.strava import (
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, conditions, names, presets, push, strava
+from app.services import activities, conditions, names, paging, presets, push, strava
 from app.services.activities import ActivityFilters
 from app.worker import followups
 from app.worker.queue import enqueue_once
@@ -112,6 +112,29 @@ def _presets(preset: list[str] | None) -> tuple[str, ...] | None:
 FiltersDep = Annotated[ActivityFilters, Depends(activity_filters)]
 
 
+async def paged(
+    session: SessionDep,
+    user_id: uuid.UUID,
+    limit: int,
+    offset: int,
+    cursor: str | None,
+    filters: ActivityFilters,
+) -> ActivityPage:
+    """activities.list_activities for the API: a bad cursor, or one with an offset, is a 422."""
+    if cursor is not None and offset:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Send cursor or offset, not both"
+        )
+    try:
+        return await activities.list_activities(
+            session, user_id, limit=limit, offset=offset, filters=filters, cursor=cursor
+        )
+    except paging.CursorError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a cursor this server gave"
+        ) from None
+
+
 @router.get("")
 async def list_activities(
     session: SessionDep,
@@ -119,12 +142,14 @@ async def list_activities(
     filters: FiltersDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: Annotated[str | None, Query(max_length=500, description=paging.CURSOR_HELP)] = None,
 ) -> ActivityPage:
     """Your synced activities, newest first. Reads the local database only. Each says what it's
-    missing (`missing`), as a new activity's notification would."""
-    page = await activities.list_activities(
-        session, user.id, limit=limit, offset=offset, filters=filters
-    )
+    missing (`missing`), as a new activity's notification would.
+
+    Page with `next_cursor` (send it as `cursor`, with the same filters) rather than `offset`,
+    so activities added or deleted while you page don't repeat or skip one."""
+    page = await paged(session, user.id, limit, offset, cursor, filters)
     return await activities.with_missing(session, user, page)
 
 
