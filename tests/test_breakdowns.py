@@ -3,6 +3,7 @@ them, and records (GET /activities/records, the Records page)."""
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -427,6 +428,24 @@ async def test_records_page(linked, fake):
         assert "Tempo" not in page
     for bad in ("12", "9999", "3000"):
         assert (await linked.get(f"/records?year={bad}")).status_code == 422
+
+
+async def test_records_offer_only_years_the_page_takes(linked, fake):
+    await _three_runs(linked, fake)
+    # A run dated before 1970 (a typo in one entered by hand, say): its records still count
+    # for all time, but it gets no year link, which would be refused.
+    with sync_session() as s:
+        s.execute(
+            text(
+                "UPDATE strava_activities SET start_date = '1969-12-31T20:00:00Z' "
+                "WHERE strava_id = 1"
+            )
+        )
+        s.commit()
+    page = (await linked.get("/records")).text
+    assert "Last year&#39;s 10K" in page and "/records?year=1969" not in page
+    for link in re.findall(r'href="(/records\?year=\d+)"', page):
+        assert (await linked.get(link)).status_code == 200
 
 
 async def test_records_page_points_at_runs_without_details(linked, fake):

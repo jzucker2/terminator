@@ -25,6 +25,9 @@ from app.services import activities, labels
 # How many efforts per distance a records request may ask for.
 TOP_MAX = 10
 TOP_DEFAULT = 3
+# The years the Records page offers and takes (Strava began in 2009; the cap keeps year + 1 a
+# valid date).
+YEAR_MIN, YEAR_MAX = 1970, 2999
 # The sport types that have best efforts (Strava gives them for runs only).
 RUN_TYPES = labels.sport_types_for("Running")
 
@@ -196,7 +199,8 @@ async def _runs_without_details(
 
 async def record_years(session: AsyncSession, user_id: uuid.UUID, tz: tzinfo) -> list[int]:
     """The years (in `tz`, the user's zone) of the user's runs with best efforts, newest first:
-    the periods the Records page offers besides all time."""
+    the periods the Records page offers besides all time (only YEAR_MIN to YEAR_MAX, which it
+    takes)."""
     year = func.extract("year", func.timezone(str(tz), col(StravaActivity.start_date)))
     found = await session.exec(
         select(year)
@@ -205,4 +209,4 @@ async def record_years(session: AsyncSession, user_id: uuid.UUID, tz: tzinfo) ->
         .where(col(StravaActivity.user_id) == user_id, col(StravaActivity.start_date).is_not(None))
         .distinct()
     )
-    return sorted((int(y) for y in found), reverse=True)
+    return sorted((int(y) for y in found if YEAR_MIN <= y <= YEAR_MAX), reverse=True)
