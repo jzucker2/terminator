@@ -1,6 +1,10 @@
 """The phone app's configuration from the server (GET /client-config): its features, on or off
 for everyone, which superusers change on Admin or with /admin/client-config."""
 
+from httpx import ASGITransport, AsyncClient
+
+from app.core.config import Settings
+from app.main import create_app
 from app.services import client_config, server_settings
 from tests.test_web import csrf, make_superuser, signup
 
@@ -16,7 +20,18 @@ DEFAULTS = {
 async def test_the_app_reads_the_defaults(client, auth_headers):
     r = await client.get(f"{API}/client-config", headers=auth_headers)
     assert r.status_code == 200
-    assert r.json() == {"features": DEFAULTS}  # the app's own defaults (its FeatureFlag)
+    # The app's own defaults (its FeatureFlag), and that this server has its web app.
+    assert r.json() == {"features": DEFAULTS, "web_app": True}
+
+
+async def test_it_says_when_the_server_has_no_web_app(_migrated_db, auth_headers):
+    """WEB_ENABLED=false: the web app's pages are a 404, so the phone app hides its "Open on
+    the server" links."""
+    app = create_app(Settings(web_enabled=False, metrics_enabled=False))  # type: ignore[call-arg]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.get(f"{API}/client-config", headers=auth_headers)
+        assert r.status_code == 200 and r.json()["web_app"] is False
+        assert (await c.get("/totals")).status_code == 404
 
 
 async def test_it_needs_a_login(client):
@@ -53,7 +68,7 @@ async def test_superusers_change_them_through_the_api(client, auth_headers):
         "background_refresh": False,
     }
     r = await client.get(f"{API}/client-config", headers=auth_headers)
-    assert r.json() == {"features": {**changed, "background_refresh": False}}
+    assert r.json() == {"features": {**changed, "background_refresh": False}, "web_app": True}
 
 
 async def test_superusers_change_them_on_admin(client):

@@ -263,13 +263,14 @@ PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
     "injury_ids": Opt([UUID]),  # a check-in reminder's (its 0.23.0)
 }
 # FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
-CLIENT_CONFIG = {  # ClientConfig: not in the app yet (its roadmap's server-driven switches)
+CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
     "features": {
         "health_sync": bool,  # FeatureFlag.healthSync
         "background_refresh": bool,  # .backgroundRefresh
         "notification_actions": bool,  # .notificationActions
         "verbose_logging": bool,  # .verboseLogging
-    }
+    },
+    "web_app": bool,  # not read yet: whether to show "Open on the server" (terminator-iOS#55)
 }
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
@@ -673,8 +674,8 @@ async def test_a_full_sync_asked_for_during_an_update(client, account, fake, asy
 
 
 async def test_the_servers_feature_switches(client, account):
-    """Not in the app yet (docs: ios-app.md): read at launch, after logging in, as defaults for
-    its FeatureFlag switches, which Settings > Developer can still override."""
+    """Since its 0.4.0 (docs: ios-app.md): read on each refresh, as defaults for its FeatureFlag
+    switches, which Settings > Developer can still override."""
     tokens = await _log_in(client)
     r = await client.get(f"{API}/client-config", headers=_bearer(tokens))
     config = _decoded(r, CLIENT_CONFIG)
@@ -685,6 +686,7 @@ async def test_the_servers_feature_switches(client, account):
         "notification_actions": True,
         "verbose_logging": False,
     }
+    assert config["web_app"] is True  # its "Open on the server" links reach a web app
 
 
 async def test_an_expired_login_is_refreshed(client, account):

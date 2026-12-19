@@ -88,6 +88,7 @@ from app.services import (
     activities,
     api_keys,
     apns,
+    app_links,
     apple_health,
     bug_reports,
     client_config,
@@ -1084,6 +1085,9 @@ async def activity_page(
         "activity.html",
         user,
         activity=activity,
+        app_link=await app_links.for_user(
+            session, request, user.id, app_links.Page.activity, activity.id
+        ),
         weather=weather,
         air_quality=air_quality,
         description=activity.raw.get("description"),
@@ -1450,7 +1454,8 @@ async def totals_page(
     }
     if _is_htmx(request):
         return render(request, "_totals_partial.html", user, **context)
-    return render(request, "totals.html", user, **context)
+    app_link = await app_links.for_user(session, request, user.id, app_links.Page.totals)
+    return render(request, "totals.html", user, app_link=app_link, **context)
 
 
 def _bar_width(period: Period) -> float:
@@ -1480,6 +1485,7 @@ async def _rotation_page(
         request,
         "rotation.html",
         user,
+        app_link=await app_links.for_user(session, request, user.id, app_links.Page.rotation),
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         rotation=await rotation.status(session, user),
         rules=rules,
@@ -1656,6 +1662,9 @@ async def _injury_page(
         request,
         "injury.html",
         user,
+        app_link=await app_links.for_user(
+            session, request, user.id, app_links.Page.injury, injury.id
+        ),
         status_code=status.HTTP_400_BAD_REQUEST if error or check_in_error else status.HTTP_200_OK,
         injury=details,
         course=await injuries.course(
@@ -1945,6 +1954,9 @@ async def gear_item_page(
         "gear_item.html",
         user,
         item=item,
+        app_link=await app_links.for_user(
+            session, request, user.id, app_links.Page.gear, item.strava_id
+        ),
         recent=recent,
         current_default=current_default,
         strava_default=strava_default,
@@ -2117,6 +2129,7 @@ async def _measurements_page(
         request,
         "measurements.html",
         user,
+        app_link=await app_links.for_user(session, request, user.id, app_links.Page.measurements),
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         kinds=health_model.KINDS,
         kind=kind,

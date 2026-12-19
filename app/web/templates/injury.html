@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ injury.name }}{% endblock %}
 {% block content %}
+{% from "_open_in_app.html" import open_in_app %}
 {% from "_clear_filters.html" import clear_filters %}
 <p><a href="/injuries">← Injuries</a></p>
 <div class="title-row">
   <h1>{{ injury.name }} <a class="docs-link" href="{{ docs_url('injuries') }}" target="_blank" rel="noopener" title="More about Injuries in the docs (opens in a new tab)">Docs</a></h1>
+  {{ open_in_app(app_link) }}
   {% if not injury.ended_on %}
   <form method="post" action="/injuries/{{ injury.id }}/over">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
