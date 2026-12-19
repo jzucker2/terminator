@@ -254,6 +254,25 @@ def test_a_preview_build_says_so_and_escapes_the_branch(monkeypatch: pytest.Monk
     assert "announcement" not in released["html_theme_options"]
 
 
+def test_the_link_check_skips_only_this_repo_and_its_site() -> None:
+    """`linkcheck_ignore` patterns match from a link's start: unanchored, the server's would skip
+    the iOS app's repo and site (`terminator-iOS`) too, which the docs link and CI should check."""
+    import runpy
+
+    ignored = runpy.run_path(str(ROOT / "docs" / "conf.py"))["linkcheck_ignore"]
+    skipped = {
+        "https://github.com/jzucker2/terminator": True,
+        "https://github.com/jzucker2/terminator/blob/master/AGENTS.md": True,
+        "https://jzucker2.github.io/terminator/api.html": True,
+        "http://localhost:8847/docs": True,
+        "https://github.com/jzucker2/terminator-iOS": False,
+        "https://github.com/jzucker2/terminator-iOS/pull/61": False,
+        "https://jzucker2.github.io/terminator-iOS/getting-started.html": False,
+    }
+    for link, expected in skipped.items():
+        assert any(re.match(pattern, link) for pattern in ignored) is expected, link
+
+
 def test_the_roadmap_is_planned_then_done_newest_first():
     """AGENTS.md: Planned (open items, by area), then Done (shipped, newest release first)."""
     text = (ROOT / "docs" / "roadmap.md").read_text()

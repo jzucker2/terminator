@@ -13,7 +13,7 @@ weather, air quality and Strava's full details to each new activity, and send th
 users' own webhooks.
 
 It's built to work with an iPhone and iPad app,
-[terminator-iOS](https://github.com/jzucker2/terminator-iOS): it logs in as a device, shows your
+[terminator-iOS](https://github.com/jzucker2/terminator-iOS) ([docs](https://jzucker2.github.io/terminator-iOS/)): it logs in as a device, shows your
 activities, sends Apple Health data from the phone, and gets push notifications for new
 activities ([The iOS app](docs/ios-app.md)).
 
