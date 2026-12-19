@@ -131,5 +131,16 @@ async def test_the_pages_link_to_the_app_only_for_its_users(client):
         r = await client.get(url)
         first, _, item = page.partition("/")
         link = app_links.link("http://test/", app_links.Page(first), item or None)
-        assert f'href="{escape(link)}"' in r.text, url
+        # Hidden until app.js shows it on an iPhone or iPad, where it does something.
+        assert f'href="{escape(link)}" data-ios-only hidden' in r.text, url
         assert _read(link) == ("http://test", SCREENS[first], item or None)
+
+
+@pytest.mark.no_database
+def test_the_link_shows_only_on_an_iphone_or_ipad():
+    """app.js shows `data-ios-only` on iOS and iPadOS only, and the CSS keeps `hidden` hidden
+    on a `.button` (which is inline-block) until it does."""
+    static = Path(__file__).parent.parent / "app" / "web" / "static"
+    script = (static / "app.js").read_text()
+    assert '"[data-ios-only]"' in script and "navigator.maxTouchPoints > 1" in script
+    assert "[hidden] { display: none !important; }" in (static / "app.css").read_text()

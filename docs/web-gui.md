@@ -141,7 +141,7 @@ ones, until a backfill or the nightly trickle fetches them; see
 
 If you use the iPhone app (you have a device on Settings › Logins), an activity's page, an
 injury's, a piece of gear's, Measurements, the rotation and Totals have an **Open in the app**
-button beside the title, which opens the same thing in the app; Safari asks first. It's a
+button beside the title on an iPhone or iPad (not on a computer, where it would do nothing), which opens the same thing in the app; Safari asks first. It's a
 `terminator://open` link, holding ids and the server's address only
 ([Open in the app](ios-app.md#open-in-the-app)).
 

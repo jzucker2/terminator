@@ -133,9 +133,9 @@ Loose ends of features that are done.
 
 - [x] **"Open in the app" on the web app's pages** (0.75.0): an activity's, an injury's, a
   piece of gear's, Measurements, the rotation and Totals link to the same thing in the app
-  with a `terminator://open` link, shown only to users with the app; the format is written
-  down case by case in `tests/app_link_cases.json` for the app to copy. A custom scheme rather
-  than universal links, so it works with any server
+  with a `terminator://open` link, shown only to users with the app on an iPhone or iPad; the
+  format is written down case by case in `tests/app_link_cases.json` for the app to copy. A
+  custom scheme rather than universal links, so it works with any server
   ([Why](ios-app.md#why-a-custom-scheme-not-universal-links)).
 - [x] **Whether the server has its web app** (0.75.0): `web_app` in `GET /client-config`
   (`WEB_ENABLED`), for the app to hide "Open on the server" links that would be a `404`.

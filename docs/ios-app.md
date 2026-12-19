@@ -115,7 +115,9 @@ the server" links (not used by the app yet).
 
 Since 0.75.0 the web app's pages that have a screen in the app link to it: **Open in the app**,
 beside the page's title. Only users with the app see it (a device logged in with it, listed on
-Settings › Logins), so nobody gets a link that does nothing. Each link is
+Settings › Logins), and only on an iPhone or iPad (the web app's script shows it there; on a
+computer, or without JavaScript, it stays hidden), so nobody gets a link that does nothing.
+Each link is
 
 ```text
 terminator://open?v=1&server=<the server's address>&page=<the page's path>

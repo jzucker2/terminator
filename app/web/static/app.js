@@ -1,6 +1,7 @@
 // The only script the GUI has besides htmx. Everything works without it, just without the
 // modals, the "Are you sure?" step, banners that go away, "select all" checkboxes, closing the
-// profile menu by clicking outside it, the offline page, and Copy buttons beside new keys.
+// profile menu by clicking outside it, the offline page, Copy buttons beside new keys, and
+// "Open in the app" (shown only on an iPhone or iPad).
 
 // Opens a <dialog> HTMX loads into #modal as a modal (Esc and Cancel close it), and
 // empties #modal once it closes.
@@ -126,6 +127,16 @@ for (const button of document.querySelectorAll("button[data-copy]")) {
       if (status) status.textContent = "";
     }, 2000);
   });
+}
+
+// "Open in the app" (_open_in_app.html, data-ios-only) opens the iPhone app with a
+// terminator:// link, which does nothing on a computer: hidden until here, and shown only on an
+// iPhone or iPad. iPadOS Safari says it's a Mac by default; its touch screen gives it away.
+const onIOS =
+  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+if (onIOS) {
+  for (const link of document.querySelectorAll("[data-ios-only]")) link.hidden = false;
 }
 
 // The service worker (/sw.js, from templates/sw.js): it shows an offline page when a page can't
