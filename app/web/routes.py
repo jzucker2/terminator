@@ -1090,7 +1090,7 @@ async def records_page(
         filters = ActivityFilters(
             after=datetime(year, 1, 1, tzinfo=zone), before=datetime(year + 1, 1, 1, tzinfo=zone)
         )
-    records = await breakdowns.records(session, user.id, filters)
+    records = await breakdowns.records(session, user.id, zone, filters)
     missing = {"sport": "Running", "details": "missing"}
     if year is not None:
         missing |= {"after": f"{year}-01-01", "before": f"{year}-12-31"}
@@ -1100,9 +1100,9 @@ async def records_page(
         user,
         records=records,
         year=year,
-        years=await breakdowns.record_years(session, user.id, zone),
         missing_url="/activities?" + urlencode(missing),
         linked=await _account(session, user) is not None,
+        app_link=await app_links.for_user(session, request, user.id, app_links.Page.records),
     )
 
 

@@ -348,11 +348,17 @@ async def test_runs_without_details_are_counted_and_listed(linked, fake):
         f"{API}/activities/records", params={"details": "true"}, headers=headers
     )
     assert with_details.json()["runs_without_details"] == 0
-    # Filtered to rides: no runs, so none without details.
+    # Filtered to rides: no runs, so none without details (the years are still every one).
     rides = await linked.get(
         f"{API}/activities/records", params={"sport_type": "Ride"}, headers=headers
     )
-    assert rides.json() == {"distances": [], "runs_without_details": 0, "garmin_devices": []}
+    assert body["years"]  # Tempo's (the days ago fall in this year or the last)
+    assert rides.json() == {
+        "distances": [],
+        "runs_without_details": 0,
+        "garmin_devices": [],
+        "years": body["years"],
+    }
     # Outdated details count as missing, as backfills see them.
     with sync_session() as s:
         s.execute(text("UPDATE strava_activities SET details_version = 0 WHERE strava_id = 2"))
@@ -372,7 +378,7 @@ async def test_records_are_only_yours(app, linked, fake):
         headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
         body = (await other.get(f"{API}/activities/records", headers=headers)).json()
         assert "No best efforts yet." in (await other.get("/records")).text
-    assert body == {"distances": [], "runs_without_details": 0, "garmin_devices": []}
+    assert body == {"distances": [], "runs_without_details": 0, "garmin_devices": [], "years": []}
 
 
 # --- Pages -----------------------------------------------------------------------------------
@@ -446,6 +452,21 @@ async def test_records_offer_only_years_the_page_takes(linked, fake):
     assert "Last year&#39;s 10K" in page and "/records?year=1969" not in page
     for link in re.findall(r'href="(/records\?year=\d+)"', page):
         assert (await linked.get(link)).status_code == 200
+    # The API offers the same years (the app's periods), filtered or not.
+    years = [int(y) for y in re.findall(r'href="/records\?year=(\d+)"', page)]
+    assert years and years == sorted(years, reverse=True)
+    headers = await _headers(linked)
+    url = f"{API}/activities/records"
+    for params in ({}, {"after": f"{years[0]}-01-01"}):
+        body = (await linked.get(url, params=params, headers=headers)).json()
+        assert body["years"] == years
+    # In the account's time zone: in Tokyo (UTC+9) that run was on 1 January 1970.
+    r = await linked.patch(
+        f"{API}/users/me/preferences", json={"time_zone": "Asia/Tokyo"}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    body = (await linked.get(url, headers=headers)).json()
+    assert body["years"] == [*years, 1970]
 
 
 async def test_records_page_points_at_runs_without_details(linked, fake):

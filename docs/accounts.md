@@ -262,8 +262,9 @@ and the `client_id`, for those 2 minutes, and logging out everywhere ends it as 
 
 ### Signing up in the app
 
-The phone app can make an account itself (not built yet: the app's roadmap's "Sign up"), with
-the same rules as the web app's sign-up page. It's the app's contract with the server:
+The phone app makes an account itself (since its 0.32.0), with the same rules as the web app's
+sign-up page, and opens invite links (`terminator://signup`) with the server and code filled in.
+It's the app's contract with the server:
 
 1. **Ask whether the server takes sign-ups:** `GET /auth/signups` (no login) answers
    `{"signups": "open"}`, `"invite"` or `"closed"`, the `SIGNUPS` setting. The web app's sign-up

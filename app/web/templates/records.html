@@ -2,15 +2,17 @@
 {% block title %}Records{% endblock %}
 {% block content %}
 {% from "_garmin.html" import garmin_note %}
+{% from "_open_in_app.html" import open_in_app %}
 <div class="title-row">
   <h1>Records <a class="docs-link" href="{{ docs_url('full-details', 'best-efforts-and-records') }}" target="_blank" rel="noopener" title="More about best efforts and records in the docs (opens in a new tab)">Docs</a></h1>
+  {{ open_in_app(app_link) }}
 </div>
 <p class="muted">Your fastest best efforts at each distance: the fastest stretch of it inside any run, as Strava measures them.</p>
 {{ garmin_note(records.garmin_devices) }}
-{% if years %}
+{% if records.years %}
 <nav class="records-period" aria-label="Period">
   <a href="/records" class="button small{% if year is not none %} secondary{% endif %}" {% if year is none %}aria-current="page"{% endif %}>All time</a>
-  {% for y in years %}
+  {% for y in records.years %}
   <a href="/records?year={{ y }}" class="button small{% if year != y %} secondary{% endif %}" {% if year == y %}aria-current="page"{% endif %}>{{ y }}</a>
   {% endfor %}
 </nav>

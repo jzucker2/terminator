@@ -26,6 +26,7 @@ SCREENS = {
     "measurements": "measurements",
     "rotation": "rotation",
     "totals": "totals",
+    "records": "records",
 }
 WITH_ID = {"activities", "injuries", "gear"}
 
@@ -137,6 +138,7 @@ async def test_the_pages_link_to_the_app_only_for_its_users(client):
         "/measurements": "measurements",
         "/rotation": "rotation",
         "/totals": "totals",
+        "/records": "records",
     }
 
     # No phone app: no link that would do nothing.

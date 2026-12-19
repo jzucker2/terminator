@@ -276,7 +276,8 @@ filters above, such as `after=2026-01-01&before=2027-01-01` for a year:
                              "start_date": "2026-11-02T14:05:00Z", "sport_type": "Run",
                              "attribution": "Garmin Forerunner 265"}]}],
  "runs_without_details": 12,
- "garmin_devices": ["Garmin Forerunner 265"]}
+ "garmin_devices": ["Garmin Forerunner 265"],
+ "years": [2026, 2025, 2023]}
 ```
 
 - `top` (1 to 10, default 3): how many efforts per distance, fastest first; a tie goes to the
@@ -286,6 +287,9 @@ filters above, such as `after=2026-01-01&before=2027-01-01` for a year:
   `GET /activities?details=false&sport_type=Run&sport_type=TrailRun&sport_type=VirtualRun`
   lists them.
 - `attribution` and `garmin_devices` name the Garmin devices that recorded them, as on totals.
+- `years` (since 0.78.0): the years with best efforts, newest first, in your time zone, whatever
+  the filters, so they can be offered as periods (the Records page's), each asked for as
+  `after=YYYY-01-01&before=YYYY+1-01-01`.
 - An activity's own best efforts, laps and splits are in `GET /activities/{id}`'s `raw`
   (`best_efforts`, `laps`, `splits_metric`, `splits_standard`), as Strava sent them.
 

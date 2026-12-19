@@ -491,6 +491,9 @@ class ActivityRecords(SQLModel):
     runs_without_details: int
     # The Garmin devices that recorded any of the efforts listed, for the attribution beside them.
     garmin_devices: list[str]
+    # The years with best efforts, newest first, in your time zone: every one, whatever the
+    # filters, to offer as periods (`after`/`before` for one), as the web app's Records page does.
+    years: list[int]
 
 
 class ActivityPage(SQLModel):
