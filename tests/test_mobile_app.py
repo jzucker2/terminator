@@ -199,10 +199,11 @@ RECORD_EFFORT = {  # ActivityRecordsDTO.Effort (API/ActivityRecords.swift, its 0
     "start_date": DATE,
     "attribution": Opt(str),
 }
-RECORDS = {  # ActivityRecordsDTO (its 0.33.0); it doesn't read `years` yet
+RECORDS = {  # ActivityRecordsDTO (its 0.33.0)
     "distances": [{"name": str, "distance_m": float, "efforts": [RECORD_EFFORT]}],
     "runs_without_details": int,
     "garmin_devices": [str],
+    "years": Opt([int]),  # `[Int]?`: a 0.77.0 server sends none
 }
 CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "id": UUID,
@@ -1001,8 +1002,9 @@ async def test_activities_filtered_and_their_totals(client, account):
 async def test_records_and_runs_without_details(client, account):
     """The app's 0.33.0 (terminator-iOS#61) shows records: `GET /activities/records` for all
     time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the
-    account's time zone), and lists the runs without full details, whose best efforts may be
-    missing, as `GET /activities?limit=50&details=false` and each running sport type, with
+    account's time zone), offering the answer's `years`; and lists the runs without full details,
+    whose best efforts may be missing, as `GET /activities?limit=50&details=false`, each running
+    sport type and the same period's `after` and `before` (so the list matches the count), with
     `cursor` for the next page."""
     headers = _bearer(await _log_in(client))
     detailed = {"details_fetched_at": NOW, "details_version": strava.DETAILS_VERSION}
@@ -1052,7 +1054,7 @@ async def test_records_and_runs_without_details(client, account):
     assert records["distances"][1]["efforts"][1]["activity_name"] is None  # untitled
     assert records["garmin_devices"] == ["Garmin Forerunner 265"]
     assert records["runs_without_details"] == 2
-    assert records["years"] == [2026, 2025]  # for the app to offer, once it reads them
+    assert records["years"] == [2026, 2025]  # the periods the app offers, after all time
 
     year = [("after", "2025-01-01"), ("before", "2026-01-01")]
     records = _decoded(await client.get(url, params=year, headers=headers), RECORDS)
@@ -1061,14 +1063,25 @@ async def test_records_and_runs_without_details(client, account):
     ] == [("5K", [str(old)])]
     assert (records["garmin_devices"], records["runs_without_details"]) == ([], 0)
 
-    # The runs without details, a page at a time (50 in the app; 1 here, to page).
+    # The runs without details, a page at a time (50 in the app; 1 here, to page): all time, and
+    # each year, matching the records' count for the same period.
     running = [("sport_type", t) for t in ("Run", "TrailRun", "VirtualRun")]
-    query = [("limit", "1"), ("details", "false"), *running]
-    page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
-    assert ([a["strava_id"] for a in page["items"]], page["total"]) == ([3], 2)
-    query.append(("cursor", page["next_cursor"]))
-    page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
-    assert [a["strava_id"] for a in page["items"]] == [4] and page["next_cursor"] is None
+    for period, listed in (
+        ([], [3, 4]),
+        ([("after", "2026-01-01"), ("before", "2027-01-01")], [3, 4]),
+        (year, []),
+    ):
+        counted = _decoded(await client.get(url, params=period, headers=headers), RECORDS)
+        query = [("limit", "1"), ("details", "false"), *running, *period]
+        page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
+        assert page["total"] == counted["runs_without_details"] == len(listed)
+        seen = [a["strava_id"] for a in page["items"]]
+        while page["next_cursor"]:
+            next_page = [*query, ("cursor", page["next_cursor"])]
+            r = await client.get(f"{API}/activities", params=next_page, headers=headers)
+            page = _decoded(r, PAGE)
+            seen += [a["strava_id"] for a in page["items"]]
+        assert seen == listed, period
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):

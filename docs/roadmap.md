@@ -12,10 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Records** (0.77.0, being built in terminator-iOS#61 for its 0.33.0): a Records screen
-  reading `GET /activities/records` (the fastest best efforts per distance, all time or a year,
-  [Records](api.md#records)), opened by the Records page's "Open in the app" (0.78.0); its
-  years from the answer's `years` (0.78.0), as the web app offers them.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -119,6 +115,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.77.0 and 0.78.0** (0.79.0, the app's 0.33.0): a Records
+  screen reading `GET /activities/records`, all time or a year, offering the answer's `years`,
+  with the runs without full details for the same period; opened by the Records page's "Open in
+  the app"; and an activity's laps, splits and best efforts as the web app shows them, from its
+  `raw` ([Records](api.md#records), [The iOS app](ios-app.md)).
 - [x] **The iOS app caught up with 0.75.0 and 0.76.0** (0.78.0, the app's 0.31.0 and 0.32.0):
   the web app's `terminator://open` links open the matching screen when they're for the server
   it's logged in to, and "Open on the server" is hidden when `GET /client-config`'s `web_app` is
