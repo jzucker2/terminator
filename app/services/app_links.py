@@ -5,8 +5,9 @@ A custom scheme, `terminator://open?v=1&server=<address>&page=<path>`, rather th
 links: it works with any server (one on a home network, one without a public domain), where
 universal links need each server's domain built into the app. Safari asks before opening it.
 `page` is the web app page's own path (`activities/<id>`, `injuries/<id>`, `gear/<id>`,
-`measurements`, `rotation`, `totals`), which the app maps to its screen as its `ServerPage`
-maps screens to pages; `server` lets it check the link is for the server it's logged in to.
+`measurements`, `rotation`, `totals`, `records`), which the app maps to its screen as its
+`ServerPage` maps screens to pages; `server` lets it check the link is for the server it's
+logged in to.
 Ids only, never a token.
 
 Shown only to users with a phone app device (`for_user`), so nobody sees a link that does
@@ -39,6 +40,7 @@ class Page(StrEnum):
     measurements = "measurements"
     rotation = "rotation"
     totals = "totals"
+    records = "records"
 
 
 # Pages of one thing (by its id) and pages of a list.

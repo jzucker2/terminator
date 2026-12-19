@@ -228,10 +228,15 @@ async def activity_records(
     stretch of each inside a run), among the activities that match the filters (`after` and
     `before` for a year, say), fastest first; a tie goes to the earlier run.
 
-    Best efforts come with an activity's full details, so runs without them have none:
-    `runs_without_details` counts those among the filtered ones (`details=false` lists them).
+    Best efforts come with an activity's full details: `runs_without_details` counts the runs
+    among the filtered ones without them, or with outdated ones, whose best efforts may be
+    missing or out of date (`details=false` lists them). `years` are the years with best
+    efforts, newest first, in your time zone (all of them, whatever the filters), to offer as
+    periods.
     """
-    return await breakdowns.records(session, user.id, filters, top)
+    return await breakdowns.records(
+        session, user.id, server_time.zone(user.time_zone), filters, top
+    )
 
 
 @router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)

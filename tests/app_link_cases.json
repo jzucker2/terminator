@@ -1,5 +1,5 @@
 {
-  "about": "The web app's \"Open in the app\" links (app/services/app_links.py; docs: ios-app.md, \"Open in the app\"), case by case. Each of `links` is one the server makes for `server` and `page`, and the screen it opens in the app: `screen` (activity, injury, gear, measurements, rotation, totals) and `id` (an activity's or injury's id, a piece of gear's Strava id; null for a list). The app opens one only when `server` is the server it's logged in to. Each of `refused` is one the app opens nothing for, and says why (`because`). tests/test_app_links.py checks the server against both; the phone app copies this file into its tests. `signup` are invite links (`terminator://signup`, app_links.signup_link: Admin shows one beside each new invite code), each with the `server` and `code` it fills in on the app's sign-up; `signup_refused`, invite links the app opens nothing for. A change to either format adds its cases here first.",
+  "about": "The web app's \"Open in the app\" links (app/services/app_links.py; docs: ios-app.md, \"Open in the app\"), case by case. Each of `links` is one the server makes for `server` and `page`, and the screen it opens in the app: `screen` (activity, injury, gear, measurements, rotation, totals, records) and `id` (an activity's or injury's id, a piece of gear's Strava id; null for a list). The app opens one only when `server` is the server it's logged in to. Each of `refused` is one the app opens nothing for, and says why (`because`). tests/test_app_links.py checks the server against both; the phone app copies this file into its tests. `signup` are invite links (`terminator://signup`, app_links.signup_link: Admin shows one beside each new invite code), each with the `server` and `code` it fills in on the app's sign-up; `signup_refused`, invite links the app opens nothing for. A change to either format adds its cases here first.",
   "links": [
     {
       "note": "an activity",
@@ -47,6 +47,14 @@
       "page": "totals",
       "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=totals",
       "screen": "totals",
+      "id": null
+    },
+    {
+      "note": "records",
+      "server": "https://terminator.example.com",
+      "page": "records",
+      "link": "terminator://open?v=1&server=https%3A%2F%2Fterminator.example.com&page=records",
+      "screen": "records",
       "id": null
     },
     {

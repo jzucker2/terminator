@@ -4,7 +4,7 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
 `API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
-`API/ActivityDetails.swift`,
+`API/ActivityDetails.swift`, `API/ActivityRecords.swift`,
 `Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
 and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
 missing. Renaming or retyping a field here breaks the app, so a failure in this module means
@@ -25,7 +25,7 @@ from stravalib import exc
 from app.core.config import get_settings
 from app.core.db import get_async_session, sync_session
 from app.core.security import encrypt
-from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
+from app.models import Device, StravaAccount, StravaActivity, StravaBestEffort, StravaGear, User
 from app.services import apns, names, pairing, presets, push, strava, users
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
@@ -191,6 +191,19 @@ TOTALS = {  # ActivityTotalsDTO: every key required but a bucket's `sport_type`
 }
 # ActivityPage: since its 0.29.0 only these (it pages by `next_cursor`, no longer `offset`).
 PAGE = {"items": [ACTIVITY], "total": int, "next_cursor": Opt(str)}
+RECORD_EFFORT = {  # ActivityRecordsDTO.Effort (API/ActivityRecords.swift, its 0.33.0)
+    "elapsed_time_s": int,
+    "pr_rank": Opt(int),
+    "activity_id": UUID,
+    "activity_name": Opt(str),
+    "start_date": DATE,
+    "attribution": Opt(str),
+}
+RECORDS = {  # ActivityRecordsDTO (its 0.33.0); it doesn't read `years` yet
+    "distances": [{"name": str, "distance_m": float, "efforts": [RECORD_EFFORT]}],
+    "runs_without_details": int,
+    "garmin_devices": [str],
+}
 CHECK_IN = {  # CheckInDTO (its 0.7.0, terminator-iOS#9)
     "id": UUID,
     "checked_on": DAY,
@@ -983,6 +996,79 @@ async def test_activities_filtered_and_their_totals(client, account):
     query = [("period", "month"), ("sport_type", "Yoga")]
     totals = _decoded(await client.get(totals_url, params=query, headers=headers), TOTALS)
     assert (totals["buckets"], totals["total"]["count"], totals["garmin_devices"]) == ([], 0, [])
+
+
+async def test_records_and_runs_without_details(client, account):
+    """The app's 0.33.0 (terminator-iOS#61) shows records: `GET /activities/records` for all
+    time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the
+    account's time zone), and lists the runs without full details, whose best efforts may be
+    missing, as `GET /activities?limit=50&details=false` and each running sport type, with
+    `cursor` for the next page."""
+    headers = _bearer(await _log_in(client))
+    detailed = {"details_fetched_at": NOW, "details_version": strava.DETAILS_VERSION}
+    tempo = _add(
+        account,
+        1,
+        datetime(2026, 11, 2, 7, tzinfo=NOW.tzinfo),
+        name="Tempo",
+        device_name="Garmin Forerunner 265",
+        **detailed,
+    )
+    # Last year's, on New Year's Eve in the evening: still last year.
+    old = _add(account, 2, datetime(2025, 12, 31, 20, tzinfo=NOW.tzinfo), name=None, **detailed)
+    with sync_session() as s:
+        for activity_id, name, metres, seconds, rank in (
+            (tempo, "5K", 5000.0, 1450, 1),
+            (tempo, "1K", 1000.0, 270, None),
+            (old, "5K", 5000.0, 1500, None),
+        ):
+            s.add(
+                StravaBestEffort(
+                    activity_id=activity_id,
+                    name=name,
+                    distance_m=metres,
+                    elapsed_time_s=seconds,
+                    moving_time_s=seconds,
+                    pr_rank=rank,
+                )
+            )
+        s.commit()
+    # Runs of each kind without full details, and a ride (not a run) without them either.
+    _add(account, 3, datetime(2026, 12, 1, 7, tzinfo=NOW.tzinfo), sport_type="TrailRun")
+    _add(account, 4, datetime(2026, 10, 1, 7, tzinfo=NOW.tzinfo), sport_type="VirtualRun")
+    _add(account, 5, datetime(2026, 9, 1, 7, tzinfo=NOW.tzinfo), sport_type="Ride")
+
+    url = f"{API}/activities/records"
+    records = _decoded(await client.get(url, headers=headers), RECORDS)
+    assert [
+        (d["name"], [e["elapsed_time_s"] for e in d["efforts"]]) for d in records["distances"]
+    ] == [
+        ("1K", [270]),
+        ("5K", [1450, 1500]),
+    ]
+    best = records["distances"][1]["efforts"][0]
+    assert (best["activity_id"], best["activity_name"], best["pr_rank"]) == (str(tempo), "Tempo", 1)
+    assert best["attribution"] == "Garmin Forerunner 265"
+    assert records["distances"][1]["efforts"][1]["activity_name"] is None  # untitled
+    assert records["garmin_devices"] == ["Garmin Forerunner 265"]
+    assert records["runs_without_details"] == 2
+    assert records["years"] == [2026, 2025]  # for the app to offer, once it reads them
+
+    year = [("after", "2025-01-01"), ("before", "2026-01-01")]
+    records = _decoded(await client.get(url, params=year, headers=headers), RECORDS)
+    assert [
+        (d["name"], [e["activity_id"] for e in d["efforts"]]) for d in records["distances"]
+    ] == [("5K", [str(old)])]
+    assert (records["garmin_devices"], records["runs_without_details"]) == ([], 0)
+
+    # The runs without details, a page at a time (50 in the app; 1 here, to page).
+    running = [("sport_type", t) for t in ("Run", "TrailRun", "VirtualRun")]
+    query = [("limit", "1"), ("details", "false"), *running]
+    page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
+    assert ([a["strava_id"] for a in page["items"]], page["total"]) == ([3], 2)
+    query.append(("cursor", page["next_cursor"]))
+    page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
+    assert [a["strava_id"] for a in page["items"]] == [4] and page["next_cursor"] is None
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):

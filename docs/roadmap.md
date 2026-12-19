@@ -12,22 +12,10 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Opening the web app's links in the app** (0.75.0): `terminator://open` links, from
-  the web app's "Open in the app", opened on the matching screen (an activity, an injury, a
-  piece of gear, Health, the rotation, Totals) when they're for the server it's logged in to,
-  by [the format](ios-app.md#open-in-the-app), checked against `tests/app_link_cases.json`
-  copied into the app's tests.
-- [ ] **Hide "Open on the server" when the web app is off** (0.75.0): `GET /client-config`'s
-  `web_app` says whether the server has its web app; without it, every page is a `404`.
-- [ ] **Sign up in the app** (0.76.0): `GET /auth/signups` to offer sign-up only where the
-  server takes it (and an invite code field with `invite`), `POST /auth/register`, then the
-  usual device login; a retry whose answer was lost gets `409` and logs in with the same email
-  and password. Invite links (`terminator://signup`, from Admin's QR code) open it with the
-  server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)),
-  checked against `tests/app_link_cases.json`.
-- [ ] **Records** (0.77.0): a Records screen reading `GET /activities/records` (the fastest
-  best efforts per distance, all time or a year, [Records](api.md#records)); then the web app's
-  Records page can have an "Open in the app" link to it.
+- [ ] **Records** (0.77.0, being built in terminator-iOS#61 for its 0.33.0): a Records screen
+  reading `GET /activities/records` (the fastest best efforts per distance, all time or a year,
+  [Records](api.md#records)), opened by the Records page's "Open in the app" (0.78.0); its
+  years from the answer's `years` (0.78.0), as the web app offers them.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -131,6 +119,18 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.75.0 and 0.76.0** (0.78.0, the app's 0.31.0 and 0.32.0):
+  the web app's `terminator://open` links open the matching screen when they're for the server
+  it's logged in to, and "Open on the server" is hidden when `GET /client-config`'s `web_app` is
+  false ([Open in the app](ios-app.md#open-in-the-app)); it signs up (`GET /auth/signups`,
+  `POST /auth/register`, then the usual device login, a lost answer's retry getting `409` and
+  logging in), and invite links (`terminator://signup`) open it with the server and code filled
+  in ([Signing up in the app](accounts.md#signing-up-in-the-app)); both checked against its copy
+  of `tests/app_link_cases.json`.
+- [x] **Records for the app** (0.78.0): `years` in `GET /activities/records` (the years with
+  best efforts, newest first, in the account's time zone, whatever the filters), and "Open in
+  the app" on the Records page (`page=records`); the app's requests for records and the runs
+  without full details are in its contract test.
 - [x] **Activity breakdowns** (0.77.0): a run's best efforts, splits (per km or per mile, by
   your units) and laps on its page, from its full details; best efforts in a table of their own
   (`strava_best_efforts`, replaced whenever full details are stored and filled from `raw` by the

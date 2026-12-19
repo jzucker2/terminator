@@ -20,6 +20,7 @@ Paths are under `/api/v1` unless they start with `/version`.
 | What | Endpoints |
 | --- | --- |
 | Logging in | `POST /auth/device-login` (with the device's name, `platform: "ios"`, app version, APNs token, `push_sandbox`, `push_payload_version` and, since its 0.7.0, `client_id`: the install's id, `identifierForVendor` as an uppercase UUID, so a retried login gets the same device), or `POST /auth/device-pair` with a [QR code's](accounts.md#logging-in-with-a-qr-code) code and the same device body (with `client_id`, a pairing whose answer was lost can be sent again for 2 minutes); `POST /auth/refresh` after any `401` |
+| Signing up (since its 0.32.0) | `GET /auth/signups` (no login) to offer sign-up only where the server takes it, with an invite code field for `invite`; `POST /auth/register`, then `POST /auth/device-login` with the same email and password. A retry whose answer was lost gets `409` and logs in the same way. Invite links (`terminator://signup`, from Admin) open it with the server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)) |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | Changing the password (since its 0.18.0) | `POST /users/me/password` with `current_password` and `new_password` from Settings › Account, online only and never sent again by itself; it stores the answer's tokens in place of its old ones and keeps its device, and every other login ends. A wrong current password is a `403`; it checks the new one's length (8 to 128 characters) first ([Accounts](accounts.md#accounts-and-sign-ups)) |
 | About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)) |
@@ -32,7 +33,9 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Activities | `GET /activities?limit=`, then since its 0.29.0 each next page with `cursor` (the page before's `next_cursor`, until it's null; [Paging](api.md#paging)) rather than `offset`, also as its list scrolls past what the phone keeps, in full only on a `reset` or `refetch_activities` since its 0.16.0 (each with what it's `missing`, for the Home tab's "what needs doing", since its 0.6.0), `POST /activities/{id}/rename` (`strava`, `preset`), `PATCH /activities/{id}` (any of `sport_type`, `gear_id`, `description`, `commute`, `trainer`, and `remove_gear: true` only when taking gear off), both with `?dry_run=true` for a sample's buttons (since its 0.8.0); since its 0.14.0, `POST /activities/{id}/notify` to send its notifications again ([Sending one again](push-notifications.md#sending-an-activitys-notifications-again)); since its 0.20.0, the same rename (with a preset), gear and send-again from a list's context menu; since its 0.21.0, its list filtered by sport type, gear and a date range (on the phone, from its cache), and `GET /activities/totals` for the same filter, online only and not cached: `period`, `by_sport=true` when split by sport, `sport_type` (`unknown`: none) and `gear_id` (`none`: none) each repeated, and `after` with an offset ([Totals](api.md#totals)); since its 0.23.0, "Get its full details from Strava" on an activity without them (no `details_fetched_at`): `POST /activities/{id}/fetch-details`, keeping the activity it answers with, and on a `429` (Strava's limit used up) `POST /activities/{id}/details-job` instead ([Full details](full-details.md)); since its 0.24.0, "Get them again from Strava" (the same call) on one that has them, it keeps `calories_kcal`, `average_temp_c` and `perceived_exertion`, and shows laps, splits and best efforts read from `raw` (Strava's `laps`, `splits_metric`, `splits_standard` and `best_efforts`, leniently: anything missing or of another shape is left out), which only `fetch-details` and `GET /activities/{id}` send, so opening an activity whose cache lacks them reads its `GET /activities/{id}` |
 | Gear | `GET /gear` with every field (on a `reset` since its 0.16.0, else from `/changes`), to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline; since its 0.15.0, whose default each pair is, from `default`, `local_default` and `primary`, tagged as the web app tags it |
 | Injuries (since its 0.7.0) | `GET /injuries` (on a `reset` since its 0.16.0, else from `/changes`); `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in isn't the one it has, on a `reset` (otherwise they come from `/changes` since its 0.19.0); since its 0.20.0, `GET /injuries/{id}/course` for an injury's course, online only and not cached, with `sport_type` (`unknown`: none) and `preset`, each repeated, to narrow it ([The course](injuries.md#the-course)); `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
-| Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
+| Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)); since its 0.31.0 it hides "Open on the server" when `web_app` is false |
+| The web app's links (since its 0.31.0) | `terminator://open` links, from the web app's "Open in the app", open the matching screen when they're for the server it's logged in to ([below](#open-in-the-app)) |
+| Records (since its 0.33.0, terminator-iOS#61) | `GET /activities/records` for all time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the account's time zone); the runs without full details, whose best efforts may be missing, as `GET /activities?limit=50&details=false` with `sport_type` `Run`, `TrailRun` and `VirtualRun`, then `cursor` ([Records](api.md#records)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
@@ -58,13 +61,9 @@ screen uses it), with a
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'
-`sport_groups` that a test checks against the server's; since 0.75.0, the web app's "Open in the app" links ([below](#open-in-the-app)) and
-`web_app` in `GET /client-config` ([above](#the-servers-feature-switches)); and since 0.76.0,
-signing up in the app: `GET /auth/signups`, `POST /auth/register` and invite links
-(`terminator://signup`), in [Signing up in the app](accounts.md#signing-up-in-the-app); and
-since 0.77.0, records (`GET /activities/records`, the fastest best efforts per distance, all
-time or a year, [Records](api.md#records)) and `details=` on `GET /activities` (whether its
-full details are stored).
+`sport_groups` that a test checks against the server's; and since 0.78.0, `years` in
+`GET /activities/records` (the years with best efforts, so the app's Records can offer the
+same years as the web app's Records page).
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 
@@ -109,8 +108,8 @@ read. Its Developer settings and bug reports say where each switch's value came 
 `tests/test_mobile_app.py` checks the shape.
 
 Since 0.75.0 it also says whether the server has its web app (`web_app`, the server's
-`WEB_ENABLED`). Without one, every web app page answers `404`, so the app can hide its "Open on
-the server" links (not used by the app yet).
+`WEB_ENABLED`). Without one, every web app page answers `404`, so the app hides its "Open on
+the server" links (since its 0.31.0).
 
 ## Open in the app
 
@@ -132,6 +131,7 @@ terminator://open?v=1&server=<the server's address>&page=<the page's path>
 | Measurements | `measurements` | Health |
 | The workout rotation | `rotation` | The rotation |
 | Totals | `totals` | Totals |
+| Records (since 0.78.0) | `records` | Records |
 
 `page` is the web app page's own path, the one the app's `ServerPage` builds for "Open on the
 server", read the other way. `server` is the address the page was reached at, as in the QR
@@ -151,8 +151,8 @@ the screen each opens, and links that open nothing, with why (and invite links,
 the server against it, and the app copies it into its tests, as it does
 `tests/name_cases.json`. A change to the format bumps `v` (`app_links.LINK_VERSION`) if it
 could break the app, adds its cases there first, and gets an issue on the app to copy the file
-again. The app doesn't open these links yet: it reads only its `terminator://pair` login
-links.
+again. The app opens them since its 0.31.0 (Records since its 0.33.0), beside its
+`terminator://pair` login links.
 
 ### Why a custom scheme, not universal links
 

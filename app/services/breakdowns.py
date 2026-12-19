@@ -110,11 +110,13 @@ async def for_activity(session: AsyncSession, activity_id: uuid.UUID) -> list[Be
 async def records(
     session: AsyncSession,
     user_id: uuid.UUID,
+    tz: tzinfo,
     filters: activities.ActivityFilters | None = None,
     top: int = TOP_DEFAULT,
 ) -> ActivityRecords:
     """The user's `top` fastest best efforts per distance among their activities matching
-    `filters` (fastest first; a tie goes to the earlier run), distances shortest first."""
+    `filters` (fastest first; a tie goes to the earlier run), distances shortest first, and the
+    years with any (`record_years`, in `tz`, the user's zone)."""
     top = max(1, min(top, TOP_MAX))
     where = activities.conditions(user_id, filters or activities.ActivityFilters())
     rank = (
@@ -168,6 +170,7 @@ async def records(
         distances=list(distances.values()),
         runs_without_details=await _runs_without_details(session, user_id, filters),
         garmin_devices=sorted(devices),
+        years=await record_years(session, user_id, tz),
     )
 
 
