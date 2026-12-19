@@ -1,0 +1,29 @@
+{#- A table of laps or splits (breakdowns.Segment). Import it `with context`: the filters
+    and pace_or_speed read the viewer's units from the page's. -#}
+{% macro segments_table(rows, sport, label, elevation_label) %}
+<div class="table-scroll">
+<table>
+  <thead><tr>
+    <th scope="col">{{ label }}</th>
+    <th scope="col" class="num">Distance</th>
+    <th scope="col" class="num">Time</th>
+    <th scope="col" class="num">Pace / speed</th>
+    <th scope="col" class="num">{{ elevation_label }}</th>
+    {% set hr = rows | selectattr("average_heartrate") | list %}
+    {% if hr %}<th scope="col" class="num">Heart rate</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.name or r.number }}</td>
+      <td class="num">{{ r.distance_m | distance }}</td>
+      <td class="num">{{ r.moving_time_s | duration }}</td>
+      <td class="num">{{ pace_or_speed(sport, r.distance_m, r.moving_time_s) }}</td>
+      <td class="num">{{ r.elevation_m | elevation }}</td>
+      {% if hr %}<td class="num">{{ "%.0f" | format(r.average_heartrate) ~ " bpm" if r.average_heartrate else "—" }}</td>{% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}

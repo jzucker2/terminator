@@ -155,8 +155,8 @@ default ones), `name` (still named as Strava names new ones) and `stretch` (no
 `GET /activities`, `GET /activities/{id}` and the answers to renaming and editing have it;
 webhooks don't.
 
-`GET /activities`, `/activities/count` and `/activities/totals` take the same filters,
-combined with AND:
+`GET /activities`, `/activities/count`, `/activities/totals` and `/activities/records` take
+the same filters, combined with AND:
 
 | Filter | Example | Matches |
 | --- | --- | --- |
@@ -168,6 +168,7 @@ combined with AND:
 | `preset` | `preset=Leg Day` | Renamed with that name preset, or named like it (case and spacing don't count); repeat for several |
 | `generic_name` | `generic_name=true` | Still named as Strava names new activities, such as "Morning Run" (`true`: not renamed yet), or renamed (`false`) |
 | `missing` | `missing=shoes&missing=name` | Missing any of these, as each activity's `missing` says (`shoes`, `name`, `preset`, `stretch`: see [Reading activities](#reading-activities)); repeat for several |
+| `details` | `details=false` | Its [full details](full-details.md) are stored (`true`: laps, splits, best efforts, ...), or not, or are outdated so backfills fetch them again (`false`) |
 
 - `after` and `before` take ISO 8601 dates or datetimes. Values without an offset are read in
   your time zone, or the server's `TIMEZONE` until you pick one (see below); add one (`Z`,
@@ -259,6 +260,34 @@ time zone (`time_zone`), as on the web app's home page; until you pick one, in t
 dates from its own calendar (Today, Yesterday) should always send `tz`: near midnight, or in
 another zone, the server's today can be the phone's yesterday or tomorrow. An unknown time
 zone is `422`.
+
+## Records
+
+`GET /activities/records` gives your fastest best efforts per distance (Strava's 400m, 1K,
+mile, 5K, ...: the fastest stretch of each inside a run, from its
+[full details](full-details.md#best-efforts-and-records)), among the activities matching the
+filters above, such as `after=2026-01-01&before=2027-01-01` for a year:
+
+```js
+{"distances": [{"name": "5K", "distance_m": 5000.0,
+                "efforts": [{"name": "5K", "distance_m": 5000.0, "elapsed_time_s": 1450,
+                             "moving_time_s": 1450, "pr_rank": 1,
+                             "activity_id": "<uuid>", "activity_name": "Tempo",
+                             "start_date": "2026-11-02T14:05:00Z", "sport_type": "Run",
+                             "attribution": "Garmin Forerunner 265"}]}],
+ "runs_without_details": 12,
+ "garmin_devices": ["Garmin Forerunner 265"]}
+```
+
+- `top` (1 to 10, default 3): how many efforts per distance, fastest first; a tie goes to the
+  earlier run. Distances are shortest first.
+- `runs_without_details`: runs among the filtered ones without full details, or with outdated
+  ones, whose best efforts may be missing or out of date;
+  `GET /activities?details=false&sport_type=Run&sport_type=TrailRun&sport_type=VirtualRun`
+  lists them.
+- `attribution` and `garmin_devices` name the Garmin devices that recorded them, as on totals.
+- An activity's own best efforts, laps and splits are in `GET /activities/{id}`'s `raw`
+  (`best_efforts`, `laps`, `splits_metric`, `splits_standard`), as Strava sent them.
 
 ## Workout rotation
 

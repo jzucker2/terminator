@@ -69,6 +69,10 @@ class ActivityFilters:
     # The user's post-run stretch window (`stretch_window_h`), or None with the stretch off
     # (`push.stretch_window`), which `missing` needs for `stretch`.
     stretch_window_h: int | None = None
+    # True: only activities with their full details stored (laps, splits, best efforts, ...).
+    # False: only those without, or with ones from an older DETAILS_VERSION, which backfills
+    # and the trickle would fetch again (`strava.needs_details`). None means either.
+    details: bool | None = None
 
 
 def workout_key() -> ColumnElement[str]:
@@ -184,6 +188,9 @@ def _conditions(user_id: uuid.UUID, f: ActivityFilters) -> list[ColumnElement[bo
         conds.append(workout_key().in_(keys) if keys else literal(False))
     if f.missing:
         conds.append(missing_clause(user_id, f.missing, f.known_presets, f.stretch_window_h))
+    if f.details is not None:
+        needs = strava_service.needs_details_clause()
+        conds.append(~needs if f.details else needs)
     return conds
 
 

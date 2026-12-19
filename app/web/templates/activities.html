@@ -37,6 +37,13 @@
       <option value="renamed" {% if filters.named == "renamed" %}selected{% endif %}>Renamed</option>
     </select>
   </label>
+  <label>Full details
+    <select name="details">
+      <option value="">Any</option>
+      <option value="stored" {% if filters.details == "stored" %}selected{% endif %}>Stored</option>
+      <option value="missing" {% if filters.details == "missing" %}selected{% endif %}>Missing or outdated</option>
+    </select>
+  </label>
   <label>From <input type="date" name="after" value="{{ filters.after or '' }}"></label>
   <label>To <input type="date" name="before" value="{{ filters.before or '' }}"></label>
   <noscript><button type="submit">Filter</button></noscript>

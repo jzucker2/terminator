@@ -81,6 +81,8 @@ app/
   services/strava_metrics.py  Response hook counting every Strava answer, its rate-limit
                         headers; calls_strava_as labels who called
   services/activities.py  Async reads of stored Strava activities (backs /activities). No API calls.
+  services/breakdowns.py  An activity's laps and splits (from `raw`) and best efforts
+                        (strava_best_efforts, stored with full details); records
   services/api_keys.py  API keys: create, list, revoke (shared by API, GUI, CLI), authenticate
   services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere,
                         deleting an account

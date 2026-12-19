@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Records{% endblock %}
+{% block content %}
+{% from "_garmin.html" import garmin_note %}
+<div class="title-row">
+  <h1>Records <a class="docs-link" href="{{ docs_url('full-details', 'best-efforts-and-records') }}" target="_blank" rel="noopener" title="More about best efforts and records in the docs (opens in a new tab)">Docs</a></h1>
+</div>
+<p class="muted">Your fastest best efforts at each distance: the fastest stretch of it inside any run, as Strava measures them.</p>
+{{ garmin_note(records.garmin_devices) }}
+{% if years %}
+<nav class="records-period" aria-label="Period">
+  <a href="/records" class="button small{% if year is not none %} secondary{% endif %}" {% if year is none %}aria-current="page"{% endif %}>All time</a>
+  {% for y in years %}
+  <a href="/records?year={{ y }}" class="button small{% if year != y %} secondary{% endif %}" {% if year == y %}aria-current="page"{% endif %}>{{ y }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if records.distances %}
+<div class="records-grid">
+{% for d in records.distances %}
+<section class="breakdown" aria-labelledby="record-{{ loop.index }}">
+  <h2 id="record-{{ loop.index }}">{{ d.name }}</h2>
+  <div class="table-scroll">
+  <table class="records-table">
+    <thead><tr><th scope="col" class="num">#</th><th scope="col" class="num">Time</th><th scope="col" class="num">Pace</th><th scope="col">Run</th></tr></thead>
+    <tbody>
+    {% for e in d.efforts %}
+      <tr>
+        <td class="num">{{ loop.index }}</td>
+        <td class="num">{{ e.elapsed_time_s | duration }}</td>
+        <td class="num">{{ pace_or_speed(e.sport_type, e.distance_m, e.elapsed_time_s) }}</td>
+        <td><a href="/activities/{{ e.activity_id }}">{{ e.activity_name or "Untitled" }}</a> <span class="muted record-date">{{ e.start_date | local }}</span>{% if e.attribution %} <span class="attribution">{{ e.attribution }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endfor %}
+</div>
+{% else %}
+<p class="card">No best efforts {% if year %}in {{ year }} {% endif %}yet. Strava measures them in runs' full details{% if records.runs_without_details %}, which aren't stored yet for your runs{% endif %}.</p>
+{% endif %}
+{% if records.runs_without_details %}
+<p class="muted">{{ "{:,}".format(records.runs_without_details) }} run{{ "s" if records.runs_without_details != 1 }}{% if year %} in {{ year }}{% endif %} {{ "have" if records.runs_without_details != 1 else "has" }} no full details yet, or outdated ones, so {{ "their" if records.runs_without_details != 1 else "its" }} best efforts may be missing or out of date here: <a href="{{ missing_url }}">see which</a>.{% if linked %} Each run's page can get them, and <a href="/settings#details">Settings</a> can fetch them for every run in the background.{% endif %}</p>
+{% endif %}
+{% endblock %}
