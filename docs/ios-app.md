@@ -35,7 +35,7 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Injuries (since its 0.7.0) | `GET /injuries` (on a `reset` since its 0.16.0, else from `/changes`); `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in isn't the one it has, on a `reset` (otherwise they come from `/changes` since its 0.19.0); since its 0.20.0, `GET /injuries/{id}/course` for an injury's course, online only and not cached, with `sport_type` (`unknown`: none) and `preset`, each repeated, to narrow it ([The course](injuries.md#the-course)); `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)); since its 0.31.0 it hides "Open on the server" when `web_app` is false |
 | The web app's links (since its 0.31.0) | `terminator://open` links, from the web app's "Open in the app", open the matching screen when they're for the server it's logged in to ([below](#open-in-the-app)) |
-| Records (since its 0.33.0, terminator-iOS#61) | `GET /activities/records` for all time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the account's time zone); the runs without full details, whose best efforts may be missing, as `GET /activities?limit=50&details=false` with `sport_type` `Run`, `TrailRun` and `VirtualRun`, then `cursor` ([Records](api.md#records)) |
+| Records (since its 0.33.0) | `GET /activities/records` for all time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the account's time zone), offering the answer's `years` (from a 0.77.0 server, which sends none, each year back to its oldest run); the runs without full details, whose best efforts may be missing, as `GET /activities?limit=50&details=false` with `sport_type` `Run`, `TrailRun` and `VirtualRun` and the same period's `after` and `before`, then `cursor` ([Records](api.md#records)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
@@ -49,7 +49,10 @@ a sync finishing (`terminator.sync.done`; a tap opens Activities) and the check-
 injuries when it names several). Each release needs a server at least as new as its README's
 "Which server each release needs" says: its 0.18.0 needs 0.65.0 (changing the password), its
 0.19.0 to 0.22.0 need 0.66.0 (check-ins from `/changes`), its 0.23.0 0.68.0 (the two
-notifications, and an activity's full details), and its 0.24.0 and later 0.69.0 (the time zone).
+notifications, and an activity's full details), its 0.24.0 to 0.26.0 0.69.0 (the time zone),
+its 0.27.0 and 0.28.0 0.71.0 (measurement goals, `is_superuser`), and its 0.29.0 and later
+0.73.0 (paging past its cache, a sync's `full`). Its Records (its 0.33.0) needs 0.77.0, and
+offers the server's `years` from 0.78.0.
 
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
@@ -61,9 +64,7 @@ screen uses it), with a
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'
-`sport_groups` that a test checks against the server's; and since 0.78.0, `years` in
-`GET /activities/records` (the years with best efforts, so the app's Records can offer the
-same years as the web app's Records page).
+`sport_groups` that a test checks against the server's.
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 
