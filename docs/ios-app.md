@@ -49,7 +49,10 @@ a sync finishing (`terminator.sync.done`; a tap opens Activities) and the check-
 injuries when it names several). Each release needs a server at least as new as its README's
 "Which server each release needs" says: its 0.18.0 needs 0.65.0 (changing the password), its
 0.19.0 to 0.22.0 need 0.66.0 (check-ins from `/changes`), its 0.23.0 0.68.0 (the two
-notifications, and an activity's full details), and its 0.24.0 and later 0.69.0 (the time zone).
+notifications, and an activity's full details), its 0.24.0 to 0.26.0 0.69.0 (the time zone),
+its 0.27.0 and 0.28.0 0.71.0 (measurement goals, `is_superuser`), and its 0.29.0 and later
+0.73.0 (paging past its cache, a sync's `full`). Its Records (its 0.33.0) needs 0.77.0, and
+offers the server's `years` from 0.78.0.
 
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
