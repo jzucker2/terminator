@@ -1035,10 +1035,12 @@ async def test_records_and_runs_without_details(client, account):
                 )
             )
         s.commit()
-    # Runs of each kind without full details, and a ride (not a run) without them either.
+    # Runs of each kind without full details (two this year, one last), and a ride (not a run)
+    # without them either.
     _add(account, 3, datetime(2026, 12, 1, 7, tzinfo=NOW.tzinfo), sport_type="TrailRun")
     _add(account, 4, datetime(2026, 10, 1, 7, tzinfo=NOW.tzinfo), sport_type="VirtualRun")
     _add(account, 5, datetime(2026, 9, 1, 7, tzinfo=NOW.tzinfo), sport_type="Ride")
+    _add(account, 6, datetime(2025, 6, 1, 7, tzinfo=NOW.tzinfo))
 
     url = f"{API}/activities/records"
     records = _decoded(await client.get(url, headers=headers), RECORDS)
@@ -1053,7 +1055,7 @@ async def test_records_and_runs_without_details(client, account):
     assert best["attribution"] == "Garmin Forerunner 265"
     assert records["distances"][1]["efforts"][1]["activity_name"] is None  # untitled
     assert records["garmin_devices"] == ["Garmin Forerunner 265"]
-    assert records["runs_without_details"] == 2
+    assert records["runs_without_details"] == 3
     assert records["years"] == [2026, 2025]  # the periods the app offers, after all time
 
     year = [("after", "2025-01-01"), ("before", "2026-01-01")]
@@ -1061,27 +1063,29 @@ async def test_records_and_runs_without_details(client, account):
     assert [
         (d["name"], [e["activity_id"] for e in d["efforts"]]) for d in records["distances"]
     ] == [("5K", [str(old)])]
-    assert (records["garmin_devices"], records["runs_without_details"]) == ([], 0)
+    assert (records["garmin_devices"], records["runs_without_details"]) == ([], 1)
 
     # The runs without details, a page at a time (50 in the app; 1 here, to page): all time, and
     # each year, matching the records' count for the same period.
     running = [("sport_type", t) for t in ("Run", "TrailRun", "VirtualRun")]
     for period, listed in (
-        ([], [3, 4]),
+        ([], [3, 4, 6]),
         ([("after", "2026-01-01"), ("before", "2027-01-01")], [3, 4]),
-        (year, []),
+        (year, [6]),
     ):
         counted = _decoded(await client.get(url, params=period, headers=headers), RECORDS)
         query = [("limit", "1"), ("details", "false"), *running, *period]
         page = _decoded(await client.get(f"{API}/activities", params=query, headers=headers), PAGE)
         assert page["total"] == counted["runs_without_details"] == len(listed)
         seen = [a["strava_id"] for a in page["items"]]
-        while page["next_cursor"]:
+        for _ in range(len(listed)):  # a page each, so a cursor that never ends fails
+            if not page["next_cursor"]:
+                break
             next_page = [*query, ("cursor", page["next_cursor"])]
             r = await client.get(f"{API}/activities", params=next_page, headers=headers)
             page = _decoded(r, PAGE)
             seen += [a["strava_id"] for a in page["items"]]
-        assert seen == listed, period
+        assert seen == listed and page["next_cursor"] is None, period
 
 
 async def test_editing_an_activity_and_its_gear(client, account, fake):
