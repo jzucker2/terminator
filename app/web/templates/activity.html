@@ -100,6 +100,39 @@
   </figure>
   {% endif %}
 </div>
+{% from "_breakdowns.html" import segments_table with context %}
+{% if best_efforts %}
+<section class="breakdown" aria-labelledby="best-efforts-title">
+  <h2 id="best-efforts-title">Best efforts</h2>
+  <p class="muted">The fastest stretch of each distance inside this run, as Strava measured it. <a href="/records">Your records</a></p>
+  <table>
+    <thead><tr><th scope="col">Distance</th><th scope="col" class="num">Time</th><th scope="col" class="num">Pace</th><th scope="col">On Strava</th></tr></thead>
+    <tbody>
+    {% for e in best_efforts %}
+      <tr>
+        <td>{{ e.name }}</td>
+        <td class="num">{{ e.elapsed_time_s | duration }}</td>
+        <td class="num">{{ pace_or_speed(activity.sport_type, e.distance_m, e.elapsed_time_s) }}</td>
+        <td>{% if e.pr_rank == 1 %}<span class="tag pr-tag">PR</span>{% elif e.pr_rank %}<span class="tag">{{ "2nd" if e.pr_rank == 2 else "3rd" }} best</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% if splits %}
+<section class="breakdown" aria-labelledby="splits-title">
+  <h2 id="splits-title">Splits</h2>
+  <p class="muted">Per {{ "mile" if units == "imperial" else "kilometre" }}; the last is what's left over.</p>
+  {{ segments_table(splits, activity.sport_type, "Split", "Elevation change") }}
+</section>
+{% endif %}
+{% if laps %}
+<section class="breakdown" aria-labelledby="laps-title">
+  <h2 id="laps-title">Laps</h2>
+  {{ segments_table(laps, activity.sport_type, "Lap", "Elevation gain") }}
+</section>
+{% endif %}
 {% if activity.strava_id > 0 %}{# made-up ones (make seed) are negative: not on Strava #}
 <p><a class="strava" href="{{ strava_activity_url(activity.strava_id) }}" target="_blank" rel="noopener">View on Strava</a></p>
 {% endif %}

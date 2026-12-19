@@ -53,14 +53,6 @@ Server work that features on the app's roadmap wait for.
 
 ### Activities and workouts
 
-- [ ] **Activity breakdowns**: laps, splits (per km and per mile) and best efforts, from an
-  activity's full details. They're stored in `raw` today ("Get full details from Strava"), and
-  the phone app shows an activity's from there (its 0.24.0), but the web app doesn't and they
-  aren't queryable. Likely tables of their own (`strava_activity_laps`,
-  `strava_activity_splits`, `strava_activity_best_efforts`), keyed to the activity and
-  replaced whole whenever full details are stored, filled from `raw` in the migration; then
-  tables on the activity page, and best efforts across activities (fastest 5k this year).
-  Segment efforts could follow the same way.
 - [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
   - **An exercise library**: start from an open data set rather than writing our own, such as
     [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of
@@ -127,12 +119,23 @@ Loose ends of features that are done.
   look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
   a real key), which would need an age limit of its own (see
   [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)).
+- [ ] **Laps and splits in tables of their own**: they're read from `raw` on the activity
+  page (0.77.0); tables, like best efforts', would come once something queries them across
+  activities (your fastest last mile, say). Segment efforts could follow the same way.
+- [ ] **Records in the phone app**: a Records screen reading `GET /activities/records`, and
+  an "Open in the app" link to it from the web app's Records page once there is one.
 - [ ] **Testing a real Redis restart**: the failure-mode tests use fakeredis; a test against
   a real Redis that restarts (with and without its persistence) would check what
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
 
 ## Done
 
+- [x] **Activity breakdowns** (0.77.0): a run's best efforts, splits (per km or per mile, by
+  your units) and laps on its page, from its full details; best efforts in a table of their own
+  (`strava_best_efforts`, replaced whenever full details are stored and filled from `raw` by the
+  migration), so the new Records page and `GET /activities/records` rank your fastest at each
+  distance, all time or by year, and count the runs without full details; a `details` filter on
+  Activities and `GET /activities` lists those ([Best efforts and records](full-details.md#best-efforts-and-records)).
 - [x] **The iOS app caught up with 0.74.0** (0.76.0, the app's 0.29.0): each measurement's
   change over about a week and a month in Health, worked out from its cache by
   [the rule](apple-health.md#against-a-week-and-a-month-ago) and checked against its copy of

@@ -23,6 +23,7 @@ from app.core.config import get_settings
 from app.models import AppleHealthDaily, AppleHealthMeasurement, StravaActivity, StravaGear, User
 from app.models.apple_health import DailyKind, MeasurementKind, Source
 from app.models.strava import GearKind
+from app.services import strava
 from app.services.strava import DETAILS_VERSION
 
 DAYS = 90  # the default: about three months
@@ -260,12 +261,84 @@ def _activity(
             "sport_type": plan.sport,
             "description": values["description"],
             "device_name": device,
+            **(_breakdowns(rng, distance, plan.moving_s, heart) if plan.sport == "Run" else {}),
         },
         details_fetched_at=now,
         details_version=DETAILS_VERSION,
         seen_at=now,
         **values,
     )
+
+
+METRES_PER_MILE = 1609.344
+# Strava's best effort distances (name, metres), as its full details name them.
+BEST_EFFORTS = (
+    ("400m", 400.0),
+    ("1/2 mile", 805.0),
+    ("1K", 1000.0),
+    ("1 mile", 1609.0),
+    ("2 mile", 3219.0),
+    ("5K", 5000.0),
+    ("10K", 10000.0),
+    ("15K", 15000.0),
+    ("10 mile", 16090.0),
+    ("20K", 20000.0),
+    ("Half-Marathon", 21097.0),
+)
+
+
+def _splits(
+    rng: random.Random, distance: float, moving_s: int, heart: float, every: float
+) -> list[dict[str, Any]]:
+    """Made-up splits of `every` metres (the last what's left), around the run's pace."""
+    rows, left, n = [], distance, 1
+    while left > 1:
+        part = min(every, left)
+        seconds = round(part / distance * moving_s * rng.uniform(0.95, 1.05))
+        rows.append(
+            {
+                "split": n,
+                "distance": round(part, 1),
+                "elapsed_time": seconds + rng.randint(0, 5),
+                "moving_time": seconds,
+                "average_speed": round(part / seconds, 3),
+                "elevation_difference": round(rng.uniform(-6, 6), 1),
+                "average_heartrate": round(heart + rng.uniform(-6, 6), 1),
+            }
+        )
+        left -= part
+        n += 1
+    return rows
+
+
+def _breakdowns(
+    rng: random.Random, distance: float | None, moving_s: int, heart: float
+) -> dict[str, Any]:
+    """A made-up run's splits, laps (2 km each, from 8 km) and best efforts, as Strava's full
+    details have them in `raw`."""
+    if not distance:
+        return {}
+    laps = [
+        {**lap, "lap_index": lap["split"], "name": f"Lap {lap['split']}"}
+        for lap in _splits(rng, distance, moving_s, heart, 2000.0)
+    ]
+    efforts = []
+    for name, metres in BEST_EFFORTS:
+        if metres > distance:
+            break
+        # Shorter stretches go a little faster than the run's average.
+        seconds = round(metres / distance * moving_s * rng.uniform(0.88, 0.99))
+        rank = rng.choice((None, None, None, 1, 2, 3))
+        efforts.append(
+            {"name": name, "distance": metres, "elapsed_time": seconds, "moving_time": seconds}
+            | ({"pr_rank": rank} if rank else {})
+        )
+    return {
+        "splits_metric": _splits(rng, distance, moving_s, heart, 1000.0),
+        "splits_standard": _splits(rng, distance, moving_s, heart, METRES_PER_MILE),
+        **({"laps": laps} if distance >= 8000 else {}),
+        "best_efforts": efforts,
+    }
 
 
 def _activities(
@@ -393,5 +466,8 @@ def seed(session: Session, user: User, days: int = DAYS) -> Seeded:
     user.daily_step_goal = STEP_GOAL
     session.add(user)
     session.add_all([*gear, *activities, *measurements, *daily])
+    session.flush()
+    for activity in activities:
+        strava.store_best_efforts(session, activity.id, activity.raw)
     session.commit()
     return Seeded(len(activities), len(gear), len(measurements), len(daily))

@@ -21,6 +21,7 @@ from app.models import (
     InjuryCheckIn,
     StravaAccount,
     StravaActivity,
+    StravaBestEffort,
     StravaGear,
     User,
     Webhook,
@@ -50,6 +51,7 @@ def _counts() -> dict[str, int]:
         "users": User,
         "strava_accounts": StravaAccount,
         "activities": StravaActivity,
+        "best_efforts": StravaBestEffort,
         "gear": StravaGear,
         "devices": Device,
         "webhooks": Webhook,
@@ -70,6 +72,7 @@ EMPTY = dict.fromkeys(
         "users",
         "strava_accounts",
         "activities",
+        "best_efforts",
         "gear",
         "devices",
         "webhooks",
@@ -87,7 +90,8 @@ EMPTY = dict.fromkeys(
 
 async def _user_with_everything(client) -> None:
     """A signed-up, Strava-linked user with a device, a webhook, an API key (a metrics key, so
-    they're a superuser), an injury with a check-in, a body measurement and a bug report."""
+    they're a superuser), an injury with a check-in, a body measurement, a bug report and a
+    run's best effort."""
     await signup(client)
     await link_strava(client)
     with sync_session() as s:
@@ -108,6 +112,9 @@ async def _user_with_everything(client) -> None:
         s.add(injury)
         s.flush()
         s.add(InjuryCheckIn(injury_id=injury.id, checked_on=date(2026, 12, 2), pain=3))
+        run = s.exec(select(StravaActivity)).first()
+        assert run is not None
+        s.add(StravaBestEffort(activity_id=run.id, name="5K", distance_m=5000, elapsed_time_s=1500))
         s.add(
             AppleHealthMeasurement(
                 user_id=user.id,
@@ -129,6 +136,7 @@ async def _user_with_everything(client) -> None:
         "users": 1,
         "strava_accounts": 1,
         "activities": 2,
+        "best_efforts": 1,
         "gear": 1,
         "devices": 1,
         "webhooks": 1,

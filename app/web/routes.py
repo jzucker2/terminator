@@ -90,6 +90,7 @@ from app.services import (
     apns,
     app_links,
     apple_health,
+    breakdowns,
     bug_reports,
     client_config,
     conditions,
@@ -1013,6 +1014,7 @@ async def activities_page(
     after: str | None = None,
     before: str | None = None,
     named: Annotated[str | None, Query(pattern="^(generic|renamed)?$")] = None,
+    details: Annotated[str | None, Query(pattern="^(stored|missing)?$")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
     zone = server_time.zone(user.time_zone)
@@ -1024,6 +1026,7 @@ async def activities_page(
         # The form's "to" date is inclusive; the filter's `before` isn't.
         before=before_day + timedelta(days=1) if before_day else None,
         generic_name={"generic": True, "renamed": False}.get(named or ""),
+        details={"stored": True, "missing": False}.get(details or ""),
     )
     result = await activities.list_activities(
         session, user.id, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE, filters=filters
@@ -1037,6 +1040,7 @@ async def activities_page(
             "after": after,
             "before": before,
             "named": named,
+            "details": details,
         }.items()
         if v
     }
@@ -1065,9 +1069,40 @@ async def activities_page(
             "after": after,
             "before": before,
             "named": named,
+            "details": details,
         },
         linked=await _account(session, user) is not None,
         **context,
+    )
+
+
+@router.get("/records")
+async def records_page(
+    session: SessionDep,
+    user: WebUser,
+    request: Request,
+    year: Annotated[int | None, Query(ge=1900, le=9999)] = None,
+) -> Response:
+    """Your fastest best efforts per distance: all time, or one year (in your time zone)."""
+    zone = server_time.zone(user.time_zone)
+    filters = ActivityFilters()
+    if year is not None:
+        filters = ActivityFilters(
+            after=datetime(year, 1, 1, tzinfo=zone), before=datetime(year + 1, 1, 1, tzinfo=zone)
+        )
+    records = await breakdowns.records(session, user.id, filters)
+    missing = {"sport": "Running", "details": "missing"}
+    if year is not None:
+        missing |= {"after": f"{year}-01-01", "before": f"{year}-12-31"}
+    return render(
+        request,
+        "records.html",
+        user,
+        records=records,
+        year=year,
+        years=await breakdowns.record_years(session, user.id, zone),
+        missing_url="/activities?" + urlencode(missing),
+        linked=await _account(session, user) is not None,
     )
 
 
@@ -1098,6 +1133,9 @@ async def activity_page(
         details_outdated=activity.details_fetched_at is not None and strava.needs_details(activity),
         # "Send notification": for a sport that gets them, while the server sends them.
         can_notify=push.sport_for(activity.sport_type) is not None and await push.aenabled(session),
+        laps=breakdowns.laps(activity.raw),
+        splits=breakdowns.splits(activity.raw, user.units == Units.imperial),
+        best_efforts=await breakdowns.for_activity(session, activity.id),
     )
 
 

@@ -61,7 +61,10 @@ from its cache instead, so they show offline, with runs together by a copy of `G
 `sport_groups` that a test checks against the server's; since 0.75.0, the web app's "Open in the app" links ([below](#open-in-the-app)) and
 `web_app` in `GET /client-config` ([above](#the-servers-feature-switches)); and since 0.76.0,
 signing up in the app: `GET /auth/signups`, `POST /auth/register` and invite links
-(`terminator://signup`), in [Signing up in the app](accounts.md#signing-up-in-the-app).
+(`terminator://signup`), in [Signing up in the app](accounts.md#signing-up-in-the-app); and
+since 0.77.0, records (`GET /activities/records`, the fastest best efforts per distance, all
+time or a year, [Records](api.md#records)) and `details=` on `GET /activities` (whether its
+full details are stored).
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 

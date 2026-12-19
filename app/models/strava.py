@@ -212,6 +212,29 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
     unlisted_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
+class StravaBestEffort(UUIDPrimaryKey, table=True):
+    """One of an activity's best efforts (Strava's fastest 400m, 1K, mile, 5K, ... inside it,
+    runs only), from its full details: replaced whole whenever they're stored
+    (`strava.store_best_efforts`), so it's always what `raw["best_efforts"]` says. Derived from
+    Strava data, so it goes with its activity (cascade), as Strava's API Policy asks. No
+    `user_id`: an activity moves to another user when its athlete is relinked, so records join
+    through the activity."""
+
+    __tablename__ = "strava_best_efforts"
+
+    activity_id: uuid.UUID = Field(
+        sa_column=Column(
+            ForeignKey("strava_activities.id", ondelete="CASCADE"), index=True, nullable=False
+        )
+    )
+    name: str = Field(max_length=50)  # Strava's: "400m", "1K", "1 mile", "5K", "Half-Marathon"
+    distance_m: float
+    elapsed_time_s: int
+    moving_time_s: int | None = None
+    # Strava's rank of it among the athlete's own when it was recorded (1 to 3), or None.
+    pr_rank: int | None = None
+
+
 class GearKind(StrEnum):
     shoe = "shoe"
     bike = "bike"
@@ -432,6 +455,43 @@ class ActivityTotals(SQLModel):
     # The Garmin devices ("Garmin Forerunner 265") that recorded any of the activities summed:
     # Garmin asks totals built from its devices' data to name them. Sorted; empty if none.
     garmin_devices: list[str] = []
+
+
+class BestEffortPublic(SQLModel):
+    """A best effort: Strava's fastest stretch of a distance inside one run."""
+
+    name: str  # Strava's: "5K", "1 mile", ...
+    distance_m: float
+    elapsed_time_s: int
+    moving_time_s: int | None
+    pr_rank: int | None  # Strava's rank of it among your own when recorded (1 to 3)
+
+
+class RecordEffort(BestEffortPublic):
+    """A best effort among your fastest at its distance, with the run it was in."""
+
+    activity_id: uuid.UUID
+    activity_name: str | None  # as the activity shows it (a local rename first)
+    start_date: datetime
+    sport_type: str | None
+    attribution: str | None  # "Garmin Forerunner 265" when recorded on a Garmin
+
+
+class DistanceRecords(SQLModel):
+    name: str
+    distance_m: float
+    efforts: list[RecordEffort]  # fastest first
+
+
+class ActivityRecords(SQLModel):
+    """Your fastest best efforts per distance among the runs that match the filters."""
+
+    distances: list[DistanceRecords]  # shortest distance first
+    # Runs among those that have no full details yet (so no best efforts stored): backfills
+    # and the nightly trickle fetch them, and the activity's page can.
+    runs_without_details: int
+    # The Garmin devices that recorded any of the efforts listed, for the attribution beside them.
+    garmin_devices: list[str]
 
 
 class ActivityPage(SQLModel):

@@ -299,6 +299,7 @@ td form { margin: 0; }
 .fetch-details { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 1.25rem; font-size: 0.9rem; }
 .tag.preset-tag { border-color: var(--accent); color: var(--accent); }
 .tag.default-tag { border-color: var(--accent); color: var(--accent); }
+.tag.pr-tag { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 /* A local default is ours, not Strava's: filled, so it stands out from Strava's default. */
 .tag.default-tag.local { background: var(--accent); color: var(--accent-text); }
 .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-size: 0.9rem; }
@@ -537,3 +538,16 @@ td.url { overflow-wrap: anywhere; min-width: 12rem; }
 }
 .docs-link:hover, .docs-link:focus-visible { color: var(--accent); border-color: var(--accent); }
 pre.bug-report { white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; }
+
+/* An activity's best efforts, splits and laps; the Records page. */
+.breakdown { margin-top: 1.5rem; }
+.breakdown table { max-width: 44rem; }
+.table-scroll { overflow-x: auto; }
+.records-period { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 1rem; }
+/* Two columns of distances where there's room; columns the same width in every table. */
+.records-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); gap: 0 1.5rem; }
+.records-grid .breakdown { margin-top: 1rem; }
+.records-table { table-layout: fixed; }
+.records-table th:nth-child(1) { width: 2.2rem; }
+.records-table th:nth-child(2), .records-table th:nth-child(3) { width: 5.2rem; }
+.records-table .record-date { display: block; font-size: 0.85rem; }

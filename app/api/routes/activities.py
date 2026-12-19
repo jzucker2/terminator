@@ -16,13 +16,14 @@ from app.models.strava import (
     ActivityDetail,
     ActivityEdit,
     ActivityPage,
+    ActivityRecords,
     ActivityRename,
     ActivityTotals,
     JobAccepted,
     Period,
 )
 from app.models.user import WeekStart
-from app.services import activities, conditions, names, paging, presets, push, strava
+from app.services import activities, breakdowns, conditions, names, paging, presets, push, strava
 from app.services.activities import ActivityFilters
 from app.worker import followups
 from app.worker.queue import enqueue_once
@@ -83,8 +84,16 @@ def activity_filters(
             "missing=shoes&missing=name."
         ),
     ] = None,
+    details: Annotated[
+        bool | None,
+        Query(
+            description="true: only activities with their full details stored (laps, splits, "
+            "best efforts, ...). false: only those without, or with outdated ones, which "
+            "backfills fetch again."
+        ),
+    ] = None,
 ) -> ActivityFilters:
-    """Query filters shared by the list, count and totals endpoints."""
+    """Query filters shared by the list, count, totals and records endpoints."""
     tz = server_time.zone(user.time_zone)
     return ActivityFilters(
         sport_types=tuple(sport_type or ()),
@@ -100,6 +109,7 @@ def activity_filters(
         missing=tuple(missing or ()),
         known_presets=tuple(presets.ordered(user)) if missing else (),
         stretch_window_h=push.stretch_window(user),
+        details=details,
     )
 
 
@@ -202,6 +212,26 @@ async def activity_totals(
         week_start=week_start or user.week_start,
         tz=server_time.zone(user.time_zone),
     )
+
+
+@router.get("/records")
+async def activity_records(
+    session: SessionDep,
+    user: CurrentUser,
+    filters: FiltersDep,
+    top: Annotated[
+        int,
+        Query(ge=1, le=breakdowns.TOP_MAX, description="How many efforts per distance"),
+    ] = breakdowns.TOP_DEFAULT,
+) -> ActivityRecords:
+    """Your fastest best efforts per distance (Strava's 400m, 1K, mile, 5K, ...: the fastest
+    stretch of each inside a run), among the activities that match the filters (`after` and
+    `before` for a year, say), fastest first; a tie goes to the earlier run.
+
+    Best efforts come with an activity's full details, so runs without them have none:
+    `runs_without_details` counts those among the filtered ones (`details=false` lists them).
+    """
+    return await breakdowns.records(session, user.id, filters, top)
 
 
 @router.post("/conditions/lookup-missing", status_code=status.HTTP_202_ACCEPTED)
