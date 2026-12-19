@@ -170,8 +170,9 @@ named as Strava names them), with `pr_rank` when it was among your three fastest
 - **Records** (the profile menu's Records page, and `GET /activities/records`): your fastest
   three best efforts at each distance, all time or one year (in your time zone), each linked
   to its run, with its date and Garmin's attribution for one recorded on a Garmin. A tie goes
-  to the earlier run. It counts the runs that have no full details yet, so no best efforts
-  (they're missing from the records), and links to them: the Activities page's "Full
+  to the earlier run. It counts the runs that have no full details yet, or outdated ones (after a
+  details version bump, above), whose best efforts may be missing or out of date, and links to
+  them: the Activities page's "Full
   details" filter, or `details=false` in the API, lists them. Fetch them on a run's page, or
   for many with a backfill (above) or the nightly trickle.
 

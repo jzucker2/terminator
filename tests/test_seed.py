@@ -1,6 +1,7 @@
 """Made-up data for a development server (`python -m app.cli seed`, app/services/seed.py)."""
 
 import io
+import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -206,3 +207,13 @@ def test_polylines_decode_to_the_loop():
     decoded = decode_polyline(seed.encode_polyline(points))
     flat = [x for point in points for x in point]
     assert [x for point in decoded for x in point] == pytest.approx(flat, abs=1e-5)
+
+
+@pytest.mark.no_database
+def test_a_split_of_a_few_metres_takes_a_second():
+    """The last split can be a metre or two: its made-up time is never 0 (its speed divides
+    by it)."""
+    rng = random.Random(0)  # noqa: S311 - made-up data, not secrets
+    rows = seed._splits(rng, 1001.5, 300, 150.0, 1000.0)
+    assert [r["distance"] for r in rows] == [1000.0, 1.5]
+    assert rows[-1]["moving_time"] == 1 and rows[-1]["average_speed"] == 1.5

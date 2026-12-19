@@ -42,6 +42,6 @@
 <p class="card">No best efforts {% if year %}in {{ year }} {% endif %}yet. Strava measures them in runs' full details{% if records.runs_without_details %}, which aren't stored yet for your runs{% endif %}.</p>
 {% endif %}
 {% if records.runs_without_details %}
-<p class="muted">{{ "{:,}".format(records.runs_without_details) }} run{{ "s" if records.runs_without_details != 1 }}{% if year %} in {{ year }}{% endif %} {{ "have" if records.runs_without_details != 1 else "has" }} no full details yet, so no best efforts here: <a href="{{ missing_url }}">see which</a>.{% if linked %} Each run's page can get them, and <a href="/settings#details">Settings</a> can fetch them for every run in the background.{% endif %}</p>
+<p class="muted">{{ "{:,}".format(records.runs_without_details) }} run{{ "s" if records.runs_without_details != 1 }}{% if year %} in {{ year }}{% endif %} {{ "have" if records.runs_without_details != 1 else "has" }} no full details yet, or outdated ones, so {{ "their" if records.runs_without_details != 1 else "its" }} best efforts may be missing or out of date here: <a href="{{ missing_url }}">see which</a>.{% if linked %} Each run's page can get them, and <a href="/settings#details">Settings</a> can fetch them for every run in the background.{% endif %}</p>
 {% endif %}
 {% endblock %}

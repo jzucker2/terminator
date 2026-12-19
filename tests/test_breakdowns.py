@@ -406,7 +406,7 @@ async def test_records_page(linked, fake):
 async def test_records_page_points_at_runs_without_details(linked, fake):
     page = (await linked.get("/records")).text
     assert "No best efforts yet." in page
-    assert "3 runs have no full details yet" in page
+    assert "3 runs have no full details yet, or outdated ones, so their best efforts" in page
     assert 'href="/activities?sport=Running&amp;details=missing"' in page
     listed = (await linked.get("/activities?sport=Running&details=missing")).text
     assert "Easy" in listed and "Tempo" in listed and "Spin" not in listed

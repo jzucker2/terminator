@@ -294,7 +294,8 @@ def _splits(
     rows, left, n = [], distance, 1
     while left > 1:
         part = min(every, left)
-        seconds = round(part / distance * moving_s * rng.uniform(0.95, 1.05))
+        # At least a second: the last part can be a few metres.
+        seconds = max(1, round(part / distance * moving_s * rng.uniform(0.95, 1.05)))
         rows.append(
             {
                 "split": n,
