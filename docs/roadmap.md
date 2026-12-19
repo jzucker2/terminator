@@ -25,6 +25,9 @@ used fully ([The iOS app](ios-app.md)).
   and password. Invite links (`terminator://signup`, from Admin's QR code) open it with the
   server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)),
   checked against `tests/app_link_cases.json`.
+- [ ] **Records** (0.77.0): a Records screen reading `GET /activities/records` (the fastest
+  best efforts per distance, all time or a year, [Records](api.md#records)); then the web app's
+  Records page can have an "Open in the app" link to it.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -122,8 +125,6 @@ Loose ends of features that are done.
 - [ ] **Laps and splits in tables of their own**: they're read from `raw` on the activity
   page (0.77.0); tables, like best efforts', would come once something queries them across
   activities (your fastest last mile, say). Segment efforts could follow the same way.
-- [ ] **Records in the phone app**: a Records screen reading `GET /activities/records`, and
-  an "Open in the app" link to it from the web app's Records page once there is one.
 - [ ] **Testing a real Redis restart**: the failure-mode tests use fakeredis; a test against
   a real Redis that restarts (with and without its persistence) would check what
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.

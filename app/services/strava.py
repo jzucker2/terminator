@@ -269,20 +269,22 @@ def upsert_activity(
     # An update keeps the row's own id, so only an insert returns the one made here.
     row_id = session.exec(upsert.returning(col(StravaActivity.id))).scalar_one()
     if detailed:
-        store_best_efforts(session, row_id, values["raw"])
+        store_best_efforts(session, row_id, values["raw"], values.get("sport_type"))
     return new_id if row_id == new_id else None
 
 
 def best_efforts_in(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """An activity's best efforts as `strava_best_efforts` rows (without `activity_id`), from
     its full details' payload (`raw["best_efforts"]`, as Strava sends them). An effort without
-    a name, or whose distance or time isn't a number, is left out (never failing the store);
-    times are truncated to whole seconds. The migration that made the table reads `raw` the
+    a name (a string), or whose distance or time isn't a number from 0 to 2**31, is left out (never
+    failing the store; a moving time or rank like that is left empty); times are truncated to
+    whole seconds. The migration that made the table reads `raw` the
     same way."""
 
     def number(value: Any) -> float | None:
+        """A number that fits the table's integer columns (0 up to 2**31), else None."""
         ok = isinstance(value, int | float) and not isinstance(value, bool)
-        return float(value) if ok else None
+        return float(value) if ok and 0 <= value < 2**31 else None
 
     rows = []
     for effort in raw.get("best_efforts") or []:
@@ -290,12 +292,12 @@ def best_efforts_in(raw: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         name = effort.get("name")
         distance, elapsed = number(effort.get("distance")), number(effort.get("elapsed_time"))
-        if not name or distance is None or elapsed is None:
+        if not isinstance(name, str) or not name or distance is None or elapsed is None:
             continue
         moving, rank = number(effort.get("moving_time")), number(effort.get("pr_rank"))
         rows.append(
             {
-                "name": str(name)[:50],
+                "name": name[:50],
                 "distance_m": distance,
                 "elapsed_time_s": int(elapsed),
                 "moving_time_s": None if moving is None else int(moving),
@@ -305,10 +307,22 @@ def best_efforts_in(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def store_best_efforts(session: Session, activity_id: uuid.UUID, raw: dict[str, Any]) -> None:
-    """Replace the activity's best efforts with those in its full details (none: none)."""
+def store_best_efforts(
+    session: Session, activity_id: uuid.UUID, raw: dict[str, Any], sport_type: str | None
+) -> None:
+    """Store the activity's best efforts from its full details (`raw`), replacing what was
+    stored. Only runs have them: for any other sport they're removed (an edit that changed a
+    run's sport, say). A run's answer without `best_efforts` at all (not even `[]`) keeps what's
+    stored, in case an edit's answer from Strava leaves them out: a rename must never lose
+    them."""
+    # Here, not at the top: labels imports push, which imports this module.
+    from app.services.labels import sport_types_for
+
+    is_run = sport_type in sport_types_for("Running")
+    if is_run and "best_efforts" not in raw:
+        return
     session.exec(delete(StravaBestEffort).where(col(StravaBestEffort.activity_id) == activity_id))
-    rows = best_efforts_in(raw)
+    rows = best_efforts_in(raw) if is_run else []
     if rows:
         session.exec(
             insert(StravaBestEffort).values(

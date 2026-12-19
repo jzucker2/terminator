@@ -1081,7 +1081,8 @@ async def records_page(
     session: SessionDep,
     user: WebUser,
     request: Request,
-    year: Annotated[int | None, Query(ge=1900, le=9999)] = None,
+    # Strava began in 2009; the cap keeps year + 1 a valid date.
+    year: Annotated[int | None, Query(ge=1970, le=2999)] = None,
 ) -> Response:
     """Your fastest best efforts per distance: all time, or one year (in your time zone)."""
     zone = server_time.zone(user.time_zone)

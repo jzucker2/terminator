@@ -56,11 +56,14 @@ def test_best_efforts_in_skips_what_cant_be_stored():
             {"name": "1K", "distance": 1000},  # no time
             {"distance": 400, "elapsed_time": 80},  # no name
             {"name": "", "distance": 400, "elapsed_time": 80},
+            {"name": 5, "distance": 400, "elapsed_time": 80},
             "not an effort",
             effort("1 mile", 1609, 420, moving_time=None),
             {"name": "2 mile", "distance": "3219", "elapsed_time": 800},  # not a number
             {"name": "10K", "distance": 10000, "elapsed_time": True},
             effort("15K", 15000, 4000, moving_time="x", pr_rank="1"),
+            effort("20K", 20000, 2**31),  # too big for the column
+            effort("Half-Marathon", 21097, -5),
         ]
     }
     assert strava.best_efforts_in(raw) == [
@@ -184,8 +187,20 @@ async def test_full_details_store_best_efforts_and_replace_them(linked, fake):
     assert _stored(2) == [("1K", 280), ("5K", 1500)]
     await _details(linked, fake, 2, best_efforts=[effort("5K", 5000, 1490)])
     assert _stored(2) == [("5K", 1490)]
-    await _details(linked, fake, 2)  # none any more (Strava recalculated, say)
+    # An answer without them at all (an edit's, if Strava leaves them out) keeps them: a
+    # rename must never lose a run's best efforts.
+    await _details(linked, fake, 2)
+    assert _stored(2) == [("5K", 1490)]
+    await _details(linked, fake, 2, best_efforts=[])  # none any more (Strava recalculated)
     assert _stored(2) == []
+
+
+async def test_a_run_changed_to_another_sport_loses_them(linked, fake):
+    await _details(linked, fake, 2, best_efforts=[effort("5K", 5000, 1500)])
+    # Details of it as a ride (its sport edited), even still listing them: none for a ride.
+    fake.activities[1] |= {"sport_type": "Ride", "type": "Ride"}
+    await _details(linked, fake, 2, best_efforts=[effort("5K", 5000, 1500)])
+    assert _activity(2).sport_type == "Ride" and _stored(2) == []
 
 
 async def test_best_efforts_go_with_their_activity(linked, fake):
@@ -221,13 +236,23 @@ async def test_migration_fills_them_from_stored_details_as_the_app_does(linked, 
             effort("1K", 1000, 280),
             {"name": "1 mile", "distance": 1609},  # no time: left out, as best_efforts_in does
             {"name": "2 mile", "distance": "3219", "elapsed_time": 800},  # not a number
+            {"name": "Marathon", "distance": "far", "elapsed_time": "long"},  # can't be cast
             effort("15K", 15000, 4000, moving_time="x", pr_rank="1"),
+            effort("20K", 20000, 2**31),  # too big for the column
+            effort("10K", 10000, 3000, moving_time=10**12, pr_rank=-1),
+            {"name": 0, "distance": 400, "elapsed_time": 80},
+            {"name": {"x": 1}, "distance": 400, "elapsed_time": 80},
             "junk",
         ]
     }
     with sync_session() as s:
         s.execute(
             text("UPDATE strava_activities SET raw = raw || CAST(:p AS jsonb) WHERE strava_id = 2"),
+            {"p": json.dumps(raw)},
+        )
+        # A ride's: skipped (only runs have them).
+        s.execute(
+            text("UPDATE strava_activities SET raw = raw || CAST(:p AS jsonb) WHERE strava_id = 4"),
             {"p": json.dumps(raw)},
         )
         # Not a list: skipped rather than failing the migration.
@@ -400,7 +425,8 @@ async def test_records_page(linked, fake):
     assert "Last year&#39;s 10K" in page
     if year != this_year:
         assert "Tempo" not in page
-    assert (await linked.get("/records?year=12")).status_code == 422
+    for bad in ("12", "9999", "3000"):
+        assert (await linked.get(f"/records?year={bad}")).status_code == 422
 
 
 async def test_records_page_points_at_runs_without_details(linked, fake):

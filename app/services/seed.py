@@ -469,6 +469,6 @@ def seed(session: Session, user: User, days: int = DAYS) -> Seeded:
     session.add_all([*gear, *activities, *measurements, *daily])
     session.flush()
     for activity in activities:
-        strava.store_best_efforts(session, activity.id, activity.raw)
+        strava.store_best_efforts(session, activity.id, activity.raw, activity.sport_type)
     session.commit()
     return Seeded(len(activities), len(gear), len(measurements), len(daily))

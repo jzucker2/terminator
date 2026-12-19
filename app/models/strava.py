@@ -213,12 +213,11 @@ class StravaActivity(ActivityBase, UUIDPrimaryKey, Timestamps, table=True):
 
 
 class StravaBestEffort(UUIDPrimaryKey, table=True):
-    """One of an activity's best efforts (Strava's fastest 400m, 1K, mile, 5K, ... inside it,
-    runs only), from its full details: replaced whole whenever they're stored
-    (`strava.store_best_efforts`), so it's always what `raw["best_efforts"]` says. Derived from
-    Strava data, so it goes with its activity (cascade), as Strava's API Policy asks. No
-    `user_id`: an activity moves to another user when its athlete is relinked, so records join
-    through the activity."""
+    """One of a run's best efforts (Strava's fastest 400m, 1K, mile, 5K, ... inside it), from
+    its full details: replaced whole whenever details with `best_efforts` are stored, kept by
+    an answer without them (`strava.store_best_efforts`). Derived from Strava data, so it goes
+    with its activity (cascade), as Strava's API Policy asks. No `user_id`: an activity moves to
+    another user when its athlete is relinked, so records join through the activity."""
 
     __tablename__ = "strava_best_efforts"
 

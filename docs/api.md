@@ -281,9 +281,10 @@ filters above, such as `after=2026-01-01&before=2027-01-01` for a year:
 
 - `top` (1 to 10, default 3): how many efforts per distance, fastest first; a tie goes to the
   earlier run. Distances are shortest first.
-- `runs_without_details`: runs among the filtered ones without full details (or with outdated
-  ones), so without best efforts; `details=false&sport_type=Run` lists them (and the other
-  running types: `TrailRun`, `VirtualRun`).
+- `runs_without_details`: runs among the filtered ones without full details, or with outdated
+  ones, whose best efforts may be missing or out of date;
+  `GET /activities?details=false&sport_type=Run&sport_type=TrailRun&sport_type=VirtualRun`
+  lists them.
 - `attribution` and `garmin_devices` name the Garmin devices that recorded them, as on totals.
 - An activity's own best efforts, laps and splits are in `GET /activities/{id}`'s `raw`
   (`best_efforts`, `laps`, `splits_metric`, `splits_standard`), as Strava sent them.

@@ -1,8 +1,8 @@
 """best efforts
 
 Activities' best efforts in a table of their own, filled from the full details already stored
-(`raw->'best_efforts'`, as `strava.best_efforts_in` reads them, times truncated to whole
-seconds as its int() does): no Strava calls.
+(`raw->'best_efforts'` of runs, as `strava.store_best_efforts` reads them, times truncated to
+whole seconds as its int() does): no Strava calls.
 
 Revision ID: 4f596ed655b5
 Revises: e3b6f0a9c4d2
@@ -44,23 +44,38 @@ def upgrade() -> None:
         unique=False,
     )
     # ### end Alembic commands ###
+    # Every cast sits behind a CASE, which runs in order (AND and WHERE don't promise to), so a
+    # value of another type is skipped rather than failing the migration.
     op.execute(
         """
         INSERT INTO strava_best_efforts
             (id, activity_id, name, distance_m, elapsed_time_s, moving_time_s, pr_rank)
-        SELECT gen_random_uuid(), a.id, left(e->>'name', 50), (e->>'distance')::float,
-               trunc((e->>'elapsed_time')::numeric)::int,
-               CASE WHEN jsonb_typeof(e->'moving_time') = 'number'
-                    THEN trunc((e->>'moving_time')::numeric)::int END,
-               CASE WHEN jsonb_typeof(e->'pr_rank') = 'number'
-                    THEN trunc((e->>'pr_rank')::numeric)::int END
+        SELECT gen_random_uuid(), a.id, left(e->>'name', 50), n.distance::float,
+               trunc(n.elapsed)::int,
+               CASE WHEN n.moving >= 0 AND n.moving < 2147483648 THEN trunc(n.moving)::int END,
+               CASE WHEN n.pr_rank >= 0 AND n.pr_rank < 2147483648
+                    THEN trunc(n.pr_rank)::int END
         FROM strava_activities a
-        CROSS JOIN LATERAL jsonb_array_elements(a.raw->'best_efforts') AS e
-        WHERE jsonb_typeof(a.raw->'best_efforts') = 'array'
-          AND jsonb_typeof(e) = 'object'
-          AND coalesce(e->>'name', '') <> ''
-          AND jsonb_typeof(e->'distance') = 'number'
-          AND jsonb_typeof(e->'elapsed_time') = 'number'
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(a.raw->'best_efforts') = 'array'
+                 THEN a.raw->'best_efforts' ELSE '[]'::jsonb END
+        ) AS e
+        CROSS JOIN LATERAL (
+            SELECT
+                CASE WHEN jsonb_typeof(e->'distance') = 'number'
+                     THEN (e->>'distance')::numeric END AS distance,
+                CASE WHEN jsonb_typeof(e->'elapsed_time') = 'number'
+                     THEN (e->>'elapsed_time')::numeric END AS elapsed,
+                CASE WHEN jsonb_typeof(e->'moving_time') = 'number'
+                     THEN (e->>'moving_time')::numeric END AS moving,
+                CASE WHEN jsonb_typeof(e->'pr_rank') = 'number'
+                     THEN (e->>'pr_rank')::numeric END AS pr_rank
+        ) AS n
+        WHERE a.sport_type IN ('Run', 'TrailRun', 'VirtualRun')  -- labels' "Running"
+          AND jsonb_typeof(e->'name') = 'string'
+          AND e->>'name' <> ''
+          AND n.distance >= 0 AND n.distance < 2147483648
+          AND n.elapsed >= 0 AND n.elapsed < 2147483648
         """
     )
 

@@ -170,25 +170,26 @@ named as Strava names them), with `pr_rank` when it was among your three fastest
 - **Records** (the profile menu's Records page, and `GET /activities/records`): your fastest
   three best efforts at each distance, all time or one year (in your time zone), each linked
   to its run, with its date and Garmin's attribution for one recorded on a Garmin. A tie goes
-  to the earlier run. It counts the runs that have no full details yet, or outdated ones (after a
-  details version bump, above), whose best efforts may be missing or out of date, and links to
-  them: the Activities page's "Full
-  details" filter, or `details=false` in the API, lists them. Fetch them on a run's page, or
-  for many with a backfill (above) or the nightly trickle.
+  to the earlier run. It counts the runs that have no full details yet, or outdated ones (after
+  a details version bump, above), whose best efforts may be missing or out of date, and links
+  to them: the Activities page's "Full details" filter, or `details=false` in the API, lists
+  them. Fetch them on a run's page, or for many with a backfill (above) or the nightly trickle.
 
 Best efforts are kept in a table of their own (`strava_best_efforts`), so records are one
-query rather than a read of every run's `raw`. Its rows are replaced whole whenever an
-activity's full details are stored (a fetch, an edit's answer, a webhook event), so they're
-always what Strava last sent; syncs (summaries) leave them alone, and they go with their
-activity (unlinking Strava or deleting it deletes them). The migration that made the table
-filled it from the full details already stored, without asking Strava. Laps and splits stay in
+query rather than a read of every run's `raw`. A run's rows are replaced whole whenever its
+full details are stored with best efforts in them (a fetch, a webhook event, an edit's answer),
+even none (`[]`). An answer without them at all keeps what's stored, so a rename can't lose them
+if Strava's answer to an edit leaves them out. An activity that isn't a run (its sport edited)
+has none. Syncs (summaries) leave them alone, and they go with their activity (unlinking Strava
+or deleting it deletes them). The migration that made the table filled it from the runs' full
+details already stored, without asking Strava. Laps and splits stay in
 `raw` only, since nothing queries them across activities.
 
 **Known limits:**
 
 - **Runs only.** Strava's API gives best efforts for runs; other sports have none.
-- **As Strava measured them.** A best effort is Strava's own reading of the run's stream, and
-  its `pr_rank` is as of when the run was uploaded: a faster run uploaded later doesn't change
-  an earlier run's rank. Records rank by the stored times, whatever `pr_rank` says.
+- **As Strava measured them.** A best effort is Strava's own reading of the run, and its
+  `pr_rank` is Strava's, as stored when the run's details were last fetched, so it can be out of
+  date. Records rank by the stored times, whatever `pr_rank` says.
 - **Runs without full details are left out**, older ones especially, until their details are
   fetched (see the count on Records).
