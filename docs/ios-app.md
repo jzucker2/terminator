@@ -33,6 +33,8 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Gear | `GET /gear` with every field (on a `reset` since its 0.16.0, else from `/changes`), to pick an activity's gear and for its Gear screen; since its 0.7.0, `PATCH /gear/{id}` with one of `is_active`, `is_running` or `local_default` at a time (an explicit `null` follows Strava again) and `POST /gear/{id}/refresh`, queued offline; since its 0.15.0, whose default each pair is, from `default`, `local_default` and `primary`, tagged as the web app tags it |
 | Injuries (since its 0.7.0) | `GET /injuries` (on a `reset` since its 0.16.0, else from `/changes`); `GET /injuries/{id}` for the check-ins of current injuries and of any whose latest check-in isn't the one it has, on a `reset` (otherwise they come from `/changes` since its 0.19.0); since its 0.20.0, `GET /injuries/{id}/course` for an injury's course, online only and not cached, with `sport_type` (`unknown`: none) and `preset`, each repeated, to narrow it ([The course](injuries.md#the-course)); `POST /injuries` with every field (explicit nulls) and its local id as `client_id`; `PATCH /injuries/{id}` sent whole; `DELETE /injuries/{id}`; `POST /injuries/{id}/check-ins` with `client_id`; `DELETE /injuries/{id}/check-ins/{check_in_id}`; all queued offline ([Sending one again safely](injuries.md#sending-one-again-safely)) |
 | Feature switches | `GET /client-config` on each refresh ([below](#the-servers-feature-switches)) |
+| Signing up (since its 0.32.0) | `GET /auth/signups` for the server typed on its login screen, no login (no sign-up offered with `closed`, an invite code asked for with `invite`); `POST /auth/register` with `email`, `password` and, when given, `full_name` and `invite_code`, then `POST /auth/device-login` with the same email and password. An answer lost on the way is sent once more; a `409` then logs in, and a refused login says the email already has an account. Invite links (`terminator://signup`) open it with the server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)) |
+| Opening the web app's links (since its 0.31.0) | No request of its own: `terminator://open` links open the matching screen when they're for the server it's logged in to ([below](#open-in-the-app)); its "Open on the server" links are hidden when `GET /client-config`'s `web_app` is false |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
@@ -58,10 +60,7 @@ screen uses it), with a
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'
-`sport_groups` that a test checks against the server's; since 0.75.0, the web app's "Open in the app" links ([below](#open-in-the-app)) and
-`web_app` in `GET /client-config` ([above](#the-servers-feature-switches)); and since 0.76.0,
-signing up in the app: `GET /auth/signups`, `POST /auth/register` and invite links
-(`terminator://signup`), in [Signing up in the app](accounts.md#signing-up-in-the-app).
+`sport_groups` that a test checks against the server's.
 The app still sends `tz` on Home and the rotation, so those follow the phone wherever it is,
 while the rest follows the account's `time_zone`.
 
@@ -106,8 +105,8 @@ read. Its Developer settings and bug reports say where each switch's value came 
 `tests/test_mobile_app.py` checks the shape.
 
 Since 0.75.0 it also says whether the server has its web app (`web_app`, the server's
-`WEB_ENABLED`). Without one, every web app page answers `404`, so the app can hide its "Open on
-the server" links (not used by the app yet).
+`WEB_ENABLED`). Without one, every web app page answers `404`, so the app hides its "Open on
+the server" links (since its 0.31.0).
 
 ## Open in the app
 
@@ -148,8 +147,8 @@ the screen each opens, and links that open nothing, with why (and invite links,
 the server against it, and the app copies it into its tests, as it does
 `tests/name_cases.json`. A change to the format bumps `v` (`app_links.LINK_VERSION`) if it
 could break the app, adds its cases there first, and gets an issue on the app to copy the file
-again. The app doesn't open these links yet: it reads only its `terminator://pair` login
-links.
+again. The app opens these links since its 0.31.0, and invite links since its 0.32.0, beside its
+`terminator://pair` login links.
 
 ### Why a custom scheme, not universal links
 

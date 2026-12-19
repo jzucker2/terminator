@@ -12,19 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Opening the web app's links in the app** (0.75.0): `terminator://open` links, from
-  the web app's "Open in the app", opened on the matching screen (an activity, an injury, a
-  piece of gear, Health, the rotation, Totals) when they're for the server it's logged in to,
-  by [the format](ios-app.md#open-in-the-app), checked against `tests/app_link_cases.json`
-  copied into the app's tests.
-- [ ] **Hide "Open on the server" when the web app is off** (0.75.0): `GET /client-config`'s
-  `web_app` says whether the server has its web app; without it, every page is a `404`.
-- [ ] **Sign up in the app** (0.76.0): `GET /auth/signups` to offer sign-up only where the
-  server takes it (and an invite code field with `invite`), `POST /auth/register`, then the
-  usual device login; a retry whose answer was lost gets `409` and logs in with the same email
-  and password. Invite links (`terminator://signup`, from Admin's QR code) open it with the
-  server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)),
-  checked against `tests/app_link_cases.json`.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -133,6 +120,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.75.0 and 0.76.0** (0.77.0, the app's 0.31.0 and
+  0.32.0): it opens the web app's "Open in the app" links on the matching screen, checked
+  against its copy of `tests/app_link_cases.json`, and hides "Open on the server" when
+  `web_app` is false (its 0.31.0); and it signs up, asking `GET /auth/signups` first and
+  logging in after `POST /auth/register`, a retry's `409` included, with invite links opening
+  it with the server and code filled in (its 0.32.0).
 - [x] **The iOS app caught up with 0.74.0** (0.76.0, the app's 0.29.0): each measurement's
   change over about a week and a month in Health, worked out from its cache by
   [the rule](apple-health.md#against-a-week-and-a-month-ago) and checked against its copy of
