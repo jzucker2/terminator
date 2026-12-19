@@ -3551,7 +3551,17 @@ async def admin_create_invite(
     invite, code = await users.create_invite(session, user, note, days)
     log.info("web.invite_created", by=str(user.id), invite_id=str(invite.id))
     # The code is shown in this response only (no redirect).
-    response = await _admin_page(request, session, user, queue, new_code=code, new_note=invite.note)
+    link = app_links.signup_link(str(request.base_url), code)
+    response = await _admin_page(
+        request,
+        session,
+        user,
+        queue,
+        new_code=code,
+        new_note=invite.note,
+        new_link=link,
+        new_qr=pairing.qr_svg(link, "QR code: scan it with the phone app to sign up"),
+    )
     response.headers["Cache-Control"] = "no-store"
     return response
 

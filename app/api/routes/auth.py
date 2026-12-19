@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CREDENTIALS_ERROR, CurrentUser, RedisDep, SessionDep, client_ip
 from app.core import auth_events
+from app.core.config import get_settings
 from app.core.security import (
     InvalidTokenError,
     create_access_token,
@@ -17,7 +18,7 @@ from app.core.security import (
 )
 from app.models import User
 from app.models.device import DeviceLogin, DevicePair, DeviceTokens
-from app.models.user import RefreshRequest, TokenPair, UserPublic, UserRegister
+from app.models.user import RefreshRequest, Signups, TokenPair, UserPublic, UserRegister
 from app.services import devices, pairing, rate_limit, users
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -38,6 +39,14 @@ def too_many(wait: int, what: str) -> HTTPException:
         f"Too many {what}; try again in {max(1, wait // 60)} minute(s)",
         headers={"Retry-After": str(wait)},
     )
+
+
+@router.get("/signups")
+async def signups() -> Signups:
+    """Who may sign up here (SIGNUPS), for a sign-up screen to ask before showing itself: open
+    (anyone), invite (needs `invite_code`) or closed (nobody). No login needed: the web app's
+    sign-up page says as much to anyone."""
+    return Signups(signups=get_settings().signups)
 
 
 @router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)

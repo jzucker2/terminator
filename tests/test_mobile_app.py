@@ -22,10 +22,11 @@ import pytest
 from sqlmodel import select
 from stravalib import exc
 
-from app.core.db import sync_session
+from app.core.config import get_settings
+from app.core.db import get_async_session, sync_session
 from app.core.security import encrypt
 from app.models import Device, StravaAccount, StravaActivity, StravaGear, User
-from app.services import apns, names, pairing, presets, push, strava
+from app.services import apns, names, pairing, presets, push, strava, users
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 from tests.test_activities import _add, _user_id
@@ -272,6 +273,9 @@ CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
     },
     "web_app": bool,  # not read yet: whether to show "Open on the server" (terminator-iOS#55)
 }
+# Not in the app yet (terminator-iOS issue for sign-up): what a sign-up screen would read.
+SIGNUPS = {"signups": str}  # GET /auth/signups: "open", "invite" or "closed"
+REGISTERED = {"id": UUID, "email": str}  # POST /auth/register's answer (the user)
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
 # Home (API/Home.swift, its 0.10.0): only the Strava account's freshness and the rotation.
@@ -482,6 +486,68 @@ def _activity(activity_id: uuid.UUID | str) -> StravaActivity:
 async def test_version_needs_no_login(client):
     """About and bug reports, from the login screen too: outside /api/v1."""
     _decoded(await client.get("/version"), VERSION)
+
+
+def _signups(monkeypatch, mode: str) -> None:
+    monkeypatch.setattr(get_settings(), "signups", mode)
+
+
+async def test_signing_up(client, monkeypatch):
+    """Sign-up in the app (not built yet; docs: accounts.md, "Signing up in the app"): it asks
+    whether the server takes sign-ups, signs up, then logs in as usual. A retry whose first
+    answer was lost gets a 409 (the email is taken now), and logging in with the same email
+    and password finishes it."""
+    _signups(monkeypatch, "open")
+    assert _decoded(await client.get(f"{API}/auth/signups"), SIGNUPS) == {"signups": "open"}
+    body = {"email": EMAIL, "password": PASSWORD, "full_name": "Ada"}
+    made = _decoded(await client.post(f"{API}/auth/register", json=body), REGISTERED, 201)
+    assert made["email"] == EMAIL
+    again = await client.post(f"{API}/auth/register", json=body)
+    assert _decoded(again, ERROR, 409)["detail"] == "That email is already registered."
+    await _log_in(client)  # DEVICE_TOKENS, 201
+
+    # Its checks: a password too short (8 to 128) is a 422, as FastAPI says it.
+    short = {"email": "short@example.com", "password": "short"}
+    _decoded(await client.post(f"{API}/auth/register", json=short), VALIDATION_ERROR, 422)
+
+    # An invite-only server: the code is needed, and works once.
+    _signups(monkeypatch, "invite")
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "invite"}
+    invited = {"email": "invited@example.com", "password": PASSWORD}
+    r = await client.post(f"{API}/auth/register", json=invited)
+    assert _decoded(r, ERROR, 403)["detail"].startswith("Sign-ups need an invite code")
+    with sync_session() as s:
+        admin = s.exec(select(User)).one()
+    code = await _invite(admin.id)
+    r = await client.post(f"{API}/auth/register", json={**invited, "invite_code": code})
+    _decoded(r, REGISTERED, 201)
+    r = await client.post(
+        f"{API}/auth/register", json={**invited, "email": "late@example.com", "invite_code": code}
+    )
+    assert "invite code isn't valid" in _decoded(r, ERROR, 403)["detail"]
+
+    # A closed server: the screen isn't offered; a sign-up sent anyway is a 403.
+    _signups(monkeypatch, "closed")
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "closed"}
+    r = await client.post(f"{API}/auth/register", json={**invited, "email": "no@example.com"})
+    assert _decoded(r, ERROR, 403)["detail"].startswith("Sign-ups are closed")
+
+    # Too many from one address: a 429 with Retry-After.
+    _signups(monkeypatch, "open")
+    monkeypatch.setattr(get_settings(), "signups_per_ip_per_hour", 1)
+    r = await client.post(f"{API}/auth/register", json={**invited, "email": "many@example.com"})
+    _decoded(r, ERROR, 429)
+    assert int(r.headers["Retry-After"]) > 0
+
+
+async def _invite(admin_id: uuid.UUID) -> str:
+    """An invite code, as Admin makes one."""
+    async for session in get_async_session():
+        admin = await session.get(User, admin_id)
+        assert admin is not None
+        _, code = await users.create_invite(session, admin, None, 7)
+        return code
+    raise AssertionError("no session")
 
 
 async def test_logging_in_and_the_settings_screen(client, account):

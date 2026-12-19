@@ -250,6 +250,7 @@ input.key { width: 100%; font-family: ui-monospace, monospace; }
 .pairing { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
 .pairing svg.qr { width: 14rem; height: 14rem; flex: none; border-radius: 6px; }
 .pairing p { margin: 0 0 0.6rem; }
+.pairing > div { flex: 1 1 16rem; min-width: 0; }  /* beside the QR code when there's room */
 .pairing-code code { font-size: 1.25rem; letter-spacing: 0.08em; }
 /* A key shown once, with its Copy button beside it. */
 .copy-key { display: flex; gap: 0.5rem; align-items: center; }

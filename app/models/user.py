@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import EmailStr, field_validator
 from sqlalchemy import Boolean, Column, DateTime, Integer, String, false, true
@@ -288,6 +288,13 @@ class UserCreate(UserBase):
 class UserRegister(UserCreate):
     # Needed when SIGNUPS=invite: a code from a superuser.
     invite_code: str | None = Field(default=None, max_length=100)
+
+
+class Signups(SQLModel):
+    """Who may sign up on this server (GET /auth/signups), asked before logging in: open
+    (anyone), invite (with an invite code) or closed (nobody; an admin makes accounts)."""
+
+    signups: Literal["open", "invite", "closed"]
 
 
 class AdminUser(UserBase):

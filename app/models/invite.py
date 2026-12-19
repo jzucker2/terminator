@@ -42,3 +42,6 @@ class InvitePublic(SQLModel):
 
 class InviteCreated(InvitePublic):
     code: str  # shown only in this response
+    # The code as a link that opens the phone app's sign-up with this server and the code
+    # filled in (terminator://signup?v=1&server=...&code=...), also shown only here.
+    link: str

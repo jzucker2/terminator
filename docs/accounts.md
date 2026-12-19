@@ -7,7 +7,7 @@
 | `SIGNUPS` | Sign-up (GUI and `POST /auth/register`) |
 | --- | --- |
 | `open` (default) | Anyone who can reach the site |
-| `invite` | Only with a one-time invite code, made by a superuser on the Admin page or with `POST /admin/invites`. Codes expire (7 days by default) and are stored only as hashes |
+| `invite` | Only with a one-time invite code, made by a superuser on the Admin page or with `POST /admin/invites` (each with a link and QR code for the phone app: [Invite links](#signing-up-in-the-app)). Codes expire (7 days by default) and are stored only as hashes |
 | `closed` | No one. Superusers add accounts with `make create-user email=…` |
 
 With `invite` or `closed`, make the first account on the server:
@@ -259,3 +259,48 @@ phone needs a new code. Only that phone can: the same code with another `client_
 or none, is `401` as for any used code. The server keeps only hashes of the code
 and the `client_id`, for those 2 minutes, and logging out everywhere ends it as it ends a code. Logins this way are counted in
 `terminator_auth_logins_total{via="pairing"}` ([metrics](metrics.md)).
+
+### Signing up in the app
+
+The phone app can make an account itself (not built yet: the app's roadmap's "Sign up"), with
+the same rules as the web app's sign-up page. It's the app's contract with the server:
+
+1. **Ask whether the server takes sign-ups:** `GET /auth/signups` (no login) answers
+   `{"signups": "open"}`, `"invite"` or `"closed"`, the `SIGNUPS` setting. The web app's sign-up
+   page says as much to anyone. With `closed` the app doesn't offer sign-up; with `invite` it
+   asks for an invite code.
+2. **Sign up:** `POST /auth/register` with `{"email", "password", "full_name", "invite_code"}`
+   (the last two optional; the password 8 to 128 characters). It answers `201` with the user
+   (`id`, `email`, ...) and no tokens. Refusals: `403` when sign-ups are closed or the invite
+   code is missing, wrong, used or expired (`detail` says which), `409` when the email already
+   has an account, `422` for a password too short or too long, `429` for too many sign-ups from
+   one address (with `Retry-After`).
+3. **Log in** as usual, with the same email and password: `POST /auth/device-login`
+   ([Phone app devices](#phone-app-devices)).
+
+**Sending one again safely.** A sign-up has its own key, the email, so it takes no
+`client_id`. If its answer is lost (a timeout, a dropped connection), the app sends it again
+and gets `409`: the first one made the account. It then logs in with the same email and
+password, which finishes it (a `401` there means the email had an account already, someone
+else's). Two copies at once make one account: the second is `409` too. Nothing is sent by email:
+there's no email check, so on a server anyone can reach, `SIGNUPS=invite` keeps sign-ups to the
+people you invite.
+
+**Invite links.** A new invite on **Admin › Invites** shows its code, the code as a link for
+the app, and that link as a QR code: scanned with the app (or the iPhone's camera, which opens
+it), it opens sign-up with the server and the code filled in. `POST /admin/invites` gives the
+link too (`link`). Like the code, it works once, until the invite expires; the code still works
+on the web app's sign-up page.
+
+```text
+terminator://signup?v=1&server=https%3A%2F%2Fterminator.example.com&code=inv_...
+```
+
+- `v`: the link's version, `1`; the app refuses one it doesn't know.
+- `server`: the address the invite was made at, as Admin was reached (no trailing slash), as
+  in the QR code's login link.
+- `code`: the invite code, as Admin shows it.
+
+`tests/app_link_cases.json` writes invite links down case by case (`signup`, and
+`signup_refused` for links the app opens nothing for), beside the
+[Open in the app](ios-app.md#open-in-the-app) links, for the app to copy into its tests.

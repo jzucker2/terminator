@@ -35,6 +35,7 @@ from app.models.strava import JobAccepted
 from app.models.user import AdminUser, AdminUserUpdate
 from app.services import (
     apns,
+    app_links,
     bug_reports,
     client_config,
     conditions,
@@ -92,11 +93,15 @@ async def logout_user(
 
 
 @router.post("/invites", status_code=status.HTTP_201_CREATED)
-async def create_invite(body: InviteCreate, session: SessionDep, admin: SuperUser) -> InviteCreated:
+async def create_invite(
+    body: InviteCreate, request: Request, session: SessionDep, admin: SuperUser
+) -> InviteCreated:
     """A one-time sign-up code (for SIGNUPS=invite). The response is the only time the
-    code is shown."""
+    code is shown, with `link`, the code as a link for the phone app (`terminator://signup`)
+    for this server's address as this request reached it."""
     invite, code = await users.create_invite(session, admin, body.note, body.expires_in_days)
-    return InviteCreated.model_validate(invite, update={"code": code})
+    link = app_links.signup_link(str(request.base_url), code)
+    return InviteCreated.model_validate(invite, update={"code": code, "link": link})
 
 
 @router.get("/invites")
