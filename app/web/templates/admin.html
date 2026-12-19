@@ -182,6 +182,16 @@
   <div class="flash ok">
     <p>New invite{% if new_note %} for <strong>{{ new_note }}</strong>{% endif %}. Send this code now: it won't be shown again.</p>
     {% from "_copy_key.html" import copy_key %}{{ copy_key(new_code, "new-invite-code", "Invite code") }}
+    {% if new_link %}
+    <div class="pairing">
+      {{ new_qr }}
+      <div>
+        <p>Or have them scan this with the iPhone app (or the iPhone's camera), which opens its sign-up with this server and the code filled in. Or send the link, which does the same on their iPhone:</p>
+        {{ copy_key(new_link, "new-invite-link", "Invite link") }}
+        <p class="muted">Like the code, it works once, until the invite expires.</p>
+      </div>
+    </div>
+    {% endif %}
   </div>
   {% endif %}
   {% if signups != "invite" %}<p class="muted">Invites only matter when SIGNUPS=invite.</p>{% endif %}

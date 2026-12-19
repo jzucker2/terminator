@@ -26,6 +26,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.models import Device
 
 LINK_VERSION = 1
+# The invite link's own version (`signup_link`), bumped on its own.
+SIGNUP_VERSION = 1
 
 
 class Page(StrEnum):
@@ -55,6 +57,15 @@ def link(server: str, page: Page, item: str | uuid.UUID | None = None) -> str:
     browser reached it)."""
     query = urlencode({"v": LINK_VERSION, "server": server.rstrip("/"), "page": path(page, item)})
     return f"terminator://open?{query}"
+
+
+def signup_link(server: str, code: str) -> str:
+    """An invite as a link for the phone app: `terminator://signup?v=1&server=<address>&code=
+    <invite code>`, which opens its sign-up with the server and code filled in (Admin shows it as
+    a QR code beside the code). The code works on the web app's sign-up page too; like the code,
+    the link works once, until the invite expires."""
+    query = urlencode({"v": SIGNUP_VERSION, "server": server.rstrip("/"), "code": code})
+    return f"terminator://signup?{query}"
 
 
 async def has_app(session: AsyncSession, user_id: uuid.UUID) -> bool:

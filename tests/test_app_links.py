@@ -65,6 +65,31 @@ def test_each_refused_one_opens_nothing(case):
     assert _read(case["link"]) is None
 
 
+def _read_signup(link: str) -> tuple[str, str] | None:
+    """An invite link as the docs say the app reads it: (server, code), or None."""
+    parts = urlsplit(link)
+    if (parts.scheme, parts.netloc) != ("terminator", "signup"):
+        return None
+    query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+    if query.get("v") != "1" or not query.get("server") or not query.get("code"):
+        return None
+    return query["server"], query["code"]
+
+
+@pytest.mark.no_database
+@pytest.mark.parametrize("case", CASES["signup"], ids=lambda c: c["note"])
+def test_each_invite_link_is_made_as_written_down(case):
+    made = app_links.signup_link(case["server"], case["code"])
+    assert made == case["link"]
+    assert _read_signup(made) == (case["server"].rstrip("/"), case["code"])
+
+
+@pytest.mark.no_database
+@pytest.mark.parametrize("case", CASES["signup_refused"], ids=lambda c: c["because"])
+def test_each_refused_invite_link_opens_nothing(case):
+    assert _read_signup(case["link"]) is None
+
+
 @pytest.mark.no_database
 def test_the_cases_cover_every_page_and_say_what_they_are():
     assert {c["page"].partition("/")[0] for c in CASES["links"]} == {
@@ -72,7 +97,10 @@ def test_the_cases_cover_every_page_and_say_what_they_are():
     }
     assert set(SCREENS) == {p.value for p in app_links.Page}
     assert {p.value for p in app_links.WITH_ID} == WITH_ID
-    assert CASES["about"] and all(c["because"] and c["link"] for c in CASES["refused"])
+    assert CASES["about"]
+    for refused in (CASES["refused"], CASES["signup_refused"]):
+        assert refused and all(c["because"] and c["link"] for c in refused)
+    assert CASES["signup"] and all(c["code"].startswith("inv_") for c in CASES["signup"])
 
 
 @pytest.mark.no_database

@@ -85,7 +85,8 @@ app/
   services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere,
                         deleting an account
   services/devices.py   Phone app devices: register at device login, push tokens, remove
-  services/app_links.py  "Open in the app" links (terminator://open) from the web app's pages
+  services/app_links.py  Links into the phone app: "Open in the app" (terminator://open) from the
+                        web app's pages, and invite links (terminator://signup) on Admin
   services/rate_limit.py  Login and sign-up limits in Redis (fixed windows)
   services/locks.py     hold_user(): the user's row, FOR NO KEY UPDATE (password changes, removing
                         a device), never FOR UPDATE, which deadlocks with a device login
@@ -307,7 +308,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   something must not add it twice. Uploads with their own natural key use it (Apple Health
   samples by `sample_id`); any other `POST` that adds a row and that the app sends (or will)
   takes an optional `client_id`, as `POST /apple-health/measurements`, `POST /injuries`,
-  `POST /injuries/{id}/check-ins` and the device at `POST /auth/device-login` do:
+  `POST /injuries/{id}/check-ins` and the device at `POST /auth/device-login` do (sign-up,
+  `POST /auth/register`, is keyed by its email instead: a retry gets `409`, and the app logs in
+  with the same email and password, docs/accounts.md "Signing up in the app"):
   - optional (left out, each request adds one, as before), 1 to 100 characters, on the same
     endpoint, never a new one;
   - unique per owner (a `UniqueConstraint` on the owner's id and `client_id`, in a

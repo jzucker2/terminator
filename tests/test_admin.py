@@ -14,7 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_async_engine, sync_session
 from app.models import Device, Invite, User
 from app.models.device import DevicePlatform
-from app.services import users
+from app.services import app_links, users
 from tests.test_web import csrf, other_client, signup
 
 API = "/api/v1"
@@ -75,6 +75,8 @@ async def test_invites(client, admin, monkeypatch):
     assert r.status_code == 201
     invite = r.json()
     assert invite["code"].startswith("inv_") and invite["note"] == "Ada"
+    # The code as a link for the phone app, for this server as the request reached it.
+    assert invite["link"] == app_links.signup_link("http://test", invite["code"])
     with sync_session() as s:
         assert invite["code"] not in s.exec(select(Invite)).one().code_hash  # only the hash
 
@@ -100,6 +102,29 @@ async def test_invites(client, admin, monkeypatch):
     r = await client.delete(f"{API}/admin/invites/{withdrawn['id']}", headers=admin)
     assert r.status_code == 204
     assert await _register(client, "c@example.com", invite_code=withdrawn["code"]) == 403
+
+
+async def test_two_copies_of_one_signup_at_once_make_one_account(client, monkeypatch):
+    """Both pass the "taken?" check before either is stored: the second insert meets the
+    unique email and is a 409 as if the check had seen it (not a 500), so a phone retrying a
+    sign-up whose answer was lost always gets an answer it handles."""
+
+    async def not_seen(session, email):
+        return False
+
+    monkeypatch.setattr(users, "email_taken", not_seen)
+    assert await _register(client, "a@example.com") == 201
+    assert await _register(client, "a@example.com") == 409
+    with sync_session() as s:
+        assert len(s.exec(select(User)).all()) == 1
+
+
+async def test_who_may_sign_up_is_public(client, monkeypatch):
+    """GET /auth/signups needs no login: a sign-up screen asks before it shows itself."""
+    for mode in ("open", "invite", "closed"):
+        _set(monkeypatch, signups=mode)
+        r = await client.get(f"{API}/auth/signups")
+        assert r.status_code == 200 and r.json() == {"signups": mode}
 
 
 async def test_a_failed_invite_signup_creates_no_account(client, monkeypatch):
@@ -355,6 +380,9 @@ async def test_admin_page(client):
 
     r = await client.post("/admin/invites", data={"note": "Bo", "days": "3", "csrf": csrf(client)})
     assert r.status_code == 200 and 'value="inv_' in r.text
+    # Beside the code: it as a link for the phone app, and its QR code.
+    assert 'value="terminator://signup?v=1&amp;server=http%3A%2F%2Ftest&amp;code=inv_' in r.text
+    assert "scan it with the phone app to sign up" in r.text
     assert r.headers["cache-control"] == "no-store"
     with sync_session() as s:
         invite = s.exec(select(Invite)).one()

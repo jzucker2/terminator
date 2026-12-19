@@ -143,9 +143,9 @@ def _retried(redis: Redis, key: str, client_id: str | None) -> Claim | None:
     return Claim(user_id=uuid.UUID(used["user_id"]), session_epoch=int(used["epoch"]), retry=True)
 
 
-def qr_svg(link: str) -> Markup:
+def qr_svg(link: str, title: str = "QR code: scan it with the phone app to log it in") -> Markup:
     """The QR code for a link, as inline SVG (dark on white, whatever the page's colours, so
-    every camera reads it), scaled by CSS."""
+    every camera reads it), scaled by CSS. `title` says what scanning it does."""
     svg = segno.make(link, error="m").svg_inline(
         scale=1,
         dark="#000",
@@ -154,6 +154,6 @@ def qr_svg(link: str) -> Markup:
         omitsize=True,
         svgclass="qr",
         lineclass=None,
-        title="QR code: scan it with the phone app to log it in",
+        title=title,
     )
     return Markup(svg)  # noqa: S704 (segno's own markup, from our link)

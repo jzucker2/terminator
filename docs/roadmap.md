@@ -12,10 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Changes over a week and a month on measurements** (0.74.0): beside the change since
-  the one before, worked out from the cache by
-  [the rule](apple-health.md#against-a-week-and-a-month-ago), checked against
-  `tests/measurement_change_cases.json` copied into the app's tests.
 - [ ] **Opening the web app's links in the app** (0.75.0): `terminator://open` links, from
   the web app's "Open in the app", opened on the matching screen (an activity, an injury, a
   piece of gear, Health, the rotation, Totals) when they're for the server it's logged in to,
@@ -23,6 +19,12 @@ used fully ([The iOS app](ios-app.md)).
   copied into the app's tests.
 - [ ] **Hide "Open on the server" when the web app is off** (0.75.0): `GET /client-config`'s
   `web_app` says whether the server has its web app; without it, every page is a `404`.
+- [ ] **Sign up in the app** (0.76.0): `GET /auth/signups` to offer sign-up only where the
+  server takes it (and an invite code field with `invite`), `POST /auth/register`, then the
+  usual device login; a retry whose answer was lost gets `409` and logs in with the same email
+  and password. Invite links (`terminator://signup`, from Admin's QR code) open it with the
+  server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)),
+  checked against `tests/app_link_cases.json`.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -131,6 +133,16 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.74.0** (0.76.0, the app's 0.29.0): each measurement's
+  change over about a week and a month in Health, worked out from its cache by
+  [the rule](apple-health.md#against-a-week-and-a-month-ago) and checked against its copy of
+  `tests/measurement_change_cases.json`.
+- [x] **Signing up in the app** (0.76.0): `GET /auth/signups` says without a login whether the
+  server takes sign-ups (`open`, `invite` or `closed`); two copies of one sign-up at once make
+  one account and a `409`, never a `500`, so a retry always gets an answer the app handles; and
+  each new invite on Admin comes with a `terminator://signup` link and its QR code, which open
+  the app's sign-up with the server and code filled in (`link` from `POST /admin/invites`). The
+  contract test signs up as the app will.
 - [x] **"Open in the app" on the web app's pages** (0.75.0): an activity's, an injury's, a
   piece of gear's, Measurements, the rotation and Totals link to the same thing in the app
   with a `terminator://open` link, shown only to users with the app on an iPhone or iPad; the

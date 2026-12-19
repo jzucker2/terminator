@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import column, delete, literal, table, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -70,7 +71,13 @@ async def create_user(
         is_superuser=superuser,
     )
     session.add(user)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        # The same email added meanwhile (two copies of one sign-up at once, say): taken, as
+        # if the check above had seen it.
+        await session.rollback()
+        raise SignupError("That email is already registered.", "taken") from None
     if invite_code is not None:
         claimed = await session.exec(
             update(Invite)

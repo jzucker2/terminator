@@ -32,6 +32,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | Endpoint | What it does |
 | --- | --- |
 | `POST /auth/register`, `/auth/login`, `/auth/refresh` | Users and JWTs (access 30 min, refresh 14 days) |
+| `GET /auth/signups` | Who may sign up here (`open`, `invite` or `closed`), without a login (see [Signing up in the app](accounts.md#signing-up-in-the-app)) |
 | `POST /auth/device-login`, `POST /auth/device-pair` | The phone app's login, with a password or a QR code's pairing code: tokens tied to a device (see [Phone app devices](accounts.md#phone-app-devices) and [Logging in with a QR code](accounts.md#logging-in-with-a-qr-code)) |
 | `GET /users/me` | Current user, with `is_superuser` (only superusers may ask for a full Strava sync) |
 | `PATCH /users/me/preferences` | Your preferences: units, week start, clock, [your time zone](accounts.md#your-time-zone) (`time_zone`, `""` for the server's), list columns, weather and air quality lookups, the daily step goal (`daily_step_goal`, 0 removes it), goals per measurement kind (`measurement_goals`, merged into yours, `null` removes one; see [Goals](apple-health.md#goals)), steps on the GUI's home page (`show_steps_on_home`), and [push notifications](push-notifications.md#turning-them-on) (`notify_new_activities`, `notify_always`, `notify_run_always`, and each kind on its own: `notify_run_shoes`, `notify_run_rename`, `notify_workout`, `notify_yoga`), and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`) |
