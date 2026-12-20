@@ -19,7 +19,8 @@ used fully ([The iOS app](ios-app.md)).
   day's reading (`hour_observed` null, 0.83.0). The choices in Settings (`look_up_weather`,
   `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
   (`POST /activities/conditions/lookup-missing`). Waits on the server saying which sources it
-  offers (below) to show only those checkboxes.
+  offers (below) to show only those checkboxes
+  ([terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -29,11 +30,14 @@ used fully ([The iOS app](ios-app.md)).
 Server work that features on the app's roadmap wait for.
 
 - [ ] **Which weather and air quality sources the server offers**: the web app's Settings
-  shows a source's checkbox only when it's set up (NWS always, AirNow with its key, Open-Meteo
-  with `OPEN_METEO`) and says when a superuser has turned one off, and how far back "Look up
-  missing" reaches for each (`AIRNOW_HISTORY_DAYS`, `OPEN_METEO_HISTORY_DAYS`). The API doesn't
-  say any of this yet, so the app can't do the same: a read for any login (each source's
-  configured, switched on and days back; never a key), with the contract test.
+  shows a source's checkbox only when it's set up (NWS with `NWS_USER_AGENT`, AirNow with its
+  key, Open-Meteo with `OPEN_METEO`) and says when a superuser has turned one off, and how far
+  back "Look up missing" reaches for each (`AIRNOW_HISTORY_DAYS`, `OPEN_METEO_HISTORY_DAYS`).
+  The API doesn't say any of this yet, so the app can't do the same. Likely a `conditions`
+  section in `GET /client-config`, which the app already reads on each refresh: each source's
+  offered (set up and switched on) and days back, never a key; with the contract test and
+  [The server's feature switches](ios-app.md#the-servers-feature-switches) updated. For
+  [terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67).
 - [ ] **Universal links, to revisit**: the page's own address opening the app, without
   Safari asking, beside the `terminator://open` links (0.75.0), which stay as they are. Needs
   `/.well-known/apple-app-site-association` served here (settings for the app's team and bundle
@@ -188,7 +192,8 @@ Loose ends of features that are done.
   non-commercial use; `OPEN_METEO_API_KEY` for its paid one). `OPEN_METEO_HISTORY` (off by
   default) lets "Look up missing" reach older activities, at most
   `OPEN_METEO_HISTORY_PER_HOUR` an hour, apart from AirNow's
-  ([Open-Meteo](weather-and-air-quality.md#open-meteo-worldwide-modelled)).
+  ([Open-Meteo](weather-and-air-quality.md#open-meteo-worldwide-modelled)). The app's side:
+  [terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67).
 - [x] **AirNow's history for older activities** (0.83.0): past days' air quality comes from
   AirNow's daily data by monitoring site (`/aq/dailydata/`), as the historical endpoint we used
   was retired in September 2026 (activities looked up more than two hours after they started

@@ -66,15 +66,19 @@ def test_weather_is_the_nearest_hours_in_si_units(sources):
     assert "apikey" not in params  # the free API
 
 
-def test_air_quality_is_the_nearest_local_hours_worst_pollutant(sources):
+EST = timedelta(hours=-5)
+
+
+def test_air_quality_is_the_nearest_hours_worst_pollutant(sources):
     start = datetime.fromisoformat("2026-12-07T17:20:00+00:00")  # 12:20 in New York
     with open_meteo.new_client() as client:
-        found = open_meteo.air_quality_at(client, 40.7812, -73.9665, start, date(2026, 12, 7))
+        found = open_meteo.air_quality_at(client, 40.7812, -73.9665, start, EST)
     assert (found.date_observed, found.hour_observed, found.local_time_zone) == (
         date(2026, 12, 7),
         12,
-        "EST",
+        "GMT-5",
     )
+    assert found.raw[0]["hour"] == "2026-12-07T17:00:00+00:00"
     assert (found.aqi, found.category, found.category_number, found.pollutant) == (
         74,
         "Moderate",
@@ -84,16 +88,42 @@ def test_air_quality_is_the_nearest_local_hours_worst_pollutant(sources):
     params = sources.requests[-1].url.params
     assert sources.requests[-1].url.host == "air-quality-api.open-meteo.com"
     assert (params["start_date"], params["end_date"], params["timezone"]) == (
-        "2026-12-06",
-        "2026-12-08",
-        "auto",
+        "2026-12-07",
+        "2026-12-07",
+        "GMT",
     )
     assert params["hourly"].split(",")[0] == "us_aqi"
 
     sources.om_air = {**OM_AIR, "us_aqi": 180, "us_aqi_ozone": 180}
     with open_meteo.new_client() as client:
-        found = open_meteo.air_quality_at(client, 40.7812, -73.9665, start, date(2026, 12, 7))
+        found = open_meteo.air_quality_at(client, 40.7812, -73.9665, start, EST)
     assert (found.aqi, found.category_number, found.pollutant) == (180, 4, "O3")
+
+
+@pytest.mark.parametrize(
+    ("start", "offset", "local"),
+    [
+        # Los Angeles in July: daylight time, though Open-Meteo's own local times there are GMT-8
+        ("2025-07-14T21:10:00+00:00", timedelta(hours=-7), (date(2025, 7, 14), 14, "GMT-7")),
+        # Ahead of UTC, over midnight, on a half hour
+        (
+            "2026-12-07T19:40:00+00:00",
+            timedelta(hours=5, minutes=30),
+            (date(2026, 12, 8), 1, "GMT+5:30"),
+        ),
+        # No local start time: the hour in GMT
+        ("2026-12-07T23:50:00+00:00", None, (date(2026, 12, 8), 0, "GMT")),
+    ],
+)
+def test_air_quality_hour_is_the_activitys_local_one(sources, start, offset, local):
+    with open_meteo.new_client() as client:
+        found = open_meteo.air_quality_at(
+            client, 34.0522, -118.2437, datetime.fromisoformat(start), offset
+        )
+    assert (found.date_observed, found.hour_observed, found.local_time_zone) == local
+    # The UTC day of the nearest hour is what's asked for.
+    utc_day = (open_meteo._nearest_hour(datetime.fromisoformat(start))).date().isoformat()
+    assert sources.requests[-1].url.params["start_date"] == utc_day
 
 
 @pytest.mark.parametrize("which", ["weather", "air"])
@@ -104,7 +134,7 @@ def test_no_values_is_nothing_found(sources, which):
         if which == "weather":
             open_meteo.weather_at(client, 40.7812, -73.9665, START)
         else:
-            open_meteo.air_quality_at(client, 40.7812, -73.9665, START, START.date())
+            open_meteo.air_quality_at(client, 40.7812, -73.9665, START, EST)
 
 
 @pytest.mark.parametrize("status", [400, 429, 500, 503])
@@ -133,7 +163,7 @@ def test_connection_errors_never_hold_the_key(monkeypatch):
         open_meteo.new_client(transport=httpx.MockTransport(unreachable)) as client,
         pytest.raises(open_meteo.OpenMeteoError) as caught,
     ):
-        open_meteo.air_quality_at(client, 40.7812, -73.9665, START, START.date())
+        open_meteo.air_quality_at(client, 40.7812, -73.9665, START, EST)
     shown = "".join(traceback.format_exception(caught.value))
     assert "om-test-key-1234" not in shown and "ConnectError" in shown
 
@@ -166,6 +196,23 @@ async def test_new_activities_get_every_sources_and_pages_show_them(client, sour
     assert 'href="https://open-meteo.com/"' in section and "CC BY 4.0" in section
     assert "CAMS" in section
     assert section.index("observed (National") < section.index("modelled (Open-Meteo)")
+
+
+async def test_air_qualitys_hour_is_where_the_activity_started(client, sources, offered):
+    """The job gives Open-Meteo's air quality the activity's own local hour, worked out from
+    Strava's local start time (New York in December here: GMT-5)."""
+    await signup(client)
+    _opt_in(open_meteo=True)
+    uid = _user_id()
+    local = START.replace(tzinfo=None) - timedelta(hours=5)
+    run = _add(uid, 1, START, start_date_local=local, **WHERE)
+    followups.new_activities(uid, [run])
+    (found,) = [a for a in _rows(ActivityAirQuality) if a.provider == "open_meteo"]
+    assert (found.date_observed, found.hour_observed, found.local_time_zone) == (
+        local.date(),
+        local.hour,
+        "GMT-5",
+    )
 
 
 async def test_api_and_webhook_payload_list_every_source(client, auth_headers, sources, offered):
@@ -204,6 +251,30 @@ async def test_only_where_nws_and_airnow_have_nothing_is_one_shown(client, sourc
     section = (await client.get(f"/activities/{run}")).text.split('id="conditions-title"')[1]
     assert "modelled (Open-Meteo)" not in section  # no heading for a single source
     assert "<dt>Air quality</dt>" in section and "Open-Meteo.com" in section
+
+
+async def test_weather_and_air_quality_stay_nws_and_airnows(client, auth_headers, sources, offered):
+    """`weather` and `air_quality` (API and webhooks) are NWS's and AirNow's only, as before
+    Open-Meteo, so their fields keep their meaning (a station id, AirNow's reporting area):
+    with only Open-Meteo's, they're null, and Open-Meteo's are in the lists."""
+    from app.core.db import sync_session
+    from app.models import StravaActivity
+    from app.services import webhooks
+
+    _opt_in(open_meteo=True)
+    sources.point_status = 404
+    sources.air = []
+    uid = _user_id()
+    run = _add(uid, 1, START, **WHERE)
+    followups.new_activities(uid, [run])
+    body = (await client.get(f"/api/v1/activities/{run}/conditions", headers=auth_headers)).json()
+    assert body["weather"] is None and body["air_quality"] is None
+    assert [w["provider"] for w in body["weather_sources"]] == ["open_meteo"]
+    assert [a["provider"] for a in body["air_quality_sources"]] == ["open_meteo"]
+    with sync_session() as s:
+        payload = webhooks.activity_data(s, s.get(StravaActivity, run))
+    assert payload["weather"] is None and payload["air_quality"] is None
+    assert [w["provider"] for w in payload["weather_sources"]] == ["open_meteo"]
 
 
 @pytest.mark.parametrize("configured", [True, False])
@@ -279,6 +350,22 @@ async def test_its_checkbox_only_where_the_server_offers_it(client, sources, mon
             True,
         )
     assert "<strong>Open-Meteo</strong>" in (await client.get("/privacy")).text
+
+    # The server stops offering it: the checkbox goes, and saving the rest keeps the choice
+    # (the form can't say), ready for when it's back.
+    monkeypatch.setattr(get_settings(), "open_meteo", False)
+    assert 'name="look_up_open_meteo"' not in (await client.get("/settings")).text
+    r = await client.post(
+        "/settings/conditions", data={"csrf": csrf(client), "look_up_weather": "true"}
+    )
+    assert r.status_code == 303
+    with sync_session() as s:
+        user = s.get(User, _user_id())
+        assert (user.look_up_weather, user.look_up_air_quality, user.look_up_open_meteo) == (
+            True,
+            False,
+            True,
+        )
 
 
 async def test_admin_switch(client, auth_headers, sources, offered):

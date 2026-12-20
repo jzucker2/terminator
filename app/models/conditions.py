@@ -106,9 +106,10 @@ class AirQualityPublic(AirQualityBase):
 
 class ActivityConditions(SQLModel):
     """What was found for an activity's start: every source's answer (`weather_sources`,
-    `air_quality_sources`, NWS and AirNow first), and the first of each as `weather` and
-    `air_quality`. None or empty where nothing was (not looked up: lookups off, an indoor or
-    older activity, the source not set up; or nothing there to find)."""
+    `air_quality_sources`, NWS and AirNow first), and as before, NWS's as `weather` and
+    AirNow's as `air_quality` (never another source's, so their fields keep their meaning).
+    None or empty where nothing was (not looked up: lookups off, an indoor or older activity,
+    the source not set up; or nothing there to find)."""
 
     weather: WeatherPublic | None = None
     air_quality: AirQualityPublic | None = None
@@ -121,8 +122,8 @@ class ActivityConditions(SQLModel):
     ) -> "ActivityConditions":
         """From every source's answer, in the order shown."""
         return cls(
-            weather=weather[0] if weather else None,
-            air_quality=air_quality[0] if air_quality else None,
+            weather=next((w for w in weather if w.provider == NWS), None),
+            air_quality=next((a for a in air_quality if a.provider == AIRNOW), None),
             weather_sources=weather,
             air_quality_sources=air_quality,
         )

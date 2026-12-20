@@ -2690,11 +2690,12 @@ async def save_conditions(
     look_up_open_meteo: Annotated[bool, Form()] = False,
 ) -> Response:
     """Whether new outdoor activities get weather and air quality lookups (each on its own),
-    and Open-Meteo's of them too."""
+    and Open-Meteo's of them too. Its checkbox shows only while the server has Open-Meteo set
+    up; otherwise the form can't say, so the choice is kept as it is."""
     prefs = Preferences(
         look_up_weather=look_up_weather,
         look_up_air_quality=look_up_air_quality,
-        look_up_open_meteo=look_up_open_meteo,
+        look_up_open_meteo=look_up_open_meteo if open_meteo.configured() else None,
     )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="conditions")

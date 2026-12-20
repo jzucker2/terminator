@@ -29,7 +29,8 @@ curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bear
 Every source's answer is kept, a row per activity and source (`provider`: `nws` or
 `open_meteo` for weather, `airnow` or `open_meteo` for air quality), and listed in
 `weather_sources` and `air_quality_sources`, observations first. `weather` and `air_quality`
-are the first of each, as before Open-Meteo, so readers of those keep working.
+are NWS's and AirNow's, as before Open-Meteo (null without one, even when Open-Meteo has an
+answer), so their fields mean what they did and readers of those keep working.
 
 Either is `null` when nothing was found (or that follow-up was off).
 

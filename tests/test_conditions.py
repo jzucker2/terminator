@@ -127,12 +127,11 @@ OM_AIR = {  # and its air quality (US AQIs)
     "us_aqi_sulphur_dioxide": 3,
     "us_aqi_carbon_monoxide": 4,
 }
-OM_OFFSET_S = -5 * 3600  # New York in December: EST
 
 
-def _om_answer(request: httpx.Request, values: dict[str, Any] | None, offset_s: int) -> dict:
-    """Open-Meteo's answer: every hour of the days asked for (local to `offset_s`), with
-    `values` at each (None: nulls, as before its data starts)."""
+def _om_answer(request: httpx.Request, values: dict[str, Any] | None) -> dict:
+    """Open-Meteo's answer, asked in GMT: every hour of the days asked for, with `values` at
+    each (None: nulls, as before its data starts)."""
     p = request.url.params
     day, last = datetime.fromisoformat(p["start_date"]), datetime.fromisoformat(p["end_date"])
     times = []
@@ -146,9 +145,9 @@ def _om_answer(request: httpx.Request, values: dict[str, Any] | None, offset_s: 
     return {
         "latitude": 40.78,
         "longitude": -73.97,
-        "utc_offset_seconds": offset_s,
-        "timezone": "America/New_York" if offset_s else "GMT",
-        "timezone_abbreviation": "EST" if offset_s else "GMT",
+        "utc_offset_seconds": 0,
+        "timezone": "GMT",
+        "timezone_abbreviation": "GMT",
         "elevation": 39.0,
         "hourly": hourly,
     }
@@ -209,9 +208,11 @@ class FakeSources:
         if path in (open_meteo.WEATHER_PATH, open_meteo.AIR_QUALITY_PATH):
             if self.om_status != 200:
                 return httpx.Response(self.om_status, json={"error": True, "reason": "nope"})
-            if path == open_meteo.WEATHER_PATH:  # asked in GMT
-                return httpx.Response(200, json=_om_answer(request, self.om_weather, 0))
-            return httpx.Response(200, json=_om_answer(request, self.om_air, OM_OFFSET_S))
+            # Both asked in GMT: its local times use a zone's standard offset all year.
+            if request.url.params.get("timezone") != "GMT":
+                return httpx.Response(400, json={"error": True, "reason": "asked in GMT only"})
+            values = self.om_weather if path == open_meteo.WEATHER_PATH else self.om_air
+            return httpx.Response(200, json=_om_answer(request, values))
         return httpx.Response(404, json={})
 
     def paths(self) -> list[str]:

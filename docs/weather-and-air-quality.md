@@ -70,8 +70,11 @@ What it finds:
   NWS words its own ("Partly Cloudy"). Apparent temperature, precipitation and cloud cover are
   kept in `raw`.
 - **Air quality**: `air-quality-api.open-meteo.com/v1/air-quality` (CAMS: 11 km apart in
-  Europe, 45 km elsewhere), the US AQI for the hour nearest the start, local time, and which
-  pollutant it came from (PM2.5, PM10, O3, NO2, SO2, CO). It's on the EPA's scale, so the same
+  Europe, 45 km elsewhere), the US AQI for the hour nearest the start, and which
+  pollutant it came from (PM2.5, PM10, O3, NO2, SO2, CO). The hour is shown in the activity's
+  local time, with its UTC offset ("GMT-7"), from Strava's local start time (in GMT without
+  one). It's asked for in GMT: Open-Meteo's own local times use a place's standard offset all
+  year (GMT-8 for Los Angeles in July), so they'd be an hour off in summer. It's on the EPA's scale, so the same
   categories and colours as AirNow's. It goes back to about 2023: earlier hours have no values
   (nothing found).
 

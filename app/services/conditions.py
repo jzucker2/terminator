@@ -230,6 +230,7 @@ class _Start:
     lng: float
     at: datetime
     local_day: date  # where it happened
+    utc_offset: timedelta | None  # its local time's, from Strava's local start time
 
 
 def _eligible(session: Session, activity_id: uuid.UUID, kind: Lookup) -> _Start | None:
@@ -245,7 +246,18 @@ def _eligible(session: Session, activity_id: uuid.UUID, kind: Lookup) -> _Start 
     lat, lng, at = activity.start_lat, activity.start_lng, activity.start_date
     if lat is None or lng is None or at is None:  # outdoors_and_recent checked; for mypy
         return None
-    return _Start(lat, lng, at, (activity.start_date_local or at).date())
+    return _Start(lat, lng, at, (activity.start_date_local or at).date(), _offset(activity))
+
+
+def _offset(activity: StravaActivity) -> timedelta | None:
+    """The activity's UTC offset where it started (its local start time less its start), to
+    the quarter hour; None without a local start time, or one more than 14 hours off."""
+    if activity.start_date_local is None or activity.start_date is None:
+        return None
+    utc = activity.start_date.astimezone(UTC).replace(tzinfo=None)
+    seconds = (activity.start_date_local.replace(tzinfo=None) - utc).total_seconds()
+    offset = timedelta(minutes=round(seconds / 900) * 15)
+    return offset if abs(offset) <= timedelta(hours=14) else None
 
 
 def _upsert(session: Session, table: Any, activity_id: uuid.UUID, values: dict[str, Any]) -> None:
@@ -321,7 +333,7 @@ def fetch_open_meteo_air_quality(session: Session, activity_id: uuid.UUID) -> st
     with open_meteo.new_client() as client:
         try:
             found = open_meteo.air_quality_at(
-                client, start.lat, start.lng, start.at, start.local_day
+                client, start.lat, start.lng, start.at, start.utc_offset
             )
         except open_meteo.NothingFoundError as reason:
             log.info("conditions.no_air_quality", activity_id=str(activity_id), reason=str(reason))

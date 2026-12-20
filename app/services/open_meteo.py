@@ -116,7 +116,7 @@ class Weather:
 class AirQuality:
     date_observed: date  # local
     hour_observed: int  # local
-    local_time_zone: str | None  # as Open-Meteo abbreviates it, e.g. "GMT-8"
+    local_time_zone: str | None  # the activity's UTC offset, e.g. "GMT-7" (gmt_label)
     aqi: int
     category: str
     category_number: int
@@ -220,28 +220,40 @@ def _category(aqi: int) -> tuple[str, int]:
     return "Hazardous", 6
 
 
+def gmt_label(offset: timedelta | None) -> str:
+    """A UTC offset as Open-Meteo names one ("GMT-7", "GMT+5:30", "GMT")."""
+    if not offset:
+        return "GMT"
+    minutes = round(offset.total_seconds() / 60)
+    sign, minutes = ("-" if minutes < 0 else "+"), abs(minutes)
+    hours, rest = divmod(minutes, 60)
+    return f"GMT{sign}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 def air_quality_at(
-    client: httpx.Client, lat: float, lon: float, start: datetime, local_day: date
+    client: httpx.Client, lat: float, lon: float, start: datetime, utc_offset: timedelta | None
 ) -> AirQuality:
-    """The model's air quality at (lat, lon) for the hour nearest `start` (on `local_day`
-    where it was): the US AQI, the worst pollutant's. Raises NothingFoundError when it has
-    none (before its data starts), OpenMeteoError when Open-Meteo fails."""
+    """The model's air quality at (lat, lon) for the hour nearest `start`: the US AQI, the
+    worst pollutant's. Its hour is given in local time by `utc_offset` (the activity's own,
+    from Strava's local start time; None: GMT). Asked in GMT, since Open-Meteo's own local
+    times use a zone's standard offset all year (GMT-8 for Los Angeles in July). Raises
+    NothingFoundError when it has none (before its data starts), OpenMeteoError when
+    Open-Meteo fails."""
+    hour = _nearest_hour(start)
     params = {
         "latitude": f"{lat:.4f}",
         "longitude": f"{lon:.4f}",
-        # Its days are local ones; a day either side, whatever the offset.
-        "start_date": (local_day - timedelta(days=1)).isoformat(),
-        "end_date": (local_day + timedelta(days=1)).isoformat(),
+        "start_date": hour.date().isoformat(),
+        "end_date": hour.date().isoformat(),
         "hourly": ",".join(("us_aqi", *POLLUTANTS)),
-        "timezone": "auto",
+        "timezone": "GMT",
     }
     body = _get(client, AIR_QUALITY_HOST, AIR_QUALITY_PATH, params)
-    offset = body.get("utc_offset_seconds")
-    local = _nearest_hour(start) + timedelta(seconds=offset if isinstance(offset, int) else 0)
-    values = _hour_of(body, local.strftime("%Y-%m-%dT%H:%M"))
+    values = _hour_of(body, hour.strftime("%Y-%m-%dT%H:%M"))
     aqi = values.get("us_aqi") if values else None
     if values is None or not isinstance(aqi, int | float):
         raise NothingFoundError("no air quality for that hour")
+    local = hour + (utc_offset or timedelta())
     by_pollutant = {
         name: v
         for field, name in POLLUTANTS.items()
@@ -249,16 +261,13 @@ def air_quality_at(
     }
     worst = max(by_pollutant, key=lambda name: by_pollutant[name]) if by_pollutant else "unknown"
     category, number = _category(round(aqi))
-    zone = body.get("timezone_abbreviation")
     return AirQuality(
         date_observed=local.date(),
         hour_observed=local.hour,
-        local_time_zone=zone if isinstance(zone, str) else None,
+        local_time_zone=gmt_label(utc_offset),
         aqi=round(aqi),
         category=category,
         category_number=number,
         pollutant=worst,
-        raw=[
-            {"hour": local.strftime("%Y-%m-%dT%H:%M"), "timezone": body.get("timezone"), **values}
-        ],
+        raw=[{"hour": hour.isoformat(), **values}],
     )

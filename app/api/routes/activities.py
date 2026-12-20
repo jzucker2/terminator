@@ -303,9 +303,10 @@ async def get_conditions(
 ) -> ActivityConditions:
     """Weather and air quality at the activity's start, from each source: the National
     Weather Service and AirNow (observations), and Open-Meteo (models, worldwide), each in
-    `weather_sources` and `air_quality_sources` (observations first), and the first of each as
-    `weather` and `air_quality`. Looked up after it was first synced if you turned that on
-    (`look_up_weather`, `look_up_air_quality`, and `look_up_open_meteo` for Open-Meteo's, in
+    `weather_sources` and `air_quality_sources` (observations first), and as before, NWS's as
+    `weather` and AirNow's as `air_quality` (null without one, even with Open-Meteo's).
+    Looked up after it was first synced if you turned that on (`look_up_weather`,
+    `look_up_air_quality`, and `look_up_open_meteo` for Open-Meteo's, in
     PATCH /users/me/preferences), the server had that source on, and it was a recent outdoor
     activity (or an older one, with "Look up missing" and a *_HISTORY setting). SI units."""
     activity = await activities.get_activity(session, user.id, activity_id)

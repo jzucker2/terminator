@@ -43,8 +43,9 @@ Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
   don't know.
 - `weather` and `air_quality` are as `GET /activities/{id}/conditions` gives them: every
   source's answer in `weather_sources` and `air_quality_sources` (observations first; each
-  with its `provider` and `source`), and the first of each in `weather` and `air_quality`
-  (null if none), as before Open-Meteo was a source (0.84.0).
+  with its `provider` and `source`), and NWS's in `weather` and AirNow's in `air_quality`
+  (null without one, even when Open-Meteo has an answer), as before Open-Meteo was a source
+  (0.84.0), so receivers that read those see the same fields as before.
 - `id` (also `Terminator-Delivery`) is the same on every retry of a delivery, so a receiver
   can ignore one it has already handled.
 - `created_at` is when that attempt was sent (new on each retry, like `t` below).
