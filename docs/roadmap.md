@@ -74,12 +74,25 @@ Server work that features on the app's roadmap wait for.
     archive going back decades; its terms for commercial use) or a national service per
     country.
 
-  Each would be a source of its own beside NWS, under the same three switches (configured,
-  not turned off by a superuser, the user's choice), with its settings in both env examples,
-  a fake client in the tests, metrics, and the privacy page naming it (it gets activities'
-  start locations). Which one answers for an activity (by country, or as a fallback when NWS
-  finds nothing) is a decision for then; reaching back past a week for older activities is
-  big automatic work (ask first, off by default, as for `AIRNOW_HISTORY`).
+  How a new source fits in is the same as for air quality (next).
+
+- [ ] **Other air quality providers**: AirNow covers only the US (and some border areas), so
+  activities elsewhere get no air quality. Candidates, compared the same way (and whether
+  they give an AQI on the same EPA scale, or one that would need its own colours and words):
+  - [Open-Meteo's air quality API](https://open-meteo.com/en/docs/air-quality-api) (no key,
+    worldwide model data from CAMS, hourly pollutants and AQIs; check how far back it goes).
+  - [OpenAQ](https://openaq.org/) (open data from monitoring stations worldwide, a free key;
+    check coverage and its terms).
+  - Commercial ones, such as Google's Air Quality API or IQAir (paid, with their own terms on
+    storing results); check whether WeatherKit includes air quality at all.
+
+  Each would be a source of its own beside NWS or AirNow, under the same three switches
+  (configured, not turned off by a superuser, the user's choice), with its settings in both env
+  examples, a fake client in the tests, metrics, and the privacy page naming it (it gets
+  activities' start locations). Which one answers for an activity (by country, or as a
+  fallback when NWS or AirNow finds nothing) is a decision for then; reaching back for older
+  activities is big automatic work (ask first, off by default, as for `AIRNOW_HISTORY`). One
+  provider might well do both (Open-Meteo has weather and air quality).
 
 ### Notifications
 
