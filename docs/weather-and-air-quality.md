@@ -27,8 +27,14 @@ AirNow needs a free API key. To turn air quality on:
 What it finds: AirNow's worst reading near the start (AirNow calls its data preliminary). For
 an activity that started in the last two hours that's the current hour's, from AirNow's 2026
 API (`/aq/observation/current/ziplatlong`, which replaced `/aq/observation/latLong/current/`;
-AirNow picks the closest reading per pollutant within 25 miles). Otherwise it's that day's,
-from `/aq/observation/latLong/historical/` (within 25 miles). AirNow's 2026 change didn't
-mention that endpoint; if it's been retired, those activities just get no air quality (a 404
-or 410 there counts as nothing found, not as an outage to retry). The key travels in the
-request URL, so request URLs are never logged and AirNow's errors never include them.
+AirNow picks the closest reading per pollutant within 25 miles). Otherwise it's that day's
+daily AQI, from the monitoring sites around the start (`/aq/dailydata/`): of the sites within
+25 miles, the nearest one's for each pollutant (ozone, PM2.5, PM10), and the worst of those,
+named after its site. That replaced `/aq/observation/latLong/historical/`, which AirNow
+retired on 30 September 2026; before 0.83.0, activities looked up more than two hours after
+they started got no air quality. If the daily endpoint goes away too (a 404 or 410), the
+lookups fail and are retried, where Admin › Jobs shows them, rather than storing "nothing
+nearby" for everyone. With `AIRNOW_HISTORY`, "Look up missing" reaches older activities too
+([Air quality for older activities](follow-ups.md#air-quality-for-older-activities)). The key
+travels in the request URL, so request URLs are never logged and AirNow's errors never
+include them.

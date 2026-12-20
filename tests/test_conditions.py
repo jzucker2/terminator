@@ -17,7 +17,7 @@ from sqlmodel import select
 
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.models import ActivityAirQuality, ActivityWeather, ServerSetting, User
+from app.models import ActivityAirQuality, ActivityWeather, ServerSetting, StravaActivity, User
 from app.services import airnow, conditions, nws, server_settings, strava
 from app.web import charts
 from app.worker import followups
@@ -78,6 +78,34 @@ def _aq(aqi: int, name: str = "Good", number: int = 1, pollutant: str = "O3") ->
     }
 
 
+CCNY = (40.8198, -73.9483)  # about 3 miles from WHERE
+
+
+def _daily(
+    aqi: int,
+    pollutant: str = "Ozone",
+    name: str = "Good",
+    number: int = 1,
+    site: tuple[float, float] = CCNY,
+    site_name: str = "CCNY",
+) -> dict[str, Any]:
+    """A past day's reading from /aq/dailydata/, one site's (as AirNow answered in 2026)."""
+    return {
+        "dateObserved": "2026-12-05",
+        "localTimeZone": "EST",
+        "siteID": "360610135",
+        "siteName": site_name,
+        "siteLat": site[0],
+        "siteLon": site[1],
+        "siteAgency": "New York State DEC",
+        "stateCode": "NY",
+        "parameterName": pollutant,
+        "aqi": aqi,
+        "categoryNumber": number,
+        "categoryName": name,
+    }
+
+
 class FakeSources:
     """Answers NWS and AirNow requests from canned data, and records them."""
 
@@ -95,7 +123,7 @@ class FakeSources:
             _aq_now(-1),
         ]
         self.air_status = 200
-        self.history: list[dict[str, Any]] = [_aq(44), _aq(61, "Moderate", 2, "PM2.5")]
+        self.history: list[dict[str, Any]] = [_daily(44), _daily(61, "PM25", "Moderate", 2)]
         self.history_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -125,7 +153,7 @@ class FakeSources:
             if not self.air_status:  # httpx puts the URL in some messages; ours would hold it
                 raise httpx.ConnectError(f"can't reach {request.url}", request=request)
             return httpx.Response(self.air_status, json=self.air)
-        if path == airnow.HISTORICAL_PATH:
+        if path == airnow.DAILY_PATH:
             return httpx.Response(self.history_status, json=self.history)
         return httpx.Response(404, json={})
 
@@ -303,19 +331,54 @@ def test_air_quality_earlier_is_that_days_reading(sources):
     with airnow.new_client() as client:
         found = airnow.air_quality_at(client, 40.7812, -73.9665, earlier, earlier.date(), NOW)
     assert (found.aqi, found.pollutant, found.hour_observed) == (61, "PM2.5", None)
-    assert (found.category_number, found.state_code) == (2, "NY")
+    assert (found.category, found.category_number, found.state_code) == ("Moderate", 2, "NY")
+    assert (found.reporting_area, found.local_time_zone) == ("CCNY", "EST")
     request = sources.requests[-1]
-    assert request.url.path == "/aq/observation/latLong/historical/"
-    assert request.url.params["date"] == "2026-12-05T00-0000"
-    assert request.url.params["distance"] == str(airnow.DISTANCE_MILES)
+    assert request.url.path == "/aq/dailydata/"
+    params = request.url.params
+    assert params["startDate"] == params["endDate"] == "2026-12-05"
+    assert (params["parameters"], params["datatype"]) == ("ozone,pm25,pm10", "A")
+    # A box about 25 miles each way: wider in longitude, as degrees of it are shorter there.
+    lat_span = float(params["maxlat"]) - float(params["minlat"])
+    lon_span = float(params["maxlon"]) - float(params["minlon"])
+    assert lat_span == pytest.approx(2 * 25 / 69, abs=0.001)
+    assert lon_span == pytest.approx(lat_span / 0.7579, abs=0.01)  # cos(40.78 degrees)
+    assert float(params["minlat"]) < 40.7812 < float(params["maxlat"])
+    assert float(params["minlon"]) < -73.9665 < float(params["maxlon"])
+
+
+def test_a_past_day_is_the_nearest_sites_worst_pollutant(sources):
+    near, other = (40.79, -73.97), (40.70, -73.80)  # under a mile, about 10 miles
+    corner = (40.7812 + 0.3, -73.9665 + 0.4)  # inside the box, but about 30 miles away
+    sources.history = [
+        _daily(150, "PM25", "Unhealthy", 4, site=other, site_name="Queens"),
+        _daily(35, "PM25", site=near, site_name="Central Park"),  # nearer: this PM2.5
+        _daily(55, "Ozone", "Moderate", 2, site=other, site_name="Queens"),
+        _daily(190, "Ozone", "Unhealthy", 4, site=corner, site_name="Too far"),
+        _daily(-999, "PM10", site=near, site_name="Central Park"),  # no reading
+        {**_daily(170, "PM10"), "siteLat": None},  # nowhere
+    ]
+    earlier = NOW - timedelta(days=200)
+    with airnow.new_client() as client:
+        found = airnow.air_quality_at(client, 40.7812, -73.9665, earlier, earlier.date(), NOW)
+    assert (found.aqi, found.pollutant, found.reporting_area) == (55, "O3", "Queens")
+    assert sorted(o["siteName"] for o in found.raw) == ["Central Park", "Queens"]
+
+    sources.history = [_daily(190, "Ozone", site=corner)]  # only too far away
+    with (
+        airnow.new_client() as client,
+        pytest.raises(airnow.AirQualityNotFoundError),
+    ):
+        airnow.air_quality_at(client, 40.7812, -73.9665, earlier, earlier.date(), NOW)
 
 
 @pytest.mark.parametrize("status", [404, 410])
-def test_a_retired_historical_endpoint_is_nothing_found(sources, status):
-    # Not an outage: retrying wouldn't help, so the job stores nothing and stops.
+def test_a_retired_daily_endpoint_is_an_error(sources, status):
+    # As the old historical endpoint was retired: storing "nothing nearby" for every activity
+    # would hide it, so it fails (and is retried) where Admin > Jobs shows it.
     sources.history_status = status
     earlier = NOW - timedelta(days=2)
-    with airnow.new_client() as client, pytest.raises(airnow.AirQualityNotFoundError):
+    with airnow.new_client() as client, pytest.raises(airnow.AirNowGoneError):
         airnow.air_quality_at(client, 40.7812, -73.9665, earlier, earlier.date(), NOW)
 
 
@@ -577,6 +640,31 @@ async def test_new_activities_from_a_sync_are_followed_up(client, sources, monke
     [weather] = _rows(ActivityWeather)
     [air] = _rows(ActivityAirQuality)
     assert weather.activity_id == air.activity_id
+
+
+async def test_a_syncs_history_gets_none_even_with_airnow_history(client, sources, monkeypatch):
+    """AIRNOW_HISTORY is for "Look up missing" only: a sync's older activities queue nothing."""
+    monkeypatch.setattr(get_settings(), "airnow_history", True)
+    await signup(client)
+    _opt_in()
+    old = NOW - timedelta(days=30)
+    fake = FakeStrava(
+        activities=[
+            make_activity(
+                8,
+                start_date=old.isoformat(),
+                start_date_local=old.replace(tzinfo=None).isoformat(),
+                start_latlng=[40.7812, -73.9665],
+            )
+        ]
+    )
+    monkeypatch.setattr(strava, "new_client", fake)
+    await link_strava(client)
+    r = await client.post("/integrations/strava/sync", data={"csrf": csrf(client)})
+    assert r.status_code == 303
+    assert len(_rows(StravaActivity)) == 1  # stored
+    assert _rows(ActivityAirQuality) == [] and _rows(ActivityWeather) == []
+    assert not any(p.startswith("/aq/") for p in sources.paths())
 
 
 # --- Settings ---------------------------------------------------------------------------

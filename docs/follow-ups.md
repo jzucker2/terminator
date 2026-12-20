@@ -51,6 +51,9 @@ Server settings, in `.env` (both examples, `.env.example` for development and
 | `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](weather-and-air-quality.md#weather-national-weather-service). |
 | `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](weather-and-air-quality.md#air-quality-epa-airnow). |
 | `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
+| `AIRNOW_HISTORY` | `false` | "Look up missing" also looks up air quality for activities up to `AIRNOW_HISTORY_DAYS` old. See [Air quality for older activities](#air-quality-for-older-activities). |
+| `AIRNOW_HISTORY_DAYS` | `365` (7 to 3650) | How far back `AIRNOW_HISTORY` reaches. |
+| `AIRNOW_HISTORY_PER_HOUR` | `200` (1 to 450) | At most this many older activities' air quality lookups are queued an hour (UTC), for everyone together. |
 | `STRAVA_DETAILS_PER_DAY` | `300` | At most this many background details jobs for older activities start in a UTC day (backfills, the API's `details-job`, retries). See [Full details](full-details.md). |
 | `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs wait for midnight UTC once Strava's own count of the day's reads is within this many of its limit. See [Full details](full-details.md). |
 | `STRAVA_DETAILS_TRICKLE_PERCENT` | `67` | The nightly trickle's share of each day's `STRAVA_DETAILS_PER_DAY`; the rest is kept for people's own backfills. |
@@ -103,10 +106,52 @@ location from the last `FOLLOWUP_MAX_AGE_DAYS` that have no weather or air quali
 follow-up their owner turned on, and queues the usual lookup jobs: same job ids (so an
 activity already queued isn't queued twice), the same one-at-a-time limits and retries, and
 the same three switches, checked again when each runs. Its result says how many activities
-and lookups: `{"activities": 4, "queued": 6}`. Older activities are out of reach: NWS keeps
-only about a week of observations. A lookup that found nothing (outside the US, no station
-nearby) stores nothing, so those activities count as missing and are looked up again each
-time, until they're older than `FOLLOWUP_MAX_AGE_DAYS`.
+and lookups, and how many older ones had to wait (below): `{"activities": 4, "queued": 6,
+"deferred": 0}`. Older activities' weather is out of reach: NWS keeps only about a week of
+observations. A lookup that found nothing (outside the US, no station nearby) stores nothing,
+so those activities count as missing and are looked up again each time, until they're older
+than `FOLLOWUP_MAX_AGE_DAYS` (or `AIRNOW_HISTORY_DAYS`, for air quality with history on).
+
+### Air quality for older activities
+
+AirNow keeps years of daily readings, so air quality can reach much further back than the
+weather. With `AIRNOW_HISTORY` on, "Look up missing" (yours, or Admin's for everyone) also
+looks up air quality for outdoor activities up to `AIRNOW_HISTORY_DAYS` old (a year by
+default), for users who turned air quality on. Nothing else changes: syncs still queue
+lookups only for activities from the last `FOLLOWUP_MAX_AGE_DAYS`, so linking Strava or a full
+sync never spends anything on a user's history by itself.
+
+It's **off by default** because of what it costs. Each older activity is one request to
+AirNow, on the server's one key (`AIRNOW_API_KEY`), which AirNow allows about 500 requests an
+hour; a user with a year of outdoor runs could spend a few hundred with one press. So at most
+`AIRNOW_HISTORY_PER_HOUR` (200) older lookups are queued an hour (UTC), for everyone together,
+newest activities first; the rest are left for a later press (the result's `deferred`, and
+`terminator_air_quality_history_lookups_total{result="deferred"}`). New activities' lookups
+don't count against it, and the jobs still run one at a time. Nothing new is sent: AirNow
+already gets an activity's start location when its owner turns air quality on.
+
+To turn it on, with Docker Compose, add to `.env` and recreate the API and worker:
+
+```sh
+AIRNOW_HISTORY=true
+# AIRNOW_HISTORY_DAYS=365
+# AIRNOW_HISTORY_PER_HOUR=200
+```
+
+```sh
+docker compose up -d
+```
+
+On Google Cloud ([Settings](deploy/google-cloud.md#settings)):
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 AIRNOW_HISTORY=true
+```
+
+Then each user presses **Settings › Weather and air quality › Look up missing weather and air
+quality** (or a superuser presses **Admin › Jobs › Look up missing for everyone**), again an
+hour later if some were deferred. Turning it off again stops lookups already queued for older
+activities (the jobs check when they run) and keeps what was found.
 
 ## Adding a follow-up
 

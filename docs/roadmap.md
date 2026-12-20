@@ -102,10 +102,6 @@ a change affects) is in [Testing](testing.md#considered-and-left-out).
 
 Loose ends of features that are done.
 
-- [ ] **AirNow's history for older activities**: AirNow's daily historical endpoint could
-  look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
-  a real key), which would need an age limit of its own (see
-  [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)).
 - [ ] **Laps and splits in tables of their own**: they're read from `raw` on the activity
   page (0.77.0); tables, like best efforts', would come once something queries them across
   activities (your fastest last mile, say). Segment efforts could follow the same way.
@@ -115,6 +111,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **AirNow's history for older activities** (0.83.0): past days' air quality comes from
+  AirNow's daily data by monitoring site (`/aq/dailydata/`), as the historical endpoint we used
+  was retired in September 2026 (activities looked up more than two hours after they started
+  got none). `AIRNOW_HISTORY` (off by default) lets "Look up missing" look up air quality up to
+  a year back, at most `AIRNOW_HISTORY_PER_HOUR` an hour
+  ([Air quality for older activities](follow-ups.md#air-quality-for-older-activities)).
 - [x] **Invites safe to send again** (0.82.0): `POST /admin/invites` takes a `client_id`, as
   the phone app's Settings › Invite someone (its 0.38.0) will send it; a retry within 10
   minutes gets the same invite and code back, and `409` after that, as for API keys

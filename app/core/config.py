@@ -132,6 +132,18 @@ class Settings(BaseSettings):
     # Only activities that started this recently get follow-ups (NWS keeps about a week of
     # observations); older ones, such as a full sync's history, are skipped.
     followup_max_age_days: int = Field(default=3, ge=1, le=6)
+    # "Look up missing" also looks up air quality for older activities, up to AIRNOW_HISTORY_DAYS
+    # back (AirNow keeps years of daily readings; weather stays within FOLLOWUP_MAX_AGE_DAYS,
+    # as NWS keeps about a week). Off by default: each older activity is one AirNow request on
+    # the server's one key, so a user with a year of runs could spend hundreds. Only "Look up
+    # missing" uses it (a user's own, or Admin's for everyone): a sync's history never does.
+    airnow_history: bool = False
+    # How far back AIRNOW_HISTORY reaches, in days (365: a year).
+    airnow_history_days: int = Field(default=365, ge=7, le=3650)
+    # At most this many older activities' lookups are queued each hour (UTC), for everyone
+    # together; the rest wait for "Look up missing" to be pressed again. AirNow allows about
+    # 500 requests an hour per key, and new activities' lookups need some of it.
+    airnow_history_per_hour: int = Field(default=200, ge=1, le=450)
     # Full details fetched in the background for older activities (backfills, the API's
     # details-job, retried details jobs), at most this many a day (UTC, like Strava's daily
     # limit of about 1,000 reads for the whole app), so syncs keep most of it. New activities'

@@ -90,6 +90,10 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
     - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`) and air
       quality (`kind="air_quality"`) lookups. `stored`, `none` (nothing found), `skipped` or
       `error`.
+    - `terminator_air_quality_history_lookups_total{result}`: older activities' air quality
+      lookups that "Look up missing" found while `AIRNOW_HISTORY` is on (since 0.83.0):
+      `queued`, or `deferred` (that hour's `AIRNOW_HISTORY_PER_HOUR` used up, left for a later
+      press). Deferred ones rising means people are waiting on the hourly number.
     - `terminator_webhook_deliveries_total{result}`: users' outbound webhook deliveries.
       `sent`, `failed` (the receiver answered with an error), `gone`, `inactive`, `off`,
       `paused` or `error`.

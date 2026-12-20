@@ -69,6 +69,13 @@ CONDITIONS_LOOKUPS = Counter(
     "retries count again",
     ("kind", "result"),
 )
+AIR_QUALITY_HISTORY = Counter(
+    "air_quality_history_lookups",
+    'Older activities\' air quality lookups (AIRNOW_HISTORY) that "Look up missing" found, by '
+    "result (queued, deferred: AIRNOW_HISTORY_PER_HOUR used up this hour, left for a later "
+    "press)",
+    ("result",),
+)
 WEBHOOK_DELIVERIES = Counter(
     "webhook_deliveries",
     "Users' outbound webhook delivery job runs, by result (failed: the receiver answered "
@@ -176,6 +183,7 @@ COUNTERS = (
     DETAILS_FETCHES,
     GEAR_FETCHES,
     CONDITIONS_LOOKUPS,
+    AIR_QUALITY_HISTORY,
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
     STRETCH_REMINDERS,
@@ -365,6 +373,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
     DETAILS_QUEUED.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     TRICKLE_STARTED.name: _worker([{}]),
+    AIR_QUALITY_HISTORY.name: _worker([{"result": "queued"}, {"result": "deferred"}]),
     STRAVA_SYNCS.name: _worker(
         [
             {"kind": k, "result": r}
