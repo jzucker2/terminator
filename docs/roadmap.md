@@ -115,6 +115,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Invites safe to send again** (0.82.0): `POST /admin/invites` takes a `client_id`, as
+  the phone app's Settings › Invite someone (its 0.38.0) will send it; a retry within 10
+  minutes gets the same invite and code back, and `409` after that, as for API keys
+  ([Sending an invite again safely](accounts.md#sending-an-invite-again-safely)).
 - [x] **Turning sign-ups on without a restart** (0.81.0): superusers pick open, by invite or
   closed on Admin › Sign-ups (or `PATCH /admin/signups`, `python -m app.cli signups`,
   `make signups`, `scripts/gcp/signups.sh`), which applies at once and wins over `SIGNUPS`

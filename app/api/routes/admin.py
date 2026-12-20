@@ -6,7 +6,7 @@ import structlog
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
-from app.api.deps import QueueDep, SessionDep, SuperUser
+from app.api.deps import QueueDep, RedisDep, SessionDep, SuperUser
 from app.core import auth_events
 from app.core.config import get_settings
 from app.models import User
@@ -95,14 +95,44 @@ async def logout_user(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/invites", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/invites",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"description": "Made before, with this `client_id`: that invite, with its code"},
+        409: {
+            "description": "Made with this `client_id` over 10 minutes ago: its code isn't "
+            "shown again"
+        },
+    },
+)
 async def create_invite(
-    body: InviteCreate, request: Request, session: SessionDep, admin: SuperUser
+    body: InviteCreate,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    redis: RedisDep,
+    admin: SuperUser,
 ) -> InviteCreated:
     """A one-time sign-up code (for sign-ups by invite). The response is the only time the
     code is shown, with `link`, the code as a link for the phone app (`terminator://signup`)
-    for this server's address as this request reached it."""
-    invite, code = await users.create_invite(session, admin, body.note, body.expires_in_days)
+    for this server's address as this request reached it.
+
+    With `client_id`, the client's own id for it, sending it again is safe: within 10 minutes
+    a retry gets the same invite and code back (`200`); later, `409`, since only the code's hash
+    is kept (withdraw it on Admin > Invites and make another)."""
+    try:
+        invite, code, new = await users.create_invite(
+            session, redis, admin, body.note, body.expires_in_days, body.client_id
+        )
+    except users.InviteShownAlready:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "An invite was made with this client_id over 10 minutes ago, and its code isn't "
+            "shown again: withdraw it and make another if you need the code.",
+        ) from None
+    if not new:
+        response.status_code = status.HTTP_200_OK
     link = app_links.signup_link(str(request.base_url), code)
     return InviteCreated.model_validate(invite, update={"code": code, "link": link})
 
