@@ -135,7 +135,11 @@ From bugs in the tests themselves:
   heartbeats) used to depend on how long a test took; they now run maintenance relative to the
   job's own expiry, with no sleeps and no small margins.
 - **Pin the day.** Tests about weeks and today failed on some days of the week; the app has one
-  clock (`app.core.time.now`), and tests set it with the `clock` fixture.
+  clock (`app.core.time.now`), and tests set it with the `clock` fixture. Code that reads
+  `datetime.now` itself escapes it: the made-up data (`services/seed.py`) did, so its count of
+  activities over 60 days changed with the date, and on 20 December 2026 came out at 71
+  against a bound of 70 (0.85.0). It reads the app's clock now, the test pins the day, and the
+  bound fits the plan (about seven a week).
 - **Make up secrets at run time.** Made-up tokens written out in tests set off the secret
   scanner; tests build them from parts instead.
 - **Inline jobs aren't scheduled jobs.** The test queue runs a job with a time (`at=`) at once;

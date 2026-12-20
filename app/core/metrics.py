@@ -74,6 +74,7 @@ LOGIN_RESULTS = ("success", "failure", "inactive", "rate_limited")
 SIGNUP_RESULTS = ("success", "rejected", "rate_limited")
 APPLE_HEALTH_RESULTS = apple_health_events.RESULTS
 BUG_REPORT_RESULTS = bug_report_events.RESULTS
+BUG_REPORT_SOURCES = bug_report_events.SOURCES
 CHANGES_RESULTS = changes_events.RESULTS
 # Requests that match no route (404s, scanners) are all labelled handler="none" by the
 # instrumentator; the raw path would make a new time series for every URL anyone tries.
@@ -237,13 +238,16 @@ class Metrics:
             namespace=NAMESPACE,
             registry=self.registry,
         )
-        # Recorded through app.core.bug_report_events: counts by result, never content.
+        # Recorded through app.core.bug_report_events: counts by source and result, never
+        # content.
         self.bug_reports = Counter(
             "bug_reports",
-            "Bug reports sent by the phone app, by result (stored: new, duplicate: sent again "
-            "with a client_id already stored, rate_limited: over a user's reports a day, full: "
-            "a user's most stored already)",
-            ["component", "result"],
+            "Bug reports sent by the phone app, by source (user: written by a person, "
+            "crash_report: sent by the app from a crash or hang iOS reported) and result "
+            "(stored: new, duplicate: sent again with a client_id already stored, rate_limited: "
+            "over a user's reports a day, full: a user's most stored already; each source has "
+            "its own limits)",
+            ["component", "source", "result"],
             namespace=NAMESPACE,
             registry=self.registry,
         )
@@ -372,8 +376,9 @@ class Metrics:
             self.logouts_everywhere.labels(API, by)
         for result in APPLE_HEALTH_RESULTS:
             self.apple_health_samples.labels(API, result)
-        for result in BUG_REPORT_RESULTS:
-            self.bug_reports.labels(API, result)
+        for source in BUG_REPORT_SOURCES:
+            for result in BUG_REPORT_RESULTS:
+                self.bug_reports.labels(API, source, result)
         for result in CHANGES_RESULTS:
             self.changes_requests.labels(API, result)
         # The Strava webhook's refusals too, so TerminatorStravaWebhookRefused sees the first.

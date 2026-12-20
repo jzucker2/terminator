@@ -2058,6 +2058,27 @@ async def test_a_bug_report_sent_again_is_stored_once(client, account):
     assert _decoded(r, BUG_REPORT_RECEIPT, 200)["id"] == first["id"]
 
 
+@pytest.mark.parametrize("source", [None, "crash_report"])
+async def test_a_crash_report_the_app_sends_by_itself(client, account, source):
+    """Its 0.39.0 sends iOS's crash reports (MetricKit) as bug reports, without `source`; once
+    the server has it (0.85.0), with `source: "crash_report"`, counted apart from a person's."""
+    headers = _bearer(await _log_in(client))
+    upload = {
+        "app_version": "0.38.1 (46)",  # the version it happened in
+        "client_id": "metrickit-" + "0123456789abcdef" * 2,  # a digest of the report
+        "report": "## Crash\n\nEXC_BAD_ACCESS (SIGSEGV)\n0 Terminator +0x1a2b3c\n",
+        "summary": "Sent by the app: the app crashed (EXC_BAD_ACCESS, SIGSEGV) on 2026-12-19, "
+        "in 0.38.1 (46).",
+    }
+    if source:
+        upload["source"] = source
+    r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
+    receipt = _decoded(r, BUG_REPORT_RECEIPT, 201)
+    assert receipt["source"] == (source or "user")
+    r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
+    assert _decoded(r, BUG_REPORT_RECEIPT, 200)["id"] == receipt["id"]
+
+
 # --- Samples, their dry runs, and sending again (its 0.8.0 and 0.14.0) -----------------------
 
 

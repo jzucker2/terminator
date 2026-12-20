@@ -372,13 +372,14 @@ tests:
   # A bug report stored: fires, until an hour has passed.
   - interval: 1m
     input_series:
-      - series: terminator_bug_reports_total{component="api",result="stored",job="terminator",instance="api:8847"}
+      - series: terminator_bug_reports_total{component="api",source="user",result="stored",job="terminator",instance="api:8847"}
         values: 0 0 1 1x70
     alert_rule_test:
       - eval_time: 5m
         alertname: TerminatorBugReportReceived
         exp_alerts:
           - exp_labels:
+              source: user
               result: stored
               component: api
               severity: info
@@ -394,15 +395,57 @@ tests:
   # Only retries and refusals: quiet.
   - interval: 1m
     input_series:
-      - series: terminator_bug_reports_total{component="api",result="stored",job="terminator",instance="api:8847"}
+      - series: terminator_bug_reports_total{component="api",source="user",result="stored",job="terminator",instance="api:8847"}
         values: 0x10
-      - series: terminator_bug_reports_total{component="api",result="duplicate",job="terminator",instance="api:8847"}
+      - series: terminator_bug_reports_total{component="api",source="user",result="duplicate",job="terminator",instance="api:8847"}
         values: 0 1 2 3x7
-      - series: terminator_bug_reports_total{component="api",result="rate_limited",job="terminator",instance="api:8847"}
+      - series: terminator_bug_reports_total{component="api",source="user",result="rate_limited",job="terminator",instance="api:8847"}
         values: 0 0 1 1x7
     alert_rule_test:
       - eval_time: 5m
         alertname: TerminatorBugReportReceived
+        exp_alerts: []
+
+  # A crash report stored: its own alert fires, and the bug report one stays quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_bug_reports_total{component="api",source="crash_report",result="stored",job="terminator",instance="api:8847"}
+        values: 0 0 1 1x70
+      - series: terminator_bug_reports_total{component="api",source="user",result="stored",job="terminator",instance="api:8847"}
+        values: 0x72
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TerminatorCrashReportReceived
+        exp_alerts:
+          - exp_labels:
+              source: crash_report
+              result: stored
+              component: api
+              severity: info
+              job: terminator
+              instance: "api:8847"
+            exp_annotations:
+              summary: The phone app sent a crash report
+              description: >-
+                The app crashed or hung on someone's phone, and iOS reported it. Read it on
+                Admin › Bug reports (marked Crash report), and delete it once it's dealt with.
+      - eval_time: 5m
+        alertname: TerminatorBugReportReceived
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: TerminatorCrashReportReceived
+        exp_alerts: []
+
+  # A person's report: the crash report alert stays quiet.
+  - interval: 1m
+    input_series:
+      - series: terminator_bug_reports_total{component="api",source="user",result="stored",job="terminator",instance="api:8847"}
+        values: 0 0 1 1x7
+      - series: terminator_bug_reports_total{component="api",source="crash_report",result="full",job="terminator",instance="api:8847"}
+        values: 0 1 2 3x7
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TerminatorCrashReportReceived
         exp_alerts: []
 
   # The webhook refused requests (a wrong token): fires, until an hour has passed.

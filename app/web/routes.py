@@ -3688,6 +3688,7 @@ async def admin_bug_reports(request: Request, session: SessionDep, user: WebSupe
         user,
         reports=await bug_reports.list_reports(session),
         max_stored=bug_reports.MAX_STORED,
+        crash_max_stored=bug_reports.CRASH_MAX_STORED,
     )
 
 

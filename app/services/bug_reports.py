@@ -23,6 +23,7 @@ from app.models.bug_report import (
     AdminBugReport,
     AdminBugReportDetail,
     BugReportCreate,
+    BugReportSource,
 )
 from app.services import rate_limit
 
@@ -32,7 +33,28 @@ log = structlog.get_logger(__name__)
 MAX_STORED = 20
 # Reports a user can send a day (a fixed window from the first).
 PER_DAY = 10
+# The same for the ones the app sends on its own (`crash_report`), counted apart: a crash loop
+# can't use up the room for the report the person then wants to write. Nothing is deleted to
+# make room; when full, more are refused (409) until a superuser deletes some.
+CRASH_MAX_STORED = 20
+CRASH_PER_DAY = 10
 DAY_S = 86400
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_stored: int
+    per_day: int
+    key: str  # in the daily count's Redis key
+    noun: str  # in refusals
+
+
+def limits(source: BugReportSource) -> Limits:
+    """A source's limits (read when used, so tests can change them)."""
+    if source == BugReportSource.crash_report:
+        return Limits(CRASH_MAX_STORED, CRASH_PER_DAY, "crash", "crash reports")
+    return Limits(MAX_STORED, PER_DAY, "user", "bug reports")
+
 
 # What must never be stored, even if the phone missed it: the server's API keys, login tokens
 # (JWTs), bearer headers and APNs device tokens (as the app's own `Redaction` does).
@@ -50,22 +72,28 @@ def redact(text: str) -> str:
     return text
 
 
-def daily_limit(user_id: uuid.UUID) -> rate_limit.Limit:
-    return rate_limit.Limit(f"bug-reports:user:{user_id}", PER_DAY, DAY_S)
+def daily_limit(
+    user_id: uuid.UUID, source: BugReportSource = BugReportSource.user
+) -> rate_limit.Limit:
+    of = limits(source)
+    return rate_limit.Limit(f"bug-reports:{of.key}:{user_id}", of.per_day, DAY_S)
 
 
 @dataclass
 class BugReportError(Exception):
-    """Refused: `rate` (over PER_DAY; try again in `wait` seconds) or `full` (MAX_STORED
-    stored)."""
+    """Refused: `rate` (over the source's reports a day; try again in `wait` seconds) or
+    `full` (the source's most stored)."""
 
     kind: str
     wait: int = 0
+    source: BugReportSource = BugReportSource.user
 
     def __str__(self) -> str:
+        of = limits(self.source)
         if self.kind == "rate":
-            return f"Too many bug reports today; try again in {max(1, self.wait // 3600)} hour(s)."
-        return f"You have {MAX_STORED} bug reports waiting to be read; try again later."
+            hours = max(1, self.wait // 3600)
+            return f"Too many {of.noun} today; try again in {hours} hour(s)."
+        return f"You have {of.max_stored} {of.noun} waiting to be read; try again later."
 
 
 async def _by_client_id(
@@ -82,7 +110,8 @@ async def create(
 ) -> tuple[BugReport, bool]:
     """Store a report: the row, and whether it's new. With a `client_id` the user has stored
     already (a retry whose answer was lost), that report comes back as it is and nothing is
-    stored or counted against the limits. Raises BugReportError.
+    stored or counted against the limits. Each source (a person's, the app's crash reports)
+    has its own limits (`limits`). Raises BugReportError.
 
     A user's reports are stored one at a time, under a lock on the user (held until the
     transaction ends): a retry sent while the first copy is still being stored waits for it and
@@ -104,20 +133,25 @@ async def _create_locked(
 ) -> tuple[BugReport, bool]:
     if found := await _by_client_id(session, user_id, new.client_id):
         return found, False
-    limits = [daily_limit(user_id)]
-    if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
+    source = new.source
+    daily = [daily_limit(user_id, source)]
+    if wait := await run_in_threadpool(rate_limit.hit, redis, daily):
         if found := await _by_client_id(session, user_id, new.client_id):
             return found, False
-        raise BugReportError("rate", wait)
+        raise BugReportError("rate", wait, source)
     count = (
-        await session.exec(select(func.count()).where(col(BugReport.user_id) == user_id))
+        await session.exec(
+            select(func.count()).where(
+                col(BugReport.user_id) == user_id, col(BugReport.source) == source.value
+            )
+        )
     ).one()
-    if count >= MAX_STORED:
-        await run_in_threadpool(rate_limit.refund, redis, limits)
+    if count >= limits(source).max_stored:
+        await run_in_threadpool(rate_limit.refund, redis, daily)
         # A copy sent at the same moment may be what's counted: a retry gets it back.
         if found := await _by_client_id(session, user_id, new.client_id):
             return found, False
-        raise BugReportError("full")
+        raise BugReportError("full", source=source)
     values = {
         "id": uuid.uuid4(),
         "user_id": user_id,
@@ -126,6 +160,7 @@ async def _create_locked(
         "report": redact(new.report),
         "app_version": (new.app_version or "").strip() or None,
         "client_id": new.client_id,
+        "source": source.value,
     }
     # Two copies of one request at once: the unique (user_id, client_id) lets one in, and the
     # other finds it.
@@ -138,13 +173,15 @@ async def _create_locked(
     inserted = (await session.exec(insert_row)).first()
     await session.commit()
     if inserted is None:
-        await run_in_threadpool(rate_limit.refund, redis, limits)
+        await run_in_threadpool(rate_limit.refund, redis, daily)
         found = await _by_client_id(session, user_id, new.client_id)
         assert found is not None  # only a client id can clash
         return found, False
     report = await session.get(BugReport, inserted[0])
     assert report is not None
-    log.info("bug_report.received", report_id=str(report.id), size=len(report.report))
+    log.info(
+        "bug_report.received", report_id=str(report.id), size=len(report.report), source=source
+    )
     return report, True
 
 
@@ -163,6 +200,7 @@ async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
             col(BugReport.summary),
             col(BugReport.app_version),
             col(BugReport.client_id),
+            col(BugReport.source),
             col(BugReport.user_id),
             col(User.email),
             func.length(col(BugReport.report)),
@@ -177,11 +215,12 @@ async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
             summary=summary,
             app_version=app_version,
             client_id=client_id,
+            source=source,
             user_id=user_id,
             email=email,
             size=size,
         )
-        for id_, created_at, summary, app_version, client_id, user_id, email, size in rows
+        for id_, created_at, summary, app_version, client_id, source, user_id, email, size in rows
     ]
 
 
@@ -211,5 +250,6 @@ async def delete(session: AsyncSession, report_id: uuid.UUID) -> bool:
 
 
 async def stored_count(session: AsyncSession) -> int:
-    """Reports stored, for /metrics (a small table: at most MAX_STORED a user)."""
+    """Reports stored, for /metrics (a small table: at most MAX_STORED and CRASH_MAX_STORED a
+    user)."""
     return (await session.exec(select(func.count()).select_from(BugReport))).one()

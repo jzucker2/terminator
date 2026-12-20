@@ -9,6 +9,7 @@
   <dl class="pairs">
     <dt>Sent</dt><dd>{{ report.created_at | local }}</dd>
     <dt>From</dt><dd>{{ report.email }}</dd>
+    <dt>Written by</dt><dd>{% if report.source == "crash_report" %}The app, from a crash report iOS made{% else %}The user{% endif %}</dd>
     <dt>App</dt><dd>{{ report.app_version or "–" }}</dd>
   </dl>
   <h3>What happened</h3>

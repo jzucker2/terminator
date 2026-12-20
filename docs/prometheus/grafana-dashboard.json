@@ -526,8 +526,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (result) (increase(terminator_bug_reports_total{job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{result}}",
+          "expr": "sum by (source, result) (increase(terminator_bug_reports_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{source}} {{result}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

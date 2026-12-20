@@ -4,6 +4,7 @@ Deleted with the account, or by a superuser; never sent on and never in metrics.
 
 import datetime as dt
 import uuid
+from enum import StrEnum
 
 from pydantic import field_validator
 from sqlalchemy import Column, DateTime, ForeignKey, Text, UniqueConstraint, func
@@ -20,6 +21,15 @@ APP_VERSION_MAX = 50
 CLIENT_ID_MAX = 100  # as for injuries
 
 
+class BugReportSource(StrEnum):
+    """Who wrote a report: a person (`user`), or the app on its own, from a crash or hang iOS
+    reported (`crash_report`, only when the user turned on "Send crash reports"). Each has its
+    own limits (services/bug_reports.py)."""
+
+    user = "user"
+    crash_report = "crash_report"
+
+
 class BugReport(UUIDPrimaryKey, table=True):
     __tablename__ = "bug_reports"
     # A report sent again with the same client id is the same one (a retry).
@@ -33,6 +43,7 @@ class BugReport(UUIDPrimaryKey, table=True):
     app_version: str | None = Field(default=None, max_length=APP_VERSION_MAX)
     # The id the app gave it (POST /bug-reports' `client_id`), so a retry finds it.
     client_id: str | None = Field(default=None, max_length=CLIENT_ID_MAX)
+    source: str = Field(default=BugReportSource.user.value, max_length=20)  # BugReportSource
     created_at: dt.datetime = Field(
         default_factory=utcnow,
         sa_type=DateTime(timezone=True),
@@ -49,6 +60,9 @@ class BugReportCreate(SQLModel):
     app_version: str | None = Field(default=None, max_length=APP_VERSION_MAX)  # "1.4.0 (12)"
     # Your own id for it, so it's safe to send again: a second send with it gets the first back.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
+    # Who wrote it: `user` (a person, the default) or `crash_report` (the app on its own, from a
+    # crash or hang iOS reported). Each has its own limits.
+    source: BugReportSource = BugReportSource.user
 
     @field_validator("report")
     @classmethod
@@ -67,6 +81,7 @@ class BugReportPublic(SQLModel):
     summary: str
     app_version: str | None
     client_id: str | None = None  # the client's id for it, if it sent one
+    source: BugReportSource = BugReportSource.user
 
 
 class AdminBugReport(BugReportPublic):
