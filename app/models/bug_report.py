@@ -3,6 +3,7 @@ report the app made (facts and logs, redacted on the phone), for superusers to r
 Deleted with the account, or by a superuser; never sent on and never in metrics."""
 
 import datetime as dt
+import re
 import uuid
 from enum import StrEnum
 
@@ -19,6 +20,10 @@ SUMMARY_MAX = 4000
 REPORT_MAX_BYTES = 400_000
 APP_VERSION_MAX = 50
 CLIENT_ID_MAX = 100  # as for injuries
+# A crash's signature (a digest of where it happened, from the app): short, and only characters
+# safe in a URL, since Admin links to its group by it.
+SIGNATURE_MAX = 100
+SIGNATURE_PATTERN = r"^[A-Za-z0-9._:-]+$"
 
 
 class BugReportSource(StrEnum):
@@ -44,6 +49,8 @@ class BugReport(UUIDPrimaryKey, table=True):
     # The id the app gave it (POST /bug-reports' `client_id`), so a retry finds it.
     client_id: str | None = Field(default=None, max_length=CLIENT_ID_MAX)
     source: str = Field(default=BugReportSource.user.value, max_length=20)  # BugReportSource
+    # Which crash it is (POST /bug-reports' `signature`), so Admin can show repeats as one.
+    signature: str | None = Field(default=None, max_length=SIGNATURE_MAX)
     created_at: dt.datetime = Field(
         default_factory=utcnow,
         sa_type=DateTime(timezone=True),
@@ -63,6 +70,17 @@ class BugReportCreate(SQLModel):
     # Who wrote it: `user` (a person, the default) or `crash_report` (the app on its own, from a
     # crash or hang iOS reported). Each has its own limits.
     source: BugReportSource = BugReportSource.user
+    # Which crash it is, for a crash report: a short digest of where it happened (the crashing
+    # thread's top frames), the same each time that crash happens, so Admin shows repeats as
+    # one with a count. Up to 100 letters, digits and `._:-`.
+    signature: str | None = Field(default=None, min_length=1, max_length=SIGNATURE_MAX)
+
+    @field_validator("signature")
+    @classmethod
+    def _url_safe(cls, signature: str | None) -> str | None:
+        if signature is not None and not re.fullmatch(SIGNATURE_PATTERN, signature):
+            raise ValueError("A signature is letters, digits and ._:- only.")
+        return signature
 
     @field_validator("report")
     @classmethod
@@ -82,6 +100,7 @@ class BugReportPublic(SQLModel):
     app_version: str | None
     client_id: str | None = None  # the client's id for it, if it sent one
     source: BugReportSource = BugReportSource.user
+    signature: str | None = None  # which crash it is, if the app said
 
 
 class AdminBugReport(BugReportPublic):
@@ -90,7 +109,13 @@ class AdminBugReport(BugReportPublic):
     user_id: uuid.UUID
     email: str
     size: int  # characters in the report
+    # Stored reports with the same signature, this one included (1 without a signature).
+    repeats: int = 1
 
 
 class AdminBugReportDetail(AdminBugReport):
     report: str
+
+
+class BugReportsDeleted(SQLModel):
+    deleted: int  # how many reports went

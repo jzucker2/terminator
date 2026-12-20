@@ -16,7 +16,7 @@ The page is written from what the app does, and shows only what applies to the s
   the same way), phone app devices, bug reports
   sent from the phone app, and crash reports the app sends by itself when the user turned on
   "Send crash reports" (iOS's report of a crash or hang: versions, the phone's model, where in
-  the app's code it happened; nothing personal), both kept for superusers until they delete one
+  the app's code it happened and a digest of that, to group the same crash; nothing personal), both kept for superusers until they delete one
   or the account goes ([Bug reports](bug-reports.md#crash-reports-from-the-app)), a record of what was deleted (activities, measurements, days
   of totals, check-ins: ids and when only, and an
   activity's start time, or its old one when its start time changes, kept 30 days for the

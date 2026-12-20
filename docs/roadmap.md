@@ -18,8 +18,8 @@ used fully ([The iOS app](ios-app.md)).
   app shows (Open-Meteo's CC BY 4.0, and CAMS for its air quality); AirNow's older days as a
   day's reading (`hour_observed` null, 0.83.0). The choices in Settings (`look_up_weather`,
   `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
-  (`POST /activities/conditions/lookup-missing`). Waits on the server saying which sources it
-  offers (below) to show only those checkboxes
+  (`POST /activities/conditions/lookup-missing`), showing only the choices the server offers
+  (`GET /client-config`'s `conditions`, 0.86.0)
   ([terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
@@ -29,15 +29,6 @@ used fully ([The iOS app](ios-app.md)).
 
 Server work that features on the app's roadmap wait for.
 
-- [ ] **Which weather and air quality sources the server offers**: the web app's Settings
-  shows a source's checkbox only when it's set up (NWS with `NWS_USER_AGENT`, AirNow with its
-  key, Open-Meteo with `OPEN_METEO`) and says when a superuser has turned one off, and how far
-  back "Look up missing" reaches for each (`AIRNOW_HISTORY_DAYS`, `OPEN_METEO_HISTORY_DAYS`).
-  The API doesn't say any of this yet, so the app can't do the same. Likely a `conditions`
-  section in `GET /client-config`, which the app already reads on each refresh: each source's
-  offered (set up and switched on) and days back, never a key; with the contract test and
-  [The server's feature switches](ios-app.md#the-servers-feature-switches) updated. For
-  [terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67).
 - [ ] **Universal links, to revisit**: the page's own address opening the app, without
   Safari asking, beside the `terminator://open` links (0.75.0), which stay as they are. Needs
   `/.well-known/apple-app-site-association` served here (settings for the app's team and bundle
@@ -54,10 +45,6 @@ Server work that features on the app's roadmap wait for.
   foreground time) goes only into bug reports today. Kept here, they'd be a `POST` of a day's
   figures per device and app version, exported on `/metrics` beside the server's own
   ([#120](https://github.com/jzucker2/terminator/issues/120)).
-- [ ] **Grouping the same crash** in Admin › Bug reports: the same crash on many days arrives as
-  many crash reports. With a short `signature` from the app (a digest of the crashing thread's
-  top frames), Admin could show them as one with a count. The app can send one once there's a
-  field for it ([#120](https://github.com/jzucker2/terminator/issues/120)).
 
 ### Apple Health
 
@@ -194,13 +181,25 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Which weather and air quality sources the server offers** (0.86.0): `GET /client-config`
+  has a `conditions` section, one entry per choice (`weather`, `air_quality`, `open_meteo`),
+  each `configured`, `enabled`, `on` and `days_back` (how far "Look up missing" reaches), so
+  the phone app shows only the choices the server offers, as the web app's Settings does
+  ([The server's feature switches](ios-app.md#the-servers-feature-switches)).
+- [x] **Grouping the same crash** (0.86.0): `POST /bug-reports` takes a crash's `signature` (a
+  digest of where it happened), and Admin › Bug reports shows the same crash once, its newest,
+  with how many times (from any user), and deletes them together
+  ([The same crash again](bug-reports.md#the-same-crash-again),
+  [#120](https://github.com/jzucker2/terminator/issues/120); the app's side:
+  [terminator-iOS#71](https://github.com/jzucker2/terminator-iOS/issues/71)).
 - [x] **Crash reports from the iOS app, told apart** (0.85.0): `POST /bug-reports` takes a
   `source`, `user` (the default) or `crash_report`, for the reports the app sends on its own
   with "Send crash reports" on (iOS's MetricKit). Shown as such on Admin and in
   `terminator_bug_reports_total{source}`, with limits of their own (10 a day, 20 stored), so a
   crash loop can't use up the room for a person's report, and their own alert,
   `TerminatorCrashReportReceived` ([Crash reports from the app](bug-reports.md#crash-reports-from-the-app),
-  [#120](https://github.com/jzucker2/terminator/issues/120)).
+  [#120](https://github.com/jzucker2/terminator/issues/120); the app's side:
+  [terminator-iOS#70](https://github.com/jzucker2/terminator-iOS/issues/70)).
 - [x] **Open-Meteo as a source of weather and air quality** (0.84.0): worldwide, from models,
   stored and shown beside NWS's and AirNow's (a row per activity and source, `provider`), for
   users who tick its own checkbox, on servers with `OPEN_METEO`; no key (its free API is for

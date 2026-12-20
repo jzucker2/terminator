@@ -6,7 +6,10 @@ answer is stored on its own (a row per activity and source, with its `provider`)
 beside the others, labelled; where a source has nothing (NWS and AirNow outside the US), only
 the others show. Users turn weather and air quality on in Settings, and Open-Meteo as well
 with a checkbox of its own, since it's one more service their start locations go to. How the
-lookups run, and looking up what's missing, is in [Follow-ups](follow-ups.md).
+lookups run, and looking up what's missing, is in [Follow-ups](follow-ups.md). Settings shows a
+source's choice only when the server has it set up; the phone app learns the same, and how far
+back each reaches, from `GET /client-config`'s `conditions`
+([The server's feature switches](ios-app.md#the-servers-feature-switches)).
 
 ## Weather (National Weather Service)
 

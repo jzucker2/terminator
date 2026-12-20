@@ -7,7 +7,7 @@ import uuid
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.server_setting import ClientConfig, ClientFeatures
-from app.services import server_settings
+from app.services import conditions, server_settings
 
 # Each feature (ClientFeatures' fields, as the app knows them) and its server setting.
 FEATURES: dict[str, str] = {
@@ -25,7 +25,11 @@ async def features(session: AsyncSession) -> ClientFeatures:
 
 async def config(session: AsyncSession, web_app: bool) -> ClientConfig:
     """`web_app`: whether this server has its web app (the app's `WEB_ENABLED`)."""
-    return ClientConfig(features=await features(session), web_app=web_app)
+    return ClientConfig(
+        features=await features(session),
+        web_app=web_app,
+        conditions=await conditions.offered(session),
+    )
 
 
 async def set_features(

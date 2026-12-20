@@ -17,5 +17,8 @@ async def get_client_config(
     (superusers change them on Admin), so a feature can be turned off without a release. A
     phone's own Developer settings can still override them. `web_app`: whether this server
     has its web app (`WEB_ENABLED`); without it, links to its pages ("Open on the server")
-    answer 404. More may be added: ignore what you don't know."""
+    answer 404. `conditions`: which weather and air quality sources it offers (`weather`:
+    NWS, `air_quality`: AirNow, `open_meteo`), each `configured`, `enabled` (not turned off by
+    a superuser) and `on` (both), with `days_back`, how far "Look up missing" reaches. More
+    may be added: ignore what you don't know."""
     return await client_config.config(session, request.app.state.web_app)

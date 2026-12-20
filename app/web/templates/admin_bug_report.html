@@ -11,6 +11,7 @@
     <dt>From</dt><dd>{{ report.email }}</dd>
     <dt>Written by</dt><dd>{% if report.source == "crash_report" %}The app, from a crash report iOS made{% else %}The user{% endif %}</dd>
     <dt>App</dt><dd>{{ report.app_version or "–" }}</dd>
+    {% if report.signature %}<dt>Crash</dt><dd><code>{{ report.signature }}</code>{% if report.repeats > 1 %} · <a href="/admin/bug-reports?signature={{ report.signature | urlencode }}">{{ report.repeats }} reports of it</a>{% endif %}</dd>{% endif %}
   </dl>
   <h3>What happened</h3>
   <p class="description">{{ report.summary or "(Not filled in.)" }}</p>

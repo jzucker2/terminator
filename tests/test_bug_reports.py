@@ -363,3 +363,95 @@ async def test_admin_pages_mark_crash_reports(client):
     assert '<span class="tag">Crash report</span> The Home tab is blank' in page
     detail = (await client.get(f"/admin/bug-reports/{report.id}")).text
     assert "The app, from a crash report iOS made" in detail
+
+
+# --- The same crash, grouped by its signature -------------------------------------------------
+
+SIG = "v1:4f2a9c0e1b7d3a85"
+
+
+async def test_a_signature_is_stored_and_checked(client, auth_headers):
+    r = await _send(client, auth_headers, source="crash_report", signature=SIG)
+    assert r.status_code == 201 and r.json()["signature"] == SIG
+    assert (await _send(client, auth_headers)).json()["signature"] is None
+    # Admin links to a crash's group by it, so only characters safe in a URL.
+    for bad in ("a b", "x/y?z", "", "s" * 101, "é"):
+        assert (await _send(client, auth_headers, signature=bad)).status_code == 422
+    assert [b.signature for b in _stored() if b.signature] == [SIG]
+
+
+async def test_admin_api_counts_and_deletes_the_same_crash(client, auth_headers, app):
+    for _ in range(2):
+        await _send(client, auth_headers, source="crash_report", signature=SIG)
+    await _send(client, auth_headers, source="crash_report", signature="v1:other")
+    await _send(client, auth_headers, summary="Mine")
+    # The same crash from someone else's phone is the same crash.
+    async with await other_client(app) as other:
+        theirs = await _other_headers(other)
+        await _send(other, theirs, source="crash_report", signature=SIG)
+    make_superuser()
+    listed = (await client.get(ADMIN, headers=auth_headers)).json()
+    assert sorted((r["signature"] or "", r["repeats"]) for r in listed) == [
+        ("", 1),
+        (SIG, 3),
+        (SIG, 3),
+        (SIG, 3),
+        ("v1:other", 1),
+    ]
+    only = (await client.get(ADMIN, headers=auth_headers, params={"signature": SIG})).json()
+    assert len(only) == 3 and {r["email"] for r in only} == {
+        "runner@example.com",
+        "other@example.com",
+    }
+    one = (await client.get(f"{ADMIN}/{only[0]['id']}", headers=auth_headers)).json()
+    assert one["repeats"] == 3
+    r = await client.get(ADMIN, headers=auth_headers, params={"signature": "x/y"})
+    assert r.status_code == 422
+    r = await client.delete(ADMIN, headers=auth_headers, params={"signature": SIG})
+    assert r.status_code == 200 and r.json() == {"deleted": 3}
+    assert sorted(b.signature or "" for b in _stored()) == ["", "v1:other"]
+    r = await client.delete(ADMIN, headers=auth_headers, params={"signature": SIG})
+    assert r.json() == {"deleted": 0}
+    assert (await client.delete(ADMIN, headers=auth_headers)).status_code == 422  # which crash?
+
+
+async def test_admin_api_group_delete_is_for_superusers(client, auth_headers):
+    await _send(client, auth_headers, source="crash_report", signature=SIG)
+    r = await client.delete(ADMIN, headers=auth_headers, params={"signature": SIG})
+    assert r.status_code == 403 and len(_stored()) == 1
+
+
+def _add_crash(signature: str, summary: str) -> BugReport:
+    report = _add_report(summary)
+    with sync_session() as s:
+        row = s.get(BugReport, report.id)
+        row.source, row.signature = "crash_report", signature
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        return row
+
+
+async def test_admin_pages_show_the_same_crash_once(client):
+    await signup(client)
+    make_superuser()
+    _add_crash(SIG, "Crashed on Monday")
+    newest = _add_crash(SIG, "Crashed on Tuesday")
+    _add_report("Steps are wrong")
+    page = (await client.get("/admin/bug-reports")).text
+    assert "Crashed on Tuesday" in page and "Crashed on Monday" not in page  # its newest, once
+    assert f'href="/admin/bug-reports?signature={SIG.replace(":", "%3A")}"' in page
+    assert ">2 times</a>" in page and "Steps are wrong" in page
+    group = (await client.get("/admin/bug-reports", params={"signature": SIG})).text
+    assert "The same crash, 2 times" in group
+    assert "Crashed on Monday" in group and "Crashed on Tuesday" in group
+    assert "Steps are wrong" not in group and ">2 times</a>" not in group
+    detail = (await client.get(f"/admin/bug-reports/{newest.id}")).text
+    assert SIG in detail and "2 reports of it" in detail
+    url = "/admin/bug-reports/delete-crash"
+    assert (await client.post(url, data={"signature": SIG})).status_code == 403  # no CSRF
+    r = await client.post(url, data={"csrf": csrf(client), "signature": SIG})
+    assert r.status_code == 303 and "msg=bug_reports_of_crash_deleted" in r.headers["location"]
+    assert [b.summary for b in _stored()] == ["Steps are wrong"]
+    r = await client.post(url, data={"csrf": csrf(client), "signature": "x/y"})
+    assert r.status_code == 422
