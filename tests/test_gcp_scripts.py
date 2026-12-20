@@ -1319,8 +1319,8 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))
     collect(lambda: _apns(cloud))
+    collect(lambda: cloud.run("apns.sh", "--check", "--sandbox"))  # needs the key: before --remove
     collect(lambda: cloud.run("apns.sh", "--remove"))
-    collect(lambda: cloud.run("apns.sh", "--check", "--sandbox"))
     collect(lambda: cloud.run("strava-webhook.sh"))
     collect(lambda: cloud.run("strava-webhook.sh", "--off"))
     collect(lambda: cloud.run("teardown.sh", "--confirm", "my-proj"))
