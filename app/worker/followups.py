@@ -152,7 +152,10 @@ def fetch_weather(activity_id: str) -> str:
 def fetch_air_quality(activity_id: str) -> str:
     def run() -> str:
         with sync_session() as session:
-            return conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+            result = conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+        if result == "skipped":  # AirNow wasn't asked: "Look up missing" may ask again
+            counter_redis().delete(history_tried_key(uuid.UUID(activity_id)))
+        return result
 
     return _counted("air_quality", run)
 
@@ -1168,8 +1171,9 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     AIRNOW_HISTORY_PER_HOUR an hour (UTC) across every run, claimed before queueing; the rest
     are `deferred`, for a later press. What it claimed but didn't queue (a lookup already
     pending) it gives back, even after an error. Each is queued once: one queued in the last
-    HISTORY_TRIED_TTL_S (30 days) and still missing is left out (`tried_before`); retrying its
-    failed job by hand (Admin > Jobs) still works."""
+    HISTORY_TRIED_TTL_S (30 days) and still missing is left out (`tried_before`), unless its
+    job skipped it without asking AirNow (fetch_air_quality removes the mark then); retrying
+    its failed job by hand (Admin > Jobs) still works."""
     with sync_session() as session:
         found = conditions.missing(session, uuid.UUID(user_id) if user_id else None)
     queue = get_queue()
@@ -1180,19 +1184,29 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     wanted = sum(m.older for m in found)
     per_hour = get_settings().airnow_history_per_hour
     claim = claim_history(redis, key, per_hour, wanted) if wanted else 0
-    queued = queued_older = deferred = 0
+    queued = queued_older = deferred = raced = 0
     try:
         for m in found:
             if m.older and queued_older >= claim:
                 deferred += 1  # the hour's number is used up
                 continue
-            n, _ = queue_lookups(
-                queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality
-            )
+            mark = history_tried_key(m.activity_id)
+            # Marked as asked before queueing, atomically, so an overlapping run (yours and
+            # Admin's for everyone) can't queue it again once this one's job has finished.
+            if m.older and not redis.set(mark, "1", nx=True, ex=HISTORY_TRIED_TTL_S):
+                raced += 1
+                continue
+            try:
+                n, _ = queue_lookups(
+                    queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality
+                )
+            except Exception:
+                if m.older:
+                    redis.delete(mark)  # not queued: not asked
+                raise
             queued += n
-            if m.older and n:
-                queued_older += 1
-                redis.set(history_tried_key(m.activity_id), "1", ex=HISTORY_TRIED_TTL_S)
+            # Not queued (n == 0): its job is still pending, and will ask.
+            queued_older += n if m.older else 0
     finally:
         if claim > queued_older:  # already pending, or an error: not spent
             redis.decrby(key, claim - queued_older)
@@ -1205,13 +1219,13 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
         jobs=queued,
         older=queued_older,
         deferred=deferred,
-        tried_before=len(tried),
+        tried_before=len(tried) + raced,
     )
     return {
-        "activities": len(found),
+        "activities": len(found) - raced,
         "queued": queued,
         "deferred": deferred,
-        "tried_before": len(tried),
+        "tried_before": len(tried) + raced,
     }
 
 

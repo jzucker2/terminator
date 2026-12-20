@@ -130,7 +130,9 @@ newest activities first; the rest are left for a later press (the result's `defe
 don't count against it, and the jobs still run one at a time. Each older activity is asked
 about once: one that found nothing (abroad, no monitor nearby) or failed stores nothing, so
 it's left out of presses for the next 30 days (`tried_before`) rather than taking the hour's
-number every time, ahead of older ones. A failed one can still be retried from Admin › Jobs. Nothing new is sent: AirNow
+number every time, ahead of older ones (two presses at once, yours and Admin's, ask about it
+once between them). One whose job didn't ask AirNow (turned off before it ran) isn't left
+out. A failed one can still be retried from Admin › Jobs. Nothing new is sent: AirNow
 already gets an activity's start location when its owner turns air quality on.
 
 To turn it on, with Docker Compose, add to `.env` and recreate the API and worker:

@@ -13,8 +13,8 @@ from rq.job import Job
 from app.core import counters
 from app.core.config import get_settings
 from app.models import ActivityAirQuality, ActivityWeather
+from app.services import conditions, strava
 from app.services import jobs as job_service
-from app.services import strava
 from app.worker import followups, jobs
 from app.worker import queue as queue_module
 from app.worker.queue import enqueue, enqueue_once, enqueue_unless_active, get_queue
@@ -266,6 +266,43 @@ async def test_an_older_one_that_found_nothing_isnt_asked_again(client, sources,
     assert _look_up(uid) == {"activities": 1, "queued": 1, "deferred": 0, "tried_before": 1}
 
 
+async def test_an_older_one_its_job_skipped_is_asked_again(client, sources, history, monkeypatch):
+    """A job that didn't ask AirNow (turned off between queueing and running) leaves no mark,
+    or the activity would be left out for 30 days with nothing to retry."""
+    history(5)
+    await signup(client)
+    _opt_in()
+    uid = _user_id()
+    older = _add(uid, 1, NOW - timedelta(days=30), **WHERE)
+    with monkeypatch.context() as m:
+        m.setattr(conditions, "fetch_air_quality", lambda session, activity_id: "skipped")
+        assert _look_up(uid) == {"activities": 1, "queued": 1, "deferred": 0, "tried_before": 0}
+    assert followups.counter_redis().get(followups.history_tried_key(older)) is None
+    assert _look_up(uid) == {"activities": 1, "queued": 1, "deferred": 0, "tried_before": 0}
+    assert [a.activity_id for a in _rows(ActivityAirQuality)] == [older]
+
+
+async def test_overlapping_runs_ask_about_an_older_one_once(client, sources, history, monkeypatch):
+    """Another run (Admin's for everyone, say) queued it after this one read the marks."""
+    history(5)
+    await signup(client)
+    _opt_in()
+    uid = _user_id()
+    older = _add(uid, 1, NOW - timedelta(days=30), **WHERE)
+    redis = followups.counter_redis()
+    real = followups._tried
+
+    def read_then_other_run(r, ids):
+        found = real(r, ids)
+        r.set(followups.history_tried_key(older), "1")  # the other run, just now
+        return found
+
+    monkeypatch.setattr(followups, "_tried", read_then_other_run)
+    assert _look_up(uid) == {"activities": 0, "queued": 0, "deferred": 0, "tried_before": 1}
+    assert "/aq/dailydata/" not in sources.paths()
+    assert int(redis.get(followups.history_key(NOW))) == 0  # its slot given back
+
+
 async def test_what_isnt_queued_is_given_back(client, sources, history, monkeypatch):
     history(5)
     await signup(client)
@@ -287,10 +324,12 @@ async def test_what_isnt_queued_is_given_back(client, sources, history, monkeypa
     def broken(*args, **kwargs):
         raise RuntimeError("Redis went away")
 
+    unlucky = _add(uid, 3, NOW - timedelta(days=40), **WHERE)
     monkeypatch.setattr(followups, "queue_lookups", broken)
     with pytest.raises(RuntimeError):
         _look_up(uid)
     assert int(redis.get(followups.history_key(NOW))) == 1  # an error spends none either
+    assert redis.get(followups.history_tried_key(unlucky)) is None  # nor marks it asked
     assert fresh is not None
 
 
