@@ -141,6 +141,11 @@ From bugs in the tests themselves:
 - **Inline jobs aren't scheduled jobs.** The test queue runs a job with a time (`at=`) at once;
   to check scheduling, use a real RQ queue and its `ScheduledJobRegistry`, as the stretch
   reminder's test does.
+- **A test nobody runs stops working unnoticed.** The check of every gcloud command and flag
+  against gcloud's help runs only with `GCLOUD_HELP_CHECK=1` and gcloud installed, so CI skips
+  it. From 0.45.0 to 0.81.0 it failed before checking anything: it removed the APNs key, then
+  ran `apns.sh --check`, which needs it. Run it whenever a Google Cloud script changes
+  (AGENTS.md), and when a scenario needs earlier state, put it before whatever undoes that.
 
 From the checks around the tests:
 

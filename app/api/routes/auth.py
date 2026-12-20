@@ -8,7 +8,6 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CREDENTIALS_ERROR, CurrentUser, RedisDep, SessionDep, client_ip
 from app.core import auth_events
-from app.core.config import get_settings
 from app.core.security import (
     InvalidTokenError,
     create_access_token,
@@ -42,19 +41,21 @@ def too_many(wait: int, what: str) -> HTTPException:
 
 
 @router.get("/signups")
-async def signups() -> Signups:
-    """Who may sign up here (SIGNUPS), for a sign-up screen to ask before showing itself: open
-    (anyone), invite (needs `invite_code`) or closed (nobody). No login needed: the web app's
-    sign-up page says as much to anyone."""
-    return Signups(signups=get_settings().signups)
+async def signups(session: SessionDep) -> Signups:
+    """Who may sign up here (Admin's choice, else SIGNUPS), for a sign-up screen to ask before
+    showing itself: open (anyone), invite (needs `invite_code`) or closed (nobody). No login
+    needed: the web app's sign-up page says as much to anyone."""
+    mode, _ = await users.signups(session)
+    return Signups(signups=mode)
 
 
 @router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)
 async def register(
     body: UserRegister, request: Request, session: SessionDep, redis: RedisDep
 ) -> User:
-    """Create an account, if SIGNUPS allows: open (anyone), invite (needs `invite_code`)
-    or closed (403). Limited per client IP (429)."""
+    """Create an account, if sign-ups allow (`GET /auth/signups`: Admin's choice, else
+    SIGNUPS): open (anyone), invite (needs `invite_code`) or closed (403). Limited per client
+    IP (429)."""
     limits = [rate_limit.signup_limit(client_ip(request))]
     if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.signup(request, "rate_limited")

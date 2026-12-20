@@ -84,8 +84,8 @@ app/
   services/breakdowns.py  An activity's laps and splits (from `raw`) and best efforts
                         (strava_best_efforts, stored with full details); records
   services/api_keys.py  API keys: create, list, revoke (shared by API, GUI, CLI), authenticate
-  services/users.py     Sign-up (SIGNUPS, invites), admin (list, deactivate), log out everywhere,
-                        deleting an account
+  services/users.py     Sign-up (Admin's choice, else SIGNUPS; invites), admin (list,
+                        deactivate), log out everywhere, deleting an account
   services/devices.py   Phone app devices: register at device login, push tokens, remove
   services/app_links.py  Links into the phone app: "Open in the app" (terminator://open) from the
                         web app's pages, and invite links (terminator://signup) on Admin
@@ -125,7 +125,7 @@ app/
   web/                  The GUI (mounted when WEB_ENABLED): routes.py, session.py (cookie login,
                         CSRF), charts.py (formatting, SVG bars and routes), templates/, static/
   cli.py                Admin commands: token, superuser, api-key(s), revoke-api-key,
-                        create-user, set-password, delete-user, seed (make targets)
+                        create-user, set-password, delete-user, seed, signups (make targets)
   envgen.py             Server settings with fresh secrets as JSON or .env lines (stdlib only)
   worker/               RQ queue, job functions, `python -m app.worker` entrypoint;
                         worker.py is our Worker (short heartbeat, maintenance every minute);
@@ -143,9 +143,9 @@ docs/deploy/            The deploy guide (index.md), compose.yaml + env.example 
                         keep both in step with Settings); reverse-proxy.md and proxy/: a
                         compose file each for Caddy, nginx + certbot, Nginx Proxy Manager
 docs/deploy/google-cloud.md  Hosting on Google Cloud (Cloud Run, Cloud SQL, Memorystore)
-scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, seed, settings,
-                        apns (settings.sh for the APNs key), strava-webhook, teardown (lib.sh
-                        shared)
+scripts/gcp/            Its scripts: setup, deploy, superuser, set-password, seed, signups,
+                        settings, apns (settings.sh for the APNs key), strava-webhook, teardown
+                        (lib.sh shared)
 docs/prometheus/        Suggested alerting rules (alerts.yml) and their promtool tests
                         (alerts.test.yml), a Grafana dashboard, and index.md with a metrics
                         sample

@@ -51,6 +51,11 @@ On Google Cloud, `scripts/gcp/superuser.sh` does that in a one-off job
 ([Hosting on Google Cloud](deploy/google-cloud.md)). Every command and option is in
 [Commands](reference/commands.md).
 
+To let other people sign up (or stop them), pick open, by invite or closed on **Admin ›
+Sign-ups**, or run `python -m app.cli signups open` (`make signups mode=open` in development,
+`scripts/gcp/signups.sh ... open` on Google Cloud): it applies at once, with no restart. See
+[Turning sign-ups on or off](accounts.md#turning-sign-ups-on-or-off).
+
 ### The server's settings
 
 Admin › Settings lists every [setting](reference/settings.md) with its value, its default, and

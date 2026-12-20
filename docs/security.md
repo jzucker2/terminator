@@ -6,7 +6,7 @@
 - Failed logins and sign-ups are rate limited (see [Accounts and sign-ups](accounts.md#accounts-and-sign-ups));
   behind a proxy, set `FORWARDED_ALLOW_IPS` so per-address limits see real addresses (see
   [Running behind a reverse proxy](deploy/reverse-proxy.md)). On a public
-  server, consider `SIGNUPS=invite` or `closed`.
+  server, keep sign-ups by invite or closed ([Turning sign-ups on or off](accounts.md#turning-sign-ups-on-or-off)).
 - Logging out ends the session in that browser. If a login may have leaked (a lost phone, a
   shared computer), use "Log out everywhere", or a superuser can do it for any account.
 - A QR code that logs the phone app in ([Logging in with a QR code](accounts.md#logging-in-with-a-qr-code))

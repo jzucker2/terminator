@@ -214,6 +214,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "steps_home_saved": ("ok", "Steps on Home saved."),
     "conditions_saved": ("ok", "Weather and air quality switches saved."),
     "webhooks_saved": ("ok", "Webhooks switch saved."),
+    "signups_saved": ("ok", "Sign-ups saved."),
     "push_saved": ("ok", "Push notifications switch saved."),
     "client_config_saved": (
         "ok",
@@ -569,7 +570,6 @@ def render(
             "project_name": settings.project_name,
             # A development server (ENVIRONMENT=development): base.html says so on every page.
             "development": settings.environment == "development",
-            "signups": settings.signups,
             "version": get_version(),
             **context,
         },
@@ -827,11 +827,19 @@ async def privacy_page(request: Request, user: OptionalUser) -> Response:
     )
 
 
+async def _signups(session: SessionDep) -> str:
+    mode, _ = await users.signups(session)
+    return mode
+
+
 @router.get("/login")
-async def login_page(request: Request, user: OptionalUser, next: str | None = None) -> Response:
+async def login_page(
+    request: Request, session: SessionDep, user: OptionalUser, next: str | None = None
+) -> Response:
     if user is not None:
         return redirect(safe_next(next))
-    return render(request, "login.html", None, next=safe_next(next))
+    signups = await _signups(session)
+    return render(request, "login.html", None, next=safe_next(next), signups=signups)
 
 
 @router.post("/login", dependencies=[CSRFChecked])
@@ -859,6 +867,7 @@ async def login(
             error=error,
             email=email,
             next=safe_next(next),
+            signups=await _signups(session),
         )
         if exc.headers and "Retry-After" in exc.headers:
             page.headers["Retry-After"] = exc.headers["Retry-After"]
@@ -869,10 +878,10 @@ async def login(
 
 
 @router.get("/register")
-async def register_page(request: Request, user: OptionalUser) -> Response:
+async def register_page(request: Request, session: SessionDep, user: OptionalUser) -> Response:
     if user is not None:
         return redirect("/")
-    return render(request, "register.html", None, signups=get_settings().signups)
+    return render(request, "register.html", None, signups=await _signups(session))
 
 
 @router.post("/register", dependencies=[CSRFChecked])
@@ -895,7 +904,7 @@ async def register(
             None,
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             errors=["Too many sign-ups from your address. Try again later."],
-            signups=get_settings().signups,
+            signups=await _signups(session),
         )
         page.headers["Retry-After"] = str(wait)
         return page
@@ -930,7 +939,7 @@ async def register(
             email=email,
             full_name=full_name,
             invite_code=invite_code,
-            signups=get_settings().signups,
+            signups=await _signups(session),
         )
     auth_events.signup(request, "success")
     log.info("web.registered", user_id=str(user.id))
@@ -3231,6 +3240,8 @@ async def _admin_page(
         status_code=status_code,
         users=await users.list_users(session),
         invites=await users.list_invites(session),
+        signups_state=await users.signups(session),
+        signups_setting=get_settings().signups,
         switches=await conditions.aswitches(session),
         webhooks_on=await webhooks.aenabled(session),
         push_on=await push.aswitch(session),
@@ -3286,6 +3297,22 @@ async def admin_user_action(
         )
     log.info("web.admin_user_updated", by=str(user.id), user_id=str(target.id), action=action)
     return redirect("/admin", "user_updated")
+
+
+@router.post("/admin/signups", dependencies=[CSRFChecked])
+async def admin_signups(
+    session: SessionDep, user: WebSuperuser, signups: Annotated[str, Form()]
+) -> Response:
+    """Choose who may sign up, or ("setting") go back to the SIGNUPS setting."""
+    if signups == "setting":
+        mode: users.SignupMode | None = None
+    elif signups in users.SIGNUP_MODES:
+        mode = signups
+    else:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown sign-up mode")
+    now, chosen = await users.set_signups(session, user.id, mode)
+    log.info("web.admin_signups", by=str(user.id), signups=now, chosen=chosen)
+    return redirect("/admin", "signups_saved", _anchor="signups")
 
 
 @router.post("/admin/conditions", dependencies=[CSRFChecked])

@@ -190,6 +190,10 @@ create-user: ## Add an account, prompting for its password (stack up): make crea
 	@test -n "$(email)" || (echo 'usage: make create-user email=me@example.com [name="Me"] [superuser=1]' && exit 1)
 	@$(COMPOSE) exec api python -m app.cli create-user "$(email)" $(if $(name),--name "$(name)") $(if $(superuser),--superuser)
 
+.PHONY: signups
+signups: ## Show who may sign up, or choose it, at once (stack up): make signups [mode=open|invite|closed|setting]
+	@$(COMPOSE) exec -T api python -m app.cli signups $(if $(mode),"$(mode)")
+
 .PHONY: set-password
 set-password: ## Give a user a new password, prompting for it, and end their logins (stack up): make set-password email=me@x.com
 	@test -n "$(email)" || (echo 'usage: make set-password email=me@example.com' && exit 1)

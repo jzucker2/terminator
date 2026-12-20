@@ -10,6 +10,7 @@ wrap them.
     python -m app.cli set-password EMAIL
     python -m app.cli delete-user EMAIL --yes
     python -m app.cli seed EMAIL [--days N] [--name NAME]
+    python -m app.cli signups [open|invite|closed|setting]
 
 `token` prints an access token for a user without their password. It signs the token with
 SECRET_KEY, which anyone who can run commands in the container already holds.
@@ -31,6 +32,9 @@ requires it when a user asks), as "Delete account" in Settings does. It needs --
 (`app.services.seed`), so a development server has something to show. It refuses on
 production and an email already registered, and reads the password like `create-user`.
 `delete-user` removes it again.
+
+`signups` says who may sign up, or chooses it as Admin's Sign-ups does: open, invite or
+closed, or `setting` to go back to the SIGNUPS setting. It applies at once, without a restart.
 
 `api-key` creates a key owned by EMAIL and prints only the key, so KEY=$(make api-key ...)
 works. It's never shown again. `api-keys` lists keys (without them); `revoke-api-key` stops
@@ -226,6 +230,25 @@ def seed_user(session: Session, email: str, password: str, name: str | None, day
     return f"created {user.email} with {seeded.summary()} (made up)"
 
 
+SIGNUP_CHOICES = (*users.SIGNUP_MODES, "setting")
+
+
+def signups(session: Session, choice: str | None) -> str:
+    """Who may sign up (`users.signups_sync`), after choosing it if `choice` is given."""
+    if choice is None:
+        mode, chosen = users.signups_sync(session)
+    else:
+        new: users.SignupMode | None = None
+        for candidate in users.SIGNUP_MODES:
+            if candidate == choice:
+                new = candidate
+        if new is None and choice != "setting":
+            raise CliError(f"unknown sign-up mode {choice!r}: one of {', '.join(SIGNUP_CHOICES)}")
+        mode, chosen = users.set_signups_sync(session, new)
+    where = "chosen on Admin or with this command" if chosen else "the SIGNUPS setting"
+    return f"sign-ups are {mode} ({where})"
+
+
 def apns_check(sandbox: bool) -> str:
     """Whether Apple takes the APNS_* settings, without a phone (`apns.check`)."""
     if not get_settings().push_configured:
@@ -316,6 +339,16 @@ def parser() -> argparse.ArgumentParser:
         help=f"How many days up to today (default {seed.DAYS}, at most {seed.MAX_DAYS})",
     )
     p_seed.add_argument("--name", help='Full name (default "Made-up Runner")')
+    p_signups = sub.add_parser(
+        "signups", help="Show who may sign up, or choose it (applies at once, no restart)"
+    )
+    p_signups.add_argument(
+        "mode",
+        nargs="?",
+        choices=SIGNUP_CHOICES,
+        help="open (anyone), invite (with a code from Admin), closed (nobody), or setting (back "
+        "to the SIGNUPS setting); left out, it only shows",
+    )
     p_apns = sub.add_parser(
         "apns-check", help="Check Apple takes the APNS_* settings (no phone needed)"
     )
@@ -356,6 +389,8 @@ def main(argv: list[str] | None = None) -> None:
                 if session.exec(select(User).where(User.email == args.email.lower())).first():
                     raise CliError(f"{args.email} is already registered")
                 output = seed_user(session, args.email, read_password(), args.name, args.days)
+            elif args.cmd == "signups":
+                output = signups(session, args.mode)
             elif args.cmd == "set-password":
                 output = set_password(session, args.email, read_password())
             else:

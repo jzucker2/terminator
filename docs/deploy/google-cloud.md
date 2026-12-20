@@ -141,6 +141,19 @@ A user who forgot their password gets a new one the same way, with `set-password
 scripts/gcp/set-password.sh --project my-project --region us-central1 --email ada@example.com
 ```
 
+To let anyone sign up rather than only the people you invite, pick **Open** on **Admin ›
+Sign-ups**, or from your computer:
+
+```sh
+scripts/gcp/signups.sh --project my-project --region us-central1 open     # or invite, closed
+scripts/gcp/signups.sh --project my-project --region us-central1 setting  # back to SIGNUPS
+scripts/gcp/signups.sh --project my-project --region us-central1          # only show it
+```
+
+It runs `python -m app.cli signups` in the same one-off job, so the answer is in the job's logs
+(Cloud Run › Jobs › `terminator-admin`). It applies at once, with no restart or deploy, and
+stays chosen through deploys ([Turning sign-ups on or off](../accounts.md#turning-sign-ups-on-or-off)).
+
 ## Upgrading
 
 Run `deploy.sh` with the new `--version`. If the migrations fail, nothing else changes: the
@@ -166,7 +179,7 @@ others, on the API and the worker together, with `settings.sh` (the settings are
 [reference](../reference/settings.md)):
 
 ```sh
-scripts/gcp/settings.sh --project my-project --region us-central1 SIGNUPS=closed LOG_LEVEL=debug
+scripts/gcp/settings.sh --project my-project --region us-central1 LOG_LEVEL=debug TIMEZONE=Europe/Paris
 scripts/gcp/settings.sh --project my-project --region us-central1 --remove LOG_LEVEL
 ```
 
@@ -497,7 +510,7 @@ the sandbox for each device, so development builds of the phone app register the
 `APNS_TOPIC` changes only if the development app has its own bundle ID.
 
 **Who can see it.** Sign-ups start invite-only (`SIGNUPS=invite`, set by the first deploy);
-`settings.sh --env-file scripts/gcp/dev.env SIGNUPS=closed` closes them.
+`signups.sh --env-file scripts/gcp/dev.env closed` closes them.
 
 **Cost.** As much as production (see [What it costs](#what-it-costs)), mostly Cloud SQL and
 Memorystore, which bill whether it's used or not. Between uses, `teardown.sh --keep-database`

@@ -5,7 +5,7 @@ switch is kept like any other data and every API and worker process sees it.
 """
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Column, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB
@@ -51,6 +51,21 @@ class DetailsTrickle(SQLModel):
 
     # Activities a night, everyone's together, users taking turns; 0 (the default) is off.
     per_night: int = Field(ge=0, le=1000)
+
+
+class SignupsState(SQLModel):
+    """Who may sign up, server-wide (GET/PATCH /admin/signups)."""
+
+    # What applies now: open (anyone), invite (with a code) or closed (nobody).
+    signups: Literal["open", "invite", "closed"]
+    # Where it comes from: a superuser's choice (admin), or the SIGNUPS setting (setting).
+    source: Literal["admin", "setting"]
+    setting: Literal["open", "invite", "closed"]  # SIGNUPS, what `null` goes back to
+
+
+class SignupsUpdate(SQLModel):
+    # A mode, or null to go back to the SIGNUPS setting.
+    signups: Literal["open", "invite", "closed"] | None
 
 
 class WebhooksSwitch(SQLModel):

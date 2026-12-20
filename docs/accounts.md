@@ -2,16 +2,53 @@
 
 ## Accounts and sign-ups
 
-**Who can sign up** is the `SIGNUPS` setting:
+**Who can sign up** is one of three modes, for the web app, the phone app and
+`POST /auth/register` alike:
 
-| `SIGNUPS` | Sign-up (GUI and `POST /auth/register`) |
+| Mode | Who can make an account |
 | --- | --- |
-| `open` (default) | Anyone who can reach the site |
+| `open` | Anyone who can reach the site |
 | `invite` | Only with a one-time invite code, made by a superuser on the Admin page or with `POST /admin/invites` (each with a link and QR code for the phone app: [Invite links](#signing-up-in-the-app)). Codes expire (7 days by default) and are stored only as hashes |
 | `closed` | No one. Superusers add accounts with `make create-user email=…` |
 
+The mode is a superuser's choice on **Admin › Sign-ups**, if one was made, else the `SIGNUPS`
+setting. `SIGNUPS` is `open` on a development server (`make up`), and `invite` on one set up
+from the [deploy guide](deploy/index.md) or [on Google Cloud](deploy/google-cloud.md): there,
+sign-ups are on, but only for people you invite.
+
 With `invite` or `closed`, make the first account on the server:
 `make create-user email=me@example.com superuser=1` (it asks for the password).
+
+### Turning sign-ups on or off
+
+Log in as a superuser and open **Admin › Sign-ups**. Pick **Open** to let anyone sign up, **By
+invite** for invite codes only, **Closed** to stop sign-ups, or **The server's SIGNUPS
+setting** to go back to it, then **Save**. It applies at once, on the web app and in the
+phone app, with no restart, and stays chosen through restarts and upgrades. While a mode is
+chosen there, changing `SIGNUPS` has no effect: pick the setting again first.
+
+There's no email check, so on a server anyone can reach, **Open** lets anyone in who finds it.
+To let in only people you know, keep **By invite** and send each one an invite from
+**Admin › Invites** (a code, a link, and a QR code for the phone app).
+
+The same choice, for a script or from the server:
+
+| Where | Show it | Choose it (`open`, `invite`, `closed`, or `setting` to go back to `SIGNUPS`) |
+| --- | --- | --- |
+| Development (`make up`) | `make signups` | `make signups mode=open` |
+| Docker Compose ([deploy guide](deploy/index.md)) | `docker compose exec api python -m app.cli signups` | `docker compose exec api python -m app.cli signups open` |
+| Google Cloud | `scripts/gcp/signups.sh --project my-project --region us-central1` | `scripts/gcp/signups.sh --project my-project --region us-central1 open` |
+| The API (a superuser's token) | `GET /admin/signups` | `PATCH /admin/signups` with `{"signups": "open"}` (`null` for the setting) |
+
+`GET /admin/signups` answers `{"signups": "open", "source": "admin", "setting": "invite"}`:
+the mode now, whether a superuser chose it (`admin`) or it's the setting (`setting`), and
+`SIGNUPS` itself. On Google Cloud, the script runs the command in the one-off admin job, so
+what it says is in the job's logs ([Hosting on Google Cloud](deploy/google-cloud.md#settings)).
+Who chose it, and when, is on **Admin › Settings** (the `signups` switch).
+
+Changing `SIGNUPS` itself still works (in `.env`, then `docker compose up -d`, or with
+`settings.sh` on Google Cloud), but needs a restart and counts only while no mode is chosen on
+Admin; it's the server's starting point.
 
 **Admin page (superusers).** Lists every account with its Strava link and activity count, and
 can deactivate or reactivate one, or end all of its logins. A deactivated user can't log in and
@@ -267,7 +304,7 @@ sign-up page, and opens invite links (`terminator://signup`) with the server and
 It's the app's contract with the server:
 
 1. **Ask whether the server takes sign-ups:** `GET /auth/signups` (no login) answers
-   `{"signups": "open"}`, `"invite"` or `"closed"`, the `SIGNUPS` setting. The web app's sign-up
+   `{"signups": "open"}`, `"invite"` or `"closed"` ([Turning sign-ups on or off](#turning-sign-ups-on-or-off)). The web app's sign-up
    page says as much to anyone. With `closed` the app doesn't offer sign-up; with `invite` it
    asks for an invite code.
 2. **Sign up:** `POST /auth/register` with `{"email", "password", "full_name", "invite_code"}`
@@ -284,7 +321,7 @@ It's the app's contract with the server:
 and gets `409`: the first one made the account. It then logs in with the same email and
 password, which finishes it (a `401` there means the email had an account already, someone
 else's). Two copies at once make one account: the second is `409` too. Nothing is sent by email:
-there's no email check, so on a server anyone can reach, `SIGNUPS=invite` keeps sign-ups to the
+there's no email check, so on a server anyone can reach, sign-ups by invite keep them to the
 people you invite.
 
 **Invite links.** A new invite on **Admin › Invites** shows its code, the code as a link for

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Sets or removes settings (environment variables) on the deployed API and worker together,
-# such as SIGNUPS, LOG_LEVEL or the weather and air quality settings. deploy.sh keeps them.
+# such as LOG_LEVEL, TIMEZONE or the weather and air quality settings. deploy.sh keeps them.
+# (Who may sign up is quicker with signups.sh, or Admin › Sign-ups: no restart.)
 #
-#   scripts/gcp/settings.sh --project my-project --region us-central1 SIGNUPS=closed
+#   scripts/gcp/settings.sh --project my-project --region us-central1 LOG_LEVEL=debug
 #   scripts/gcp/settings.sh --project my-project --region us-central1 --remove LOG_LEVEL
 #
 # A setting that's a secret (an API key) goes in Secret Manager instead, with --secret KEY: it

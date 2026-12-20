@@ -1,7 +1,7 @@
 # Web GUI
 
 The API container also serves a web GUI at `/` (turn it off with `WEB_ENABLED=false`; the API
-works either way). Who can sign up is up to `SIGNUPS` (see [Accounts and sign-ups](accounts.md#accounts-and-sign-ups)).
+works either way). Who can sign up is up to superusers, on Admin › Sign-ups (see [Turning sign-ups on or off](accounts.md#turning-sign-ups-on-or-off)).
 
 | Page | What's there |
 | --- | --- |

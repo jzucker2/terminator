@@ -1,5 +1,5 @@
-"""Accounts: sign-up (with SIGNUPS and invites), admin changes, "log out everywhere" and
-deleting an account.
+"""Accounts: sign-up (Admin's choice of who may, else SIGNUPS; invites), admin changes, "log
+out everywhere" and deleting an account.
 
 Shared by the API, the GUI and the CLI (the CLI wraps the async functions it needs).
 """
@@ -23,9 +23,52 @@ from app.core.security import hash_password
 from app.models import Device, Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
 from app.models.user import AdminUser, Preferences
-from app.services import locks, strava
+from app.services import locks, server_settings, strava
 
 INVITE_PREFIX = "inv"
+
+SignupMode = Literal["open", "invite", "closed"]
+SIGNUP_MODES: tuple[SignupMode, ...] = ("open", "invite", "closed")
+
+
+def _mode(stored: object) -> tuple[SignupMode, bool]:
+    """The sign-up mode, and whether a superuser chose it (else it's the SIGNUPS setting)."""
+    for mode in SIGNUP_MODES:
+        if stored == mode:
+            return mode, True
+    return get_settings().signups, False
+
+
+async def signups(session: AsyncSession) -> tuple[SignupMode, bool]:
+    """Who may sign up now: Admin's choice (the `signups` server setting) if one was made, else
+    SIGNUPS. Read on every request, so a change applies at once, without a restart."""
+    key = server_settings.SIGNUPS
+    return _mode((await server_settings.aread(session, key))[key])
+
+
+def signups_sync(session: Session) -> tuple[SignupMode, bool]:
+    key = server_settings.SIGNUPS
+    return _mode(server_settings.read(session, key)[key])
+
+
+async def set_signups(
+    session: AsyncSession, by: uuid.UUID, mode: SignupMode | None
+) -> tuple[SignupMode, bool]:
+    """Choose who may sign up, or (None) go back to the SIGNUPS setting."""
+    if mode is None:
+        await server_settings.clear(session, server_settings.SIGNUPS)
+    else:
+        await server_settings.write(session, by, {server_settings.SIGNUPS: mode})
+    return await signups(session)
+
+
+def set_signups_sync(session: Session, mode: SignupMode | None) -> tuple[SignupMode, bool]:
+    """`set_signups` for the command line."""
+    if mode is None:
+        server_settings.clear_sync(session, server_settings.SIGNUPS)
+    else:
+        server_settings.write_sync(session, None, {server_settings.SIGNUPS: mode})
+    return signups_sync(session)
 
 
 class SignupError(ValueError):
@@ -104,8 +147,8 @@ async def sign_up(
     full_name: str | None = None,
     invite_code: str | None = None,
 ) -> User:
-    """Self-service sign-up, as SIGNUPS allows."""
-    mode = get_settings().signups
+    """Self-service sign-up, as `signups` allows."""
+    mode, _ = await signups(session)
     if mode == "closed":
         raise SignupError("Sign-ups are closed. Ask an admin for an account.", "closed")
     if mode == "invite" and not (invite_code and invite_code.strip()):
