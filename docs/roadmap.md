@@ -60,6 +60,40 @@ Server work that features on the app's roadmap wait for.
   - New tables of our own (not Strava's), so syncs never touch them; anything attached to a
     Strava activity follows the rules for data derived from it (deleted on unlink).
 
+### Weather and air quality
+
+- [ ] **Other weather providers**: NWS covers only the US and keeps about a week of
+  observations, so activities abroad or older than that get no weather. Candidates, to compare
+  first (coverage outside the US, how far back, cost and limits, terms):
+  - **Apple's WeatherKit** (REST), perhaps through
+    [python-weatherkit](https://github.com/tjhorner/python-weatherkit) (MIT; check that it's
+    kept up, sync or async, and whether it can keep the key out of errors and logs). It needs
+    an Apple Developer key, signed like APNs' (a `.p8` and a JWT), a monthly call quota, and
+    Apple's attribution wherever the weather is shown. Check how far back it reaches.
+  - **Others**, such as [Open-Meteo](https://open-meteo.com/) (no key, worldwide, a historical
+    archive going back decades; its terms for commercial use) or a national service per
+    country.
+
+  How a new source fits in is the same as for air quality (next).
+
+- [ ] **Other air quality providers**: AirNow covers only the US (and some border areas), so
+  activities elsewhere get no air quality. Candidates, compared the same way (and whether
+  they give an AQI on the same EPA scale, or one that would need its own colours and words):
+  - [Open-Meteo's air quality API](https://open-meteo.com/en/docs/air-quality-api) (no key,
+    worldwide model data from CAMS, hourly pollutants and AQIs; check how far back it goes).
+  - [OpenAQ](https://openaq.org/) (open data from monitoring stations worldwide, a free key;
+    check coverage and its terms).
+  - Commercial ones, such as Google's Air Quality API or IQAir (paid, with their own terms on
+    storing results); check whether WeatherKit includes air quality at all.
+
+  Each would be a source of its own beside NWS or AirNow, under the same three switches
+  (configured, not turned off by a superuser, the user's choice), with its settings in both env
+  examples, a fake client in the tests, metrics, and the privacy page naming it (it gets
+  activities' start locations). Which one answers for an activity (by country, or as a
+  fallback when NWS or AirNow finds nothing) is a decision for then; reaching back for older
+  activities is big automatic work (ask first, off by default, as for `AIRNOW_HISTORY`). One
+  provider might well do both (Open-Meteo has weather and air quality).
+
 ### Notifications
 
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
@@ -102,10 +136,6 @@ a change affects) is in [Testing](testing.md#considered-and-left-out).
 
 Loose ends of features that are done.
 
-- [ ] **AirNow's history for older activities**: AirNow's daily historical endpoint could
-  look up air quality past `FOLLOWUP_MAX_AGE_DAYS` (if it survived the 2026 change; check with
-  a real key), which would need an age limit of its own (see
-  [Looking up missing](follow-ups.md#looking-up-missing-weather-and-air-quality)).
 - [ ] **Laps and splits in tables of their own**: they're read from `raw` on the activity
   page (0.77.0); tables, like best efforts', would come once something queries them across
   activities (your fastest last mile, say). Segment efforts could follow the same way.
@@ -115,6 +145,12 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **AirNow's history for older activities** (0.83.0): past days' air quality comes from
+  AirNow's daily data by monitoring site (`/aq/dailydata/`), as the historical endpoint we used
+  was retired in September 2026 (activities looked up more than two hours after they started
+  got none). `AIRNOW_HISTORY` (off by default) lets "Look up missing" look up air quality up to
+  a year back, at most `AIRNOW_HISTORY_PER_HOUR` an hour
+  ([Air quality for older activities](follow-ups.md#air-quality-for-older-activities)).
 - [x] **Invites safe to send again** (0.82.0): `POST /admin/invites` takes a `client_id`, as
   the phone app's Settings › Invite someone (its 0.38.0) will send it; a retry within 10
   minutes gets the same invite and code back, and `409` after that, as for API keys

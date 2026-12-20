@@ -152,7 +152,10 @@ def fetch_weather(activity_id: str) -> str:
 def fetch_air_quality(activity_id: str) -> str:
     def run() -> str:
         with sync_session() as session:
-            return conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+            result = conditions.fetch_air_quality(session, uuid.UUID(activity_id))
+        if result == "skipped":  # AirNow wasn't asked: "Look up missing" may ask again
+            counter_redis().delete(history_tried_key(uuid.UUID(activity_id)))
+        return result
 
     return _counted("air_quality", run)
 
@@ -1111,21 +1114,119 @@ def missing_key(user_id: uuid.UUID | str | None) -> str:
     return f"conditions:missing:{user_id or 'all'}"
 
 
+def history_key(now: datetime) -> str:
+    """How many older activities' air quality lookups (AIRNOW_HISTORY) this UTC hour has
+    claimed, over every "Look up missing"."""
+    return f"conditions:air-history:{now.astimezone(UTC):%Y-%m-%dT%H}"
+
+
+def claim_history(redis: Redis, key: str, per_hour: int, wanted: int) -> int:
+    """Claim up to `wanted` of what's left of the hour's AIRNOW_HISTORY_PER_HOUR, in one
+    transaction (as claim_trickle does). Returns the claim."""
+    for _ in range(10):
+        with redis.pipeline() as pipe:
+            try:
+                pipe.watch(key)  # type: ignore[no-untyped-call]
+                claim = min(wanted, max(0, per_hour - int(pipe.get(key) or 0)))
+                if claim == 0:
+                    pipe.unwatch()
+                    return 0
+                pipe.multi()
+                pipe.incrby(key, claim)
+                pipe.expire(key, 2 * 3600)
+                pipe.execute()
+                return claim
+            except WatchError:
+                continue  # another one claimed meanwhile: read again
+    return 0  # contended ten times over: left for the next press
+
+
+# An older activity's air quality (AIRNOW_HISTORY) is asked for once: one that found nothing
+# (abroad, no monitor nearby) or failed for good stores no row, so it would come first again at
+# every press, spending the hour's number on the same ones and keeping older ones waiting.
+HISTORY_TRIED_TTL_S = 30 * 86400
+
+
+def history_tried_key(activity_id: uuid.UUID) -> str:
+    return f"conditions:air-history-tried:{activity_id}"
+
+
+def _tried(redis: Redis, activity_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these older activities had their air quality queued in the last
+    HISTORY_TRIED_TTL_S (one Redis read per 500)."""
+    tried: set[uuid.UUID] = set()
+    for i in range(0, len(activity_ids), 500):
+        batch = activity_ids[i : i + 500]
+        values = redis.mget([history_tried_key(a) for a in batch])
+        tried.update(a for a, v in zip(batch, values, strict=True) if v is not None)
+    return tried
+
+
 def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     """Queue lookups for eligible activities with no weather or air quality yet (see
     conditions.missing), for one user or everyone. Reads our database only, never Strava; the
-    lookups themselves are the usual jobs, with their rate limits and retries."""
+    lookups themselves are the usual jobs, with their rate limits and retries.
+
+    Older activities' air quality (AIRNOW_HISTORY) is queued newest first, at most
+    AIRNOW_HISTORY_PER_HOUR an hour (UTC) across every run, claimed before queueing; the rest
+    are `deferred`, for a later press. What it claimed but didn't queue (a lookup already
+    pending) it gives back, even after an error. Each is queued once: one queued in the last
+    HISTORY_TRIED_TTL_S (30 days) and still missing is left out (`tried_before`), unless its
+    job skipped it without asking AirNow (fetch_air_quality removes the mark then); retrying
+    its failed job by hand (Admin > Jobs) still works."""
     with sync_session() as session:
         found = conditions.missing(session, uuid.UUID(user_id) if user_id else None)
     queue = get_queue()
-    queued = sum(
-        queue_lookups(
-            queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality
-        )[0]
-        for m in found
+    redis: Redis = queue.connection
+    tried = _tried(redis, [m.activity_id for m in found if m.older])
+    found = [m for m in found if m.activity_id not in tried]
+    key = history_key(server_time.now())
+    wanted = sum(m.older for m in found)
+    per_hour = get_settings().airnow_history_per_hour
+    claim = claim_history(redis, key, per_hour, wanted) if wanted else 0
+    queued = queued_older = deferred = raced = 0
+    try:
+        for m in found:
+            if m.older and queued_older >= claim:
+                deferred += 1  # the hour's number is used up
+                continue
+            mark = history_tried_key(m.activity_id)
+            # Marked as asked before queueing, atomically, so an overlapping run (yours and
+            # Admin's for everyone) can't queue it again once this one's job has finished.
+            if m.older and not redis.set(mark, "1", nx=True, ex=HISTORY_TRIED_TTL_S):
+                raced += 1
+                continue
+            try:
+                n, _ = queue_lookups(
+                    queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality
+                )
+            except Exception:
+                if m.older:
+                    redis.delete(mark)  # not queued: not asked
+                raise
+            queued += n
+            # Not queued (n == 0): its job is still pending, and will ask.
+            queued_older += n if m.older else 0
+    finally:
+        if claim > queued_older:  # already pending, or an error: not spent
+            redis.decrby(key, claim - queued_older)
+    counters.add(redis, counters.AIR_QUALITY_HISTORY, queued_older, result="queued")
+    counters.add(redis, counters.AIR_QUALITY_HISTORY, deferred, result="deferred")
+    log.info(
+        "conditions.missing_queued",
+        user_id=user_id,
+        activities=len(found),
+        jobs=queued,
+        older=queued_older,
+        deferred=deferred,
+        tried_before=len(tried) + raced,
     )
-    log.info("conditions.missing_queued", user_id=user_id, activities=len(found), jobs=queued)
-    return {"activities": len(found), "queued": queued}
+    return {
+        "activities": len(found) - raced,
+        "queued": queued,
+        "deferred": deferred,
+        "tried_before": len(tried) + raced,
+    }
 
 
 # --- A sync finishing, and check-in reminders --------------------------------------------

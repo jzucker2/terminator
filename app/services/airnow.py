@@ -10,15 +10,22 @@ messages hold the URL). Two kinds of observation by latitude and longitude:
   in 2026. It answers with new field names (`nowcastAQI`, `aqiCategoryName`, `hourObserved`
   as "15:00", `reportingAreaName`, ...) and has no `distance`: AirNow picks the closest
   reading per pollutant within its own 25-mile boundary.
-- A past day's (one daily AQI per pollutant), from `/aq/observation/latLong/historical/`. The
-  2026 change didn't mention it, so it's still called the old way; if it's gone (404 or 410),
-  that counts as nothing found rather than an outage to retry.
+- A past day's, from the daily observations by monitoring site in a bounding box
+  (`/aq/dailydata/`, new in 2026): one daily AQI per site and pollutant, each site with its
+  coordinates. Of the sites within DISTANCE_MILES of the start, the nearest one's for each
+  pollutant, as the current endpoint picks them. It replaced
+  `/aq/observation/latLong/historical/`, retired on 30 September 2026 (it answers 410 since);
+  EPA's suggested replacement, by state (`/aq/observation/historical/state/`), names
+  reporting areas without coordinates, so it can't place an activity. It goes back years
+  (2020 was there in December 2026), which "Look up missing" uses with AIRNOW_HISTORY.
 
-Both field spellings are understood (`_field`), so either endpoint switching shape doesn't
-break parsing. AirNow covers the US (and some border areas): an empty answer means there's
-nothing nearby. pyairnow (MIT, async) was the reference for the 2026 endpoint and fields.
+Both field spellings are understood (`_field`), so an endpoint switching shape doesn't break
+parsing. AirNow covers the US (and some border areas): an empty answer means there's nothing
+nearby. pyairnow (MIT, async) was the reference for the 2026 current endpoint and its fields;
+the R package airnow's migration (MIT) for the daily one's parameters.
 """
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -30,8 +37,12 @@ from app.core.config import get_settings
 BASE_URL = "https://www.airnowapi.org"
 TIMEOUT_S = 20.0
 CURRENT_PATH = "/aq/observation/current/ziplatlong"
-HISTORICAL_PATH = "/aq/observation/latLong/historical/"
-DISTANCE_MILES = 25  # historical only: how far from the start a reporting area may be
+DAILY_PATH = "/aq/dailydata/"
+DAILY_PARAMETERS = "ozone,pm25,pm10"  # required: without it the daily endpoint answers 400
+# A past day only: how far from the start a monitoring site may be (the current endpoint's own
+# boundary is 25 miles too).
+DISTANCE_MILES = 25
+MILES_PER_DEGREE = 69.0  # of latitude, near enough
 CURRENT_WITHIN = timedelta(hours=2)  # started this recently: the current hour's reading
 
 
@@ -45,7 +56,9 @@ class AirNowError(Exception):
 
 
 class AirNowGoneError(AirNowError):
-    """AirNow answered 404 or 410: the endpoint (or what was asked of it) isn't there."""
+    """AirNow answered 404 or 410: the endpoint (or what was asked of it) isn't there. Still an
+    error (retried, then failed where Admin > Jobs shows it): both endpoints are the 2026 API's,
+    so one going away is something to notice, not nothing found."""
 
 
 # The 2026 API names the category but doesn't number it; EPA's numbering, for the colours.
@@ -57,7 +70,8 @@ CATEGORY_NUMBERS = {
     "Very Unhealthy": 5,
     "Hazardous": 6,
 }
-POLLUTANTS = {"OZONE": "O3"}  # the 2026 API's spelling -> the one the old API used
+# The 2026 API's spellings -> the ones the old API used (and stored readings have).
+POLLUTANTS = {"OZONE": "O3", "PM25": "PM2.5"}
 
 
 @dataclass(frozen=True)
@@ -130,8 +144,14 @@ def _reading(observations: list[dict[str, Any]], hourly: bool) -> Reading:
     worst = max(found, key=lambda o: _aqi(o) or 0)
     old = worst.get("Category")
     old_category: dict[str, Any] = old if isinstance(old, dict) else {}
-    category = _field(worst, "aqiCategoryName") or old_category.get("Name") or "Unknown"
-    number = old_category.get("Number") or CATEGORY_NUMBERS.get(category, 0)
+    category = (
+        _field(worst, "aqiCategoryName", "categoryName") or old_category.get("Name") or "Unknown"
+    )
+    number = (
+        _field(worst, "categoryNumber")
+        or old_category.get("Number")
+        or CATEGORY_NUMBERS.get(category, 0)
+    )
     pollutant = str(_field(worst, "parameterName", "ParameterName") or "unknown")
     hour = _field(worst, "hourObserved", "HourObserved")
     return Reading(
@@ -144,10 +164,57 @@ def _reading(observations: list[dict[str, Any]], hourly: bool) -> Reading:
         category=category,
         category_number=int(number),
         pollutant=POLLUTANTS.get(pollutant.upper(), pollutant),
-        reporting_area=_field(worst, "reportingAreaName", "reportingArea", "ReportingArea"),
+        # A past day's comes from a monitoring site, named like a reporting area.
+        reporting_area=_field(
+            worst, "reportingAreaName", "reportingArea", "ReportingArea", "siteName"
+        ),
         state_code=_field(worst, "stateCode", "StateCode"),
         raw=found,
     )
+
+
+def _miles(lat: float, lon: float, observation: dict[str, Any]) -> float | None:
+    """How far a site is from (lat, lon), or None if it has no coordinates. Flat-earth, which
+    is close enough within DISTANCE_MILES."""
+    site_lat, site_lon = observation.get("siteLat"), observation.get("siteLon")
+    if not isinstance(site_lat, int | float) or not isinstance(site_lon, int | float):
+        return None
+    dlat = (site_lat - lat) * MILES_PER_DEGREE
+    dlon = (site_lon - lon) * MILES_PER_DEGREE * math.cos(math.radians(lat))
+    return math.hypot(dlat, dlon)
+
+
+def _nearest_by_pollutant(
+    observations: list[dict[str, Any]], lat: float, lon: float
+) -> list[dict[str, Any]]:
+    """For each pollutant, the nearest site's reading within DISTANCE_MILES (a box's corners are
+    further than its sides)."""
+    nearest: dict[str, tuple[float, dict[str, Any]]] = {}
+    for o in observations:
+        miles = _miles(lat, lon, o)
+        if miles is None or miles > DISTANCE_MILES or _aqi(o) is None:
+            continue
+        pollutant = str(_field(o, "parameterName", "ParameterName") or "unknown").upper()
+        if pollutant not in nearest or miles < nearest[pollutant][0]:
+            nearest[pollutant] = (miles, o)
+    return [o for _, o in nearest.values()]
+
+
+def _daily(client: httpx.Client, lat: float, lon: float, day: date) -> list[dict[str, Any]]:
+    """That day's daily readings near (lat, lon), the nearest site's for each pollutant."""
+    dlat = DISTANCE_MILES / MILES_PER_DEGREE
+    dlon = dlat / max(math.cos(math.radians(lat)), 0.01)
+    params = {
+        "startDate": day.isoformat(),
+        "endDate": day.isoformat(),
+        "minlat": f"{lat - dlat:.4f}",
+        "maxlat": f"{lat + dlat:.4f}",
+        "minlon": f"{lon - dlon:.4f}",
+        "maxlon": f"{lon + dlon:.4f}",
+        "parameters": DAILY_PARAMETERS,
+        "datatype": "A",  # AQI (not concentrations)
+    }
+    return _nearest_by_pollutant(_get(client, DAILY_PATH, params), lat, lon)
 
 
 def air_quality_at(
@@ -156,15 +223,10 @@ def air_quality_at(
     """The reading for an activity that started at `start` (on `local_day` where it was): the
     current hour's if it started within CURRENT_WITHIN of `now`, else that day's. Raises
     AirQualityNotFoundError when there's none, AirNowError when AirNow fails (worth retrying)."""
-    where = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}"}
     hourly = now - start <= CURRENT_WITHIN
     if hourly:
+        where = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}"}
         observations = _get(client, CURRENT_PATH, where)
     else:
-        day = f"{local_day.isoformat()}T00-0000"
-        params = {**where, "distance": DISTANCE_MILES, "date": day}
-        try:
-            observations = _get(client, HISTORICAL_PATH, params)
-        except AirNowGoneError as gone:
-            raise AirQualityNotFoundError(f"historical observations unavailable ({gone})") from None
+        observations = _daily(client, lat, lon, local_day)
     return _reading(observations, hourly)

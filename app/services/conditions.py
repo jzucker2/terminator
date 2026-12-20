@@ -10,7 +10,8 @@ of these hold:
   PATCH /admin/conditions);
 - the activity's owner turned it on (`look_up_weather`, `look_up_air_quality`; off by default);
 - the activity is outdoors: not on a trainer, with a start location, of an outdoor sport type,
-  and recent (FOLLOWUP_MAX_AGE_DAYS).
+  and recent (FOLLOWUP_MAX_AGE_DAYS; for air quality, AIRNOW_HISTORY_DAYS while AIRNOW_HISTORY
+  is on, which only "Look up missing" makes use of: new activities are recent anyway).
 
 Jobs check all of them again when they run, so turning a source off stops jobs already queued.
 """
@@ -117,22 +118,32 @@ async def set_switches(
     return await aswitches(session)
 
 
-def recent(activity: StravaActivity, now: datetime) -> bool:
-    """Whether an activity started recently enough for follow-ups (FOLLOWUP_MAX_AGE_DAYS), so
-    a full sync's history gets none."""
+def air_quality_days() -> int:
+    """How old an activity may be for an air quality lookup: AIRNOW_HISTORY_DAYS while
+    AIRNOW_HISTORY is on (AirNow keeps years of daily readings), else FOLLOWUP_MAX_AGE_DAYS
+    like weather (NWS keeps about a week)."""
+    settings = get_settings()
+    if settings.airnow_history:
+        return max(settings.airnow_history_days, settings.followup_max_age_days)
+    return settings.followup_max_age_days
+
+
+def recent(activity: StravaActivity, now: datetime, days: int | None = None) -> bool:
+    """Whether an activity started recently enough for follow-ups (within `days`, by default
+    FOLLOWUP_MAX_AGE_DAYS), so a full sync's history gets none."""
     if activity.start_date is None:
         return False
     age = now - activity.start_date
-    return timedelta(0) <= age <= timedelta(days=get_settings().followup_max_age_days)
+    return timedelta(0) <= age <= timedelta(days=days or get_settings().followup_max_age_days)
 
 
-def outdoors_and_recent(activity: StravaActivity, now: datetime) -> bool:
+def outdoors_and_recent(activity: StravaActivity, now: datetime, days: int | None = None) -> bool:
     """Whether an activity is one to look conditions up for (its owner's choice aside)."""
     if activity.trainer or activity.start_lat is None or activity.start_lng is None:
         return False
     if activity.sport_type not in OUTDOOR_SPORTS:
         return False
-    return recent(activity, now)
+    return recent(activity, now, days)
 
 
 @dataclass(frozen=True)
@@ -143,12 +154,14 @@ class _Start:
     local_day: date  # where it happened
 
 
-def _eligible(session: Session, activity_id: uuid.UUID, opted_in: str) -> _Start | None:
+def _eligible(
+    session: Session, activity_id: uuid.UUID, opted_in: str, days: int | None = None
+) -> _Start | None:
     """Where and when the activity started, if it still qualifies when the job runs (its
     owner may have turned the source off since it was queued). `opted_in` names the User
-    field for the source (look_up_weather or look_up_air_quality)."""
+    field for the source (look_up_weather or look_up_air_quality), `days` how old it may be."""
     activity = session.get(StravaActivity, activity_id)
-    if activity is None or not outdoors_and_recent(activity, server_time.now()):
+    if activity is None or not outdoors_and_recent(activity, server_time.now(), days):
         return None
     user = session.get(User, activity.user_id)
     if user is None or not getattr(user, opted_in):
@@ -189,7 +202,7 @@ def fetch_weather(session: Session, activity_id: uuid.UUID) -> str:
 
 def fetch_air_quality(session: Session, activity_id: uuid.UUID) -> str:
     """Look up and store the air quality at an activity's start; like fetch_weather."""
-    start = _eligible(session, activity_id, "look_up_air_quality")
+    start = _eligible(session, activity_id, "look_up_air_quality", air_quality_days())
     if start is None or not switches(session).air_quality.on:
         return "skipped"
     with airnow.new_client() as client:
@@ -211,18 +224,23 @@ class Missing:
     user_id: uuid.UUID
     weather: bool  # needs a weather lookup
     air_quality: bool  # needs an air quality lookup
+    # The air quality lookup is for an activity older than FOLLOWUP_MAX_AGE_DAYS (AIRNOW_HISTORY):
+    # it counts against AIRNOW_HISTORY_PER_HOUR.
+    older: bool = False
 
 
 def missing(session: Session, user_id: uuid.UUID | None = None) -> list[Missing]:
     """Eligible activities with no weather or air quality stored yet, for one user or (None)
-    everyone: outdoors and recent, owned by someone who turned that source on, while it's on
-    for the server. Read from our database only (no Strava calls): what "Look up missing"
-    queues lookups for."""
+    everyone, newest first: outdoors and recent (for air quality, within air_quality_days),
+    owned by someone who turned that source on, while it's on for the server. Read from our
+    database only (no Strava calls): what "Look up missing" queues lookups for."""
     on = switches(session)
     if not (on.weather.on or on.air_quality.on):
         return []
     now = server_time.now()
-    oldest = now - timedelta(days=get_settings().followup_max_age_days)
+    weather_days = get_settings().followup_max_age_days
+    air_days = air_quality_days() if on.air_quality.on else weather_days
+    oldest = now - timedelta(days=max(weather_days, air_days))
     query = (
         select(StravaActivity, User, ActivityWeather.id, ActivityAirQuality.id)
         .join(User, col(User.id) == col(StravaActivity.user_id))
@@ -243,12 +261,19 @@ def missing(session: Session, user_id: uuid.UUID | None = None) -> list[Missing]
         query = query.where(col(StravaActivity.user_id) == user_id)
     found = []
     for activity, user, weather_id, air_id in session.exec(query):
-        if not outdoors_and_recent(activity, now):  # trainer, the future: the same rules
-            continue
-        weather = on.weather.on and user.look_up_weather and weather_id is None
-        air = on.air_quality.on and user.look_up_air_quality and air_id is None
+        # Trainer, the future: the same rules as the jobs'.
+        recent_enough = outdoors_and_recent(activity, now, weather_days)
+        weather = recent_enough and on.weather.on and user.look_up_weather and weather_id is None
+        air = (
+            outdoors_and_recent(activity, now, air_days)
+            and on.air_quality.on
+            and user.look_up_air_quality
+            and air_id is None
+        )
         if weather or air:
-            found.append(Missing(activity.id, user.id, weather, air))
+            found.append(
+                Missing(activity.id, user.id, weather, air, older=air and not recent_enough)
+            )
     return found
 
 

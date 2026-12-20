@@ -207,6 +207,14 @@ scripts/gcp/settings.sh --project my-project --region us-central1 \
   'NWS_USER_AGENT=(terminator, you@example.com)' --secret AIRNOW_API_KEY
 ```
 
+And to let "Look up missing" find air quality for activities up to a year old (off by default:
+it spends the AirNow key's hourly requests, at most 200 an hour;
+[Air quality for older activities](../follow-ups.md#air-quality-for-older-activities)):
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 AIRNOW_HISTORY=true
+```
+
 ### Push notifications
 
 Notifications to the [phone app](../ios-app.md) need a key from Apple (how to make one:

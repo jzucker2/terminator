@@ -32,7 +32,7 @@
   {% if (switches.weather.on and user.look_up_weather) or (switches.air_quality.on and user.look_up_air_quality) %}
   <form method="post" action="/settings/conditions/missing" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <p class="hint muted">Recent activities without them (synced before you turned a source on, or a lookup that failed) can be looked up now, from what's already stored: no Strava calls.</p>
+    <p class="hint muted">Recent activities without them (synced before you turned a source on, or a lookup that failed) can be looked up now, from what's already stored: no Strava calls.{% if air_quality_history_days and user.look_up_air_quality %} Air quality reaches back {{ air_quality_history_days }} days; a long history is looked up a few hundred activities an hour, newest first, so press again later if some are left.{% endif %}</p>
     <button type="submit" class="secondary-btn">Look up missing weather and air quality</button>
   </form>
   {% endif %}
