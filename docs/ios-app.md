@@ -1,14 +1,15 @@
 # The iOS app
 
-This server is built to work with an iPhone and iPad app,
-[terminator-iOS](https://github.com/jzucker2/terminator-iOS). The app logs in as a
+This server is built to work with an iPhone and iPad app, terminator-iOS
+([its docs](https://jzucker2.github.io/terminator-iOS/), [its code](https://github.com/jzucker2/terminator-iOS)). The app logs in as a
 [device](accounts.md#phone-app-devices), shows your activities and Apple Health data (and keeps
 them for offline use), renames and edits activities, keeps your gear's settings and your
 injuries and check-ins (queued offline, since its 0.7.0), sends Apple Health measurements and daily
 totals in the background, and gets the server's [push notifications](push-notifications.md) for
 new activities, with their actions (shoes, presets, a name), and (since its 0.23.0) for a sync
-finishing and injury check-in reminders. Its README says how to build it and point it at a server, a local one included
-(`make up`, then log in to `http://localhost:8847`).
+finishing and injury check-in reminders. Its docs' [Getting started](https://jzucker2.github.io/terminator-iOS/getting-started.html) says how to build
+it, run it on a phone and point it at a server, a local one included (`make up`, then log in to
+`http://localhost:8847`).
 
 The app uses only the public API ([API](api.md)); there are no app-only endpoints. This page
 lists what it uses, so a change to any of them can be checked against the app.
@@ -46,8 +47,8 @@ it registers the [two notifications that aren't about an
 activity](push-notifications.md#a-sync-finishing-and-check-in-reminders), neither with actions:
 a sync finishing (`terminator.sync.done`; a tap opens Activities) and the check-in reminder
 (`terminator.injury.check_in`; a tap opens the injury in `injury_ids`, or Profile's list of
-injuries when it names several). Each release needs a server at least as new as its README's
-"Which server each release needs" says: its 0.18.0 needs 0.65.0 (changing the password), its
+injuries when it names several). Each release needs a server at least as new as its docs'
+["Which server each release needs"](https://jzucker2.github.io/terminator-iOS/getting-started.html#which-server-each-release-needs) says: its 0.18.0 needs 0.65.0 (changing the password), its
 0.19.0 to 0.22.0 need 0.66.0 (check-ins from `/changes`), its 0.23.0 0.68.0 (the two
 notifications, and an activity's full details), its 0.24.0 to 0.26.0 0.69.0 (the time zone),
 its 0.27.0 and 0.28.0 0.71.0 (measurement goals, `is_superuser`), and its 0.29.0 and later

@@ -45,10 +45,12 @@ html_favicon = "_static/favicon.svg"
 html_extra_path = ["_extra"]  # openapi.json, written by _ext/generate.py
 
 # `make docs-linkcheck`: links to this repo's files are checked by a test instead (they may
-# not be on master yet), and localhost ones only work on a running server.
+# not be on master yet), and localhost ones only work on a running server. Each pattern is
+# matched from the start of a link, so the first two end at `$`: unanchored, they'd match the
+# iOS app's repo and site too (`terminator-iOS`), which are checked.
 linkcheck_ignore = [
-    r"https://github\.com/jzucker2/terminator(/.*)?",
-    r"https://jzucker2\.github\.io/terminator(/.*)?",
+    r"https://github\.com/jzucker2/terminator(/.*)?$",
+    r"https://jzucker2\.github\.io/terminator(/.*)?$",
     r"https?://localhost.*",
 ]
 linkcheck_anchors = False
