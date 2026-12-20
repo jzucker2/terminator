@@ -106,8 +106,8 @@ location from the last `FOLLOWUP_MAX_AGE_DAYS` that have no weather or air quali
 follow-up their owner turned on, and queues the usual lookup jobs: same job ids (so an
 activity already queued isn't queued twice), the same one-at-a-time limits and retries, and
 the same three switches, checked again when each runs. Its result says how many activities
-and lookups, and how many older ones had to wait (below): `{"activities": 4, "queued": 6,
-"deferred": 0}`. Older activities' weather is out of reach: NWS keeps only about a week of
+and lookups, and how many older ones had to wait or were left out (below): `{"activities": 4,
+"queued": 6, "deferred": 0, "tried_before": 0}`. Older activities' weather is out of reach: NWS keeps only about a week of
 observations. A lookup that found nothing (outside the US, no station nearby) stores nothing,
 so those activities count as missing and are looked up again each time, until they're older
 than `FOLLOWUP_MAX_AGE_DAYS` (or `AIRNOW_HISTORY_DAYS`, for air quality with history on).
@@ -127,7 +127,10 @@ hour; a user with a year of outdoor runs could spend a few hundred with one pres
 `AIRNOW_HISTORY_PER_HOUR` (200) older lookups are queued an hour (UTC), for everyone together,
 newest activities first; the rest are left for a later press (the result's `deferred`, and
 `terminator_air_quality_history_lookups_total{result="deferred"}`). New activities' lookups
-don't count against it, and the jobs still run one at a time. Nothing new is sent: AirNow
+don't count against it, and the jobs still run one at a time. Each older activity is asked
+about once: one that found nothing (abroad, no monitor nearby) or failed stores nothing, so
+it's left out of presses for the next 30 days (`tried_before`) rather than taking the hour's
+number every time, ahead of older ones. A failed one can still be retried from Admin › Jobs. Nothing new is sent: AirNow
 already gets an activity's start location when its owner turns air quality on.
 
 To turn it on, with Docker Compose, add to `.env` and recreate the API and worker:

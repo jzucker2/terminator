@@ -2579,6 +2579,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         },
         "switches": switches,
         "followup_max_age_days": settings.followup_max_age_days,
+        # AIRNOW_HISTORY: "Look up missing" reaches this far back for air quality (None: off).
+        "air_quality_history_days": conditions.air_quality_days()
+        if settings.airnow_history and switches.air_quality.on
+        else None,
         "linked": account is not None,
         # Picking a run's shoes changes it on Strava: without write access none are offered.
         "strava_can_write": account is not None and strava.can_write(account),

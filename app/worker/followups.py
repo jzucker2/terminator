@@ -1138,6 +1138,27 @@ def claim_history(redis: Redis, key: str, per_hour: int, wanted: int) -> int:
     return 0  # contended ten times over: left for the next press
 
 
+# An older activity's air quality (AIRNOW_HISTORY) is asked for once: one that found nothing
+# (abroad, no monitor nearby) or failed for good stores no row, so it would come first again at
+# every press, spending the hour's number on the same ones and keeping older ones waiting.
+HISTORY_TRIED_TTL_S = 30 * 86400
+
+
+def history_tried_key(activity_id: uuid.UUID) -> str:
+    return f"conditions:air-history-tried:{activity_id}"
+
+
+def _tried(redis: Redis, activity_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these older activities had their air quality queued in the last
+    HISTORY_TRIED_TTL_S (one Redis read per 500)."""
+    tried: set[uuid.UUID] = set()
+    for i in range(0, len(activity_ids), 500):
+        batch = activity_ids[i : i + 500]
+        values = redis.mget([history_tried_key(a) for a in batch])
+        tried.update(a for a, v in zip(batch, values, strict=True) if v is not None)
+    return tried
+
+
 def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     """Queue lookups for eligible activities with no weather or air quality yet (see
     conditions.missing), for one user or everyone. Reads our database only, never Strava; the
@@ -1146,11 +1167,15 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     Older activities' air quality (AIRNOW_HISTORY) is queued newest first, at most
     AIRNOW_HISTORY_PER_HOUR an hour (UTC) across every run, claimed before queueing; the rest
     are `deferred`, for a later press. What it claimed but didn't queue (a lookup already
-    pending) it gives back, even after an error."""
+    pending) it gives back, even after an error. Each is queued once: one queued in the last
+    HISTORY_TRIED_TTL_S (30 days) and still missing is left out (`tried_before`); retrying its
+    failed job by hand (Admin > Jobs) still works."""
     with sync_session() as session:
         found = conditions.missing(session, uuid.UUID(user_id) if user_id else None)
     queue = get_queue()
     redis: Redis = queue.connection
+    tried = _tried(redis, [m.activity_id for m in found if m.older])
+    found = [m for m in found if m.activity_id not in tried]
     key = history_key(server_time.now())
     wanted = sum(m.older for m in found)
     per_hour = get_settings().airnow_history_per_hour
@@ -1165,7 +1190,9 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
                 queue, m.activity_id, m.user_id, weather=m.weather, air_quality=m.air_quality
             )
             queued += n
-            queued_older += n if m.older else 0
+            if m.older and n:
+                queued_older += 1
+                redis.set(history_tried_key(m.activity_id), "1", ex=HISTORY_TRIED_TTL_S)
     finally:
         if claim > queued_older:  # already pending, or an error: not spent
             redis.decrby(key, claim - queued_older)
@@ -1178,8 +1205,14 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
         jobs=queued,
         older=queued_older,
         deferred=deferred,
+        tried_before=len(tried),
     )
-    return {"activities": len(found), "queued": queued, "deferred": deferred}
+    return {
+        "activities": len(found),
+        "queued": queued,
+        "deferred": deferred,
+        "tried_before": len(tried),
+    }
 
 
 # --- A sync finishing, and check-in reminders --------------------------------------------

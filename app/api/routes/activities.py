@@ -244,8 +244,10 @@ async def lookup_missing_conditions(user: CurrentUser, queue: QueueDep) -> Looku
     """Queue weather and air quality lookups for your recent outdoor activities that don't
     have them yet (e.g. you turned a source on after they synced, or a lookup failed). Uses
     what's stored, never Strava. Only the sources you turned on (and the server has on), only
-    activities within FOLLOWUP_MAX_AGE_DAYS. One at a time: while one is pending this returns
-    it with `already_queued: true`."""
+    activities within FOLLOWUP_MAX_AGE_DAYS (for air quality, AIRNOW_HISTORY_DAYS while the
+    server has AIRNOW_HISTORY on, at most AIRNOW_HISTORY_PER_HOUR older ones an hour for
+    everyone; the rest wait for a later request). One at a time: while one is pending this
+    returns it with `already_queued: true`."""
     queued = await run_in_threadpool(
         enqueue_once,
         queue,
