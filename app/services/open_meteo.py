@@ -221,13 +221,16 @@ def _category(aqi: int) -> tuple[str, int]:
 
 
 def gmt_label(offset: timedelta | None) -> str:
-    """A UTC offset as Open-Meteo names one ("GMT-7", "GMT+5:30", "GMT")."""
-    if not offset:
-        return "GMT"
-    minutes = round(offset.total_seconds() / 60)
-    sign, minutes = ("-" if minutes < 0 else "+"), abs(minutes)
-    hours, rest = divmod(minutes, 60)
-    return f"GMT{sign}{hours}" + (f":{rest:02d}" if rest else "")
+    """A whole-hour UTC offset as Open-Meteo names one ("GMT-7", "GMT+9", "GMT")."""
+    hours = round(offset.total_seconds() / 3600) if offset else 0
+    return f"GMT{hours:+d}" if hours else "GMT"
+
+
+def _whole_hours(offset: timedelta | None) -> timedelta | None:
+    """The offset if it's whole hours. The hour is stored as a whole one, and the model's hours
+    are UTC's, so where the offset isn't (India's +5:30) the local time would be half past:
+    those are given in GMT instead."""
+    return offset if offset and offset % timedelta(hours=1) == timedelta() else None
 
 
 def air_quality_at(
@@ -235,8 +238,9 @@ def air_quality_at(
 ) -> AirQuality:
     """The model's air quality at (lat, lon) for the hour nearest `start`: the US AQI, the
     worst pollutant's. Its hour is given in local time by `utc_offset` (the activity's own,
-    from Strava's local start time; None: GMT). Asked in GMT, since Open-Meteo's own local
-    times use a zone's standard offset all year (GMT-8 for Los Angeles in July). Raises
+    from Strava's local start time) when that's whole hours, else (or None) in GMT. Asked
+    in GMT, since Open-Meteo's own local times use a zone's standard offset all year (GMT-8
+    for Los Angeles in July). Raises
     NothingFoundError when it has none (before its data starts), OpenMeteoError when
     Open-Meteo fails."""
     hour = _nearest_hour(start)
@@ -253,7 +257,8 @@ def air_quality_at(
     aqi = values.get("us_aqi") if values else None
     if values is None or not isinstance(aqi, int | float):
         raise NothingFoundError("no air quality for that hour")
-    local = hour + (utc_offset or timedelta())
+    offset = _whole_hours(utc_offset)
+    local = hour + (offset or timedelta())
     by_pollutant = {
         name: v
         for field, name in POLLUTANTS.items()
@@ -264,7 +269,7 @@ def air_quality_at(
     return AirQuality(
         date_observed=local.date(),
         hour_observed=local.hour,
-        local_time_zone=gmt_label(utc_offset),
+        local_time_zone=gmt_label(offset),
         aqi=round(aqi),
         category=category,
         category_number=number,

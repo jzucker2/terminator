@@ -72,8 +72,9 @@ What it finds:
 - **Air quality**: `air-quality-api.open-meteo.com/v1/air-quality` (CAMS: 11 km apart in
   Europe, 45 km elsewhere), the US AQI for the hour nearest the start, and which
   pollutant it came from (PM2.5, PM10, O3, NO2, SO2, CO). The hour is shown in the activity's
-  local time, with its UTC offset ("GMT-7"), from Strava's local start time (in GMT without
-  one). It's asked for in GMT: Open-Meteo's own local times use a place's standard offset all
+  local time, with its UTC offset ("GMT-7"), from Strava's local start time; in GMT without
+  one, or where the offset isn't whole hours (India's +5:30), since the model's hours are UTC's
+  and the local time would be half past. It's asked for in GMT: Open-Meteo's own local times use a place's standard offset all
   year (GMT-8 for Los Angeles in July), so they'd be an hour off in summer. It's on the EPA's scale, so the same
   categories and colours as AirNow's. It goes back to about 2023: earlier hours have no values
   (nothing found).

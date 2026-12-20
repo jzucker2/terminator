@@ -105,11 +105,19 @@ def test_air_quality_is_the_nearest_hours_worst_pollutant(sources):
     [
         # Los Angeles in July: daylight time, though Open-Meteo's own local times there are GMT-8
         ("2025-07-14T21:10:00+00:00", timedelta(hours=-7), (date(2025, 7, 14), 14, "GMT-7")),
-        # Ahead of UTC, over midnight, on a half hour
+        # Ahead of UTC, over midnight
+        ("2026-12-07T19:40:00+00:00", timedelta(hours=9), (date(2026, 12, 8), 5, "GMT+9")),
+        # A half-hour offset (India): the model's hours are UTC's, so it'd be half past
+        # locally; given in GMT instead, which is exact
         (
             "2026-12-07T19:40:00+00:00",
             timedelta(hours=5, minutes=30),
-            (date(2026, 12, 8), 1, "GMT+5:30"),
+            (date(2026, 12, 7), 20, "GMT"),
+        ),
+        (
+            "2026-12-07T19:40:00+00:00",
+            timedelta(hours=-3, minutes=-30),
+            (date(2026, 12, 7), 20, "GMT"),
         ),
         # No local start time: the hour in GMT
         ("2026-12-07T23:50:00+00:00", None, (date(2026, 12, 8), 0, "GMT")),
