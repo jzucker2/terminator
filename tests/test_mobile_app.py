@@ -4,7 +4,7 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
 `API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
-`API/ActivityDetails.swift`, `API/ActivityRecords.swift`,
+`API/ActivityDetails.swift`, `API/ActivityRecords.swift`, `API/Invites.swift`,
 `Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
 and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
 missing. Renaming or retyping a field here breaks the app, so a failure in this module means
@@ -289,6 +289,8 @@ CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
 }
 # Not in the app yet (terminator-iOS issue for sign-up): what a sign-up screen would read.
 SIGNUPS = {"signups": str}  # GET /auth/signups: "open", "invite" or "closed"
+# CreatedInvite (its 0.38.0): POST /admin/invites' answer.
+INVITE = {"code": str, "link": str, "expires_at": DATE}
 REGISTERED = {"id": UUID, "email": str}  # POST /auth/register's answer (the user)
 ERROR = {"detail": str}
 VALIDATION_ERROR = {"detail": [{"msg": str}]}
@@ -559,9 +561,41 @@ async def _invite(admin_id: uuid.UUID) -> str:
     async for session in get_async_session():
         admin = await session.get(User, admin_id)
         assert admin is not None
-        _, code = await users.create_invite(session, admin, None, 7)
+        # Without a client_id, nothing goes to Redis.
+        _, code, _ = await users.create_invite(session, None, admin, None, 7)  # type: ignore[arg-type]
         return code
     raise AssertionError("no session")
+
+
+async def test_inviting_someone(client, account):
+    """Settings > Invite someone (its 0.38.0, for the server's superusers): `POST /admin/invites`
+    with an empty body, for the defaults, showing the code, the link and a QR code of it. With
+    its own id as `client_id` (once the server takes it, 0.82.0), an invite whose answer was
+    lost comes back with the same code when sent again."""
+    headers = _bearer(await _log_in(client))
+    r = await client.post(f"{API}/admin/invites", json={}, headers=headers)
+    assert _decoded(r, ERROR, 403)["detail"]  # not a superuser: Settings doesn't offer it
+    with sync_session() as s:
+        user = s.exec(select(User)).one()
+        user.is_superuser = True
+        s.add(user)
+        s.commit()
+    me = _decoded(await client.get(f"{API}/users/me", headers=headers), USER)
+    assert me["is_superuser"] is True  # what the app reads to offer it
+
+    made = _decoded(
+        await client.post(f"{API}/admin/invites", json={}, headers=headers), INVITE, 201
+    )
+    assert made["code"].startswith("inv_")
+    assert urlparse(made["link"]).scheme == "terminator"  # a URL Swift reads
+    assert parse_qs(urlparse(made["link"]).query)["code"] == [made["code"]]
+
+    body = {"client_id": "C1D2E3F4-A5B6-4C7D-8E9F-0A1B2C3D4E5F"}  # its own id, a Swift UUID
+    first = _decoded(
+        await client.post(f"{API}/admin/invites", json=body, headers=headers), INVITE, 201
+    )
+    again = _decoded(await client.post(f"{API}/admin/invites", json=body, headers=headers), INVITE)
+    assert again["code"] == first["code"] and again["link"] == first["link"]
 
 
 async def test_logging_in_and_the_settings_screen(client, account):

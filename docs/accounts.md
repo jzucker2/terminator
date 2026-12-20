@@ -327,7 +327,8 @@ people you invite.
 **Invite links.** A new invite on **Admin › Invites** shows its code, the code as a link for
 the app, and that link as a QR code: scanned with the app (or the iPhone's camera, which opens
 it), it opens sign-up with the server and the code filled in. `POST /admin/invites` gives the
-link too (`link`). Like the code, it works once, until the invite expires; the code still works
+link too (`link`), and is safe to send again with a `client_id`
+([Sending an invite again safely](#sending-an-invite-again-safely)). Like the code, it works once, until the invite expires; the code still works
 on the web app's sign-up page.
 
 ```text
@@ -342,3 +343,25 @@ terminator://signup?v=1&server=https%3A%2F%2Fterminator.example.com&code=inv_...
 `tests/app_link_cases.json` writes invite links down case by case (`signup`, and
 `signup_refused` for links the app opens nothing for), beside the
 [Open in the app](ios-app.md#open-in-the-app) links, for the app to copy into its tests.
+
+### Sending an invite again safely
+
+The phone app makes invites too (Settings › Invite someone, its 0.38.0, for superusers), and
+can lose the answer after the server made one (a timeout, a dropped connection). So
+`POST /admin/invites` takes a `client_id`: the client's own id for the invite, up to 100
+characters (a UUID, say), the same on every retry. The server keeps only a code's hash, so:
+
+- **New**: made as usual, `201`, with the `code` and `link`.
+- **Sent again within 10 minutes**: that invite comes back as it is, with the same `code` and
+  `link`, and `200`; nothing is made, whatever the rest of the request says. Two copies sent at
+  the same moment make one. For those 10 minutes the code is also kept encrypted in Redis
+  (never in the database), so a retry can be given it; then Redis forgets it.
+- **Sent again later**: `409`. The invite exists (on **Admin › Invites**, with its
+  `client_id` in `GET /admin/invites`) but its code isn't shown again: withdraw it and make
+  another.
+- Ids are each superuser's own. Without `client_id` (the app's 0.38.0 sends an empty body),
+  each request makes an invite, as before.
+
+The Admin page's invite form sends one of its own, so a double click or a reload makes one
+invite and shows its code. If Redis can't be reached, the invite is still made, but a retry
+gets `409`.

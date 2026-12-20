@@ -10,6 +10,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import structlog
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import column, delete, literal, table, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
@@ -19,13 +22,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.db import sync_session
-from app.core.security import hash_password
+from app.core.security import SHOWN_AGAIN_FOR, decrypt, encrypt, hash_password
 from app.models import Device, Invite, StravaAccount, StravaActivity, User
 from app.models.invite import InvitePublic
 from app.models.user import AdminUser, Preferences
 from app.services import locks, server_settings, strava
 
 INVITE_PREFIX = "inv"
+
+log = structlog.get_logger(__name__)
 
 SignupMode = Literal["open", "invite", "closed"]
 SIGNUP_MODES: tuple[SignupMode, ...] = ("open", "invite", "closed")
@@ -78,6 +83,15 @@ class SignupError(ValueError):
     def __init__(self, message: str, kind: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+class InviteShownAlready(Exception):  # noqa: N818 (not an error in the request, a 409)
+    """A retry (the same `client_id`) of making an invite more than SHOWN_AGAIN_FOR ago: the
+    invite exists, and its code isn't shown again."""
+
+    def __init__(self, invite_id: uuid.UUID) -> None:
+        super().__init__(str(invite_id))
+        self.invite_id = invite_id
 
 
 class AdminError(ValueError):
@@ -337,21 +351,84 @@ async def set_active(session: AsyncSession, actor: User, target: User, active: b
     await session.commit()
 
 
+def invite_shown_again_key(invite_id: uuid.UUID) -> str:
+    """The Redis key holding a new invite's encrypted code, for a retry, for SHOWN_AGAIN_FOR."""
+    return f"invites:shown-again:{invite_id}"
+
+
+async def _invite_by_client_id(
+    session: AsyncSession, actor_id: uuid.UUID, client_id: str | None
+) -> Invite | None:
+    if client_id is None:
+        return None
+    query = select(Invite).where(Invite.created_by == actor_id, Invite.client_id == client_id)
+    return (await session.exec(query)).first()
+
+
+def _keep_code(redis: Redis, invite_id: uuid.UUID, code: str) -> None:
+    """Keep a new invite's code, encrypted, for a retry of its request (sync: via threadpool)."""
+    try:
+        redis.set(invite_shown_again_key(invite_id), encrypt(code), ex=SHOWN_AGAIN_FOR)
+    except RedisError:
+        # The invite is still made; a retry of this request would get 409 instead of its code.
+        log.warning("users.invite_code_not_kept", invite_id=str(invite_id))
+
+
+async def _invite_again(invite: Invite, redis: Redis) -> tuple[Invite, str, bool]:
+    """An invite made before with this `client_id`, for a retry: with its code while the copy
+    is kept, else InviteShownAlready."""
+    try:
+        stored = await run_in_threadpool(redis.get, invite_shown_again_key(invite.id))
+    except RedisError:
+        log.warning("users.invite_code_unavailable", invite_id=str(invite.id))
+        stored = None
+    if not isinstance(stored, bytes | str):
+        raise InviteShownAlready(invite.id)
+    text = stored.decode() if isinstance(stored, bytes) else stored
+    return invite, decrypt(text), False
+
+
 async def create_invite(
-    session: AsyncSession, actor: User, note: str | None, expires_in_days: int
-) -> tuple[Invite, str]:
-    """A new invite. Returns (row, code to show once)."""
+    session: AsyncSession,
+    redis: Redis,
+    actor: User,
+    note: str | None,
+    expires_in_days: int,
+    client_id: str | None = None,
+) -> tuple[Invite, str, bool]:
+    """A new invite, committed. Returns it, its code (to show: only a hash is stored) and
+    whether it's new.
+
+    With a `client_id` the actor made an invite with already (a retry whose answer was lost),
+    that invite is returned as it is, whatever the rest of the request says, with its code
+    while a copy is kept (SHOWN_AGAIN_FOR, encrypted in Redis, never in the database); after
+    that, InviteShownAlready."""
+    if found := await _invite_by_client_id(session, actor.id, client_id):
+        return await _invite_again(found, redis)
     code = f"{INVITE_PREFIX}_{secrets.token_urlsafe(16)}"
     invite = Invite(
         code_hash=hash_code(code),
         note=(note or "").strip() or None,
         created_by=actor.id,
         expires_at=datetime.now(UTC) + timedelta(days=expires_in_days),
+        client_id=client_id,
     )
+    if client_id is not None:
+        # The copy for a retry goes in before the row (its id is already set), so a copy of
+        # this request that finds the row finds the code too, and before the lock below, so the
+        # lock is never held waiting on Redis. One whose invite isn't made (another copy made
+        # it first) is never read, and expires.
+        await run_in_threadpool(_keep_code, redis, invite.id, code)
+        # Two copies at once go one at a time, holding the actor's row: the second finds the
+        # invite the first made. The commit releases it.
+        await locks.hold_user(session, actor.id)
+        if found := await _invite_by_client_id(session, actor.id, client_id):
+            await session.commit()  # release the lock
+            return await _invite_again(found, redis)
     session.add(invite)
     await session.commit()
     await session.refresh(invite)
-    return invite, code
+    return invite, code, True
 
 
 async def list_invites(session: AsyncSession) -> list[InvitePublic]:

@@ -482,6 +482,10 @@ WEBHOOK_SENT_TWICE = (
     "This form added a webhook over 10 minutes ago, and its secret isn't shown again: it's in "
     "the list below. Remove it and add another if you need the secret."
 )
+INVITE_SENT_TWICE = (
+    "This form made an invite over 10 minutes ago, and its code isn't shown again: it's in the "
+    "list below. Withdraw it and make another if you need the code."
+)
 KEY_SENT_TWICE = (
     "This form made a key over 10 minutes ago, and it isn't shown again: it's in the list "
     "below. Revoke it and make another if you need the key."
@@ -3610,11 +3614,28 @@ async def admin_create_invite(
     session: SessionDep,
     user: WebSuperuser,
     queue: QueueDep,
+    redis: RedisDep,
     note: Annotated[str | None, Form()] = None,
     days: Annotated[int, Form(ge=1, le=90)] = 7,
+    client_id: Annotated[str | None, Form(max_length=100)] = None,
 ) -> Response:
-    invite, code = await users.create_invite(session, user, note, days)
-    log.info("web.invite_created", by=str(user.id), invite_id=str(invite.id))
+    """A new invite, its code shown in this response only (and to the same form sent again,
+    its client_id, for 10 minutes)."""
+    try:
+        invite, code, new = await users.create_invite(
+            session, redis, user, note, days, client_id or None
+        )
+    except users.InviteShownAlready:
+        return await _admin_page(
+            request,
+            session,
+            user,
+            queue,
+            status.HTTP_409_CONFLICT,
+            invite_error=INVITE_SENT_TWICE,
+        )
+    if new:
+        log.info("web.invite_created", by=str(user.id), invite_id=str(invite.id))
     # The code is shown in this response only (no redirect).
     link = app_links.signup_link(str(request.base_url), code)
     response = await _admin_page(

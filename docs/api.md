@@ -68,6 +68,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /strava/activities` | Same listing as `/activities`, filtering only by one `sport_type` (kept for compatibility) |
 | `GET /jobs` | Your jobs counted by status, source and kind, plus the most recent (`source`, `kind`, `status`, `since`, `limit`; superusers: `all_users`) |
 | `GET /jobs/{id}` | Status of your job (superusers: anyone's) |
+| `GET/POST /admin/invites`, `DELETE /admin/invites/{id}` | Superusers: invites to sign up, making one (its `code` and `link` shown only then; an optional `client_id` so a retry gets the same invite and code back within 10 minutes, see [Sending an invite again safely](accounts.md#sending-an-invite-again-safely)), withdrawing one |
+| `GET/PATCH /admin/signups` `{"signups": "open"}` | Superusers: who may sign up (`open`, `invite`, `closed`, or `null` for the `SIGNUPS` setting), at once (see [Turning sign-ups on or off](accounts.md#turning-sign-ups-on-or-off)) |
 | `GET /admin/jobs`, `POST /admin/jobs/cleanup`, `POST /admin/jobs/{kind}/retry-failed`, `POST /admin/jobs/{kind}/clear-failed` | Superusers: every job kind's counts, a check for stuck jobs, retrying or clearing a kind's failed jobs (see [Jobs](jobs.md)) |
 | `GET /admin/bug-reports`, `GET/DELETE /admin/bug-reports/{id}` | Superusers: bug reports from the phone app, one with its text, deleting one (see [Bug reports](bug-reports.md)) |
 | `POST /admin/conditions/lookup-missing` | Superusers: look up missing weather and air quality for everyone |
