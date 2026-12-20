@@ -12,16 +12,25 @@ activities, and a superuser can turn them all off for everyone.
 | [Full details](full-details.md) | Calories, temperature, perceived exertion, the description, and in `raw` laps, splits, best efforts and more | none | built |
 | [Weather](weather-and-air-quality.md#weather-national-weather-service) | The weather at the start: conditions, temperature, humidity, dew point, wind | `NWS_USER_AGENT` | built |
 | [Air quality](weather-and-air-quality.md#air-quality-epa-airnow) | The AQI at the start, its category and pollutant | `AIRNOW_API_KEY` | built |
+| [Open-Meteo](weather-and-air-quality.md#open-meteo-worldwide-modelled) | Its weather and air quality too, worldwide, from models, beside the others | `OPEN_METEO` | built |
 | [Outbound webhooks](webhooks.md) | POSTs each new activity (with its weather and air quality) to URLs you choose, signed | none (`WEBHOOKS_ALLOW_PRIVATE` optional) | built |
 
 Results show on the activity page under "Conditions at the start", and in the API:
 
 ```bash
 curl -s localhost:8847/api/v1/activities/<id>/conditions -H "Authorization: Bearer $TOKEN"
-# {"weather": {"station_id": "KNYC", "temperature_c": 5.0, "wind_speed_mps": 5.0, ...,
+# {"weather": {"provider": "nws", "station_id": "KNYC", "temperature_c": 5.0, ...,
 #   "source": "National Weather Service"},
-#  "air_quality": {"aqi": 57, "category": "Moderate", "pollutant": "PM2.5", ...}}
+#  "air_quality": {"provider": "airnow", "aqi": 57, "category": "Moderate", ...},
+#  "weather_sources": [{"provider": "nws", ...}, {"provider": "open_meteo", ...}],
+#  "air_quality_sources": [{"provider": "airnow", ...}, {"provider": "open_meteo", ...}]}
 ```
+
+Every source's answer is kept, a row per activity and source (`provider`: `nws` or
+`open_meteo` for weather, `airnow` or `open_meteo` for air quality), and listed in
+`weather_sources` and `air_quality_sources`, observations first. `weather` and `air_quality`
+are NWS's and AirNow's, as before Open-Meteo (null without one, even when Open-Meteo has an
+answer), so their fields mean what they did and readers of those keep working.
 
 Either is `null` when nothing was found (or that follow-up was off).
 
@@ -34,7 +43,7 @@ other follow-up runs only when all three of its switches are on:
 | --- | --- | --- |
 | Set up on the server (its setting, below) | whoever runs the server | off until set |
 | On for everyone: Admin › Weather and air quality, or `PATCH /admin/conditions` `{"weather": false}` (`GET /admin/conditions` shows each one's state) | superusers | on |
-| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}` | each user, per follow-up | **off**, because it sends the activity's start location to that service |
+| On for you: Settings › Weather and air quality, or `PATCH /users/me/preferences` `{"look_up_weather": true, "look_up_air_quality": true}`, and `"look_up_open_meteo": true` for Open-Meteo's of whichever of those is on | each user, per follow-up | **off**, because it sends the activity's start location to that service |
 
 So a superuser can turn one off for everyone while its service isn't working, without anyone
 losing their own choice, and each user can have the weather without the air quality (or the
@@ -50,10 +59,15 @@ Server settings, in `.env` (both examples, `.env.example` for development and
 | --- | --- | --- |
 | `NWS_USER_AGENT` | unset (weather off) | Turns weather on. See [Weather](weather-and-air-quality.md#weather-national-weather-service). |
 | `AIRNOW_API_KEY` | unset (air quality off) | Turns air quality on. See [Air quality](weather-and-air-quality.md#air-quality-epa-airnow). |
+| `OPEN_METEO` | `false` | Turns Open-Meteo's weather and air quality on (no key). See [Open-Meteo](weather-and-air-quality.md#open-meteo-worldwide-modelled). |
+| `OPEN_METEO_API_KEY` | unset (its free API) | A key for its paid API, for commercial use: requests go to its customer servers. |
 | `FOLLOWUP_MAX_AGE_DAYS` | `3` (1 to 6) | Only activities that started within this many days get follow-ups. |
-| `AIRNOW_HISTORY` | `false` | "Look up missing" also looks up air quality for activities up to `AIRNOW_HISTORY_DAYS` old. See [Air quality for older activities](#air-quality-for-older-activities). |
+| `AIRNOW_HISTORY` | `false` | "Look up missing" also looks up AirNow's air quality for activities up to `AIRNOW_HISTORY_DAYS` old. See [Air quality for older activities](#air-quality-for-older-activities). |
 | `AIRNOW_HISTORY_DAYS` | `365` (7 to 3650) | How far back `AIRNOW_HISTORY` reaches. |
-| `AIRNOW_HISTORY_PER_HOUR` | `200` (1 to 450) | At most this many older activities' air quality lookups are queued an hour (UTC), for everyone together. |
+| `AIRNOW_HISTORY_PER_HOUR` | `200` (1 to 450) | At most this many older activities' AirNow lookups are queued an hour (UTC), for everyone together. |
+| `OPEN_METEO_HISTORY` | `false` | "Look up missing" also looks up Open-Meteo's weather and air quality for activities up to `OPEN_METEO_HISTORY_DAYS` old. See [Open-Meteo for older activities](#open-meteo-for-older-activities). |
+| `OPEN_METEO_HISTORY_DAYS` | `365` (7 to 30000) | How far back `OPEN_METEO_HISTORY` reaches. |
+| `OPEN_METEO_HISTORY_PER_HOUR` | `200` (1 to 400) | At most this many older activities' Open-Meteo lookups (weather and air quality each count) are queued an hour (UTC), for everyone together. |
 | `STRAVA_DETAILS_PER_DAY` | `300` | At most this many background details jobs for older activities start in a UTC day (backfills, the API's `details-job`, retries). See [Full details](full-details.md). |
 | `STRAVA_DETAILS_READ_MARGIN` | `150` | Those jobs wait for midnight UTC once Strava's own count of the day's reads is within this many of its limit. See [Full details](full-details.md). |
 | `STRAVA_DETAILS_TRICKLE_PERCENT` | `67` | The nightly trickle's share of each day's `STRAVA_DETAILS_PER_DAY`; the rest is kept for people's own backfills. |
@@ -69,9 +83,11 @@ Syncs and webhook events report activities stored for the first time to
 `app/worker/followups.py` (`new_activities`), after they're committed. Each new activity
 that's outdoors (not on a trainer, has a start location, an outdoor sport type such as Run,
 Ride, Hike or Swim) and recent (`FOLLOWUP_MAX_AGE_DAYS`) gets one job per follow-up that's on
-for its owner: `fetch_weather` and `fetch_air_quality`. Each job re-checks the switches, looks
-its data up and stores it in its own table (`activity_weather`, `activity_air_quality`: the
-values in SI columns, the full response in `raw`); running one again just updates the row.
+for its owner: `fetch_weather` (NWS), `fetch_air_quality` (AirNow), and with Open-Meteo,
+`fetch_open_meteo_weather` and `fetch_open_meteo_air_quality`. Each job re-checks the
+switches, looks its data up and stores it in its table (`activity_weather`,
+`activity_air_quality`: a row per activity and source, the values in SI columns, what the
+source sent in `raw`); running one again just updates its own row.
 
 - **Only new, recent activities.** A full sync of years of activities doesn't send thousands
   of requests. Gaps among recent ones can be filled without Strava (see
@@ -81,10 +97,11 @@ values in SI columns, the full response in `raw`); running one again just update
   limit.
 - **Retries for outages.** When a service fails (down, 5xx), the job is retried after 1
   minute, 10 minutes and 1 hour, then shows as failed in `GET /jobs`
-  (`source` `nws` or `airnow`, `kind` `weather` or `air_quality`). Nothing found (outside the
-  US, no station or reporting area nearby) isn't a failure: nothing is stored and nothing is
-  retried.
-- **US only**, for both services so far.
+  (`source` `nws`, `airnow` or `open_meteo`; `kind` `weather`, `air_quality`,
+  `open_meteo_weather` or `open_meteo_air_quality`). Nothing found (outside the US, no
+  station or reporting area nearby; before Open-Meteo's data starts) isn't a failure: nothing
+  is stored and nothing is retried.
+- **NWS and AirNow are US only**; Open-Meteo covers the world, from models.
 
 ## Looking up missing weather and air quality
 
@@ -107,12 +124,21 @@ follow-up their owner turned on, and queues the usual lookup jobs: same job ids 
 activity already queued isn't queued twice), the same one-at-a-time limits and retries, and
 the same three switches, checked again when each runs. Its result says how many activities
 and lookups, and how many older ones had to wait or were left out (below): `{"activities": 4,
-"queued": 6, "deferred": 0, "tried_before": 0}`. Older activities' weather is out of reach: NWS keeps only about a week of
-observations. A lookup that found nothing (outside the US, no station nearby) stores nothing,
+"queued": 6, "deferred": 0, "tried_before": 0}`. Each source on its own: an activity
+with AirNow's air quality but not Open-Meteo's (Open-Meteo turned on later, say) gets only
+Open-Meteo's looked up, and the other way round. NWS's weather for older activities is out of
+reach: it keeps only about a week of observations. A lookup that found nothing (outside the US, no station nearby) stores nothing,
 so those activities count as missing and are looked up again each time, until they're older
-than `FOLLOWUP_MAX_AGE_DAYS` (or `AIRNOW_HISTORY_DAYS`, for air quality with history on).
+than `FOLLOWUP_MAX_AGE_DAYS` (or `AIRNOW_HISTORY_DAYS` and `OPEN_METEO_HISTORY_DAYS`, with
+those on).
 
-### Air quality for older activities
+### Older activities
+
+AirNow and Open-Meteo keep years of data, so they can reach much further back than NWS. Each
+has a setting of its own, off by default, its own reach in days, its own number an hour and
+its own counter, so one source reaching back never spends the other's.
+
+#### Air quality for older activities
 
 AirNow keeps years of daily readings, so air quality can reach much further back than the
 weather. With `AIRNOW_HISTORY` on, "Look up missing" (yours, or Admin's for everyone) also
@@ -157,6 +183,43 @@ Then each user presses **Settings › Weather and air quality › Look up missin
 quality** (or a superuser presses **Admin › Jobs › Look up missing for everyone**), again an
 hour later if some were deferred. Turning it off again stops lookups already queued for older
 activities (the jobs check when they run) and keeps what was found.
+
+#### Open-Meteo for older activities
+
+With `OPEN_METEO` and `OPEN_METEO_HISTORY` on, "Look up missing" also looks up Open-Meteo's
+weather and air quality for outdoor activities up to `OPEN_METEO_HISTORY_DAYS` old (a year by
+default), for users who turned Open-Meteo on (each for whichever of weather and air quality
+they have on). Its weather goes back to 1940; its air quality to about 2023 (an activity
+before that finds none, once). Syncs still never queue them for a user's history.
+
+It's **off by default** for the same reason: each is one request (weather and air quality
+each), and its free API allows 10,000 a day and 5,000 an hour for the whole server, new
+activities' lookups included. So at most `OPEN_METEO_HISTORY_PER_HOUR` (200) are queued an
+hour (UTC), for everyone together, newest activities first, claimed, given back and asked
+about once in 30 days exactly as AirNow's are (above), with
+`terminator_open_meteo_history_lookups_total{result}` counting them. At its highest, 400, a
+day of presses stays under the free API's 10,000.
+
+To turn it on, with Docker Compose (`OPEN_METEO` too, if it isn't on yet):
+
+```sh
+OPEN_METEO=true
+OPEN_METEO_HISTORY=true
+# OPEN_METEO_HISTORY_DAYS=365
+# OPEN_METEO_HISTORY_PER_HOUR=200
+```
+
+```sh
+docker compose up -d
+```
+
+On Google Cloud:
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 OPEN_METEO=true OPEN_METEO_HISTORY=true
+```
+
+Then presses of **Look up missing** fill it in, as for AirNow's.
 
 ## Adding a follow-up
 

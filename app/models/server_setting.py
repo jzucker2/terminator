@@ -29,7 +29,7 @@ class ServerSetting(Timestamps, table=True):
 class SourceSwitch(SQLModel):
     """One lookup source, server-wide."""
 
-    configured: bool  # the server has its setting (NWS_USER_AGENT / AIRNOW_API_KEY)
+    configured: bool  # the server has its setting (NWS_USER_AGENT, AIRNOW_API_KEY, OPEN_METEO)
     enabled: bool  # a superuser's switch (on unless turned off)
     on: bool  # both: lookups happen, for users who turned them on
 
@@ -37,13 +37,15 @@ class SourceSwitch(SQLModel):
 class ConditionsSwitches(SQLModel):
     """Weather and air quality lookups, server-wide (GET/PATCH /admin/conditions)."""
 
-    weather: SourceSwitch
-    air_quality: SourceSwitch
+    weather: SourceSwitch  # NWS
+    air_quality: SourceSwitch  # AirNow
+    open_meteo: SourceSwitch  # Open-Meteo's weather and air quality
 
 
 class ConditionsSwitchesUpdate(SQLModel):
     weather: bool | None = None
     air_quality: bool | None = None
+    open_meteo: bool | None = None
 
 
 class DetailsTrickle(SQLModel):

@@ -67,25 +67,37 @@
     {% endif %}
   </form>
   {% endif %}
-  {% if weather or air_quality %}
-  {#- Looked up after the activity was first synced (Settings › Weather and air quality). #}
+  {% if weather_sources or air_quality_sources %}
+  {#- Looked up after the activity was first synced (Settings › Weather and air quality): each
+      source's answer, observations (NWS, AirNow) first, Open-Meteo's models beside them. #}
   <section class="conditions" aria-labelledby="conditions-title">
     <h2 id="conditions-title">Conditions at the start</h2>
+    {% for weather in weather_sources %}
+    {% if weather_sources | length > 1 %}<h3 class="conditions-source">Weather: {{ "observed (National Weather Service)" if weather.provider == "nws" else "modelled (Open-Meteo)" }}</h3>{% endif %}
     <dl class="stats">
-      {% if weather %}
       {% if weather.description %}<div><dt>Weather</dt><dd>{{ weather.description }}</dd></div>{% endif %}
       {% if weather.temperature_c is not none %}<div><dt>Temperature</dt><dd>{{ weather.temperature_c | temperature }}</dd></div>{% endif %}
       {% if weather.relative_humidity_pct is not none %}<div><dt>Humidity</dt><dd>{{ "%.0f" | format(weather.relative_humidity_pct) }}%</dd></div>{% endif %}
       {% if weather.dewpoint_c is not none %}<div><dt>Dew point</dt><dd>{{ weather.dewpoint_c | temperature }}</dd></div>{% endif %}
       {% if weather.wind_speed_mps is not none %}<div><dt>Wind</dt><dd>{{ weather.wind_speed_mps | wind(weather.wind_direction_deg) }}{% if weather.wind_gust_mps %}, gusts {{ weather.wind_gust_mps | wind }}{% endif %}</dd></div>{% endif %}
-      {% endif %}
-      {% if air_quality %}
-      <div><dt>Air quality</dt><dd><span class="aqi aqi-{{ air_quality.category_number }}">AQI {{ air_quality.aqi }}</span> {{ air_quality.category }} <span class="muted">({{ air_quality.pollutant }})</span></dd></div>
-      {% endif %}
     </dl>
+    {% endfor %}
+    {% if air_quality_sources %}
+    <dl class="stats">
+      {% for air_quality in air_quality_sources %}
+      <div><dt>Air quality{% if air_quality_sources | length > 1 %} ({{ "AirNow" if air_quality.provider == "airnow" else "Open-Meteo" }}){% endif %}</dt><dd><span class="aqi aqi-{{ air_quality.category_number }}">AQI {{ air_quality.aqi }}</span> {{ air_quality.category }} <span class="muted">({{ air_quality.pollutant }})</span></dd></div>
+      {% endfor %}
+    </dl>
+    {% endif %}
     <p class="muted small-print">
-      {%- if weather %}Weather: National Weather Service, station {{ weather.station_id }}{% if weather.station_name %} ({{ weather.station_name }}){% endif %}, observed {{ weather.observed_at | local }}.{% endif %}
-      {%- if air_quality %} Air quality: AirNow{% if air_quality.reporting_area %}, {{ air_quality.reporting_area }}{% if air_quality.state_code %}, {{ air_quality.state_code }}{% endif %}{% endif %}, {% if air_quality.hour_observed is not none %}{{ air_quality.date_observed.isoformat() }} {{ "%02d:00" | format(air_quality.hour_observed) }} {{ air_quality.local_time_zone or "" }}{% else %}the day's reading for {{ air_quality.date_observed.isoformat() }}{% endif %} (preliminary data).{% endif %}</p>
+      {%- for weather in weather_sources %}
+      {%- if weather.provider == "nws" %} Weather: National Weather Service, station {{ weather.station_id }}{% if weather.station_name %} ({{ weather.station_name }}){% endif %}, observed {{ weather.observed_at | local }}.
+      {%- else %} Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0), modelled for {{ weather.observed_at | local }}.{% endif %}
+      {%- endfor %}
+      {%- for air_quality in air_quality_sources %}
+      {%- if air_quality.provider == "airnow" %} Air quality: AirNow{% if air_quality.reporting_area %}, {{ air_quality.reporting_area }}{% if air_quality.state_code %}, {{ air_quality.state_code }}{% endif %}{% endif %}, {% if air_quality.hour_observed is not none %}{{ air_quality.date_observed.isoformat() }} {{ "%02d:00" | format(air_quality.hour_observed) }} {{ air_quality.local_time_zone or "" }}{% else %}the day's reading for {{ air_quality.date_observed.isoformat() }}{% endif %} (preliminary data).
+      {%- else %} Air quality: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0), from <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">CAMS</a> ENSEMBLE model data, {{ air_quality.date_observed.isoformat() }} {{ "%02d:00" | format(air_quality.hour_observed) }} {{ air_quality.local_time_zone or "" }}.{% endif %}
+      {%- endfor %}</p>
   </section>
   {% endif %}
   </div>

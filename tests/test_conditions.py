@@ -18,7 +18,7 @@ from sqlmodel import select
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import ActivityAirQuality, ActivityWeather, ServerSetting, StravaActivity, User
-from app.services import airnow, conditions, nws, server_settings, strava
+from app.services import airnow, conditions, nws, open_meteo, server_settings, strava
 from app.web import charts
 from app.worker import followups
 from tests.fakes import FakeStrava, make_activity
@@ -106,6 +106,53 @@ def _daily(
     }
 
 
+OM_WEATHER = {  # Open-Meteo's weather for every hour, as it answers (wind in m/s, asked for)
+    "temperature_2m": 4.2,
+    "dew_point_2m": -1.5,
+    "relative_humidity_2m": 68,
+    "wind_speed_10m": 3.4,
+    "wind_gusts_10m": 7.9,
+    "wind_direction_10m": 300,
+    "weather_code": 2,
+    "apparent_temperature": 1.0,
+    "precipitation": 0.0,
+    "cloud_cover": 40,
+}
+OM_AIR = {  # and its air quality (US AQIs)
+    "us_aqi": 74,
+    "us_aqi_pm2_5": 74,
+    "us_aqi_pm10": 20,
+    "us_aqi_ozone": 31,
+    "us_aqi_nitrogen_dioxide": 25,
+    "us_aqi_sulphur_dioxide": 3,
+    "us_aqi_carbon_monoxide": 4,
+}
+
+
+def _om_answer(request: httpx.Request, values: dict[str, Any] | None) -> dict:
+    """Open-Meteo's answer, asked in GMT: every hour of the days asked for, with `values` at
+    each (None: nulls, as before its data starts)."""
+    p = request.url.params
+    day, last = datetime.fromisoformat(p["start_date"]), datetime.fromisoformat(p["end_date"])
+    times = []
+    while day <= last:
+        times += [f"{day:%Y-%m-%d}T{h:02d}:00" for h in range(24)]
+        day += timedelta(days=1)
+    fields = p["hourly"].split(",")
+    hourly = {"time": times} | {
+        f: [None if values is None else values.get(f) for _ in times] for f in fields
+    }
+    return {
+        "latitude": 40.78,
+        "longitude": -73.97,
+        "utc_offset_seconds": 0,
+        "timezone": "GMT",
+        "timezone_abbreviation": "GMT",
+        "elevation": 39.0,
+        "hourly": hourly,
+    }
+
+
 class FakeSources:
     """Answers NWS and AirNow requests from canned data, and records them."""
 
@@ -125,6 +172,9 @@ class FakeSources:
         self.air_status = 200
         self.history: list[dict[str, Any]] = [_daily(44), _daily(61, "PM25", "Moderate", 2)]
         self.history_status = 200
+        self.om_weather: dict[str, Any] | None = dict(OM_WEATHER)
+        self.om_air: dict[str, Any] | None = dict(OM_AIR)
+        self.om_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -155,6 +205,14 @@ class FakeSources:
             return httpx.Response(self.air_status, json=self.air)
         if path == airnow.DAILY_PATH:
             return httpx.Response(self.history_status, json=self.history)
+        if path in (open_meteo.WEATHER_PATH, open_meteo.AIR_QUALITY_PATH):
+            if self.om_status != 200:
+                return httpx.Response(self.om_status, json={"error": True, "reason": "nope"})
+            # Both asked in GMT: its local times use a zone's standard offset all year.
+            if request.url.params.get("timezone") != "GMT":
+                return httpx.Response(400, json={"error": True, "reason": "asked in GMT only"})
+            values = self.om_weather if path == open_meteo.WEATHER_PATH else self.om_air
+            return httpx.Response(200, json=_om_answer(request, values))
         return httpx.Response(404, json={})
 
     def paths(self) -> list[str]:
@@ -180,17 +238,22 @@ def sources(monkeypatch, queue, redis, clock) -> FakeSources:
     monkeypatch.setattr(settings, "airnow_api_key", SecretStr("airnow-test-key"))
     monkeypatch.setattr(nws, "new_client", fake.client(nws.new_client))
     monkeypatch.setattr(airnow, "new_client", fake.client(airnow.new_client))
+    monkeypatch.setattr(open_meteo, "new_client", fake.client(open_meteo.new_client))
     monkeypatch.setattr(conditions, "get_redis", lambda: redis)
     monkeypatch.setattr(followups, "get_queue", lambda: queue)
     return fake
 
 
 def _opt_in(
-    weather: bool = True, air_quality: bool = True, email: str = "runner@example.com"
+    weather: bool = True,
+    air_quality: bool = True,
+    email: str = "runner@example.com",
+    open_meteo: bool = False,
 ) -> None:
     with sync_session() as s:
         user = s.exec(select(User).where(User.email == email)).one()
         user.look_up_weather, user.look_up_air_quality = weather, air_quality
+        user.look_up_open_meteo = open_meteo
         s.add(user)
         s.commit()
 
@@ -505,6 +568,8 @@ async def test_conditions_api(client, auth_headers, sources):
     assert (await client.get(path, headers=auth_headers)).json() == {
         "weather": None,
         "air_quality": None,
+        "weather_sources": [],
+        "air_quality_sources": [],
     }
     followups.fetch_weather(str(run))
     followups.fetch_air_quality(str(run))
@@ -750,7 +815,8 @@ async def test_admin_api_switches(client, auth_headers, sources, monkeypatch):
 
     body = (await client.get(path, headers=auth_headers)).json()
     on = {"configured": True, "enabled": True, "on": True}
-    assert body == {"weather": on, "air_quality": on}
+    unset = {"configured": False, "enabled": True, "on": False}  # OPEN_METEO isn't set
+    assert body == {"weather": on, "air_quality": on, "open_meteo": unset}
 
     r = await client.patch(path, headers=auth_headers, json={"weather": False})
     assert r.status_code == 200

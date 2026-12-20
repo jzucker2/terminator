@@ -275,7 +275,11 @@ async def test_an_older_one_its_job_skipped_is_asked_again(client, sources, hist
     uid = _user_id()
     older = _add(uid, 1, NOW - timedelta(days=30), **WHERE)
     with monkeypatch.context() as m:
-        m.setattr(conditions, "fetch_air_quality", lambda session, activity_id: "skipped")
+        m.setitem(
+            followups.LOOKUP_FUNCTIONS,
+            conditions.Lookup.air_quality,
+            lambda session, activity_id: "skipped",
+        )
         assert _look_up(uid) == {"activities": 1, "queued": 1, "deferred": 0, "tried_before": 0}
     assert followups.counter_redis().get(followups.history_tried_key(older)) is None
     assert _look_up(uid) == {"activities": 1, "queued": 1, "deferred": 0, "tried_before": 0}

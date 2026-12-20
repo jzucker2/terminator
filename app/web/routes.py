@@ -100,6 +100,7 @@ from app.services import (
     injuries,
     labels,
     names,
+    open_meteo,
     pairing,
     presets,
     push,
@@ -827,6 +828,7 @@ async def privacy_page(request: Request, user: OptionalUser) -> Response:
         strava_revokes=policy.revokes,
         weather=conditions.weather_configured(),
         air_quality=conditions.air_quality_configured(),
+        open_meteo=open_meteo.configured(),
         push=apns.configured(),
     )
 
@@ -1136,8 +1138,8 @@ async def activity_page(
         app_link=await app_links.for_user(
             session, request, user.id, app_links.Page.activity, activity.id
         ),
-        weather=weather,
-        air_quality=air_quality,
+        weather_sources=weather,
+        air_quality_sources=air_quality,
         description=activity.raw.get("description"),
         route=charts.route_shape(activity.summary_polyline),
         gear_item=used,
@@ -2583,6 +2585,10 @@ async def _settings_context(session: SessionDep, user: User) -> dict[str, Any]:
         "air_quality_history_days": conditions.air_quality_days()
         if settings.airnow_history and switches.air_quality.on
         else None,
+        # OPEN_METEO_HISTORY likewise, for Open-Meteo's weather and air quality.
+        "open_meteo_history_days": conditions.open_meteo_days()
+        if settings.open_meteo_history and switches.open_meteo.on
+        else None,
         "linked": account is not None,
         # Picking a run's shoes changes it on Strava: without write access none are offered.
         "strava_can_write": account is not None and strava.can_write(account),
@@ -2681,9 +2687,16 @@ async def save_conditions(
     user: WebUser,
     look_up_weather: Annotated[bool, Form()] = False,
     look_up_air_quality: Annotated[bool, Form()] = False,
+    look_up_open_meteo: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Whether new outdoor activities get weather and air quality lookups (each on its own)."""
-    prefs = Preferences(look_up_weather=look_up_weather, look_up_air_quality=look_up_air_quality)
+    """Whether new outdoor activities get weather and air quality lookups (each on its own),
+    and Open-Meteo's of them too. Its checkbox shows only while the server has Open-Meteo set
+    up; otherwise the form can't say, so the choice is kept as it is."""
+    prefs = Preferences(
+        look_up_weather=look_up_weather,
+        look_up_air_quality=look_up_air_quality,
+        look_up_open_meteo=look_up_open_meteo if open_meteo.configured() else None,
+    )
     await users.set_preferences(session, user, prefs)
     return redirect("/settings", "preferences_saved", _anchor="conditions")
 
@@ -3329,9 +3342,10 @@ async def admin_conditions(
     user: WebSuperuser,
     weather: Annotated[bool, Form()] = False,
     air_quality: Annotated[bool, Form()] = False,
+    open_meteo: Annotated[bool, Form()] = False,
 ) -> Response:
-    """Turn weather or air quality lookups on or off for everyone."""
-    await conditions.set_switches(session, user.id, weather, air_quality)
+    """Turn weather, air quality or Open-Meteo's lookups on or off for everyone."""
+    await conditions.set_switches(session, user.id, weather, air_quality, open_meteo)
     return redirect("/admin", "conditions_saved", _anchor="conditions")
 
 
@@ -3453,9 +3467,18 @@ JOB_TITLES: dict[str, tuple[str, str]] = {
         "Air quality",
         "The air quality at an activity's start, from the EPA's AirNow.",
     ),
+    "open_meteo_weather": (
+        "Weather (Open-Meteo)",
+        "The weather at an activity's start, from Open-Meteo's models.",
+    ),
+    "open_meteo_air_quality": (
+        "Air quality (Open-Meteo)",
+        "The air quality at an activity's start, from Open-Meteo's (CAMS) models.",
+    ),
     "lookup_missing": (
         "Look up missing",
-        "Queues weather and air quality for recent activities without them. No Strava calls.",
+        "Queues weather and air quality for activities without them, each source on its own "
+        "(older ones too where a *_HISTORY setting is on). No Strava calls.",
     ),
     "details": (
         "Full details",

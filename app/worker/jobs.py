@@ -269,6 +269,8 @@ JOB_KINDS: dict[str, tuple[str, str]] = {
         (handle_strava_event, ("strava", "strava_webhook")),
         (followups.fetch_weather, ("nws", "weather")),
         (followups.fetch_air_quality, ("airnow", "air_quality")),
+        (followups.fetch_open_meteo_weather, ("open_meteo", "open_meteo_weather")),
+        (followups.fetch_open_meteo_air_quality, ("open_meteo", "open_meteo_air_quality")),
         (followups.lookup_missing, ("conditions", "lookup_missing")),
         (followups.send_webhook, ("webhooks", "webhook")),
         (followups.send_push, ("apns", "push")),

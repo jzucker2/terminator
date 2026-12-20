@@ -65,8 +65,8 @@ GEAR_FETCHES = Counter(
 )
 CONDITIONS_LOOKUPS = Counter(
     "conditions_lookups",
-    "Weather and air quality lookup job runs, by kind (weather, air_quality) and result; "
-    "retries count again",
+    "Weather and air quality lookup job runs, by kind (weather: NWS, air_quality: AirNow, "
+    "open_meteo_weather, open_meteo_air_quality) and result; retries count again",
     ("kind", "result"),
 )
 AIR_QUALITY_HISTORY = Counter(
@@ -74,6 +74,13 @@ AIR_QUALITY_HISTORY = Counter(
     'Older activities\' air quality lookups (AIRNOW_HISTORY) that "Look up missing" found, by '
     "result (queued, deferred: AIRNOW_HISTORY_PER_HOUR used up this hour, left for a later "
     "press)",
+    ("result",),
+)
+OPEN_METEO_HISTORY = Counter(
+    "open_meteo_history_lookups",
+    'Older activities\' Open-Meteo lookups (OPEN_METEO_HISTORY) that "Look up missing" found, '
+    "weather and air quality each, by result (queued, deferred: OPEN_METEO_HISTORY_PER_HOUR "
+    "used up this hour, left for a later press)",
     ("result",),
 )
 WEBHOOK_DELIVERIES = Counter(
@@ -184,6 +191,7 @@ COUNTERS = (
     GEAR_FETCHES,
     CONDITIONS_LOOKUPS,
     AIR_QUALITY_HISTORY,
+    OPEN_METEO_HISTORY,
     WEBHOOK_DELIVERIES,
     PUSH_NOTIFICATIONS,
     STRETCH_REMINDERS,
@@ -247,6 +255,8 @@ FOLLOWUP_RESULTS: dict[str, tuple[str, ...]] = {
     ),
     "weather": ("stored", "none", "skipped", "error"),
     "air_quality": ("stored", "none", "skipped", "error"),
+    "open_meteo_weather": ("stored", "none", "skipped", "error"),
+    "open_meteo_air_quality": ("stored", "none", "skipped", "error"),
     "webhook": ("sent", "failed", "gone", "inactive", "off", "paused", "error"),
     "push": (
         "sent",
@@ -329,6 +339,8 @@ FOLLOWUP_COUNTERS: dict[str, tuple[Counter, dict[str, str]]] = {
     "gear": (GEAR_FETCHES, {}),
     "weather": (CONDITIONS_LOOKUPS, {"kind": "weather"}),
     "air_quality": (CONDITIONS_LOOKUPS, {"kind": "air_quality"}),
+    "open_meteo_weather": (CONDITIONS_LOOKUPS, {"kind": "open_meteo_weather"}),
+    "open_meteo_air_quality": (CONDITIONS_LOOKUPS, {"kind": "open_meteo_air_quality"}),
     "webhook": (WEBHOOK_DELIVERIES, {}),
     "push": (PUSH_NOTIFICATIONS, {}),
     "push_test": (PUSH_NOTIFICATIONS, {}),
@@ -374,6 +386,7 @@ KNOWN: dict[str, list[dict[str, str]]] = {
     DETAILS_NO_SLOT.name: _worker([{"by": "backfill"}, {"by": "trickle"}]),
     TRICKLE_STARTED.name: _worker([{}]),
     AIR_QUALITY_HISTORY.name: _worker([{"result": "queued"}, {"result": "deferred"}]),
+    OPEN_METEO_HISTORY.name: _worker([{"result": "queued"}, {"result": "deferred"}]),
     STRAVA_SYNCS.name: _worker(
         [
             {"kind": k, "result": r}

@@ -22,17 +22,21 @@
     {% for field, label, service, source in [
       ("look_up_weather", "Look up the weather for new outdoor activities", "the National Weather Service", switches.weather),
       ("look_up_air_quality", "Look up the air quality for new outdoor activities", "the EPA's AirNow", switches.air_quality),
+      ("look_up_open_meteo", "Also from Open-Meteo (worldwide, modelled), for whichever of those is on", "Open-Meteo", switches.open_meteo),
     ] %}
+    {#- Open-Meteo's only where the server offers it (OPEN_METEO). #}
+    {% if field != "look_up_open_meteo" or source.configured %}
     <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if user[field] %}checked{% endif %}> {{ label }}</label>
     {% if not source.on %}<p class="hint muted">Unavailable for now: {% if not source.configured %}this server hasn't set up {{ service }}{% else %}an admin turned it off for everyone{% endif %}. Your choice is kept for when it's back.</p>{% endif %}
+    {% endif %}
     {% endfor %}
-    <p class="hint muted">Both off by default. When one is on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service, or its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to that service. Both cover the US only; older activities, indoor ones and ones without a location are skipped.</p>
+    <p class="hint muted">Both off by default. When one is on, each outdoor activity that started in the last {{ followup_max_age_days }} days gets the weather at its start from the National Weather Service, or its air quality from the EPA's AirNow, shown on its page. To find them, its start location is sent to that service. Both cover the US only; older activities, indoor ones and ones without a location are skipped.{% if switches.open_meteo.configured %} With Open-Meteo too, its values (from weather and air quality models, anywhere in the world) are looked up as well and shown beside them, so the start location is sent to Open-Meteo as well.{% endif %}</p>
     <button type="submit">Save</button>
   </form>
-  {% if (switches.weather.on and user.look_up_weather) or (switches.air_quality.on and user.look_up_air_quality) %}
+  {% if (switches.weather.on and user.look_up_weather) or (switches.air_quality.on and user.look_up_air_quality) or (switches.open_meteo.on and user.look_up_open_meteo and (user.look_up_weather or user.look_up_air_quality)) %}
   <form method="post" action="/settings/conditions/missing" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
-    <p class="hint muted">Recent activities without them (synced before you turned a source on, or a lookup that failed) can be looked up now, from what's already stored: no Strava calls.{% if air_quality_history_days and user.look_up_air_quality %} Air quality reaches back {{ air_quality_history_days }} days; a long history is looked up a few hundred activities an hour, newest first, so press again later if some are left.{% endif %}</p>
+    <p class="hint muted">Recent activities without them (synced before you turned a source on, or a lookup that failed) can be looked up now, from what's already stored: no Strava calls.{% if air_quality_history_days and user.look_up_air_quality %} Air quality reaches back {{ air_quality_history_days }} days; a long history is looked up a few hundred activities an hour, newest first, so press again later if some are left.{% endif %}{% if open_meteo_history_days and user.look_up_open_meteo and (user.look_up_weather or user.look_up_air_quality) %} Open-Meteo's reach back {{ open_meteo_history_days }} days, a few hundred an hour too.{% endif %}</p>
     <button type="submit" class="secondary-btn">Look up missing weather and air quality</button>
   </form>
   {% endif %}

@@ -63,6 +63,11 @@ screen uses it), with a
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
+an activity's weather and air quality from every source (`GET /activities/{id}/conditions`'s
+`weather_sources` and `air_quality_sources`, since 0.84.0), the choices that turn them on
+(`look_up_weather`, `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
+([Weather and air quality](weather-and-air-quality.md),
+[terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67));
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'

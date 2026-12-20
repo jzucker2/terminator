@@ -14,6 +14,7 @@ from app.models import ServerSetting
 
 WEATHER = "weather_enabled"  # NWS lookups for everyone (users still opt in)
 AIR_QUALITY = "air_quality_enabled"  # AirNow lookups for everyone (likewise)
+OPEN_METEO = "open_meteo_enabled"  # Open-Meteo's weather and air quality for everyone (likewise)
 WEBHOOKS = "webhooks_enabled"  # outbound webhook deliveries for everyone (users add their own)
 PUSH = "push_enabled"  # push notifications to the phone app for everyone (users opt in)
 # Activities a night to get full details for, for everyone (0: off). See followups.trickle.
@@ -28,6 +29,7 @@ SIGNUPS = "signups"
 DEFAULTS: dict[str, Any] = {
     WEATHER: True,
     AIR_QUALITY: True,
+    OPEN_METEO: True,
     WEBHOOKS: True,
     PUSH: True,
     DETAILS_PER_NIGHT: 0,
@@ -43,6 +45,8 @@ DESCRIPTIONS: dict[str, str] = {
     WEATHER: "Weather lookups (NWS) for everyone; users still turn them on for themselves.",
     AIR_QUALITY: "Air quality lookups (AirNow) for everyone; users still turn them on for "
     "themselves.",
+    OPEN_METEO: "Weather and air quality lookups from Open-Meteo for everyone; users still "
+    "turn them on for themselves.",
     WEBHOOKS: "Outbound webhook deliveries for everyone.",
     PUSH: "Push notifications to the phone app for everyone; users still turn them on for "
     "themselves.",

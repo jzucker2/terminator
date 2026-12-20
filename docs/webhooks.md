@@ -30,7 +30,10 @@ Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
 {"version": 1, "id": "7f7a8f4c...", "event": "activity.created",
  "created_at": "2026-12-09T06:40:00+00:00", "webhook_id": "...",
  "activity": {"id": "...", "name": "Morning Run", "distance_m": 5000.0, ...},
- "weather": {"temperature_c": 5.0, ...}, "air_quality": {"aqi": 57, ...}}
+ "weather": {"provider": "nws", "temperature_c": 5.0, ...},
+ "air_quality": {"provider": "airnow", "aqi": 57, ...},
+ "weather_sources": [{"provider": "nws", ...}, {"provider": "open_meteo", ...}],
+ "air_quality_sources": [{"provider": "airnow", ...}, {"provider": "open_meteo", ...}]}
 ```
 
 - `event` is `activity.created` (an activity stored here for the first time, not
@@ -38,6 +41,11 @@ Terminator-Signature: t=1765262400,v1=5d41402abc4b2a76b9719d911017c592...
 - `version` is the payload's shape. It goes up only for a change that could break a receiver
   (a field removed, renamed or retyped); new fields can appear without it, so ignore ones you
   don't know.
+- `weather` and `air_quality` are as `GET /activities/{id}/conditions` gives them: every
+  source's answer in `weather_sources` and `air_quality_sources` (observations first; each
+  with its `provider` and `source`), and NWS's in `weather` and AirNow's in `air_quality`
+  (null without one, even when Open-Meteo has an answer), as before Open-Meteo was a source
+  (0.84.0), so receivers that read those see the same fields as before.
 - `id` (also `Terminator-Delivery`) is the same on every retry of a delivery, so a receiver
   can ignore one it has already handled.
 - `created_at` is when that attempt was sent (new on each retry, like `t` below).

@@ -55,6 +55,7 @@
     {% for field, label, setting, source in [
       ("weather", "Weather lookups (National Weather Service)", "NWS_USER_AGENT", switches.weather),
       ("air_quality", "Air quality lookups (EPA AirNow)", "AIRNOW_API_KEY", switches.air_quality),
+      ("open_meteo", "Weather and air quality lookups from Open-Meteo", "OPEN_METEO", switches.open_meteo),
     ] %}
     <label class="check"><input type="checkbox" name="{{ field }}" value="true" {% if source.enabled %}checked{% endif %}> {{ label }} for everyone</label>
     {% if not source.configured %}<p class="hint muted">Not set up on this server ({{ setting }}), so it stays off whatever this says.</p>{% endif %}

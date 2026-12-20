@@ -52,10 +52,11 @@ from app.core.config import get_settings
 from app.core.security import SHOWN_AGAIN_FOR, decrypt, encrypt
 from app.core.version import get_version
 from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User, Webhook
-from app.models.conditions import AirQualityPublic, WeatherPublic
+from app.models.conditions import ActivityConditions, AirQualityPublic, WeatherPublic
 from app.models.strava import ActivityPublic
 from app.models.webhook import WebhookPublic
 from app.services import locks, server_settings
+from app.services.conditions import ordered as conditions_order
 
 log = structlog.get_logger(__name__)
 
@@ -301,24 +302,24 @@ def ids_for(session: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
 
 def activity_data(session: Session, activity: StravaActivity) -> dict[str, Any]:
     """The activity as GET /activities lists it (SI units), with its weather and air quality
-    as GET /activities/{id}/conditions gives them (null if none)."""
+    as GET /activities/{id}/conditions gives them (`weather` and `air_quality`, null if none;
+    every source's in `weather_sources` and `air_quality_sources`)."""
     weather = session.exec(
         select(ActivityWeather).where(ActivityWeather.activity_id == activity.id)
-    ).first()
+    ).all()
     air = session.exec(
         select(ActivityAirQuality).where(ActivityAirQuality.activity_id == activity.id)
-    ).first()
+    ).all()
+    found = ActivityConditions.of(
+        [WeatherPublic.model_validate(w) for w in conditions_order(weather)],
+        [AirQualityPublic.model_validate(a) for a in conditions_order(air)],
+    ).model_dump(mode="json")
     return {
         # `missing` is the API's (worked out per request), never sent on.
         "activity": ActivityPublic.model_validate(activity).model_dump(
             mode="json", exclude={"missing"}
         ),
-        "weather": WeatherPublic.model_validate(weather).model_dump(mode="json")
-        if weather
-        else None,
-        "air_quality": AirQualityPublic.model_validate(air).model_dump(mode="json")
-        if air
-        else None,
+        **found,
     }
 
 

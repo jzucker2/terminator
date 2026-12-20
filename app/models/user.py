@@ -187,6 +187,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     look_up_air_quality: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
     )
+    # Also look those up from Open-Meteo (worldwide, modelled), for whichever of the two is on:
+    # its own choice, off by default, since it sends the start location to one more service.
+    look_up_open_meteo: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default=false())
+    )
     # Push notifications to the phone app for new activities there's something to do about
     # (services/push.py): a run's shoes, a workout's preset, a name. Off by default.
     notify_new_activities: bool = Field(
@@ -326,6 +331,7 @@ class UserPublic(UserBase):
     allow_gear_removal: bool  # set in the GUI's settings only
     look_up_weather: bool  # the weather (NWS) for new outdoor activities
     look_up_air_quality: bool  # the air quality (AirNow) for new outdoor activities
+    look_up_open_meteo: bool  # those also from Open-Meteo (worldwide), for whichever is on
     notify_new_activities: bool  # push notifications to the phone app for new activities
     notify_always: bool  # for every one (true) or only when something's missing (false)
     notify_run_always: bool  # the same for runs only (either makes every run get them)
@@ -391,6 +397,9 @@ class Preferences(SQLModel):
     # their start locations there. Each is off until turned on.
     look_up_weather: bool | None = None
     look_up_air_quality: bool | None = None
+    # Also from Open-Meteo (worldwide, modelled), for whichever of the two is on; off until
+    # turned on.
+    look_up_open_meteo: bool | None = None
     # Push notifications to the phone app for new runs, workouts and yoga, to pick shoes, a
     # preset or a name (off until turned on); and whether for every one (`notify_always`) or
     # only when something's missing (the default).
