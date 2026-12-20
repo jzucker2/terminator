@@ -186,7 +186,7 @@
       <label class="check"><input type="radio" name="signups" value="open" {% if signups_chosen and signups == "open" %}checked{% endif %}> Open: anyone who can reach the site</label>
       <label class="check"><input type="radio" name="signups" value="invite" {% if signups_chosen and signups == "invite" %}checked{% endif %}> By invite: with a code or link from Invites below</label>
       <label class="check"><input type="radio" name="signups" value="closed" {% if signups_chosen and signups == "closed" %}checked{% endif %}> Closed: only superusers add accounts</label>
-      <label class="check"><input type="radio" name="signups" value="setting" {% if not signups_chosen %}checked{% endif %}> The server's SIGNUPS setting (now <strong>{{ signups_setting }}</strong>)</label>
+      <label class="check"><input type="radio" name="signups" value="setting" {% if not signups_chosen %}checked{% endif %}> <span>The server's SIGNUPS setting (now <strong>{{ signups_setting }}</strong>)</span></label>
     </fieldset>
     <p class="hint muted">Applies at once, without a restart, and stays through restarts and upgrades; the SIGNUPS setting counts again only once you pick it here. There's no email check, so on a server anyone can reach, open lets anyone in: by invite is the safer choice.</p>
     <button type="submit">Save</button>
