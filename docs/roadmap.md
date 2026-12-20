@@ -60,6 +60,27 @@ Server work that features on the app's roadmap wait for.
   - New tables of our own (not Strava's), so syncs never touch them; anything attached to a
     Strava activity follows the rules for data derived from it (deleted on unlink).
 
+### Weather and air quality
+
+- [ ] **Other weather providers**: NWS covers only the US and keeps about a week of
+  observations, so activities abroad or older than that get no weather. Candidates, to compare
+  first (coverage outside the US, how far back, cost and limits, terms):
+  - **Apple's WeatherKit** (REST), perhaps through
+    [python-weatherkit](https://github.com/tjhorner/python-weatherkit) (MIT; check that it's
+    kept up, sync or async, and whether it can keep the key out of errors and logs). It needs
+    an Apple Developer key, signed like APNs' (a `.p8` and a JWT), a monthly call quota, and
+    Apple's attribution wherever the weather is shown. Check how far back it reaches.
+  - **Others**, such as [Open-Meteo](https://open-meteo.com/) (no key, worldwide, a historical
+    archive going back decades; its terms for commercial use) or a national service per
+    country.
+
+  Each would be a source of its own beside NWS, under the same three switches (configured,
+  not turned off by a superuser, the user's choice), with its settings in both env examples,
+  a fake client in the tests, metrics, and the privacy page naming it (it gets activities'
+  start locations). Which one answers for an activity (by country, or as a fallback when NWS
+  finds nothing) is a decision for then; reaching back past a week for older activities is
+  big automatic work (ask first, off by default, as for `AIRNOW_HISTORY`).
+
 ### Notifications
 
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
