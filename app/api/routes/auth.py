@@ -53,8 +53,9 @@ async def signups(session: SessionDep) -> Signups:
 async def register(
     body: UserRegister, request: Request, session: SessionDep, redis: RedisDep
 ) -> User:
-    """Create an account, if SIGNUPS allows: open (anyone), invite (needs `invite_code`)
-    or closed (403). Limited per client IP (429)."""
+    """Create an account, if sign-ups allow (`GET /auth/signups`: Admin's choice, else
+    SIGNUPS): open (anyone), invite (needs `invite_code`) or closed (403). Limited per client
+    IP (429)."""
     limits = [rate_limit.signup_limit(client_ip(request))]
     if wait := await run_in_threadpool(rate_limit.hit, redis, limits):
         auth_events.signup(request, "rate_limited")

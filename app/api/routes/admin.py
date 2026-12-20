@@ -99,7 +99,7 @@ async def logout_user(
 async def create_invite(
     body: InviteCreate, request: Request, session: SessionDep, admin: SuperUser
 ) -> InviteCreated:
-    """A one-time sign-up code (for SIGNUPS=invite). The response is the only time the
+    """A one-time sign-up code (for sign-ups by invite). The response is the only time the
     code is shown, with `link`, the code as a link for the phone app (`terminator://signup`)
     for this server's address as this request reached it."""
     invite, code = await users.create_invite(session, admin, body.note, body.expires_in_days)

@@ -1,4 +1,4 @@
-"""Invites: one-time codes that let someone sign up when SIGNUPS=invite."""
+"""Invites: one-time codes that let someone sign up while sign-ups are by invite."""
 
 import uuid
 from datetime import datetime

@@ -286,7 +286,7 @@ class UserCreate(UserBase):
 
 
 class UserRegister(UserCreate):
-    # Needed when SIGNUPS=invite: a code from a superuser.
+    # Needed while sign-ups are by invite: a code from a superuser.
     invite_code: str | None = Field(default=None, max_length=100)
 
 

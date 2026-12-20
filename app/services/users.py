@@ -1,5 +1,5 @@
-"""Accounts: sign-up (with SIGNUPS and invites), admin changes, "log out everywhere" and
-deleting an account.
+"""Accounts: sign-up (Admin's choice of who may, else SIGNUPS; invites), admin changes, "log
+out everywhere" and deleting an account.
 
 Shared by the API, the GUI and the CLI (the CLI wraps the async functions it needs).
 """
