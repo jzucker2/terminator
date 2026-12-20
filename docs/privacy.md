@@ -24,8 +24,9 @@ The page is written from what the app does, and shows only what applies to the s
   records (request logs with addresses, login failure counts, monitoring totals);
 - who sees it: only the user, plus what superusers see in Admin (bug reports included) and
   whoever runs the server;
-- what's sent elsewhere: Strava, the National Weather Service and AirNow (each only when
-  configured and only for users who turned the lookups on), Apple's push service (named only
+- what's sent elsewhere: Strava, the National Weather Service, AirNow and Open-Meteo (each
+  only when configured and only for users who turned the lookups on; Open-Meteo with a
+  checkbox of its own), Apple's push service (named only
   when APNs is set up, for users who turned notifications on: activity, shoe and preset
   names, how many new activities a sync found, and for check-in reminders only that there's an
   injury to check in on, never what it is), and users' own webhooks;

@@ -1,5 +1,13 @@
 # Weather and air quality
 
+Three sources, each set up on its own: the National Weather Service (weather, US) and AirNow
+(air quality, US), which observe, and Open-Meteo (both, worldwide), which models. Each source's
+answer is stored on its own (a row per activity and source, with its `provider`) and shown
+beside the others, labelled; where a source has nothing (NWS and AirNow outside the US), only
+the others show. Users turn weather and air quality on in Settings, and Open-Meteo as well
+with a checkbox of its own, since it's one more service their start locations go to. How the
+lookups run, and looking up what's missing, is in [Follow-ups](follow-ups.md).
+
 ## Weather (National Weather Service)
 
 `api.weather.gov` needs no key or account, but asks every request to say what the app is and
@@ -35,6 +43,50 @@ retired on 30 September 2026; before 0.83.0, activities looked up more than two 
 they started got no air quality. If the daily endpoint goes away too (a 404 or 410), the
 lookups fail and are retried, where Admin › Jobs shows them, rather than storing "nothing
 nearby" for everyone. With `AIRNOW_HISTORY`, "Look up missing" reaches older activities too
-([Air quality for older activities](follow-ups.md#air-quality-for-older-activities)). The key
+([Older activities](follow-ups.md#older-activities)). The key
 travels in the request URL, so request URLs are never logged and AirNow's errors never
 include them.
+
+## Open-Meteo (worldwide, modelled)
+
+[Open-Meteo](https://open-meteo.com/) has weather and air quality anywhere in the world, from
+weather and air quality models rather than stations and monitors, so its values can differ
+from NWS's and AirNow's, which is why both are kept and shown. It needs no key. To turn it on:
+
+1. Set `OPEN_METEO=true` in `.env`.
+2. Recreate the API and worker (`docker compose up -d`, or `make up`).
+3. Users who have weather or air quality on also tick "Also from Open-Meteo" in Settings
+   (off by default).
+
+On Google Cloud, `scripts/gcp/settings.sh --project ... --region ... OPEN_METEO=true`
+([Settings](deploy/google-cloud.md#settings)).
+
+What it finds:
+
+- **Weather**: the archive (`archive-api.open-meteo.com/v1/archive`), whose best match blends
+  ECMWF's IFS model (no delay: today's hours are there) with the ERA5 reanalysis (back to
+  1940), for the hour nearest the start at the start point: temperature, dew point, humidity,
+  wind (asked for in m/s) and gusts, and a description from its WMO weather code, worded as
+  NWS words its own ("Partly Cloudy"). Apparent temperature, precipitation and cloud cover are
+  kept in `raw`.
+- **Air quality**: `air-quality-api.open-meteo.com/v1/air-quality` (CAMS: 11 km apart in
+  Europe, 45 km elsewhere), the US AQI for the hour nearest the start, local time, and which
+  pollutant it came from (PM2.5, PM10, O3, NO2, SO2, CO). It's on the EPA's scale, so the same
+  categories and colours as AirNow's. It goes back to about 2023: earlier hours have no values
+  (nothing found).
+
+Its terms:
+
+- The free API is for **non-commercial use** (no ads or subscriptions), with 10,000 requests
+  a day, 5,000 an hour and 600 a minute per server. A server used commercially needs one of
+  its [paid plans](https://open-meteo.com/en/pricing): set its key as `OPEN_METEO_API_KEY`
+  (a secret; on Google Cloud, `settings.sh --secret OPEN_METEO_API_KEY`), and requests go to
+  its customer servers. The key travels in the request URL, like AirNow's, so request URLs
+  are never logged and its errors never include them.
+- Its data is **CC BY 4.0**: it's named wherever it's shown (the activity page links
+  open-meteo.com, and names CAMS for air quality), and the API's and webhooks' `source`
+  says so too.
+
+Lookups run one at a time across the server (`RateLimit("open-meteo", 1)`), each a request,
+retried like the others. "Look up missing" reaches older activities with `OPEN_METEO_HISTORY`
+([Older activities](follow-ups.md#older-activities)).

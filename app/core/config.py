@@ -123,7 +123,16 @@ class Settings(BaseSettings):
     # turn it on in Settings (US only). Off until set: a free key from docs.airnowapi.org.
     airnow_api_key: SecretStr | None = None
 
-    @field_validator("nws_user_agent", "airnow_api_key", mode="before")
+    # Weather and air quality from Open-Meteo too (worldwide, from weather and CAMS models),
+    # stored and shown beside NWS's and AirNow's, for users who also tick its own checkbox in
+    # Settings. Off until set: it's one more service activities' start locations go to. No key
+    # needed: its free API is for non-commercial use (no ads or subscriptions).
+    open_meteo: bool = False
+    # A key for Open-Meteo's paid API (commercial use): requests then go to its customer
+    # servers. It travels in the request URL, like AirNow's.
+    open_meteo_api_key: SecretStr | None = None
+
+    @field_validator("nws_user_agent", "airnow_api_key", "open_meteo_api_key", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         # `AIRNOW_API_KEY=` in .env would otherwise turn the source on with an empty key.
@@ -144,6 +153,17 @@ class Settings(BaseSettings):
     # together; the rest wait for "Look up missing" to be pressed again. AirNow allows about
     # 500 requests an hour per key, and new activities' lookups need some of it.
     airnow_history_per_hour: int = Field(default=200, ge=1, le=450)
+    # "Look up missing" also looks up Open-Meteo's weather and air quality for older
+    # activities, up to OPEN_METEO_HISTORY_DAYS back (its weather goes back to 1940, its air
+    # quality to 2023). Off by default, like AIRNOW_HISTORY: each is one request, and its free
+    # API allows 10,000 a day and 5,000 an hour for the whole server.
+    open_meteo_history: bool = False
+    # How far back OPEN_METEO_HISTORY reaches, in days (365: a year).
+    open_meteo_history_days: int = Field(default=365, ge=7, le=30000)
+    # At most this many older activities' Open-Meteo lookups (weather and air quality each
+    # count) are queued each hour (UTC), for everyone together; the rest wait for a later
+    # press. 400 an hour all day is 9,600, under its free API's 10,000 a day.
+    open_meteo_history_per_hour: int = Field(default=200, ge=1, le=400)
     # Full details fetched in the background for older activities (backfills, the API's
     # details-job, retried details jobs), at most this many a day (UTC, like Strava's daily
     # limit of about 1,000 reads for the whole app), so syncs keep most of it. New activities'

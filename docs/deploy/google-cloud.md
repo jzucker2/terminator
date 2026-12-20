@@ -215,6 +215,19 @@ it spends the AirNow key's hourly requests, at most 200 an hour;
 scripts/gcp/settings.sh --project my-project --region us-central1 AIRNOW_HISTORY=true
 ```
 
+Open-Meteo's weather and air quality (worldwide, no key; users still tick its own checkbox),
+and its lookups for older activities (off by default, at most 200 an hour;
+[Open-Meteo for older activities](../follow-ups.md#open-meteo-for-older-activities)):
+
+```sh
+scripts/gcp/settings.sh --project my-project --region us-central1 OPEN_METEO=true
+scripts/gcp/settings.sh --project my-project --region us-central1 OPEN_METEO_HISTORY=true
+```
+
+Its free API is for non-commercial use; a server used commercially sets a paid plan's key as
+a secret: `scripts/gcp/settings.sh --project my-project --region us-central1 --secret
+OPEN_METEO_API_KEY`.
+
 ### Push notifications
 
 Notifications to the [phone app](../ios-app.md) need a key from Apple (how to make one:

@@ -507,6 +507,7 @@ form.unlink { margin-top: 1rem; }
    category colours; the category is always written beside it, so colour is never alone. */
 .conditions { margin-top: 1.5rem; }
 .conditions h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+.conditions h3.conditions-source { font-size: 0.9rem; font-weight: 600; margin: 0.75rem 0 0.4rem; color: var(--muted, inherit); }
 .small-print { font-size: 0.8rem; margin: 0; }
 .aqi { white-space: nowrap; font-weight: 600; }
 .aqi::before {

@@ -1,24 +1,40 @@
 """Weather and air quality at the start of an outdoor activity: follow-ups for new activities
-(app/worker/followups.py). Each source keeps its own table, keyed to the activity, with the
-values worth showing in columns and the full response in `raw`.
+(app/worker/followups.py). One table for weather and one for air quality, a row per activity
+and source (`provider`: nws or open_meteo; airnow or open_meteo), each with the values worth
+showing in columns and what the source sent in `raw`. Every source's answer is kept and shown
+beside the others; where a source has none (outside the US, for NWS and AirNow), there's no
+row.
 """
 
 import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, ForeignKey
+from sqlalchemy import Column, DateTime, ForeignKey, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
 
+# Where a row came from, and how pages, the API and webhooks name it (with its attribution).
+NWS, AIRNOW, OPEN_METEO = "nws", "airnow", "open_meteo"
+WEATHER_SOURCES = {
+    NWS: "National Weather Service",
+    OPEN_METEO: "Open-Meteo.com (CC BY 4.0), modelled",
+}
+AIR_QUALITY_SOURCES = {
+    AIRNOW: "AirNow (preliminary data)",
+    OPEN_METEO: "Open-Meteo.com (CC BY 4.0), CAMS ENSEMBLE model data",
+}
+
 
 class WeatherBase(SQLModel):
-    """An observation from the National Weather Service station nearest the start, taken
-    closest to the start time. SI units; any value the station didn't report is None."""
+    """The weather at the start: from NWS, an observation from the station nearest the start,
+    taken closest to the start time; from Open-Meteo, its model's value for the nearest hour
+    at that point (no station). SI units; any value the source didn't give is None."""
 
-    station_id: str  # e.g. KSFO
+    provider: str = Field(default=NWS, max_length=20)
+    station_id: str | None = None  # e.g. KSFO; None from Open-Meteo
     station_name: str | None = None
     observed_at: datetime = Field(sa_type=DateTime(timezone=True))
     description: str | None = None  # e.g. "Partly Cloudy"
@@ -32,25 +48,31 @@ class WeatherBase(SQLModel):
 
 class ActivityWeather(WeatherBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "activity_weather"
+    __table_args__ = (
+        UniqueConstraint("activity_id", "provider", name="uq_activity_weather_provider"),
+    )
 
     activity_id: uuid.UUID = Field(
-        sa_column=Column(
-            ForeignKey("strava_activities.id", ondelete="CASCADE"), unique=True, nullable=False
-        )
+        sa_column=Column(ForeignKey("strava_activities.id", ondelete="CASCADE"), nullable=False)
     )
     raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
 
 
 class WeatherPublic(WeatherBase):
-    source: str = "National Weather Service"
+    source: str = ""  # the provider's name (WEATHER_SOURCES)
+
+    def model_post_init(self, context: Any) -> None:
+        self.source = self.source or WEATHER_SOURCES.get(self.provider, self.provider)
 
 
 class AirQualityBase(SQLModel):
-    """The EPA's AirNow observation for the start: the latest hour's if the activity started
-    recently enough, else the day's. `aqi` is the highest of the pollutants reported, and
-    `pollutant` the one it came from. Dates and hours are local to the reporting area, as
-    AirNow gives them."""
+    """The air quality at the start, as a US AQI (the EPA's scale, whichever the source).
+    From AirNow, its observation: the latest hour's if the activity started recently enough,
+    else the day's, from the nearest monitors. From Open-Meteo, its model's (CAMS) for the
+    nearest hour at that point. `aqi` is the highest of the pollutants', and `pollutant` the
+    one it came from. Dates and hours are local to where it was, as the source gives them."""
 
+    provider: str = Field(default=AIRNOW, max_length=20)
     date_observed: date
     hour_observed: int | None = None  # local hour (0-23) of an hourly reading; None: the day's
     local_time_zone: str | None = None  # e.g. "PST", as AirNow names it
@@ -64,23 +86,43 @@ class AirQualityBase(SQLModel):
 
 class ActivityAirQuality(AirQualityBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "activity_air_quality"
+    __table_args__ = (
+        UniqueConstraint("activity_id", "provider", name="uq_activity_air_quality_provider"),
+    )
 
     activity_id: uuid.UUID = Field(
-        sa_column=Column(
-            ForeignKey("strava_activities.id", ondelete="CASCADE"), unique=True, nullable=False
-        )
+        sa_column=Column(ForeignKey("strava_activities.id", ondelete="CASCADE"), nullable=False)
     )
-    # Every pollutant's observation, as AirNow sent them.
+    # Every pollutant's observation, as AirNow sent them; Open-Meteo's hour, as one entry.
     raw: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
 
 
 class AirQualityPublic(AirQualityBase):
-    source: str = "AirNow (preliminary data)"
+    source: str = ""  # the provider's name (AIR_QUALITY_SOURCES)
+
+    def model_post_init(self, context: Any) -> None:
+        self.source = self.source or AIR_QUALITY_SOURCES.get(self.provider, self.provider)
 
 
 class ActivityConditions(SQLModel):
-    """What was found for an activity's start; None where nothing was (not looked up: lookups
-    off, an indoor or older activity, the source not set up; or nothing there to find)."""
+    """What was found for an activity's start: every source's answer (`weather_sources`,
+    `air_quality_sources`, NWS and AirNow first), and the first of each as `weather` and
+    `air_quality`. None or empty where nothing was (not looked up: lookups off, an indoor or
+    older activity, the source not set up; or nothing there to find)."""
 
     weather: WeatherPublic | None = None
     air_quality: AirQualityPublic | None = None
+    weather_sources: list[WeatherPublic] = Field(default_factory=list)
+    air_quality_sources: list[AirQualityPublic] = Field(default_factory=list)
+
+    @classmethod
+    def of(
+        cls, weather: list[WeatherPublic], air_quality: list[AirQualityPublic]
+    ) -> "ActivityConditions":
+        """From every source's answer, in the order shown."""
+        return cls(
+            weather=weather[0] if weather else None,
+            air_quality=air_quality[0] if air_quality else None,
+            weather_sources=weather,
+            air_quality_sources=air_quality,
+        )

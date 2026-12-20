@@ -87,13 +87,17 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
       gear, or when asked for with "Refresh gear" or `POST /gear/refresh`; since 0.39.0). `fetched`, `gone` (Strava no longer has it), `inactive`,
       `not_linked`, `revoked`, `rate_limited` (Strava refused: details and gear jobs pause for
       15 minutes), `paused` (waited out such a pause) or `error`.
-    - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`) and air
-      quality (`kind="air_quality"`) lookups. `stored`, `none` (nothing found), `skipped` or
-      `error`.
+    - `terminator_conditions_lookups_total{kind, result}`: weather (`kind="weather"`, NWS) and
+      air quality (`kind="air_quality"`, AirNow) lookups, and Open-Meteo's
+      (`open_meteo_weather`, `open_meteo_air_quality`, since 0.84.0). `stored`, `none`
+      (nothing found), `skipped` or `error`.
     - `terminator_air_quality_history_lookups_total{result}`: older activities' air quality
       lookups that "Look up missing" found while `AIRNOW_HISTORY` is on (since 0.83.0):
       `queued`, or `deferred` (that hour's `AIRNOW_HISTORY_PER_HOUR` used up, left for a later
       press). Deferred ones rising means people are waiting on the hourly number.
+    - `terminator_open_meteo_history_lookups_total{result}`: the same for Open-Meteo's
+      lookups with `OPEN_METEO_HISTORY` (since 0.84.0), weather and air quality each counted,
+      against `OPEN_METEO_HISTORY_PER_HOUR`.
     - `terminator_webhook_deliveries_total{result}`: users' outbound webhook deliveries.
       `sent`, `failed` (the receiver answered with an error), `gone`, `inactive`, `off`,
       `paused` or `error`.

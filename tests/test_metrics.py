@@ -515,6 +515,14 @@ async def test_worker_counters_and_details_state_are_served(
         'terminator_air_quality_history_lookups_total{component="worker",result="deferred"} 0.0'
         in body
     )
+    assert (
+        'terminator_open_meteo_history_lookups_total{component="worker",result="queued"} 0.0'
+        in body
+    )
+    assert (
+        'terminator_conditions_lookups_total{component="worker",kind="open_meteo_weather",'
+        'result="error"} 0.0' in body
+    )
     assert 'terminator_activities_removed_total{by="webhook",component="worker"} 0.0' in body
     assert 'terminator_strava_nightly_syncs_started_total{component="worker"} 0.0' in body
     assert 'terminator_push_notifications_total{component="worker",result="auth_failed"} 0.0' in (

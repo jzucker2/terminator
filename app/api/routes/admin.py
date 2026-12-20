@@ -178,9 +178,10 @@ async def delete_bug_report(report_id: uuid.UUID, session: SessionDep, admin: Su
 
 @router.get("/conditions")
 async def get_conditions_switches(session: SessionDep, admin: SuperUser) -> ConditionsSwitches:
-    """Weather (NWS) and air quality (AirNow) lookups for everyone. A source is `on` when the
-    server set it up (`configured`: NWS_USER_AGENT / AIRNOW_API_KEY) and no superuser turned
-    it off (`enabled`, on by default). Users still turn each on for themselves."""
+    """Weather (NWS), air quality (AirNow) and Open-Meteo's (both) lookups for everyone. A
+    source is `on` when the server set it up (`configured`: NWS_USER_AGENT, AIRNOW_API_KEY,
+    OPEN_METEO) and no superuser turned it off (`enabled`, on by default). Users still turn
+    each on for themselves."""
     return await conditions.aswitches(session)
 
 
@@ -191,7 +192,9 @@ async def set_conditions_switches(
     """Turn weather or air quality lookups off (or back on) for everyone, e.g. while a source
     isn't working. Fields left out stay as they are. Jobs already queued check again when they
     run, so they skip too."""
-    return await conditions.set_switches(session, admin.id, body.weather, body.air_quality)
+    return await conditions.set_switches(
+        session, admin.id, body.weather, body.air_quality, body.open_meteo
+    )
 
 
 @router.get("/details-trickle")

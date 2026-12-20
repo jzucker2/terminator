@@ -244,9 +244,11 @@ async def lookup_missing_conditions(user: CurrentUser, queue: QueueDep) -> Looku
     """Queue weather and air quality lookups for your recent outdoor activities that don't
     have them yet (e.g. you turned a source on after they synced, or a lookup failed). Uses
     what's stored, never Strava. Only the sources you turned on (and the server has on), only
-    activities within FOLLOWUP_MAX_AGE_DAYS (for air quality, AIRNOW_HISTORY_DAYS while the
-    server has AIRNOW_HISTORY on, at most AIRNOW_HISTORY_PER_HOUR older ones an hour for
-    everyone; the rest wait for a later request). One at a time: while one is pending this
+    activities within FOLLOWUP_MAX_AGE_DAYS (for AirNow's air quality, AIRNOW_HISTORY_DAYS while
+    the server has AIRNOW_HISTORY on, at most AIRNOW_HISTORY_PER_HOUR older ones an hour for
+    everyone; for Open-Meteo, the same with OPEN_METEO_HISTORY and its own settings and budget;
+    the rest wait for a later request). Each source is looked up on its own, so one that's
+    stored doesn't stop another being looked up. One at a time: while one is pending this
     returns it with `already_queued: true`."""
     queued = await run_in_threadpool(
         enqueue_once,
@@ -299,15 +301,17 @@ async def get_activity(
 async def get_conditions(
     activity_id: uuid.UUID, session: SessionDep, user: CurrentUser
 ) -> ActivityConditions:
-    """Weather (National Weather Service) and air quality (AirNow) at the activity's start,
-    looked up after it was first synced if you turned that source on (`look_up_weather`,
-    `look_up_air_quality` in PATCH /users/me/preferences), the server had it on, and it was a
-    recent outdoor activity. SI units."""
+    """Weather and air quality at the activity's start, from each source: the National
+    Weather Service and AirNow (observations), and Open-Meteo (models, worldwide), each in
+    `weather_sources` and `air_quality_sources` (observations first), and the first of each as
+    `weather` and `air_quality`. Looked up after it was first synced if you turned that on
+    (`look_up_weather`, `look_up_air_quality`, and `look_up_open_meteo` for Open-Meteo's, in
+    PATCH /users/me/preferences), the server had that source on, and it was a recent outdoor
+    activity (or an older one, with "Look up missing" and a *_HISTORY setting). SI units."""
     activity = await activities.get_activity(session, user.id, activity_id)
     if activity is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-    weather, air_quality = await conditions.for_activity(session, activity_id)
-    return ActivityConditions(weather=weather, air_quality=air_quality)
+    return ActivityConditions.of(*await conditions.for_activity(session, activity_id))
 
 
 @router.post("/{activity_id}/fetch-details")

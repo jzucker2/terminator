@@ -12,6 +12,14 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
+- [ ] **Weather and air quality in the app**: an activity's conditions from every source
+  (`GET /activities/{id}/conditions`: `weather_sources` and `air_quality_sources`, NWS and
+  AirNow first, then Open-Meteo's, 0.84.0), each with its `source` and the attribution the web
+  app shows (Open-Meteo's CC BY 4.0, and CAMS for its air quality); AirNow's older days as a
+  day's reading (`hour_observed` null, 0.83.0). The choices in Settings (`look_up_weather`,
+  `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
+  (`POST /activities/conditions/lookup-missing`). Waits on the server saying which sources it
+  offers (below) to show only those checkboxes.
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -20,6 +28,12 @@ used fully ([The iOS app](ios-app.md)).
 
 Server work that features on the app's roadmap wait for.
 
+- [ ] **Which weather and air quality sources the server offers**: the web app's Settings
+  shows a source's checkbox only when it's set up (NWS always, AirNow with its key, Open-Meteo
+  with `OPEN_METEO`) and says when a superuser has turned one off, and how far back "Look up
+  missing" reaches for each (`AIRNOW_HISTORY_DAYS`, `OPEN_METEO_HISTORY_DAYS`). The API doesn't
+  say any of this yet, so the app can't do the same: a read for any login (each source's
+  configured, switched on and days back; never a key), with the contract test.
 - [ ] **Universal links, to revisit**: the page's own address opening the app, without
   Safari asking, beside the `terminator://open` links (0.75.0), which stay as they are. Needs
   `/.well-known/apple-app-site-association` served here (settings for the app's team and bundle
@@ -62,37 +76,60 @@ Server work that features on the app's roadmap wait for.
 
 ### Weather and air quality
 
-- [ ] **Other weather providers**: NWS covers only the US and keeps about a week of
-  observations, so activities abroad or older than that get no weather. Candidates, to compare
-  first (coverage outside the US, how far back, cost and limits, terms):
-  - **Apple's WeatherKit** (REST), perhaps through
-    [python-weatherkit](https://github.com/tjhorner/python-weatherkit) (MIT; check that it's
-    kept up, sync or async, and whether it can keep the key out of errors and logs). It needs
-    an Apple Developer key, signed like APNs' (a `.p8` and a JWT), a monthly call quota, and
-    Apple's attribution wherever the weather is shown. Check how far back it reaches.
-  - **Others**, such as [Open-Meteo](https://open-meteo.com/) (no key, worldwide, a historical
-    archive going back decades; its terms for commercial use) or a national service per
-    country.
+- [ ] **Apple's WeatherKit as a third weather source**: each source's answer is stored and
+  shown beside the others (one row per activity and source, since 0.84.0), so WeatherKit
+  would be one more `provider` (`weatherkit`), with its own job, switch and user checkbox, as
+  Open-Meteo has. Looked into in December 2026; what we found:
+  - **API**: `GET https://weatherkit.apple.com/api/v1/weather/{language}/{latitude}/{longitude}`
+    with `dataSets` (`currentWeather`, `forecastHourly`, ...), `hourlyStart` and `hourlyEnd`
+    (past hours work: that's how history is asked for), `currentAsOf`, `timezone`, and
+    `countryCode` (needed only for alerts). Each answer holds at most about 10 days (240
+    hours). [REST reference](https://developer.apple.com/documentation/weatherkitrestapi).
+  - **How far back**: Apple's documentation says from 1 August 2021; a
+    [forum answer](https://developer.apple.com/forums/thread/708727) says 1 August 2022.
+    Check with a real key before promising either.
+  - **No air quality**: it isn't one of the REST API's data sets (developers have
+    [asked](https://developer.apple.com/forums/thread/795642)); weather only.
+  - **Key**: a Services ID and a key with WeatherKit enabled, under Certificates, Identifiers &
+    Profiles, in the same Apple Developer account (and team id) as the APNs key. Requests carry
+    a JWT (ES256, header `kid` and `id` = `<team id>.<services id>`, claims `iss`, `iat`, `exp`,
+    `sub`), sent as `Authorization: Bearer`, so the key stays out of URLs. We already sign
+    APNs' provider tokens this way (`services/apns.py`): reuse that, and keep the token in
+    Redis like APNs' (one shared by every process). The `.p8` goes in Secret Manager on Google
+    Cloud, as the APNs key does (`settings.sh`).
+  - **Cost**: 500,000 calls a month included with the developer membership; then US$49.99 a
+    month for 1 million, up to US$9,999.99 for 200 million
+    ([pricing](https://developer.apple.com/weatherkit/get-started/)). Unused calls don't roll
+    over. A history setting would need a monthly limit of its own, off by default, as for
+    `AIRNOW_HISTORY` and `OPEN_METEO_HISTORY`.
+  - **Attribution**: the Apple Weather trademark ("Weather") and a link to
+    [Apple's data sources](https://developer.apple.com/weatherkit/data-source-attribution/)
+    wherever its weather is shown, websites included, and a notice when values are changed
+    (converted units may count); probably in the API and webhooks too. Read Apple's terms on
+    storing results before keeping them (we store each lookup).
+  - **Client**: [python-weatherkit](https://github.com/tjhorner/python-weatherkit) (MIT, 5
+    stars, last change April 2026, made for Home Assistant) is async (aiohttp, with PyJWT and
+    its own retries) and our jobs are sync httpx, the same mismatch that ruled out pyairnow.
+    Its client is about 150 lines; write our own with httpx (as `services/open_meteo.py` is),
+    using its code as the reference for the fields. It does pass `hourlyStart`/`hourlyEnd`.
+  - **Fields** to map (from the REST reference, to check against a real answer):
+    `temperature`, `temperatureApparent`, `humidity` (0 to 1), `dewPoint`, `windSpeed` and
+    `windGust` (km/h), `windDirection`, `conditionCode`, `precipitationIntensity`, `cloudCover`.
 
-  How a new source fits in is the same as for air quality (next).
-
-- [ ] **Other air quality providers**: AirNow covers only the US (and some border areas), so
-  activities elsewhere get no air quality. Candidates, compared the same way (and whether
-  they give an AQI on the same EPA scale, or one that would need its own colours and words):
-  - [Open-Meteo's air quality API](https://open-meteo.com/en/docs/air-quality-api) (no key,
-    worldwide model data from CAMS, hourly pollutants and AQIs; check how far back it goes).
+- [ ] **Other air quality providers**: AirNow covers only the US (and some border areas), and
+  Open-Meteo's is modelled (CAMS, about 45 km apart outside Europe), so readings from monitors
+  elsewhere would be worth having. Candidates (compared on coverage, how far back, cost and
+  limits, terms, and whether their AQI is on the EPA scale or needs its own colours and words):
   - [OpenAQ](https://openaq.org/) (open data from monitoring stations worldwide, a free key;
     check coverage and its terms).
-  - Commercial ones, such as Google's Air Quality API or IQAir (paid, with their own terms on
-    storing results); check whether WeatherKit includes air quality at all.
+  - Commercial ones, such as Google's Air Quality API (30 days of hourly history) or IQAir
+    (paid, with their own terms on storing results).
 
-  Each would be a source of its own beside NWS or AirNow, under the same three switches
-  (configured, not turned off by a superuser, the user's choice), with its settings in both env
-  examples, a fake client in the tests, metrics, and the privacy page naming it (it gets
-  activities' start locations). Which one answers for an activity (by country, or as a
-  fallback when NWS or AirNow finds nothing) is a decision for then; reaching back for older
-  activities is big automatic work (ask first, off by default, as for `AIRNOW_HISTORY`). One
-  provider might well do both (Open-Meteo has weather and air quality).
+  Each would be one more `provider` beside AirNow and Open-Meteo, under the same three
+  switches (configured, not turned off by a superuser, the user's choice) and a checkbox of its
+  own (it gets activities' start locations: the privacy page names it), with its settings in
+  both env examples, a fake client in the tests and metrics; reaching back for older
+  activities is big automatic work (ask first, off by default).
 
 ### Notifications
 
@@ -145,6 +182,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Open-Meteo as a source of weather and air quality** (0.84.0): worldwide, from models,
+  stored and shown beside NWS's and AirNow's (a row per activity and source, `provider`), for
+  users who tick its own checkbox, on servers with `OPEN_METEO`; no key (its free API is for
+  non-commercial use; `OPEN_METEO_API_KEY` for its paid one). `OPEN_METEO_HISTORY` (off by
+  default) lets "Look up missing" reach older activities, at most
+  `OPEN_METEO_HISTORY_PER_HOUR` an hour, apart from AirNow's
+  ([Open-Meteo](weather-and-air-quality.md#open-meteo-worldwide-modelled)).
 - [x] **AirNow's history for older activities** (0.83.0): past days' air quality comes from
   AirNow's daily data by monitoring site (`/aq/dailydata/`), as the historical endpoint we used
   was retired in September 2026 (activities looked up more than two hours after they started
