@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import ServerSetting
@@ -23,6 +23,8 @@ APP_HEALTH_SYNC = "app_health_sync"
 APP_BACKGROUND_REFRESH = "app_background_refresh"
 APP_NOTIFICATION_ACTIONS = "app_notification_actions"
 APP_VERBOSE_LOGGING = "app_verbose_logging"
+# Who may sign up (open, invite or closed; users.signups). Unset: the SIGNUPS setting.
+SIGNUPS = "signups"
 DEFAULTS: dict[str, Any] = {
     WEATHER: True,
     AIR_QUALITY: True,
@@ -33,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     APP_BACKGROUND_REFRESH: True,
     APP_NOTIFICATION_ACTIONS: True,
     APP_VERBOSE_LOGGING: False,
+    SIGNUPS: None,
 }
 # What each does, for Admin > Settings (a test checks every key has one). They're changed on
 # Admin > Users and invites.
@@ -52,6 +55,8 @@ DESCRIPTIONS: dict[str, str] = {
     "for everyone (a phone's Developer settings can override it).",
     APP_VERBOSE_LOGGING: "The phone app logs in detail, for bug reports, for everyone (a phone's "
     "Developer settings can override it).",
+    SIGNUPS: "Who may sign up: open (anyone), invite (with a code from Admin) or closed. Unset, "
+    "the SIGNUPS setting decides.",
 }
 
 
@@ -79,17 +84,38 @@ async def aread(session: AsyncSession, *keys: str) -> dict[str, Any]:
     return _with_defaults({s.key: s.value for s in found}, keys)
 
 
+def _upsert(key: str, value: Any, by: uuid.UUID | None) -> Any:
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    return (
+        insert(ServerSetting)
+        .values(key=key, value=value, updated_by=by)
+        .on_conflict_do_update(
+            index_elements=["key"],
+            set_={"value": value, "updated_by": by, "updated_at": func.now()},
+        )
+    )
+
+
 async def write(session: AsyncSession, by: uuid.UUID, values: dict[str, Any]) -> None:
     for key, value in values.items():
-        if key not in DEFAULTS:
-            raise KeyError(key)
-        row = {"key": key, "value": value, "updated_by": by}
-        await session.exec(
-            insert(ServerSetting)
-            .values(**row)
-            .on_conflict_do_update(
-                index_elements=["key"],
-                set_={"value": value, "updated_by": by, "updated_at": func.now()},
-            )
-        )
+        await session.exec(_upsert(key, value, by))
     await session.commit()
+
+
+def write_sync(session: Session, by: uuid.UUID | None, values: dict[str, Any]) -> None:
+    """`write` for the command line (`by` is None: no account changed it)."""
+    for key, value in values.items():
+        session.exec(_upsert(key, value, by))
+    session.commit()
+
+
+async def clear(session: AsyncSession, key: str) -> None:
+    """Back to the default: the row goes."""
+    await session.exec(delete(ServerSetting).where(col(ServerSetting.key) == key))
+    await session.commit()
+
+
+def clear_sync(session: Session, key: str) -> None:
+    session.exec(delete(ServerSetting).where(col(ServerSetting.key) == key))
+    session.commit()

@@ -13,7 +13,8 @@
 
 <section class="card" id="users">
   <h2>Users</h2>
-  <p class="muted">Sign-ups are <strong>{{ signups }}</strong> (the SIGNUPS setting).{% if signups == "invite" %} New users need an invite code from below.{% elif signups == "closed" %} Add users with <code>python -m app.cli create-user</code>.{% endif %}</p>
+  {% set signups, signups_chosen = signups_state %}
+  <p class="muted">Sign-ups are <strong>{{ signups }}</strong> ({% if signups_chosen %}chosen below{% else %}the SIGNUPS setting{% endif %}).{% if signups == "invite" %} New users need an invite code from below.{% elif signups == "closed" %} Add users with <code>python -m app.cli create-user</code>.{% endif %}</p>
   <div class="scroll">
   <table>
     <thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Strava</th><th class="num">Activities</th><th>Status</th><th></th></tr></thead>
@@ -176,6 +177,22 @@
   <p class="hint muted">0 (the default) is off. Otherwise, each night from {{ trickle_hour }}am ({{ timezone }}), older activities without full details get them, everyone's together, users taking turns (each user's newest, then each one's next), so one big account can't take the night. Like any backfill, the jobs start 20 seconds apart, and at most {{ "{:,}".format(details_per_day) }} a day start for everyone (<code>STRAVA_DETAILS_PER_DAY</code>); the trickle takes at most {{ "{:,}".format(trickle_per_day) }} of those, in the UTC day it runs (<code>STRAVA_DETAILS_TRICKLE_PERCENT</code>), keeping the rest for people's own backfills. Turned on after {{ trickle_hour }}am, today's starts within a minute. Admin › Jobs shows them.</p>
 </section>
 
+<section class="card" id="signups">
+  <h2>Sign-ups</h2>
+  <form method="post" action="/admin/signups" class="stack">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <fieldset>
+      <legend>Who may make an account, on this site and in the phone app</legend>
+      <label class="check"><input type="radio" name="signups" value="open" {% if signups_chosen and signups == "open" %}checked{% endif %}> Open: anyone who can reach the site</label>
+      <label class="check"><input type="radio" name="signups" value="invite" {% if signups_chosen and signups == "invite" %}checked{% endif %}> By invite: with a code or link from Invites below</label>
+      <label class="check"><input type="radio" name="signups" value="closed" {% if signups_chosen and signups == "closed" %}checked{% endif %}> Closed: only superusers add accounts</label>
+      <label class="check"><input type="radio" name="signups" value="setting" {% if not signups_chosen %}checked{% endif %}> The server's SIGNUPS setting (now <strong>{{ signups_setting }}</strong>)</label>
+    </fieldset>
+    <p class="hint muted">Applies at once, without a restart, and stays through restarts and upgrades; the SIGNUPS setting counts again only once you pick it here. There's no email check, so on a server anyone can reach, open lets anyone in: by invite is the safer choice.</p>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
 <section class="card" id="invites">
   <h2>Invites</h2>
   {% if new_code %}
@@ -194,7 +211,7 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if signups != "invite" %}<p class="muted">Invites only matter when SIGNUPS=invite.</p>{% endif %}
+  {% if signups != "invite" %}<p class="muted">Invite codes are needed only while sign-ups are by invite (see <a href="#signups">Sign-ups</a>); with them open, anyone can sign up without one.</p>{% endif %}
   <form method="post" action="/admin/invites" class="row">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
     <label>For <input type="text" name="note" maxlength="200" placeholder="who it's for (optional)"></label>

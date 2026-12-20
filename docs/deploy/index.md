@@ -94,8 +94,10 @@ docker compose exec api python -m app.cli create-user you@example.com --superuse
 ```
 
 `env.example` sets `SIGNUPS=invite`: other people sign up with a one-time code from the Admin
-page in the GUI. Use `open` to let anyone who can reach the site sign up, or `closed` to add
-every account with `create-user`. The other admin commands work the same way: see
+page in the GUI. To let anyone who can reach the site sign up, pick **Open** on **Admin ›
+Sign-ups** (or **Closed** to add every account with `create-user`), or run
+`docker compose exec api python -m app.cli signups open`; it applies at once, with no restart
+([Turning sign-ups on or off](../accounts.md#turning-sign-ups-on-or-off)). The other admin commands work the same way: see
 [Commands](../reference/commands.md) for each, and [Superusers and API keys](../admin.md).
 Superusers manage API keys (for Prometheus) under Settings, and
 accounts and invites under Admin.

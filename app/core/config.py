@@ -63,9 +63,11 @@ class Settings(BaseSettings):
     strava_sync_concurrency: int = Field(default=1, ge=1)
 
     # Accounts
-    # Who may create an account (GUI and POST /auth/register). open: anyone. invite: only
-    # with a one-time code from a superuser (Admin page, or POST /admin/invites). closed:
-    # no one; superusers or `python -m app.cli create-user` add accounts.
+    # Who may create an account (GUI, phone app and POST /auth/register), until a superuser
+    # chooses on Admin > Sign-ups (or `python -m app.cli signups`), which then wins, with no
+    # restart. open: anyone. invite: only with a one-time code from a superuser (Admin page,
+    # or POST /admin/invites). closed: no one; superusers or `python -m app.cli create-user`
+    # add accounts.
     signups: Literal["open", "invite", "closed"] = "open"
     # Failed logins allowed per email address, and per client IP, in each window, before
     # logins are refused with 429 until the window ends.

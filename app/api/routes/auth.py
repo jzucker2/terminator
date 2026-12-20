@@ -8,7 +8,6 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CREDENTIALS_ERROR, CurrentUser, RedisDep, SessionDep, client_ip
 from app.core import auth_events
-from app.core.config import get_settings
 from app.core.security import (
     InvalidTokenError,
     create_access_token,
@@ -42,11 +41,12 @@ def too_many(wait: int, what: str) -> HTTPException:
 
 
 @router.get("/signups")
-async def signups() -> Signups:
-    """Who may sign up here (SIGNUPS), for a sign-up screen to ask before showing itself: open
-    (anyone), invite (needs `invite_code`) or closed (nobody). No login needed: the web app's
-    sign-up page says as much to anyone."""
-    return Signups(signups=get_settings().signups)
+async def signups(session: SessionDep) -> Signups:
+    """Who may sign up here (Admin's choice, else SIGNUPS), for a sign-up screen to ask before
+    showing itself: open (anyone), invite (needs `invite_code`) or closed (nobody). No login
+    needed: the web app's sign-up page says as much to anyone."""
+    mode, _ = await users.signups(session)
+    return Signups(signups=mode)
 
 
 @router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)

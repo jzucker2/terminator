@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api.deps import QueueDep, SessionDep, SuperUser
 from app.core import auth_events
+from app.core.config import get_settings
 from app.models import User
 from app.models.bug_report import AdminBugReport, AdminBugReportDetail
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
@@ -29,6 +30,8 @@ from app.models.server_setting import (
     PushState,
     PushSwitch,
     PushTest,
+    SignupsState,
+    SignupsUpdate,
     WebhooksSwitch,
 )
 from app.models.strava import JobAccepted
@@ -180,6 +183,29 @@ async def set_details_trickle(
     )
     log.info("admin.details_trickle", by=str(admin.id), per_night=body.per_night)
     return body
+
+
+def _signups_state(mode: users.SignupMode, chosen: bool) -> SignupsState:
+    return SignupsState(
+        signups=mode, source="admin" if chosen else "setting", setting=get_settings().signups
+    )
+
+
+@router.get("/signups")
+async def get_signups(session: SessionDep, admin: SuperUser) -> SignupsState:
+    """Who may sign up now, and whether a superuser chose it or it's the SIGNUPS setting."""
+    return _signups_state(*await users.signups(session))
+
+
+@router.patch("/signups")
+async def set_signups(body: SignupsUpdate, session: SessionDep, admin: SuperUser) -> SignupsState:
+    """Choose who may sign up: `open` (anyone who can reach the site), `invite` (with a code from
+    `POST /admin/invites`) or `closed` (superusers add accounts); `null` goes back to the
+    SIGNUPS setting. It applies at once, to the web app and `POST /auth/register` alike, without
+    a restart, and stays chosen through restarts and deploys."""
+    state = _signups_state(*await users.set_signups(session, admin.id, body.signups))
+    log.info("admin.signups", by=str(admin.id), signups=state.signups, source=state.source)
+    return state
 
 
 @router.get("/webhooks")

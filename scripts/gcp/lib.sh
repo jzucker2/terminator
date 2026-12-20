@@ -432,12 +432,9 @@ read_secret() {
 # $0, so $2 names it as "$0" (create-user "$0" --superuser). The job's settings are $4
 # (--set-env-vars: ENVIRONMENT=production unless given).
 password_job() {
-  local email=$1 cli=$2 settings=${4:-ENVIRONMENT=production} image connection password
+  local email=$1 cli=$2 settings=${4:-ENVIRONMENT=production} password
   TEMP_SECRET=$3
-  image=$(gq run services describe "$SERVICE" --region="$REGION" \
-    --format="value(spec.template.spec.containers[0].image)") ||
-    die "no Cloud Run service $SERVICE: run deploy.sh first"
-  connection=$(gq sql instances describe "$SQL" --format="value(connectionName)")
+  _admin_job_target
 
   password=$(read_secret "Password for $email (8 to 128 characters)")
   [[ ${#password} -ge 8 && ${#password} -le 128 ]] || die "the password must be 8 to 128 characters"
@@ -446,11 +443,38 @@ password_job() {
   printf '%s' "$password" | put_secret "$TEMP_SECRET"
   unset password
 
-  g run jobs deploy "$ADMIN_JOB" --region="$REGION" --image="$image" \
-    --set-cloudsql-instances="$connection" --service-account="$SA" \
-    --set-secrets="$(secrets_flag),NEW_USER_PASSWORD=$TEMP_SECRET:latest" \
-    --set-env-vars="$settings" \
-    --command=sh --args="-c,printenv NEW_USER_PASSWORD | python -m app.cli $cli,$email" \
+  _run_admin_job "$(secrets_flag),NEW_USER_PASSWORD=$TEMP_SECRET:latest" "$settings" \
+    --command=sh --args="-c,printenv NEW_USER_PASSWORD | python -m app.cli $cli,$email"
+}
+
+# Runs `python -m app.cli` with the arguments after $1 (joined with commas, as --args takes
+# them, so none may hold one) in the one-off admin job ($ADMIN_JOB), with the settings $1
+# (--set-env-vars), for a command that needs no password (signups.sh). Its output is in the
+# job's logs.
+cli_job() {
+  local settings=$1
+  shift
+  _admin_job_target
+  _run_admin_job "$(secrets_flag)" "$settings" \
+    --command=python --args="-m,app.cli,$(IFS=,; echo "$*")"
+}
+
+# The deployed image and the database's connection name, for the admin job.
+_admin_job_target() {
+  JOB_IMAGE=$(gq run services describe "$SERVICE" --region="$REGION" \
+    --format="value(spec.template.spec.containers[0].image)") ||
+    die "no Cloud Run service $SERVICE: run deploy.sh first"
+  JOB_CONNECTION=$(gq sql instances describe "$SQL" --format="value(connectionName)")
+}
+
+# Deploys the admin job with the secrets $1 and settings $2 and the command in the rest, then
+# runs it and waits.
+_run_admin_job() {
+  local secrets=$1 settings=$2
+  shift 2
+  g run jobs deploy "$ADMIN_JOB" --region="$REGION" --image="$JOB_IMAGE" \
+    --set-cloudsql-instances="$JOB_CONNECTION" --service-account="$SA" \
+    --set-secrets="$secrets" --set-env-vars="$settings" "$@" \
     --max-retries=0 --task-timeout=5m
   g run jobs execute "$ADMIN_JOB" --region="$REGION" --wait
 }

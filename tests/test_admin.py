@@ -10,6 +10,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.cli import CliError, create_user, main, set_password
+from app.cli import signups as cli_signups
 from app.core.config import Settings, get_settings
 from app.core.db import get_async_engine, sync_session
 from app.models import Device, Invite, User
@@ -125,6 +126,85 @@ async def test_who_may_sign_up_is_public(client, monkeypatch):
         _set(monkeypatch, signups=mode)
         r = await client.get(f"{API}/auth/signups")
         assert r.status_code == 200 and r.json() == {"signups": mode}
+
+
+async def test_a_superuser_chooses_who_may_sign_up_without_a_restart(client, admin, monkeypatch):
+    """PATCH /admin/signups applies at once, to the API and the pages alike, over SIGNUPS;
+    null goes back to SIGNUPS."""
+    _set(monkeypatch, signups="closed")
+    r = await client.get(f"{API}/admin/signups", headers=admin)
+    assert r.json() == {"signups": "closed", "source": "setting", "setting": "closed"}
+    assert await _register(client, "a@example.com") == 403
+
+    r = await client.patch(f"{API}/admin/signups", json={"signups": "open"}, headers=admin)
+    assert r.status_code == 200
+    assert r.json() == {"signups": "open", "source": "admin", "setting": "closed"}
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "open"}
+    assert "Sign up</a>" in (await client.get("/login")).text
+    assert await _register(client, "a@example.com") == 201
+
+    await client.patch(f"{API}/admin/signups", json={"signups": "invite"}, headers=admin)
+    assert await _register(client, "b@example.com") == 403  # no code
+    assert 'name="invite_code"' in (await client.get("/register")).text
+
+    r = await client.patch(f"{API}/admin/signups", json={"signups": None}, headers=admin)
+    assert r.json() == {"signups": "closed", "source": "setting", "setting": "closed"}
+    assert await _register(client, "b@example.com") == 403
+    # Only superusers, and only known modes.
+    r = await client.patch(f"{API}/admin/signups", json={"signups": "anyone"}, headers=admin)
+    assert r.status_code == 422
+    user = await _headers(client, "a@example.com")
+    assert (await client.get(f"{API}/admin/signups", headers=user)).status_code == 403
+    r = await client.patch(f"{API}/admin/signups", json={"signups": "open"}, headers=user)
+    assert r.status_code == 403
+
+
+async def test_admin_page_chooses_who_may_sign_up(client, monkeypatch):
+    _set(monkeypatch, signups="invite")
+    await _web_superuser(client, monkeypatch)
+    page = (await client.get("/admin")).text
+    assert "the SIGNUPS setting" in page
+    assert 'value="setting" checked' in page and "(now <strong>invite</strong>)" in page
+
+    r = await client.post("/admin/signups", data={"signups": "closed", "csrf": csrf(client)})
+    assert r.status_code == 303 and r.headers["location"] == "/admin?msg=signups_saved#signups"
+    page = (await client.get("/admin")).text
+    assert 'value="closed" checked' in page and "Sign-ups are <strong>closed</strong>" in page
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "closed"}
+
+    r = await client.post("/admin/signups", data={"signups": "setting", "csrf": csrf(client)})
+    assert r.status_code == 303
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "invite"}
+    r = await client.post("/admin/signups", data={"signups": "anyone", "csrf": csrf(client)})
+    assert r.status_code == 400
+    r = await client.post("/admin/signups", data={"signups": "open"})  # no CSRF token
+    assert r.status_code == 403
+    assert (await client.get(f"{API}/auth/signups")).json() == {"signups": "invite"}
+
+
+async def _web_superuser(client, monkeypatch) -> None:
+    """A superuser logged in to the web app (signed up while sign-ups were open), then
+    SIGNUPS=invite."""
+    _set(monkeypatch, signups="open")
+    await signup(client)
+    _make_superuser("runner@example.com")
+    _set(monkeypatch, signups="invite")
+
+
+def test_the_signups_command_shows_and_chooses(monkeypatch, capsys):
+    _set(monkeypatch, signups="invite")
+    main(["signups"])
+    assert capsys.readouterr().out == "sign-ups are invite (the SIGNUPS setting)\n"
+    main(["signups", "open"])
+    assert "sign-ups are open (chosen on Admin" in capsys.readouterr().out
+    main(["signups"])
+    assert "sign-ups are open (chosen" in capsys.readouterr().out
+    main(["signups", "setting"])
+    assert capsys.readouterr().out == "sign-ups are invite (the SIGNUPS setting)\n"
+    with pytest.raises(SystemExit):
+        main(["signups", "anyone"])  # argparse refuses it
+    with sync_session() as s, pytest.raises(CliError):
+        cli_signups(s, "anyone")
 
 
 async def test_a_failed_invite_signup_creates_no_account(client, monkeypatch):

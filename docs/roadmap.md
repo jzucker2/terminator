@@ -115,6 +115,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Turning sign-ups on without a restart** (0.81.0): superusers pick open, by invite or
+  closed on Admin › Sign-ups (or `PATCH /admin/signups`, `python -m app.cli signups`,
+  `make signups`, `scripts/gcp/signups.sh`), which applies at once and wins over `SIGNUPS`
+  until they pick the setting again ([Turning sign-ups on or off](accounts.md#turning-sign-ups-on-or-off)).
 - [x] **The iOS app caught up with 0.77.0 and 0.78.0** (0.79.0, the app's 0.33.0): a Records
   screen reading `GET /activities/records`, all time or a year, offering the answer's `years`,
   with the runs without full details for the same period; opened by the Records page's "Open in

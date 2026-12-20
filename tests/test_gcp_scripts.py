@@ -994,6 +994,58 @@ def test_seed_refuses_bad_input_before_touching_anything(
     assert not cloud.where("secrets", "create", "terminator-seed")
 
 
+def test_signups_chooses_who_may_sign_up_in_the_admin_job(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)  # a new service: SIGNUPS=invite
+    done = cloud.run("signups.sh", "open")
+    assert "job's logs say who may sign up" in done.stdout
+    (job,) = cloud.where("run", "jobs", "deploy", "terminator-admin")
+    assert flag(job, "--command") == "python"
+    assert flag(job, "--args") == "-m,app.cli,signups,open"
+    # The service's own SIGNUPS, so the command reports the setting it falls back to.
+    assert flag(job, "--set-env-vars") == "ENVIRONMENT=production,SIGNUPS=invite"
+    assert "NEW_USER_PASSWORD" not in flag(job, "--set-secrets")  # no password, no secret
+    assert "DATABASE_URL=" in flag(job, "--set-secrets")
+    assert cloud.where("run", "jobs", "execute", "terminator-admin")
+    assert not cloud.where("secrets", "create")
+    # No restart and no deploy: the choice is in the database, read on every request.
+    assert not cloud.where("run", "services", "update")
+    # Without a mode, it only shows it.
+    cloud.run("signups.sh")
+    assert flag(cloud.where("run", "jobs", "deploy", "terminator-admin")[-1], "--args") == (
+        "-m,app.cli,signups"
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["anyone"], "unknown option anyone"),
+        (["open", "closed"], "give one mode, not open and closed"),
+    ],
+)
+def test_signups_refuses_bad_input_before_touching_anything(
+    cloud: Cloud, args: list[str], message: str
+) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    done = cloud.run("signups.sh", *args, check=False)
+    assert done.returncode != 0 and message in done.stderr
+    assert not cloud.where("run", "jobs", "deploy", "terminator-admin")
+
+
+def test_signups_refuses_an_odd_signups_setting_and_a_missing_service(cloud: Cloud) -> None:
+    set_up(cloud)
+    deploy(cloud)
+    cloud.run("settings.sh", "SIGNUPS=open,LOG_LEVEL=debug")  # not a mode: never sent on
+    done = cloud.run("signups.sh", "closed", check=False)
+    assert done.returncode != 0 and "isn't open, invite or closed" in done.stderr
+    cloud.state.write_text(json.dumps({}))
+    done = cloud.run("signups.sh", "closed", check=False)
+    assert done.returncode != 0 and "run deploy.sh first" in done.stderr
+    assert not cloud.where("run", "jobs", "deploy", "terminator-admin")
+
+
 def test_superuser_refuses_a_short_password(cloud: Cloud) -> None:
     set_up(cloud)
     deploy(cloud)
@@ -1262,6 +1314,7 @@ def test_every_gcloud_command_and_flag_exists(cloud: Cloud) -> None:
     collect(lambda: cloud.run("set-password.sh", "--email", "a@example.com", stdin=PASSWORD))
     collect(lambda: _deploy_development(cloud))
     collect(lambda: cloud.run("seed.sh", "--email", "a@example.com", stdin=PASSWORD))
+    collect(lambda: cloud.run("signups.sh", "open"))
     collect(lambda: cloud.run("settings.sh", "A=b", "--remove", "C"))
     collect(lambda: cloud.run("settings.sh", "--secret", "D_KEY", stdin="d\n"))
     collect(lambda: cloud.run("settings.sh", "--remove-secret", "D_KEY"))
