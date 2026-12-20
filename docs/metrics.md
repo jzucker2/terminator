@@ -206,12 +206,16 @@ set of results. Gauges keep a `state` label only where the states don't overlap:
   `terminator_deletions_purged_total` (`component="worker"`): those the worker cleared once
   over 30 days old. If `terminator_deletions_kept` only grows past 30 days of deletions, the
   worker isn't clearing them (see [Changes since a time](changes.md)).
-- `terminator_bug_reports_total{result}`: bug reports the phone app sent (`POST /bug-reports`),
-  by result: `stored` (new), `duplicate` (sent again with a `client_id` already stored: nothing
-  new), `rate_limited` (over a user's 10 a day) or `full` (the user has 20 stored already).
-  Counted by the API, every result from 0; never who sent one or what it says. And
+- `terminator_bug_reports_total{source,result}`: bug reports the phone app sent
+  (`POST /bug-reports`), by `source`, `user` (written by a person) or `crash_report` (sent by
+  the app on its own, from a crash or hang iOS reported; since 0.85.0, before which every
+  report counted without the label), and by result: `stored` (new), `duplicate` (sent again
+  with a `client_id` already stored: nothing new), `rate_limited` (over a user's 10 a day of
+  that source) or `full` (the user has 20 of that source stored already). Counted by the API,
+  every source and result from 0; never who sent one or what it says. And
   `terminator_bug_reports_stored`: reports waiting for a superuser to read and delete them,
-  counted at each scrape (a small table: at most 20 a user). See [Bug reports](bug-reports.md).
+  counted at each scrape (a small table: at most 20 of each source a user). See
+  [Bug reports](bug-reports.md).
 - `terminator_webhooks{state}`: users' outbound webhooks, `active` or `paused` (after repeated failed
   deliveries), counted at each scrape.
 - `terminator_activities` (stored Strava activities) and

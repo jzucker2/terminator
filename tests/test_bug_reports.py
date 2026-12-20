@@ -283,3 +283,83 @@ async def test_reports_at_once_stay_within_the_most_stored(auth_headers, monkeyp
     assert isinstance(stored, tuple) and stored[1] is True
     assert isinstance(refused, bug_reports.BugReportError) and refused.kind == "full"
     assert len(_stored()) == 1
+
+
+# --- Crash reports the app sends on its own (source="crash_report", #120) ----------------------
+
+
+async def test_a_crash_report_is_stored_as_one(client, auth_headers):
+    r = await _send(client, auth_headers, source="crash_report", client_id="metrickit-" + "a" * 32)
+    assert r.status_code == 201 and r.json()["source"] == "crash_report"
+    assert (await _send(client, auth_headers)).json()["source"] == "user"  # the default
+    assert sorted(b.source for b in _stored()) == ["crash_report", "user"]
+    r = await _send(client, auth_headers, source="something_else")
+    assert r.status_code == 422
+
+
+async def test_crash_reports_never_use_up_a_persons_room(client, auth_headers, monkeypatch):
+    """Each source has its own limits: crash reports filling theirs (a crash loop) leave the
+    person's room alone, and the other way round. Nothing is deleted to make room."""
+    monkeypatch.setattr(bug_reports, "CRASH_MAX_STORED", 2)
+    monkeypatch.setattr(bug_reports, "MAX_STORED", 2)
+    for _ in range(2):
+        assert (await _send(client, auth_headers, source="crash_report")).status_code == 201
+    r = await _send(client, auth_headers, source="crash_report")
+    assert r.status_code == 409 and "2 crash reports waiting" in r.text
+    # The person still has all their room, and filling it leaves the crash reports alone.
+    for _ in range(2):
+        assert (await _send(client, auth_headers, summary="Mine")).status_code == 201
+    r = await _send(client, auth_headers)
+    assert r.status_code == 409 and "2 bug reports waiting" in r.text
+    assert len(_stored()) == 4
+
+
+async def test_crash_reports_have_a_day_of_their_own(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(bug_reports, "CRASH_PER_DAY", 1)
+    monkeypatch.setattr(bug_reports, "PER_DAY", 1)
+    assert (await _send(client, auth_headers, source="crash_report")).status_code == 201
+    r = await _send(client, auth_headers, source="crash_report")
+    assert r.status_code == 429 and "crash reports today" in r.text
+    assert (await _send(client, auth_headers)).status_code == 201  # a person's: their own day
+    assert (await _send(client, auth_headers)).status_code == 429
+
+
+async def test_crash_reports_at_once_stay_within_their_most_stored(auth_headers, monkeypatch):
+    monkeypatch.setattr(bug_reports, "CRASH_MAX_STORED", 1)
+    crash = BugReportCreate(report=REPORT, source="crash_report")
+    stored, refused = await _at_once(crash, crash)
+    assert isinstance(stored, tuple) and stored[1] is True
+    assert isinstance(refused, bug_reports.BugReportError) and refused.kind == "full"
+    assert refused.source == "crash_report"
+
+
+async def test_admin_shows_which_are_crash_reports(client, auth_headers):
+    await _send(client, auth_headers, summary="Sent by the app: it crashed", source="crash_report")
+    await _send(client, auth_headers, summary="Steps are wrong")
+    make_superuser()
+    listed = (await client.get(ADMIN, headers=auth_headers)).json()
+    assert {r["summary"]: r["source"] for r in listed} == {
+        "Sent by the app: it crashed": "crash_report",
+        "Steps are wrong": "user",
+    }
+    crash = next(r for r in listed if r["source"] == "crash_report")
+    assert (await client.get(f"{ADMIN}/{crash['id']}", headers=auth_headers)).json()[
+        "source"
+    ] == "crash_report"
+
+
+async def test_admin_pages_mark_crash_reports(client):
+    await signup(client)
+    make_superuser()
+    report = _add_report()
+    page = (await client.get("/admin/bug-reports")).text
+    assert '<span class="tag">Crash report</span> The Home' not in page
+    with sync_session() as s:
+        row = s.get(BugReport, report.id)
+        row.source = "crash_report"
+        s.add(row)
+        s.commit()
+    page = (await client.get("/admin/bug-reports")).text
+    assert '<span class="tag">Crash report</span> The Home tab is blank' in page
+    detail = (await client.get(f"/admin/bug-reports/{report.id}")).text
+    assert "The app, from a crash report iOS made" in detail

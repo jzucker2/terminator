@@ -49,7 +49,15 @@ Server work that features on the app's roadmap wait for.
   metrics, traces; no health values, names, tokens or locations) and needs somewhere to send it.
   Either a `POST /client-telemetry` here that checks the login, rate-limits and forwards to an
   OpenTelemetry Collector, or a collector behind an authenticating proxy, with nothing here.
-  To decide with the app; never a secret built into it.
+  To decide with the app; never a secret built into it. The app's MetricKit figures are a case
+  for it too: iOS's daily report (launch time, hangs, peak memory, crashes, terminations,
+  foreground time) goes only into bug reports today. Kept here, they'd be a `POST` of a day's
+  figures per device and app version, exported on `/metrics` beside the server's own
+  ([#120](https://github.com/jzucker2/terminator/issues/120)).
+- [ ] **Grouping the same crash** in Admin › Bug reports: the same crash on many days arrives as
+  many crash reports. With a short `signature` from the app (a digest of the crashing thread's
+  top frames), Admin could show them as one with a count. The app can send one once there's a
+  field for it ([#120](https://github.com/jzucker2/terminator/issues/120)).
 
 ### Apple Health
 
@@ -186,6 +194,13 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Crash reports from the iOS app, told apart** (0.85.0): `POST /bug-reports` takes a
+  `source`, `user` (the default) or `crash_report`, for the reports the app sends on its own
+  with "Send crash reports" on (iOS's MetricKit). Shown as such on Admin and in
+  `terminator_bug_reports_total{source}`, with limits of their own (10 a day, 20 stored), so a
+  crash loop can't use up the room for a person's report, and their own alert,
+  `TerminatorCrashReportReceived` ([Crash reports from the app](bug-reports.md#crash-reports-from-the-app),
+  [#120](https://github.com/jzucker2/terminator/issues/120)).
 - [x] **Open-Meteo as a source of weather and air quality** (0.84.0): worldwide, from models,
   stored and shown beside NWS's and AirNow's (a row per activity and source, `provider`), for
   users who tick its own checkbox, on servers with `OPEN_METEO`; no key (its free API is for

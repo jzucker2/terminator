@@ -41,7 +41,10 @@ def _rows(model, user: User) -> list:
         return list(s.exec(select(model).where(col(model.user_id) == user.id)))
 
 
-def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch, capsys):
+def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch, capsys, clock):
+    # Which weekdays the 60 days hold changes the count: pinned, so it's the same every day.
+    now = datetime(2026, 12, 20, 15, tzinfo=UTC)
+    clock(now)
     _seed(monkeypatch, "--days", "60")
     out = capsys.readouterr().out
     assert out.startswith(f"created {EMAIL} with ") and out.endswith("(made up)\n")
@@ -50,12 +53,12 @@ def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch
     assert user.daily_step_goal == seed.STEP_GOAL
 
     activities = _rows(StravaActivity, user)
-    assert 25 < len(activities) < 70  # about five a week
+    # About seven a week: five runs, strength (and yoga), a ride or swim, some walks.
+    assert 40 < len(activities) < 90
     assert {"Run", "Ride", "WeightTraining"} <= {a.sport_type for a in activities}
     assert all(a.strava_id < 0 and a.athlete_id is None for a in activities)
     # Stored as if fully fetched, so no backfill or trickle counts them as missing.
     assert not any(strava.needs_details(a) for a in activities)
-    now = datetime.now(UTC)
     assert all(now - timedelta(days=61) < a.start_date <= now for a in activities)
     runs = [a for a in activities if a.sport_type == "Run"]
     assert all(a.summary_polyline and a.distance_m and a.gear_id for a in runs)
@@ -79,17 +82,11 @@ def test_seed_makes_a_new_account_full_of_made_up_data(_migrated_db, monkeypatch
 
 
 @pytest.mark.parametrize("hour", [0, 6, 13, 23])
-def test_nothing_seeded_is_later_than_now(_migrated_db, monkeypatch, hour):
+def test_nothing_seeded_is_later_than_now(_migrated_db, monkeypatch, clock, hour):
     """Whatever the time of day: today has only what's happened so far."""
     tz = get_settings().timezone
     now = datetime.now(tz).replace(hour=hour, minute=1).astimezone(UTC)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now if tz is None else now.astimezone(tz)
-
-    monkeypatch.setattr(seed, "datetime", Clock)
+    clock(now.astimezone(tz))
     _seed(monkeypatch, "--days", "14")
     user = _user()
     assert all(a.start_date <= now for a in _rows(StravaActivity, user))

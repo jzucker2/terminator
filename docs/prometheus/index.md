@@ -37,8 +37,8 @@ of them, and the numbers each counts in its own process jump between their total
 `terminator_changes_requests_total`, and `process_*` and `python_*`. Then these need changing before they can be trusted:
 
 - the alerts `TerminatorServerErrors`, `TerminatorLoginRateLimited`,
-  `TerminatorSignupRateLimited`, `TerminatorBugReportReceived` and
-  `TerminatorStravaWebhookRefused`;
+  `TerminatorSignupRateLimited`, `TerminatorBugReportReceived`,
+  `TerminatorCrashReportReceived` and `TerminatorStravaWebhookRefused`;
 - the dashboard's panels "Requests by status", "Logins", "Sign-ups", "Apple Health samples",
   "Bug reports" and "Changes since a time"
   (API row), and the
@@ -67,7 +67,8 @@ The rules come in three groups, one per `component`:
 | api | `TerminatorDown` | Prometheus can't scrape the API (down, or the API key was revoked or expired) |
 | api | `TerminatorServerErrors` | A steady stream of 5xx responses |
 | api | `TerminatorLoginRateLimited` / `TerminatorSignupRateLimited` | The login or sign-up rate limits were hit |
-| api | `TerminatorBugReportReceived` | A bug report arrived from the phone app (info: read it on Admin) |
+| api | `TerminatorBugReportReceived` | A bug report a person wrote arrived from the phone app (info: read it on Admin) |
+| api | `TerminatorCrashReportReceived` | The phone app sent a crash report on its own, for a user who turned on "Send crash reports" (info: read it on Admin) |
 | api | `TerminatorStravaWebhookRefused` | The Strava webhook refused requests: a wrong token or another subscription (Strava's, after a change without subscribing again, or someone guessing) |
 | worker | `TerminatorJobsFailing` | Jobs ran out of retries (Admin › Jobs can retry them) |
 | worker | `TerminatorSyncBacklog` | Strava syncs have been piling up for 30 minutes |

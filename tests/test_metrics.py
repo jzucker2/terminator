@@ -721,11 +721,13 @@ async def test_apple_health_samples_are_counted_by_result(metrics_app, mclient, 
 
 
 async def test_bug_reports_are_counted_by_result(metrics_app, mclient, scrape_headers, monkeypatch):
-    """Every result starts at 0; each report sent adds its result, and the stored gauge is read
-    at each scrape."""
+    """Every source and result starts at 0; each report sent adds its source and result, and
+    the stored gauge is read at each scrape."""
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
-    for result in ("stored", "duplicate", "rate_limited", "full"):
-        assert f'terminator_bug_reports_total{{component="api",result="{result}"}} 0.0' in body
+    for source in ("user", "crash_report"):
+        for result in ("stored", "duplicate", "rate_limited", "full"):
+            series = f'component="api",result="{result}",source="{source}"'
+            assert f"terminator_bug_reports_total{{{series}}} 0.0" in body
     assert 'terminator_bug_reports_stored{component="api"} 0.0' in body
     import fakeredis
 
@@ -749,9 +751,17 @@ async def test_bug_reports_are_counted_by_result(metrics_app, mclient, scrape_he
     await mclient.post(url, headers=headers, json={"report": "x"})  # full
     monkeypatch.setattr(bug_reports, "PER_DAY", 2)
     await mclient.post(url, headers=headers, json={"report": "x"})  # over the day's
+    crash = {"report": "x", "source": "crash_report"}
+    await mclient.post(url, headers=headers, json=crash)  # its own limits: stored
 
-    def count(result: str) -> float | None:
-        return _sample(metrics_app, "terminator_bug_reports_total", component="api", result=result)
+    def count(result: str, source: str = "user") -> float | None:
+        return _sample(
+            metrics_app,
+            "terminator_bug_reports_total",
+            component="api",
+            source=source,
+            result=result,
+        )
 
     assert (count("stored"), count("duplicate"), count("full"), count("rate_limited")) == (
         2,
@@ -759,8 +769,9 @@ async def test_bug_reports_are_counted_by_result(metrics_app, mclient, scrape_he
         1,
         1,
     )
+    assert (count("stored", "crash_report"), count("full", "crash_report")) == (1, 0)
     body = (await mclient.get("/metrics", headers=scrape_headers)).text
-    assert 'terminator_bug_reports_stored{component="api"} 2.0' in body
+    assert 'terminator_bug_reports_stored{component="api"} 3.0' in body
 
 
 async def test_changes_answers_and_deletions_kept(metrics_app, mclient, scrape_headers):

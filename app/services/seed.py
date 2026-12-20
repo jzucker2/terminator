@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlmodel import Session, col, func, select
 
+from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import AppleHealthDaily, AppleHealthMeasurement, StravaActivity, StravaGear, User
 from app.models.apple_health import DailyKind, MeasurementKind, Source
@@ -457,7 +458,7 @@ def seed(session: Session, user: User, days: int = DAYS) -> Seeded:
     CLI makes one): it adds, never replaces."""
     check_allowed(days)
     rng = random.Random(f"{user.email}:{days}")  # noqa: S311 - made-up data, not secrets
-    now = datetime.now(UTC)
+    now = server_time.now().astimezone(UTC)  # tests pin it with `clock`
     today = now.astimezone(get_settings().timezone).date()
     span = [today - timedelta(days=n) for n in range(days - 1, -1, -1)]
     gear = _gear(user, now)

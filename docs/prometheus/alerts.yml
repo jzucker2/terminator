@@ -60,14 +60,28 @@ groups:
           description: Many sign-ups from one address in a short time.
 
       - alert: TerminatorBugReportReceived
-        # Per instance: terminator_bug_reports_total.
-        expr: increase(terminator_bug_reports_total{result="stored"}[1h]) > 0
+        # Per instance: terminator_bug_reports_total. A person's reports only: the app's own
+        # crash reports have TerminatorCrashReportReceived, to silence on its own.
+        expr: increase(terminator_bug_reports_total{source="user",result="stored"}[1h]) > 0
         labels:
           component: api
           severity: info
         annotations:
           summary: A bug report arrived from the phone app
           description: Read it on Admin › Bug reports, and delete it once it's dealt with.
+
+      - alert: TerminatorCrashReportReceived
+        # Per instance: terminator_bug_reports_total. Sent by the app on its own, for users who
+        # turned on "Send crash reports".
+        expr: increase(terminator_bug_reports_total{source="crash_report",result="stored"}[1h]) > 0
+        labels:
+          component: api
+          severity: info
+        annotations:
+          summary: The phone app sent a crash report
+          description: >-
+            The app crashed or hung on someone's phone, and iOS reported it. Read it on
+            Admin › Bug reports (marked Crash report), and delete it once it's dealt with.
 
       - alert: TerminatorStravaWebhookRefused
         # Per instance: http_requests_total.

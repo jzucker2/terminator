@@ -13,7 +13,7 @@ report made on the login screen (logging in failing, say) can only be shared, as
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /bug-reports` | Send a report: `summary`, `report`, `app_version`, `client_id` |
+| `POST /bug-reports` | Send a report: `summary`, `report`, `app_version`, `client_id`, `source` |
 
 ```json
 {"summary": "The Home tab shows yesterday's steps.",
@@ -29,17 +29,21 @@ report made on the login screen (logging in failing, say) can only be shared, as
   [reverse proxies'](deploy/reverse-proxy.md) 1 MB limit. A report longer than that is refused
   (`422`): leave out the oldest logs first.
 - `app_version`: optional, up to 50 characters, shown in Admin's list.
+- `source` (since 0.85.0): who wrote it, `user` (a person, the default) or `crash_report` (the
+  app on its own, [below](#crash-reports-from-the-app)).
 
-It answers `201` with the report's `id`, `created_at`, `summary`, `app_version` and
-`client_id` (not the report text sent). The server hides secrets again before storing it, in
+It answers `201` with the report's `id`, `created_at`, `summary`, `app_version`, `client_id`
+and `source` (not the report text sent). The server hides secrets again before storing it, in
 case one slipped past the phone: the server's API keys, login tokens (JWTs), `Bearer`
 headers and push tokens (64 hex digits) become `<api key>`, `<token>`, `Bearer <token>` and
 `<push token>`.
 
 **Limits:** 10 reports a user a day (`429`, with `Retry-After` in seconds; the day starts at
-the first one) and 20 stored at once (`409`, until a superuser deletes some). A retry of one
-already stored (below) counts against neither. A user's reports are stored one at a time, so
-reports sent at once can't get past the 20 together.
+the first one) and 20 stored at once (`409`, until a superuser deletes some). Crash reports
+(`source: "crash_report"`) have limits of their own, the same numbers counted apart, so the app's
+can never use up the room for a report the person writes. Nothing is deleted to make room. A
+retry of one already stored (below) counts against neither. A user's reports are stored one at
+a time, so reports sent at once can't get past the 20 together.
 
 ### Sending one again safely
 
@@ -56,28 +60,52 @@ characters, the same on every retry.
 - Ids are each user's own. Once a superuser deletes the report, its id is free again.
 - Without `client_id`, each request stores one.
 
+## Crash reports from the app
+
+With **Send crash reports** on in the app's Settings (off until the user turns it on), the app
+sends each new crash or hang that iOS reports to it (Apple's MetricKit) as a bug report of its
+own, with `source: "crash_report"`:
+
+- `summary`: what happened, written by the app (`Sent by the app: the app crashed
+  (EXC_BAD_ACCESS, SIGSEGV) on 2026-12-19, in 0.38.1 (46).`).
+- `report`: the usual facts, then that crash's whole report from iOS: its exception, signal and
+  termination reason, and each thread's frames (`Terminator +0x1a2b3c`). No logs, and nothing
+  personal: versions, the phone's model, binaries and offsets. An Objective-C exception's
+  message is left out, since it could hold anything.
+- `app_version`: the version it happened in, not the one sending it.
+- `client_id`: `metrickit-` and a digest of the report, the same on every try, so a crash is
+  stored once however often it's sent.
+
+The app also keeps its own cap (a few a day, from the last week). It's a bug report like any
+other: kept until a superuser deletes it or the account goes, and shown on Admin marked
+**Crash report**. Every report a person sends also has a "Crashes and performance (from iOS)"
+section, whether or not this is on.
+
 ## Reading them (Admin)
 
 **Admin › Bug reports** lists every report, newest first: when it was sent, who sent it, the
-start of what they wrote, the app's version and the report's length. Open one to read it whole;
+start of what they wrote (crash reports marked **Crash report**), the app's version and the
+report's length. Open one to read it whole;
 **Delete** it once it's dealt with. The same, for scripts, as a superuser:
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /admin/bug-reports` | Every report, newest first, without its text (`email`, `size` in characters) |
+| `GET /admin/bug-reports` | Every report, newest first, without its text (`email`, `size` in characters, `source`) |
 | `GET /admin/bug-reports/{id}` | One report, with its `report` text |
 | `DELETE /admin/bug-reports/{id}` | Delete it |
 
 ## How long they're kept
 
 Until a superuser deletes one, or the user deletes their account (a report goes with it).
-Nothing deletes them on a clock; each user can have 20 at once, so they don't pile up unread
-for ever. They're never sent anywhere (not to webhooks, not in metrics), and the server never
+Nothing deletes them on a clock; each user can have 20 at once (and 20 crash reports), so they
+don't pile up unread for ever. They're never sent anywhere (not to webhooks, not in metrics), and the server never
 logs what one says (only its id and length). The [privacy page](privacy.md) says so.
 
 ## Metrics
 
-`terminator_bug_reports_total` counts reports sent by result (`stored`, `duplicate`,
-`rate_limited`, `full`), and `terminator_bug_reports_stored` is how many are waiting to be read
-and deleted. The suggested alert `TerminatorBugReportReceived` says when a new one arrives. See
+`terminator_bug_reports_total` counts reports sent by `source` (`user`, `crash_report`) and
+result (`stored`, `duplicate`, `rate_limited`, `full`), and `terminator_bug_reports_stored` is
+how many are waiting to be read and deleted. The suggested alert `TerminatorBugReportReceived`
+says when a new one a person wrote arrives, and `TerminatorCrashReportReceived` when the app
+sent a crash report, so either can be silenced on its own. See
 [Metrics](metrics.md).

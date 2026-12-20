@@ -6,7 +6,7 @@
 
 <section class="card">
   <h2>Bug reports</h2>
-  <p class="muted">Sent from the phone app: what the user wrote, and the report the app made (versions, settings, the sync state and its recent logs), redacted on the phone. They're kept until you delete them, or the account is deleted; each user can have {{ max_stored }} at once.</p>
+  <p class="muted">Sent from the phone app: what the user wrote, and the report the app made (versions, settings, the sync state and its recent logs), redacted on the phone. They're kept until you delete them, or the account is deleted; each user can have {{ max_stored }} at once. Crash reports (<span class="tag">Crash report</span>) are sent by the app on its own, from a crash or hang iOS reported, for users who turned on "Send crash reports": each user can have {{ crash_max_stored }} of those as well, apart from the ones they write.</p>
   {% if reports %}
   <div class="scroll">
   <table>
@@ -16,7 +16,7 @@
     <tr>
       <td class="nowrap"><a href="/admin/bug-reports/{{ r.id }}">{{ r.created_at | local }}</a></td>
       <td>{{ r.email }}</td>
-      <td>{{ r.summary | truncate(120) if r.summary else "(Not filled in.)" }}</td>
+      <td>{% if r.source == "crash_report" %}<span class="tag">Crash report</span> {% endif %}{{ r.summary | truncate(120) if r.summary else "(Not filled in.)" }}</td>
       <td class="nowrap">{{ r.app_version or "–" }}</td>
       <td class="num">{{ "{:,}".format(r.size) }}</td>
       <td class="actions">
