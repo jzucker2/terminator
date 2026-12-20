@@ -1,16 +1,23 @@
 """Superusers manage accounts, invites, server switches and background jobs."""
 
 import uuid
+from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.api.deps import QueueDep, RedisDep, SessionDep, SuperUser
 from app.core import auth_events
 from app.core.config import get_settings
 from app.models import User
-from app.models.bug_report import AdminBugReport, AdminBugReportDetail
+from app.models.bug_report import (
+    SIGNATURE_MAX,
+    SIGNATURE_PATTERN,
+    AdminBugReport,
+    AdminBugReportDetail,
+    BugReportsDeleted,
+)
 from app.models.invite import InviteCreate, InviteCreated, InvitePublic
 from app.models.job import (
     CleanupResult,
@@ -151,10 +158,30 @@ async def delete_invite(invite_id: uuid.UUID, session: SessionDep, admin: SuperU
 
 
 @router.get("/bug-reports")
-async def list_bug_reports(session: SessionDep, admin: SuperUser) -> list[AdminBugReport]:
+async def list_bug_reports(
+    session: SessionDep,
+    admin: SuperUser,
+    signature: Annotated[
+        str | None, Query(min_length=1, max_length=SIGNATURE_MAX, pattern=SIGNATURE_PATTERN)
+    ] = None,
+) -> list[AdminBugReport]:
     """Bug reports from the phone app, newest first, without their text: who sent each, when,
-    its summary and length."""
-    return await bug_reports.list_reports(session)
+    its summary, length, `source` and `signature`. `repeats` is how many stored share its
+    signature (the same crash, from any user; 1 without one). With `signature`, only those."""
+    return await bug_reports.list_reports(session, signature)
+
+
+@router.delete("/bug-reports", status_code=status.HTTP_200_OK)
+async def delete_bug_reports_of_a_crash(
+    session: SessionDep,
+    admin: SuperUser,
+    signature: Annotated[
+        str, Query(min_length=1, max_length=SIGNATURE_MAX, pattern=SIGNATURE_PATTERN)
+    ],
+) -> BugReportsDeleted:
+    """Delete every stored report of the same crash (its `signature`), once it's dealt with.
+    Returns how many went (0 if none had it)."""
+    return BugReportsDeleted(deleted=await bug_reports.delete_signature(session, signature))
 
 
 @router.get("/bug-reports/{report_id}")

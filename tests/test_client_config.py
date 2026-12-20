@@ -21,7 +21,8 @@ async def test_the_app_reads_the_defaults(client, auth_headers):
     r = await client.get(f"{API}/client-config", headers=auth_headers)
     assert r.status_code == 200
     # The app's own defaults (its FeatureFlag), and that this server has its web app.
-    assert r.json() == {"features": DEFAULTS, "web_app": True}
+    body = r.json()
+    assert (body["features"], body["web_app"]) == (DEFAULTS, True)
 
 
 async def test_it_says_when_the_server_has_no_web_app(_migrated_db, auth_headers):
@@ -68,7 +69,8 @@ async def test_superusers_change_them_through_the_api(client, auth_headers):
         "background_refresh": False,
     }
     r = await client.get(f"{API}/client-config", headers=auth_headers)
-    assert r.json() == {"features": {**changed, "background_refresh": False}, "web_app": True}
+    body = r.json()
+    assert body["features"] == {**changed, "background_refresh": False} and body["web_app"]
 
 
 async def test_superusers_change_them_on_admin(client):
@@ -100,3 +102,57 @@ async def test_admin_form_needs_csrf_and_a_superuser(client):
     assert r.status_code == 403  # no CSRF token
     page = (await client.get("/admin")).text
     assert 'name="health_sync" value="true" checked' in page  # the refused forms changed nothing
+
+
+# --- Which weather and air quality sources it offers (`conditions`, 0.86.0) -------------------
+
+
+def _source(configured: bool, enabled: bool, days_back: int) -> dict:
+    return {
+        "configured": configured,
+        "enabled": enabled,
+        "on": configured and enabled,
+        "days_back": days_back,
+    }
+
+
+async def test_it_says_which_weather_and_air_quality_sources_it_offers(
+    client, auth_headers, monkeypatch
+):
+    """As the web app's Settings shows them: set up or not, turned off by a superuser or not,
+    and how far "Look up missing" reaches. Never a key."""
+    from pydantic import SecretStr
+
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "nws_user_agent", None)
+    monkeypatch.setattr(settings, "airnow_api_key", None)
+    monkeypatch.setattr(settings, "open_meteo", False)
+    days = settings.followup_max_age_days
+    r = await client.get(f"{API}/client-config", headers=auth_headers)
+    assert r.json()["conditions"] == {
+        "weather": _source(False, True, days),
+        "air_quality": _source(False, True, days),
+        "open_meteo": _source(False, True, days),
+    }
+
+    monkeypatch.setattr(settings, "nws_user_agent", "terminator-test (ops@example.com)")
+    monkeypatch.setattr(settings, "airnow_api_key", SecretStr("airnow-test-key-5678"))
+    monkeypatch.setattr(settings, "open_meteo", True)
+    monkeypatch.setattr(settings, "airnow_history", True)
+    monkeypatch.setattr(settings, "airnow_history_days", 365)
+    monkeypatch.setattr(settings, "open_meteo_history", True)
+    monkeypatch.setattr(settings, "open_meteo_history_days", 730)
+    make_superuser()
+    r = await client.patch(
+        f"{API}/admin/conditions", headers=auth_headers, json={"air_quality": False}
+    )
+    assert r.status_code == 200
+    r = await client.get(f"{API}/client-config", headers=auth_headers)
+    assert r.json()["conditions"] == {
+        "weather": _source(True, True, days),
+        "air_quality": _source(True, False, 365),  # set up, but turned off by a superuser
+        "open_meteo": _source(True, True, 730),
+    }
+    assert "airnow-test-key-5678" not in r.text

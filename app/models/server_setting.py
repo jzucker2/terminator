@@ -102,6 +102,28 @@ class ClientFeaturesUpdate(SQLModel):
     verbose_logging: bool | None = None
 
 
+class ConditionsSource(SourceSwitch):
+    """One weather or air quality source, as the phone app sees it: whether it's offered (the
+    `on` of Admin's switch) and how far back it reaches."""
+
+    # How old an activity may be for this source's lookups, in days: new outdoor activities are
+    # looked up within FOLLOWUP_MAX_AGE_DAYS, and "Look up missing" reaches this far (further
+    # with AIRNOW_HISTORY or OPEN_METEO_HISTORY).
+    days_back: int
+
+
+class ClientConditions(SQLModel):
+    """Which weather and air quality sources this server offers, by the user's choice that
+    turns each on: `weather` (NWS, `look_up_weather`), `air_quality` (AirNow,
+    `look_up_air_quality`), `open_meteo` (Open-Meteo's of both, `look_up_open_meteo`). A
+    source that isn't `on` does nothing, so its choice can be hidden (`configured` false) or
+    said to be off for now (`enabled` false: a superuser turned it off)."""
+
+    weather: ConditionsSource
+    air_quality: ConditionsSource
+    open_meteo: ConditionsSource
+
+
 class ClientConfig(SQLModel):
     """What the phone app reads at launch (GET /client-config). New sections and features may
     be added: the app ignores what it doesn't know."""
@@ -110,6 +132,8 @@ class ClientConfig(SQLModel):
     # Whether this server has its web app (WEB_ENABLED): without it, the web app's pages answer
     # 404, so the phone app hides its "Open on the server" links.
     web_app: bool
+    # Which weather and air quality sources it offers, and how far back (since 0.86.0).
+    conditions: ClientConditions
 
 
 class ApnsCheck(SQLModel):

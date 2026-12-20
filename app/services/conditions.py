@@ -37,7 +37,12 @@ from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User
 from app.models.conditions import AIRNOW, NWS, OPEN_METEO, AirQualityPublic, WeatherPublic
-from app.models.server_setting import ConditionsSwitches, SourceSwitch
+from app.models.server_setting import (
+    ClientConditions,
+    ConditionsSource,
+    ConditionsSwitches,
+    SourceSwitch,
+)
 from app.services import airnow, nws, open_meteo, server_settings
 from app.worker.queue import get_redis
 
@@ -176,6 +181,22 @@ def wanted(on: ConditionsSwitches, user: User) -> frozenset[Lookup]:
         if user.look_up_air_quality:
             kinds.add(Lookup.open_meteo_air_quality)
     return frozenset(kinds)
+
+
+async def offered(session: AsyncSession) -> ClientConditions:
+    """Which sources this server offers and how far back each reaches, for the phone app
+    (GET /client-config), as the web app's Settings shows them."""
+    on = await aswitches(session)
+    days = get_settings().followup_max_age_days
+
+    def source(switch: SourceSwitch, days_back: int) -> ConditionsSource:
+        return ConditionsSource(**switch.model_dump(), days_back=days_back)
+
+    return ClientConditions(
+        weather=source(on.weather, days),
+        air_quality=source(on.air_quality, air_quality_days()),
+        open_meteo=source(on.open_meteo, open_meteo_days()),
+    )
 
 
 def air_quality_days() -> int:

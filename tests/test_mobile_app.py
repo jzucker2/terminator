@@ -2072,9 +2072,11 @@ async def test_a_crash_report_the_app_sends_by_itself(client, account, source):
     }
     if source:
         upload["source"] = source
+        upload["signature"] = "v1:4f2a9c0e1b7d3a85"  # which crash, once the app sends one
     r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
     receipt = _decoded(r, BUG_REPORT_RECEIPT, 201)
     assert receipt["source"] == (source or "user")
+    assert receipt["signature"] == upload.get("signature")
     r = await client.post(f"{API}/bug-reports", json=upload, headers=headers)
     assert _decoded(r, BUG_REPORT_RECEIPT, 200)["id"] == receipt["id"]
 

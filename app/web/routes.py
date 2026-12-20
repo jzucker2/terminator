@@ -47,6 +47,7 @@ from app.models import apple_health as health_model
 from app.models import injury as injury_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
+from app.models.bug_report import SIGNATURE_MAX, SIGNATURE_PATTERN
 from app.models.device import SampleKind
 from app.models.home import HomeWeek
 from app.models.injury import (
@@ -195,6 +196,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "user_logged_out": ("ok", "That user's logins have all ended."),
     "invite_withdrawn": ("ok", "Invite withdrawn."),
     "bug_report_deleted": ("ok", "Bug report deleted."),
+    "bug_reports_of_crash_deleted": ("ok", "Every report of that crash deleted."),
     "device_removed": ("ok", "Device removed. It's logged out."),
     "renamed": ("ok", "Renamed on Strava and here."),
     "details_fetched": ("ok", "Got its full details from Strava."),
@@ -3680,16 +3682,48 @@ async def admin_create_invite(
 
 
 @router.get("/admin/bug-reports")
-async def admin_bug_reports(request: Request, session: SessionDep, user: WebSuperuser) -> Response:
-    """Bug reports from the phone app, newest first."""
+async def admin_bug_reports(
+    request: Request,
+    session: SessionDep,
+    user: WebSuperuser,
+    signature: Annotated[
+        str | None, Query(min_length=1, max_length=SIGNATURE_MAX, pattern=SIGNATURE_PATTERN)
+    ] = None,
+) -> Response:
+    """Bug reports from the phone app, newest first: the same crash (a signature) once, its
+    newest, with how many times; or with `signature`, every report of that crash."""
+    reports = await bug_reports.list_reports(session, signature)
+    if signature is None:
+        seen: set[str] = set()
+        shown = []
+        for report in reports:
+            if report.signature is None or report.signature not in seen:
+                shown.append(report)
+            if report.signature is not None:
+                seen.add(report.signature)
+        reports = shown
     return render(
         request,
         "admin_bug_reports.html",
         user,
-        reports=await bug_reports.list_reports(session),
+        reports=reports,
+        signature=signature,
         max_stored=bug_reports.MAX_STORED,
         crash_max_stored=bug_reports.CRASH_MAX_STORED,
     )
+
+
+@router.post("/admin/bug-reports/delete-crash", dependencies=[CSRFChecked])
+async def admin_delete_crash_reports(
+    session: SessionDep,
+    user: WebSuperuser,
+    signature: Annotated[
+        str, Form(min_length=1, max_length=SIGNATURE_MAX, pattern=SIGNATURE_PATTERN)
+    ],
+) -> Response:
+    """Delete every stored report of the same crash (its signature)."""
+    await bug_reports.delete_signature(session, signature)
+    return redirect("/admin/bug-reports", "bug_reports_of_crash_deleted")
 
 
 @router.get("/admin/bug-reports/{report_id}")

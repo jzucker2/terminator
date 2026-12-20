@@ -8,6 +8,7 @@ Never log a report's text or summary.
 
 import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 
 import structlog
@@ -161,6 +162,7 @@ async def _create_locked(
         "app_version": (new.app_version or "").strip() or None,
         "client_id": new.client_id,
         "source": source.value,
+        "signature": new.signature,
     }
     # Two copies of one request at once: the unique (user_id, client_id) lets one in, and the
     # other finds it.
@@ -185,15 +187,24 @@ async def _create_locked(
     return report, True
 
 
-def _admin(report: BugReport, email: str) -> AdminBugReport:
+def _admin(report: BugReport, email: str, repeats: int = 1) -> AdminBugReport:
     return AdminBugReport.model_validate(
-        report, update={"email": email, "size": len(report.report)}
+        report, update={"email": email, "size": len(report.report), "repeats": repeats}
     )
 
 
-async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
-    """Every stored report, newest first, without its text (Admin)."""
-    rows = await session.exec(
+async def _repeats(session: AsyncSession, signature: str | None) -> int:
+    if signature is None:
+        return 1
+    query = select(func.count()).where(col(BugReport.signature) == signature)
+    return (await session.exec(query)).one()
+
+
+async def list_reports(session: AsyncSession, signature: str | None = None) -> list[AdminBugReport]:
+    """Every stored report, newest first, without its text (Admin), or only those with
+    `signature` (the same crash). Each says how many stored share its signature (`repeats`),
+    from every user: the same crash on many phones is one too."""
+    query = (
         select(  # type: ignore[call-overload]
             col(BugReport.id),
             col(BugReport.created_at),
@@ -201,6 +212,7 @@ async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
             col(BugReport.app_version),
             col(BugReport.client_id),
             col(BugReport.source),
+            col(BugReport.signature),
             col(BugReport.user_id),
             col(User.email),
             func.length(col(BugReport.report)),
@@ -208,6 +220,11 @@ async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
         .join(User, col(User.id) == col(BugReport.user_id))
         .order_by(col(BugReport.created_at).desc())
     )
+    if signature is not None:
+        query = query.where(col(BugReport.signature) == signature)
+    rows = list(await session.exec(query))
+    # A small table (at most 40 a user): counted here rather than in SQL.
+    counts = Counter(row[6] for row in rows if row[6] is not None)
     return [
         AdminBugReport(
             id=id_,
@@ -216,11 +233,24 @@ async def list_reports(session: AsyncSession) -> list[AdminBugReport]:
             app_version=app_version,
             client_id=client_id,
             source=source,
+            signature=sig,
             user_id=user_id,
             email=email,
             size=size,
+            repeats=counts[sig] if sig is not None else 1,
         )
-        for id_, created_at, summary, app_version, client_id, source, user_id, email, size in rows
+        for (
+            id_,
+            created_at,
+            summary,
+            app_version,
+            client_id,
+            source,
+            sig,
+            user_id,
+            email,
+            size,
+        ) in rows
     ]
 
 
@@ -236,7 +266,8 @@ async def get(session: AsyncSession, report_id: uuid.UUID) -> AdminBugReportDeta
     if row is None:
         return None
     report, email = row
-    return AdminBugReportDetail(**_admin(report, email).model_dump(), report=report.report)
+    repeats = await _repeats(session, report.signature)
+    return AdminBugReportDetail(**_admin(report, email, repeats).model_dump(), report=report.report)
 
 
 async def delete(session: AsyncSession, report_id: uuid.UUID) -> bool:
@@ -247,6 +278,18 @@ async def delete(session: AsyncSession, report_id: uuid.UUID) -> bool:
     await session.delete(report)
     await session.commit()
     return True
+
+
+async def delete_signature(session: AsyncSession, signature: str) -> int:
+    """Delete every stored report of the same crash (a superuser, once dealt with). Returns how
+    many went."""
+    reports = await session.exec(select(BugReport).where(col(BugReport.signature) == signature))
+    gone = 0
+    for report in reports:
+        await session.delete(report)
+        gone += 1
+    await session.commit()
+    return gone
 
 
 async def stored_count(session: AsyncSession) -> int:

@@ -24,7 +24,7 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Signing up (since its 0.32.0) | `GET /auth/signups` (no login) to offer sign-up only where the server takes it, with an invite code field for `invite`; `POST /auth/register`, then `POST /auth/device-login` with the same email and password. A retry whose answer was lost gets `409` and logs in the same way. Invite links (`terminator://signup`, from Admin) open it with the server and code filled in ([Signing up in the app](accounts.md#signing-up-in-the-app)) |
 | Logging out | `DELETE /devices/current` (this phone), `POST /auth/logout-all`, `DELETE /users/me` with the password (deleting the account) |
 | Changing the password (since its 0.18.0) | `POST /users/me/password` with `current_password` and `new_password` from Settings › Account, online only and never sent again by itself; it stores the answer's tokens in place of its old ones and keeps its device, and every other login ends. A wrong current password is a `403`; it checks the new one's length (8 to 128 characters) first ([Accounts](accounts.md#accounts-and-sign-ups)) |
-| About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)); since its 0.39.0, the crash reports iOS gives it (MetricKit), sent the same way when the user turns on "Send crash reports", with a `client_id` from the report's digest (`metrickit-...`), and from servers of 0.85.0 on `source: "crash_report"` ([Crash reports from the app](bug-reports.md#crash-reports-from-the-app)) |
+| About and bug reports | `GET /version`, no login needed; since its 0.12.0, `POST /bug-reports` with the report it makes, logged in only ([Bug reports](bug-reports.md)); since its 0.39.0, the crash reports iOS gives it (MetricKit), sent the same way when the user turns on "Send crash reports", with a `client_id` from the report's digest (`metrickit-...`), and from servers of 0.85.0 on `source: "crash_report"` ([Crash reports from the app](bug-reports.md#crash-reports-from-the-app), [terminator-iOS#70](https://github.com/jzucker2/terminator-iOS/issues/70)); from 0.86.0 the server also takes a crash's `signature`, to group the same crash ([The same crash again](bug-reports.md#the-same-crash-again), [terminator-iOS#71](https://github.com/jzucker2/terminator-iOS/issues/71)) |
 | Settings | `GET /users/me`, `PATCH /users/me/preferences` with only what changed (since its 0.22.0, a change made offline is queued and sent a setting at a time, one field per request): units, `week_start` (since its 0.19.0, Settings › Preferences), `daily_step_goal` (`0` removes it), `time_zone` (since its 0.24.0, Settings › Preferences: the server's, sent as `""`, this phone's, or the account's own if it's another; [Your time zone](accounts.md#your-time-zone)), notifications (`notify_new_activities`, `notify_always`, each kind's switch, `notify_run_shoes`, ..., with when each was last sent, `run_shoes_notified_at`, ..., since its 0.8.0; `notify_run_always` since its 0.14.0) and the [post-run stretch](post-run-stretch.md) (`stretch_reminders`, `stretch_window_h`, with `run_stretch_notified_at`, since its 0.13.0); since its 0.23.0, in Settings › Notifications, a sync finishing (`notify_sync_done`, with `sync_done_notified_at`) and the injury check-in reminder and its hour (`check_in_reminders`, `check_in_reminder_hour`, with `check_in_notified_at`); since its 0.27.0, Settings › Measurement goals (`measurement_goals`: a kind's goal, or `null` to remove it, merged into the account's; [Goals](apple-health.md#goals)) |
 | Syncing (since its 0.16.0) | Each sync: `GET /users/me`, then `GET /changes?since=` with its last cursor ([Changes since a time](changes.md)), then `GET /rotation/rules` and `GET /home?tz=`. It applies `deleted` first, then stores `activities`, `measurements` and `days` by id; `gear` and `injuries`, when not null, replace its lists; since its 0.19.0 it stores `check_ins` by id under their injury and removes those in `deleted.check_ins` (an injury's go when it leaves the list), where its 0.16.0 to 0.18.0 fetched `GET /injuries/{id}` for each injury with a check-in whenever `injuries` wasn't null; `refetch_activities` pulls activities again. It keeps the cursor only once everything is stored, and forgets it on log out and whenever the server refuses one of its queued changes. A queued rename or edit of an activity the server answers `404` for (deleted on Strava or the web) drops that activity from the phone, since `/changes` lists a deletion only once. It asks without a cursor (getting `reset`, then pulls everything the usual way) the first time after logging in, with a new cache, after the server refused one of its changes (it has forgotten the cursor), and on pull to refresh |
 | Strava sync (since its 0.26.0) | `POST /strava/sync`, with `full=true` for "Get everything from Strava again" (offered only when `GET /users/me`'s `is_superuser` is true since its 0.27.0; anyone else gets a `403`), and `GET /jobs/{id}` for its job's `status` and `error` ([Jobs](jobs.md)); since its 0.29.0, the answer's and the job's `full`: when it's `false` (an update was already under way), the app follows that job, then asks for the full sync again once |
@@ -118,6 +118,28 @@ read. Its Developer settings and bug reports say where each switch's value came 
 Since 0.75.0 it also says whether the server has its web app (`web_app`, the server's
 `WEB_ENABLED`). Without one, every web app page answers `404`, so the app hides its "Open on
 the server" links (since its 0.31.0).
+
+Since 0.86.0 it says which weather and air quality sources the server offers (`conditions`),
+for the choices that turn them on, as the web app's Settings shows them
+([Weather and air quality](weather-and-air-quality.md),
+[terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67)):
+
+```json
+{"conditions": {
+   "weather":     {"configured": true, "enabled": true,  "on": true,  "days_back": 3},
+   "air_quality": {"configured": true, "enabled": false, "on": false, "days_back": 365},
+   "open_meteo":  {"configured": true, "enabled": true,  "on": true,  "days_back": 730}}}
+```
+
+- One entry per choice: `weather` is NWS (`look_up_weather`), `air_quality` AirNow
+  (`look_up_air_quality`), `open_meteo` Open-Meteo's of both (`look_up_open_meteo`).
+- `configured`: the server has it set up (`NWS_USER_AGENT`, `AIRNOW_API_KEY`, `OPEN_METEO`);
+  without it the web app hides that choice. `enabled`: a superuser hasn't turned it off (the
+  web app says it's off for now). `on`: both, so lookups happen for users who chose it.
+- `days_back`: how old an activity may be for that source's lookups: new outdoor activities
+  are looked up within `FOLLOWUP_MAX_AGE_DAYS`, and "Look up missing" reaches this far (further
+  with `AIRNOW_HISTORY` or `OPEN_METEO_HISTORY`).
+- Never a key or anything else secret.
 
 ## Open in the app
 

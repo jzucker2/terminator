@@ -13,7 +13,7 @@ report made on the login screen (logging in failing, say) can only be shared, as
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /bug-reports` | Send a report: `summary`, `report`, `app_version`, `client_id`, `source` |
+| `POST /bug-reports` | Send a report: `summary`, `report`, `app_version`, `client_id`, `source`, `signature` |
 
 ```json
 {"summary": "The Home tab shows yesterday's steps.",
@@ -31,9 +31,13 @@ report made on the login screen (logging in failing, say) can only be shared, as
 - `app_version`: optional, up to 50 characters, shown in Admin's list.
 - `source` (since 0.85.0): who wrote it, `user` (a person, the default) or `crash_report` (the
   app on its own, [below](#crash-reports-from-the-app)).
+- `signature` (since 0.86.0, optional): which crash it is, a short digest of where it happened,
+  the same each time that crash happens, so Admin shows repeats as one
+  ([below](#the-same-crash-again)). Up to 100 letters, digits and `._:-` (anything else is a
+  `422`).
 
-It answers `201` with the report's `id`, `created_at`, `summary`, `app_version`, `client_id`
-and `source` (not the report text sent). The server hides secrets again before storing it, in
+It answers `201` with the report's `id`, `created_at`, `summary`, `app_version`, `client_id`,
+`source` and `signature` (not the report text sent). The server hides secrets again before storing it, in
 case one slipped past the phone: the server's API keys, login tokens (JWTs), `Bearer`
 headers and push tokens (64 hex digits) become `<api key>`, `<token>`, `Bearer <token>` and
 `<push token>`.
@@ -75,11 +79,21 @@ own, with `source: "crash_report"`:
 - `app_version`: the version it happened in, not the one sending it.
 - `client_id`: `metrickit-` and a digest of the report, the same on every try, so a crash is
   stored once however often it's sent.
+- `signature`: once the app sends one, a digest of the crashing thread's top frames, the same
+  for that crash on every day and every phone.
 
 The app also keeps its own cap (a few a day, from the last week). It's a bug report like any
 other: kept until a superuser deletes it or the account goes, and shown on Admin marked
 **Crash report**. Every report a person sends also has a "Crashes and performance (from iOS)"
 section, whether or not this is on.
+
+### The same crash again
+
+One crash can happen on many days, and on many phones, and each time is a report of its own.
+Reports with the same `signature` show once on Admin's list, their newest, with how many times
+that crash was reported (from any user); the count links to all of them, where **Delete all**
+deletes every report of it once it's dealt with. Reports without one (every report a person
+writes, and crash reports from apps that don't send one) show one by one, as before.
 
 ## Reading them (Admin)
 
@@ -90,7 +104,8 @@ report's length. Open one to read it whole;
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /admin/bug-reports` | Every report, newest first, without its text (`email`, `size` in characters, `source`) |
+| `GET /admin/bug-reports` | Every report, newest first, without its text (`email`, `size` in characters, `source`, `signature`, and `repeats`: how many stored share its signature); `?signature=` for one crash's |
+| `DELETE /admin/bug-reports?signature=...` | Delete every report of that crash: `{"deleted": n}` |
 | `GET /admin/bug-reports/{id}` | One report, with its `report` text |
 | `DELETE /admin/bug-reports/{id}` | Delete it |
 

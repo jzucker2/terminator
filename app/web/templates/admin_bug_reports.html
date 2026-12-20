@@ -5,8 +5,20 @@
 {% include "_admin_tabs.html" %}
 
 <section class="card">
+  {% if signature %}
+  <h2>The same crash, {{ reports | length }} time{{ "" if reports | length == 1 else "s" }}</h2>
+  <p class="muted">Every stored report with this crash's signature (<code>{{ signature }}</code>), from any user, newest first. <a href="/admin/bug-reports">All bug reports</a></p>
+  {% if reports %}
+  <form method="post" action="/admin/bug-reports/delete-crash" class="job-actions">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="signature" value="{{ signature }}">
+    <button type="submit" class="danger" data-confirm="Delete every report of this crash?" data-confirm-detail="All {{ reports | length }} are gone for good." data-confirm-button="Delete them">Delete all {{ reports | length }}</button>
+  </form>
+  {% endif %}
+  {% else %}
   <h2>Bug reports</h2>
-  <p class="muted">Sent from the phone app: what the user wrote, and the report the app made (versions, settings, the sync state and its recent logs), redacted on the phone. They're kept until you delete them, or the account is deleted; each user can have {{ max_stored }} at once. Crash reports (<span class="tag">Crash report</span>) are sent by the app on its own, from a crash or hang iOS reported, for users who turned on "Send crash reports": each user can have {{ crash_max_stored }} of those as well, apart from the ones they write.</p>
+  <p class="muted">Sent from the phone app: what the user wrote, and the report the app made (versions, settings, the sync state and its recent logs), redacted on the phone. They're kept until you delete them, or the account is deleted; each user can have {{ max_stored }} at once. Crash reports (<span class="tag">Crash report</span>) are sent by the app on its own, from a crash or hang iOS reported, for users who turned on "Send crash reports": each user can have {{ crash_max_stored }} of those as well, apart from the ones they write. The same crash sent again (on another day, or from another phone) shows once, its newest, with how many times.</p>
+  {% endif %}
   {% if reports %}
   <div class="scroll">
   <table>
@@ -16,7 +28,7 @@
     <tr>
       <td class="nowrap"><a href="/admin/bug-reports/{{ r.id }}">{{ r.created_at | local }}</a></td>
       <td>{{ r.email }}</td>
-      <td>{% if r.source == "crash_report" %}<span class="tag">Crash report</span> {% endif %}{{ r.summary | truncate(120) if r.summary else "(Not filled in.)" }}</td>
+      <td>{% if r.source == "crash_report" %}<span class="tag">Crash report</span> {% endif %}{% if r.repeats > 1 and not signature %}<a class="tag" href="/admin/bug-reports?signature={{ r.signature | urlencode }}" title="Every report of this crash">{{ r.repeats }} times</a> {% endif %}{{ r.summary | truncate(120) if r.summary else "(Not filled in.)" }}</td>
       <td class="nowrap">{{ r.app_version or "–" }}</td>
       <td class="num">{{ "{:,}".format(r.size) }}</td>
       <td class="actions">
