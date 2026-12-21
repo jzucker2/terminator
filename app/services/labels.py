@@ -75,6 +75,32 @@ GEAR_ICONS: dict[str, str] = {
     GearKind.other: "gear-other",
 }
 
+# Strava's sport types done in each kind of gear (the phone app's quick menu offers that kind
+# only, and the web app's edit form lists it first); a sport type in none, such as Yoga or
+# Snowshoe, is done without gear. Each sport type is in one kind's at most.
+GEAR_SPORTS: dict[str, tuple[str, ...]] = {
+    GearKind.shoe: ("Run", "TrailRun", "VirtualRun", "Walk", "Hike"),
+    GearKind.bike: (
+        "Ride",
+        "GravelRide",
+        "MountainBikeRide",
+        "EBikeRide",
+        "EMountainBikeRide",
+        "VirtualRide",
+        "Handcycle",
+        "Velomobile",
+    ),
+    GearKind.other: (),
+}
+
+
+def gear_kind_for(sport_type: str | None) -> str | None:
+    """The kind of gear a sport type is done in, or None (no gear, or not known)."""
+    for kind, sports in GEAR_SPORTS.items():
+        if sport_type in sports:
+            return kind
+    return None
+
 
 # The default name presets (services/presets.py), by name. Other presets have no icon.
 PRESET_ICONS: dict[str, str] = {
@@ -109,7 +135,12 @@ def labels() -> Labels:
             for s, icon in sorted(SPORT_ICONS.items(), key=lambda item: sport_label(item[0]))
         ],
         gear_kinds=[
-            GearKindLabel(kind=kind, label=GEAR_LABELS[kind], icon=GEAR_ICONS[kind])
+            GearKindLabel(
+                kind=kind,
+                label=GEAR_LABELS[kind],
+                icon=GEAR_ICONS[kind],
+                sport_types=list(GEAR_SPORTS[kind]),
+            )
             for kind in GearKind
         ],
         presets=[PresetLabel(name=name, icon=icon) for name, icon in PRESET_ICONS.items()],

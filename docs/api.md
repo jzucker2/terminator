@@ -83,7 +83,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/jobs?source=strava&status=failed" #
 | `GET /health/live`, `/health/ready` | Liveness; readiness checks DB and Redis |
 | `GET /version` | Running version, e.g. `{"version": "0.1.0"}` (no auth) |
 | `GET /client-config` | The phone app's configuration, read at launch: `features`, each on or off for everyone, `web_app`, whether the server has its web app, and `conditions`, which weather and air quality sources it offers and how far back each reaches (see [The server's feature switches](ios-app.md#the-servers-feature-switches)) |
-| `GET /labels` | The web app's words and icons: sport types, gear kinds, the default presets' icons, kinds of notification and sport groups (Running: every kind of run), each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
+| `GET /labels` | The web app's words and icons: sport types, gear kinds (with the sport types done in each), the default presets' icons, kinds of notification and sport groups (Running: every kind of run), each with its label and icon (see [The web app's words and icons](ios-app.md#the-web-apps-words-and-icons)) |
 | `GET /metrics` | Prometheus metrics; needs an API key with the `metrics` scope (see [Metrics](metrics.md)) |
 | `POST/GET /api-keys`, `DELETE /api-keys/{id}` | Create, list and revoke API keys (superusers only; everyone makes their own Apple Health keys on Integrations); an optional `client_id` so a retry can't make one twice (see [API keys](admin.md#sending-one-again-safely)) |
 
@@ -399,8 +399,10 @@ change them:
   `local_default: true` sets one for this app only, replacing any other local default of the
   same kind; Strava's `primary` stays as it is. `GET /gear/default` returns the default bike
   and shoes (`{"bike": {...}, "shoe": {...}}`, `null` for none).
-- The GUI's activity edit dialog lists only active gear (plus the activity's current gear),
-  defaults first, and running gear first for runs.
+- The GUI's activity edit dialog lists only active gear (plus the activity's current gear):
+  running gear first for runs, then the kind the sport is done in (shoes for a walk, bikes for
+  a ride: each gear kind's `sport_types` in `GET /labels`), then the defaults. It still offers
+  every kind, since the sport type can change in the same form.
 
 **When gear is fetched.** Strava's distance for a pair of shoes changes every time you use
 them. So after each sync, the job fetches any gear an activity was written for since that

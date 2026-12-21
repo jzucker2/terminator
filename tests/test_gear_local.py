@@ -8,7 +8,7 @@ from requests import ConnectionError as RequestsConnectionError
 from sqlmodel import select
 
 from app.core.db import sync_session
-from app.models import StravaGear
+from app.models import StravaActivity, StravaGear
 from app.services import strava
 from app.worker import jobs
 from tests.fakes import FakeStrava, make_activity, make_gear
@@ -266,6 +266,16 @@ async def test_edit_dialog_offers_active_gear_defaults_first(linked):
     ride = (await linked.get(f"/activities/{_activity(2).id}/edit")).text
     options = re.findall(r'<option value="([gb]\d)"[^>]*>([^<]+)</option>', ride)
     assert [v for v, _ in options] == ["b1", "g2", "g3"]
+    # A walk isn't a run, but is done in shoes: they come before the default bike.
+    with sync_session() as session:
+        walk = session.get(StravaActivity, _activity(1).id)
+        assert walk is not None
+        walk.sport_type = "Walk"
+        session.add(walk)
+        session.commit()
+    page = (await linked.get(f"/activities/{_activity(1).id}/edit")).text
+    options = re.findall(r'<option value="([gb]\d)"[^>]*>([^<]+)</option>', page)
+    assert [v for v, _ in options] == ["g1", "g2", "g3", "b1"]
 
 
 async def test_gear_columns(linked, auth_headers):

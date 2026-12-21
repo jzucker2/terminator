@@ -24,6 +24,7 @@ from app.models.strava import (
     GearRefresh,
     GearUpdate,
 )
+from app.services import labels
 from app.worker import followups
 
 # Our fields as SQL, matching GearPublic.active and .running.
@@ -137,7 +138,8 @@ async def for_edit(
     session: AsyncSession, user_id: uuid.UUID, activity: StravaActivity
 ) -> list[GearPublic]:
     """Gear to offer in the activity edit dialog: active gear only, plus the activity's
-    current gear even if it isn't. For runs, running gear comes first; then the defaults;
+    current gear even if it isn't. For runs, running gear comes first; then the kind the sport
+    is done in (`labels.GEAR_SPORTS`: shoes for a walk, bikes for a ride); then the defaults;
     each group most recently used first. The sport type can change in the same form, so
     nothing is hidden by sport."""
     items = await list_gear(session, user_id, GearFilters(active=True))
@@ -146,7 +148,11 @@ async def for_edit(
         if current is not None:
             items.append(current)
     runs = activity.sport_type in RUN_SPORTS
-    return sorted(items, key=lambda g: (runs and not g.running, not g.default))
+    kind = labels.gear_kind_for(activity.sport_type)
+    return sorted(
+        items,
+        key=lambda g: (runs and not g.running, kind is not None and g.kind != kind, not g.default),
+    )
 
 
 async def defaults(session: AsyncSession, user_id: uuid.UUID) -> GearDefaults:
