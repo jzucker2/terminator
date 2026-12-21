@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, DateTime, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -50,6 +50,8 @@ class ActivityWeather(WeatherBase, UUIDPrimaryKey, Timestamps, table=True):
     __tablename__ = "activity_weather"
     __table_args__ = (
         UniqueConstraint("activity_id", "provider", name="uq_activity_weather_provider"),
+        # GET /changes: readings stored or replaced since a time.
+        Index("ix_activity_weather_updated_at", "updated_at"),
     )
 
     activity_id: uuid.UUID = Field(
@@ -88,6 +90,7 @@ class ActivityAirQuality(AirQualityBase, UUIDPrimaryKey, Timestamps, table=True)
     __tablename__ = "activity_air_quality"
     __table_args__ = (
         UniqueConstraint("activity_id", "provider", name="uq_activity_air_quality_provider"),
+        Index("ix_activity_air_quality_updated_at", "updated_at"),
     )
 
     activity_id: uuid.UUID = Field(
@@ -102,6 +105,42 @@ class AirQualityPublic(AirQualityBase):
 
     def model_post_init(self, context: Any) -> None:
         self.source = self.source or AIR_QUALITY_SOURCES.get(self.provider, self.provider)
+
+
+class ConditionsSummary(SQLModel):
+    """An activity's weather and air quality in a few figures, for lists (on every activity the
+    API returns): one reading of each, the first of its sources in the order shown
+    (observations first: NWS, AirNow; then Open-Meteo's), each with its source's name for the
+    credit. The full readings are GET /activities/{id}/conditions."""
+
+    temperature_c: float | None = None
+    description: str | None = None  # e.g. "Partly Cloudy"
+    weather_provider: str | None = None  # nws, open_meteo
+    weather_source: str | None = None  # its name, for the credit (WEATHER_SOURCES)
+    aqi: int | None = None
+    aqi_category_number: int | None = None  # 1 (Good) to 6 (Hazardous), the EPA's
+    air_quality_provider: str | None = None  # airnow, open_meteo
+    air_quality_source: str | None = None  # its name, for the credit (AIR_QUALITY_SOURCES)
+
+    @classmethod
+    def of(cls, weather: Any | None, air_quality: Any | None) -> "ConditionsSummary | None":
+        """From the first weather and air quality rows (either may be None); None if neither."""
+        if weather is None and air_quality is None:
+            return None
+        summary = cls()
+        if weather is not None:
+            summary.temperature_c = weather.temperature_c
+            summary.description = weather.description
+            summary.weather_provider = weather.provider
+            summary.weather_source = WEATHER_SOURCES.get(weather.provider, weather.provider)
+        if air_quality is not None:
+            summary.aqi = air_quality.aqi
+            summary.aqi_category_number = air_quality.category_number
+            summary.air_quality_provider = air_quality.provider
+            summary.air_quality_source = AIR_QUALITY_SOURCES.get(
+                air_quality.provider, air_quality.provider
+            )
+        return summary
 
 
 class ActivityConditions(SQLModel):

@@ -28,6 +28,7 @@ from app.models.strava import (
     garmin_attribution,
 )
 from app.models.user import User, WeekStart
+from app.services import conditions as conditions_service
 from app.services import names, paging, push
 from app.services import presets as preset_service
 from app.services import strava as strava_service
@@ -241,9 +242,11 @@ def _after_cursor(at: paging.Cursor) -> ColumnElement[bool]:
 
 async def fill_missing(session: AsyncSession, user: User, items: Sequence[ActivityPublic]) -> None:
     """Set each activity's `missing` (`push.gaps`), with one query for the user's default gear
-    and one for which runs have no post-run stretch."""
+    and one for which runs have no post-run stretch, and its `conditions_summary` (one query
+    per conditions table)."""
     if not items:
         return
+    await conditions_service.fill_summaries(session, items)
     defaults = set((await session.exec(push.default_gear(user.id))).all())
     query = push.unstretched(
         user, [i.id for i in items if push.sport_for(i.sport_type) is push.Sport.run]

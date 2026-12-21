@@ -29,14 +29,16 @@ what's been tried to change them, whether it helped or not. Running them is in
 
 ## How long they take
 
-As of 0.57.0, on a 10-core laptop and on GitHub's runners (4 CPUs):
+As of 0.87.0, on a 10-core laptop and on GitHub's runners (4 CPUs):
 
 | What | Tests | Laptop | CI |
 | --- | --- | --- | --- |
-| Database tests (8 workers here, 4 in CI) | 1,519 | 1 min | |
-| The same, with coverage (`make test-cov`, CI's test job) | 1,519 | 1¼ min | 3 min (2¾ in pytest) |
-| Tests needing no database (CI's script tests job) | 195 | 1 min | 2 min |
-| `make test` | 1,714 | 2¼ min | |
+| Database tests (8 workers here, 4 in CI) | 1,747 | 1¼ min | |
+| The same, with coverage (`make test-cov`, CI's test job) | 1,747 | 1½ min | 3½ min (the job) |
+| Tests needing no database (CI's script tests job) | 270 | 1¼ min | 2 min |
+| `make test` | 2,017 | 2½ min | |
+
+From 0.57.0's 1,714 tests in 2¼ minutes, as features were added; no change to how they run.
 
 Update this table when the numbers change noticeably, and add an entry to the log when a
 change is meant to change them.

@@ -38,6 +38,7 @@ Paths are under `/api/v1` unless they start with `/version`.
 | The web app's links (since its 0.31.0) | `terminator://open` links, from the web app's "Open in the app", open the matching screen when they're for the server it's logged in to ([below](#open-in-the-app)) |
 | Inviting someone (its 0.38.0, superusers only) | `POST /admin/invites` from Settings › Invite someone, with an empty body for the defaults, showing `code`, `link` and a QR code of the link; offered only when `GET /users/me`'s `is_superuser` is true. Once it sends its own id as `client_id` (the server's 0.82.0), a retry within 10 minutes gets the same code back ([Sending an invite again safely](accounts.md#sending-an-invite-again-safely)) |
 | Records (since its 0.33.0) | `GET /activities/records` for all time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the account's time zone), offering the answer's `years` (from a 0.77.0 server, which sends none, each year back to its oldest run); the runs without full details, whose best efforts may be missing, as `GET /activities?limit=50&details=false` with `sport_type` `Run`, `TrailRun` and `VirtualRun` and the same period's `after` and `before`, then `cursor` ([Records](api.md#records)) |
+| Weather and air quality (since its 0.40.0) | `GET /activities/{id}/conditions` on an activity's page, reading every source's (`weather_sources`, `air_quality_sources`, each with its `source` to credit) and kept with the cached activity; the three switches in Settings (`look_up_weather`, `look_up_air_quality`, `look_up_open_meteo` in `PATCH /users/me/preferences`), shown only for the sources `GET /client-config`'s `conditions` offers; "Look up missing" (`POST /activities/conditions/lookup-missing`) ([Weather and air quality](weather-and-air-quality.md)) |
 | Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
@@ -54,7 +55,8 @@ injuries when it names several). Each release needs a server at least as new as 
 notifications, and an activity's full details), its 0.24.0 to 0.26.0 0.69.0 (the time zone),
 its 0.27.0 and 0.28.0 0.71.0 (measurement goals, `is_superuser`), and its 0.29.0 and later
 0.73.0 (paging past its cache, a sync's `full`). Its Records (its 0.33.0) needs 0.77.0, and
-offers the server's `years` from 0.78.0.
+offers the server's `years` from 0.78.0. Its 0.40.0 needs 0.86.0 (weather and air quality from
+every source, and which sources the server offers).
 
 The server has more the app doesn't use yet: adding a measurement by hand
 (`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
@@ -63,11 +65,9 @@ screen uses it), with a
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
-an activity's weather and air quality from every source (`GET /activities/{id}/conditions`'s
-`weather_sources` and `air_quality_sources`, since 0.84.0), the choices that turn them on
-(`look_up_weather`, `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
-([Weather and air quality](weather-and-air-quality.md),
-[terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67));
+each activity's short `conditions_summary` for list rows and Home (since 0.87.0, sent again by
+`/changes` when its readings change, [In the API](weather-and-air-quality.md#in-the-api),
+[terminator-iOS#74](https://github.com/jzucker2/terminator-iOS/issues/74));
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
 `recent_garmin_devices` to name beside them): the app's Home (its 0.28.0) works its weeks out
 from its cache instead, so they show offline, with runs together by a copy of `GET /labels`'

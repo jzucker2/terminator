@@ -315,9 +315,10 @@ def activity_data(session: Session, activity: StravaActivity) -> dict[str, Any]:
         [AirQualityPublic.model_validate(a) for a in conditions_order(air)],
     ).model_dump(mode="json")
     return {
-        # `missing` is the API's (worked out per request), never sent on.
+        # `missing` is the API's (worked out per request), never sent on; the summary too
+        # (the full readings are below).
         "activity": ActivityPublic.model_validate(activity).model_dump(
-            mode="json", exclude={"missing"}
+            mode="json", exclude={"missing", "conditions_summary"}
         ),
         **found,
     }
