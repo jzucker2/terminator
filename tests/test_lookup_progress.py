@@ -2,6 +2,8 @@
 lookups the user's last press queued have got to, and how many found a reading. The sources are
 the fakes in tests/test_conditions.py; nothing calls NWS, AirNow or Open-Meteo."""
 
+from datetime import timedelta
+
 import fakeredis
 import pytest
 from rq import Queue
@@ -13,6 +15,7 @@ from app.worker import followups
 from app.worker.queue import get_queue
 from tests.test_activities import _add, _user_id
 from tests.test_conditions import (  # noqa: F401 (fixtures)
+    NOW,
     START,
     WHERE,
     _opt_in,
@@ -124,3 +127,66 @@ async def test_kept_as_long_as_job_results(client, auth_headers, held, monkeypat
     _add(_user_id(), 1, START, **WHERE)
     followups.lookup_missing(str(_user_id()))
     assert 0 < held.connection.ttl(followups.pressed_key(_user_id())) <= 120
+
+
+def test_every_status_of_rqs_is_grouped():
+    """A status RQ adds later fails here, rather than counting as finished (done too soon)."""
+    from rq.job import JobStatus
+
+    from app.services import conditions
+
+    grouped = conditions._WAITING | {"started"} | conditions._FAILED | conditions._FINISHED
+    assert {s.value for s in JobStatus} | {"gone"} == grouped
+
+
+async def test_a_press_being_queued_counts_before_its_job_exists(client, auth_headers, held):
+    """enqueue_once claims before the job exists: a poll then sees a press being queued, not
+    404 or the last press done."""
+    from app.worker.queue import CLAIM_GRACE_S
+
+    _opt_in()
+    held.connection.set(followups.missing_key(_user_id()), "not-yet", ex=CLAIM_GRACE_S)
+    got = await _progress(client, auth_headers)
+    assert got["queueing"] is True and got["done"] is False
+
+
+async def test_a_press_that_fails_partway_keeps_what_it_queued(
+    client, auth_headers, held, monkeypatch
+):
+    _opt_in(air_quality=False)
+    uid = _user_id()
+    _add(uid, 1, START, **WHERE)
+    _add(uid, 2, START - timedelta(minutes=5), **WHERE)
+    real = followups.queue_lookups
+    calls = []
+
+    def second_fails(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("Redis went away")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(followups, "queue_lookups", second_fails)
+    with pytest.raises(RuntimeError):
+        followups.lookup_missing(str(uid))
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["waiting"]) == (1, 1)  # the first activity's, still to run
+
+
+async def test_an_older_lookup_still_pending_from_admins_press_is_followed(
+    client, auth_headers, held, monkeypatch
+):
+    """Admin's press marks an older activity's lookup as asked; the user's own press leaves it
+    out (tried_before) but still waits for it."""
+    monkeypatch.setattr(get_settings(), "airnow_history", True)
+    _opt_in(weather=False)
+    uid = _user_id()
+    _add(uid, 1, NOW - timedelta(days=30), **WHERE)
+    assert followups.lookup_missing(None)["queued"] == 1  # Admin's, for everyone
+    assert followups.lookup_missing(str(uid))["tried_before"] == 1
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["waiting"], got["by_kind"]) == (
+        1,
+        1,
+        {"air_quality": {"lookups": 1, "found": 0}},
+    )

@@ -146,13 +146,16 @@ at a time per source, with retries, and with a long history that can take a whil
 ```
 
 - `lookups`: every lookup your last press queued (or found already pending), with those of the
-  press before that still wait. Older activities it `deferred` or left out (`tried_before`)
-  aren't in it.
+  press before that still wait, and older ones it left out as asked before (`tried_before`)
+  whose jobs are still pending (Admin's press for everyone may have queued them). What it
+  `deferred` to a later hour isn't in it. A press that fails partway still counts what it
+  queued.
 - `waiting` (for its source's turn, or a retry), `running`, `finished` (found something or
   not), `failed` (out of retries): its job's status. `found`: a reading is stored for it now.
   `by_kind`: per kind (`weather`, `air_quality`, `open_meteo_weather`,
   `open_meteo_air_quality`), how many were asked and found.
-- `queueing`: the press itself hasn't run yet (`asked_at` is `null` until its first one has).
+- `queueing`: the press itself hasn't run yet, or is being queued (`asked_at` is `null` until
+  your first one has run).
   `done`: not queueing, and nothing waiting or running, so there's nothing more to ask.
 - `404`: you haven't pressed it, or not within `JOB_RESULT_TTL_S` (a week). Admin's press for
   everyone isn't anyone's to follow.

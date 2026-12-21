@@ -68,7 +68,7 @@ from app.worker.queue import (
     LOCK_WAIT_S,
     Enqueued,
     active_ids,
-    active_job,
+    claim_pending,
     enqueue,
     enqueue_unless_active,
     get_queue,
@@ -1245,6 +1245,11 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     redis: Redis = queue.connection
     asked: list[tuple[conditions.Lookup, uuid.UUID]] = []  # queued, or already pending
     tried = _tried(redis, [(m.activity_id, k) for m in found for k in sorted(m.older)])
+    # Asked about before and still pending (an earlier press's, or Admin's for everyone): left
+    # out as tried_before, but still the user's to wait for.
+    tried_pending = (
+        active_ids(queue, [lookup_job_id(k, a) for a, k in tried]) if user_id and tried else set()
+    )
     now = server_time.now()
     histories = (AIRNOW_HISTORY, OPEN_METEO_HISTORY)
     keys = {h: history_key(now, h) for h in histories}
@@ -1269,6 +1274,8 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
                 activities.add(m.activity_id)
             for kind in sorted(m.older):
                 if (m.activity_id, kind) in tried:
+                    if lookup_job_id(kind, m.activity_id) in tried_pending:
+                        asked.append((kind, m.activity_id))
                     continue
                 history = HISTORY_OF[kind]
                 if used[history] >= claims[history]:
@@ -1295,6 +1302,12 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
         for h in histories:
             if claims[h] > used[h]:  # already pending, or an error: not spent
                 redis.decrby(keys[h], claims[h] - used[h])
+        if user_id:  # a user's own press (not Admin's, for everyone): theirs to follow
+            # What it queued, even if it failed partway (those lookups run all the same).
+            try:
+                _remember_press(queue, user_id, asked, now)
+            except RedisError:
+                log.warning("conditions.press_not_remembered", user_id=user_id)
     for h in histories:
         counters.add(redis, h.counter, used[h], result="queued")
         counters.add(redis, h.counter, deferred[h], result="deferred")
@@ -1304,8 +1317,6 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
         "deferred": sum(deferred.values()),
         "tried_before": len(tried) + raced,
     }
-    if user_id:  # a user's own press (not Admin's, for everyone): theirs to follow
-        _remember_press(queue, user_id, asked, now)
     log.info("conditions.missing_queued", user_id=user_id, **result)
     return result
 
@@ -1368,9 +1379,7 @@ def _remember_press(
 def press(queue: Queue, user_id: uuid.UUID) -> Press | None:
     """The user's last "Look up missing" and its lookups' statuses, or None if there's none
     (never pressed, or longer ago than jobs' results are kept). Fetched in one go."""
-    claim = queue.connection.get(missing_key(user_id))
-    held = claim.decode() if isinstance(claim, bytes) else claim
-    queueing = held is not None and active_job(queue, held) is not None
+    queueing = claim_pending(queue, missing_key(user_id))
     at, lookups = _pressed(queue, user_id)
     if at is None and not queueing:
         return None

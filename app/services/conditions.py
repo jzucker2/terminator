@@ -488,9 +488,11 @@ def changed_since(after: datetime) -> Any:
     )
 
 
-# GET /activities/conditions/lookup-missing groups RQ's statuses as Admin > Jobs does.
-_WAITING = {"queued", "rate_limited", "scheduled", "deferred", "ready_to_enqueue"}
+# GET /activities/conditions/lookup-missing groups RQ's statuses as Admin > Jobs does, with
+# `created` (made, not queued yet) as waiting; "gone" (Redis no longer has it) is finished.
+_WAITING = {"created", "queued", "rate_limited", "scheduled", "deferred", "ready_to_enqueue"}
 _FAILED = {"failed", "stopped", "canceled"}
+_FINISHED = {"finished", "gone"}
 
 
 async def progress(
