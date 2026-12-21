@@ -20,7 +20,7 @@ from app.models.strava import (
     RecordEffort,
     garmin_attribution,
 )
-from app.services import activities, labels
+from app.services import activities, sports
 
 # How many efforts per distance a records request may ask for.
 TOP_MAX = 10
@@ -29,7 +29,7 @@ TOP_DEFAULT = 3
 # valid date).
 YEAR_MIN, YEAR_MAX = 1970, 2999
 # The sport types that have best efforts (Strava gives them for runs only).
-RUN_TYPES = labels.sport_types_for("Running")
+RUN_TYPES = sports.sport_types_for("Running")
 
 
 @dataclass(frozen=True)

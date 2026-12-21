@@ -19,6 +19,7 @@ from app.models.labels import (
 )
 from app.models.strava import GearKind
 from app.services import push
+from app.services.sports import GEAR_SPORTS, SPORT_GROUPS
 
 GENERIC = "activity"
 
@@ -47,26 +48,7 @@ SPORT_ICONS: dict[str, str] = {
     **dict.fromkeys(("AlpineSki", "BackcountrySki", "NordicSki", "Snowboard", "Snowshoe"), "snow"),
 }
 
-# Sport types counted together where the web app compares weeks (Home) and as one choice in its
-# sport filters (Activities, Totals): a group's name is never a Strava sport type, so a filter
-# given one means all of its types.
-SPORT_GROUPS: dict[str, tuple[str, ...]] = {
-    "Running": ("Run", "TrailRun", "VirtualRun"),
-}
 GROUP_ICONS: dict[str, str] = {"Running": "run"}
-
-
-def sport_types_for(sport: str) -> tuple[str, ...]:
-    """The sport types a filter's `sport` means: a group's, or just that one."""
-    return SPORT_GROUPS.get(sport, (sport,))
-
-
-def group_of(sport_type: str) -> str:
-    """The group a sport type counts in, or the sport type itself."""
-    for group, types in SPORT_GROUPS.items():
-        if sport_type in types:
-            return group
-    return sport_type
 
 
 GEAR_ICONS: dict[str, str] = {
@@ -74,7 +56,6 @@ GEAR_ICONS: dict[str, str] = {
     GearKind.bike: "ride",
     GearKind.other: "gear-other",
 }
-
 
 # The default name presets (services/presets.py), by name. Other presets have no icon.
 PRESET_ICONS: dict[str, str] = {
@@ -109,7 +90,12 @@ def labels() -> Labels:
             for s, icon in sorted(SPORT_ICONS.items(), key=lambda item: sport_label(item[0]))
         ],
         gear_kinds=[
-            GearKindLabel(kind=kind, label=GEAR_LABELS[kind], icon=GEAR_ICONS[kind])
+            GearKindLabel(
+                kind=kind,
+                label=GEAR_LABELS[kind],
+                icon=GEAR_ICONS[kind],
+                sport_types=list(GEAR_SPORTS[kind]),
+            )
             for kind in GearKind
         ],
         presets=[PresetLabel(name=name, icon=icon) for name, icon in PRESET_ICONS.items()],

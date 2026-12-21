@@ -12,7 +12,7 @@ from app.models import StravaAccount
 from app.models.home import HomeSport, HomeSteps, HomeSummary, HomeWeek
 from app.models.strava import ActivitySums, Period, StravaAccountPublic
 from app.models.user import User, WeekStart
-from app.services import activities, apple_health, injuries, labels, presets, push, rotation
+from app.services import activities, apple_health, injuries, presets, push, rotation, sports
 from app.services.activities import ActivityFilters
 
 # How far back "Needs doing" looks, as the app's Home does: older activities aren't asked about.
@@ -93,11 +93,11 @@ async def recent_weeks(
 
 
 def by_group(week: HomeWeek) -> dict[str, ActivitySums]:
-    """A week's sums per sport group (labels.SPORT_GROUPS, runs together) or sport type, most
+    """A week's sums per sport group (sports.SPORT_GROUPS, runs together) or sport type, most
     activities first."""
     parts: dict[str, list[HomeSport]] = {}
     for s in week.by_sport:
-        parts.setdefault(labels.group_of(s.sport_type), []).append(s)
+        parts.setdefault(sports.group_of(s.sport_type), []).append(s)
     sums = {name: _sums(p) for name, p in parts.items()}
     return dict(sorted(sums.items(), key=lambda item: (-item[1].count, item[0])))
 

@@ -117,6 +117,7 @@ from app.services import jobs as job_service
 from app.services.activities import NO_GEAR, ActivityFilters
 from app.services.gear import GearFilters
 from app.services.jobs import JobFilters
+from app.services.sports import SPORT_GROUPS, sport_types_for
 from app.web import charts, columns, icons
 from app.web.session import (
     CSRF_FIELD,
@@ -1010,11 +1011,11 @@ async def save_activity_columns(
 
 
 def _group_counts(by_sport_type: dict[str, int], chosen: str | None) -> dict[str, int]:
-    """Each sport group (labels.SPORT_GROUPS) the user has activities of, with how many: a
+    """Each sport group (sports.SPORT_GROUPS) the user has activities of, with how many: a
     choice of its own in a sport filter ("Running", all runs), when it has more than one type,
     or is the one `chosen` (Home's cards link to a group whatever its types)."""
     found: dict[str, int] = {}
-    for group, types in labels.SPORT_GROUPS.items():
+    for group, types in SPORT_GROUPS.items():
         present = [t for t in types if by_sport_type.get(t)]
         if len(present) > 1 or group == chosen:
             found[group] = sum(by_sport_type[t] for t in present)
@@ -1037,7 +1038,7 @@ async def activities_page(
     zone = server_time.zone(user.time_zone)
     before_day = _parse_day(before, zone)
     filters = ActivityFilters(
-        sport_types=labels.sport_types_for(sport) if sport else (),
+        sport_types=sport_types_for(sport) if sport else (),
         gear_ids=(gear_id,) if gear_id else (),
         after=_parse_day(after, zone),
         # The form's "to" date is inclusive; the filter's `before` isn't.
@@ -1420,7 +1421,7 @@ async def totals_page(
     else:
         chosen = None
     filters = ActivityFilters(
-        sport_types=labels.sport_types_for(sport) if sport else (), after=after, presets=chosen
+        sport_types=sport_types_for(sport) if sport else (), after=after, presets=chosen
     )
     totals = await activities.activity_totals(
         session, user.id, period, filters=filters, week_start=user.week_start, tz=zone

@@ -15,6 +15,10 @@ used fully ([The iOS app](ios-app.md)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
+- [ ] **Gear by sport from the server**: the quick menu's gear (its 0.45.0) read from each gear
+  kind's `sport_types` in `GET /labels` (0.90.0) instead of its own table, which a test then
+  checks against the server's
+  ([terminator-iOS#81](https://github.com/jzucker2/terminator-iOS/issues/81)).
 
 ### For the iOS app
 
@@ -193,6 +197,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Which sport types each gear kind is for** (0.90.0): `sport_types` on each of
+  `GET /labels`' `gear_kinds` (shoes for runs, walks and hikes; bikes for every kind of ride,
+  handcycles and velomobiles; none for `other`, and a sport type in none is done without gear),
+  for the phone app's quick menu; the web app's edit form lists the sport's kind first
+  ([#131](https://github.com/jzucker2/terminator/issues/131)).
 - [x] **The iOS app caught up with 0.87.0 and 0.88.0** (0.89.0, the app's 0.42.0 and 0.43.0):
   each activity's `conditions_summary` on the rows in Activities and in Home's week, credited
   with its source and refreshed by `/changes` (its 0.42.0,

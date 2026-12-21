@@ -15,7 +15,7 @@ __all__ += ["preset_icon", "sport_icon"]
 
 
 def sport_icon(sport_type: str | None) -> str:
-    """A sport type's icon, or a group's (labels.SPORT_GROUPS: "Running")."""
+    """A sport type's icon, or a group's (sports.SPORT_GROUPS: "Running")."""
     key = sport_type or ""
     return SPORT_ICONS.get(key) or GROUP_ICONS.get(key, GENERIC)
 

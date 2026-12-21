@@ -30,6 +30,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, StravaBestEffort, StravaGear, User
 from app.models.strava import gear_kind
 from app.models.user import NOTIFIED_AT_COLUMNS
+from app.services.sports import sport_types_for
 from app.services.strava_metrics import calls_strava_as, record_response
 
 log = structlog.get_logger(__name__)
@@ -315,9 +316,6 @@ def store_best_efforts(
     run's sport, say). A run's answer without `best_efforts` at all (not even `[]`) keeps what's
     stored, in case an edit's answer from Strava leaves them out: a rename must never lose
     them."""
-    # Here, not at the top: labels imports push, which imports this module.
-    from app.services.labels import sport_types_for
-
     is_run = sport_type in sport_types_for("Running")
     if is_run and "best_efforts" not in raw:
         return

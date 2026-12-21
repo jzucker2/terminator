@@ -1,9 +1,13 @@
 """The web app's words and icons for the phone app (GET /labels): what it lists, and that the web
 app's pages use the same words."""
 
+from typing import get_args
+
+from stravalib.strava_model import SportType
+
 from app.models.strava import GearKind
 from app.models.user import Preferences
-from app.services import labels, push
+from app.services import labels, push, sports
 from app.services.presets import DEFAULT_PRESETS
 from app.web import charts
 from tests.test_web import signup
@@ -37,14 +41,45 @@ async def test_sport_types_are_written_and_drawn_as_the_web_app_does(client, aut
 async def test_gear_kinds_and_presets(client, auth_headers):
     body = await _labels(client, auth_headers)
     assert body["gear_kinds"] == [
-        {"kind": "shoe", "label": "Shoes", "icon": "shoe"},
-        {"kind": "bike", "label": "Bikes", "icon": "ride"},
-        {"kind": "other", "label": "Other", "icon": "gear-other"},
+        {
+            "kind": "shoe",
+            "label": "Shoes",
+            "icon": "shoe",
+            "sport_types": ["Run", "TrailRun", "VirtualRun", "Walk", "Hike"],
+        },
+        {
+            "kind": "bike",
+            "label": "Bikes",
+            "icon": "ride",
+            "sport_types": [
+                "Ride",
+                "GravelRide",
+                "MountainBikeRide",
+                "EBikeRide",
+                "EMountainBikeRide",
+                "VirtualRide",
+                "Handcycle",
+                "Velomobile",
+            ],
+        },
+        {"kind": "other", "label": "Other", "icon": "gear-other", "sport_types": []},
     ]
     assert [k["kind"] for k in body["gear_kinds"]] == [k.value for k in GearKind]
     names = [n for names in DEFAULT_PRESETS.values() for n in names]
     assert [p["name"] for p in body["presets"]] == names
     assert body["presets"][0] == {"name": "Planks & Abs", "icon": "plank"}
+
+
+def test_each_sport_type_is_done_in_one_kind_of_gear_at_most():
+    """Strava's own sport types, none in two kinds; those in none are done without gear."""
+    strava_types = set(get_args(SportType.model_fields["root"].annotation))
+    every = [t for sports in sports.GEAR_SPORTS.values() for t in sports]
+    assert len(every) == len(set(every)) and set(every) <= strava_types
+    assert set(sports.GEAR_SPORTS) == set(GearKind)
+    assert sports.gear_kind_for("Walk") == GearKind.shoe
+    assert sports.gear_kind_for("Handcycle") == GearKind.bike
+    for none in ("Yoga", "Workout", "Snowshoe", "Wheelchair", "StairStepper", None, "Nope"):
+        assert sports.gear_kind_for(none) is None
 
 
 async def test_every_kind_of_notification(client, auth_headers):

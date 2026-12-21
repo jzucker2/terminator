@@ -36,10 +36,11 @@ webhook-token: ## Print a fresh STRAVA_WEBHOOK_VERIFY_TOKEN (for a .env that alr
 
 ##@ Quality
 .PHONY: lint
-lint: ## Ruff lint + format check + mypy
+lint: ## Ruff lint + format check + mypy + import cycles (pylint)
 	$(RUN) ruff check .
 	$(RUN) ruff format --check .
 	$(RUN) mypy app
+	$(RUN) pylint --disable=all --enable=cyclic-import --score=n app
 
 .PHONY: fmt
 fmt: ## Auto-fix lint issues and format

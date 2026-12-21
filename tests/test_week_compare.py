@@ -1,12 +1,12 @@
 """Comparing weeks: GET /home's recent_weeks (the last 8, zeros included), runs counted
-together (labels.SPORT_GROUPS, in GET /labels), and Home's cards each against the week before,
+together (sports.SPORT_GROUPS, in GET /labels), and Home's cards each against the week before,
 with the small chart of the last weeks; "Running" as a choice in the sport filters."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.services import labels
+from app.services import labels, sports
 from app.web import charts
 from tests.test_activities import _add, _user_id
 from tests.test_web import signup
@@ -58,16 +58,16 @@ def test_a_week_against_the_one_before_in_words():
 
 @pytest.mark.no_database
 def test_runs_count_together():
-    assert labels.sport_types_for("Running") == ("Run", "TrailRun", "VirtualRun")
-    assert labels.sport_types_for("Ride") == ("Ride",)
-    assert [labels.group_of(s) for s in ("Run", "TrailRun", "VirtualRun", "Yoga")] == [
+    assert sports.sport_types_for("Running") == ("Run", "TrailRun", "VirtualRun")
+    assert sports.sport_types_for("Ride") == ("Ride",)
+    assert [sports.group_of(s) for s in ("Run", "TrailRun", "VirtualRun", "Yoga")] == [
         "Running",
         "Running",
         "Running",
         "Yoga",
     ]
     # A group's name is never one of Strava's sport types (it would be ambiguous in a filter).
-    assert not set(labels.SPORT_GROUPS) & set(labels.SPORT_ICONS)
+    assert not set(sports.SPORT_GROUPS) & set(labels.SPORT_ICONS)
 
 
 @pytest.mark.no_database

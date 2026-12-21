@@ -207,7 +207,10 @@ icon it draws, so the app can use the same words without copying them by hand:
 {
   "generic_icon": "activity",
   "sports": [{"sport_type": "TrailRun", "label": "Trail Run", "icon": "run"}],
-  "gear_kinds": [{"kind": "shoe", "label": "Shoes", "icon": "shoe"}],
+  "gear_kinds": [
+    {"kind": "shoe", "label": "Shoes", "icon": "shoe",
+     "sport_types": ["Run", "TrailRun", "VirtualRun", "Walk", "Hike"]}
+  ],
   "presets": [{"name": "Planks & Abs", "icon": "plank"}],
   "notification_kinds": [
     {"category": "terminator.run.shoes", "label": "A run's shoes", "preference": "notify_run_shoes"}
@@ -227,6 +230,10 @@ icon it draws, so the app can use the same words without copying them by hand:
 - `icon` is the name of a symbol in the web app's
   [icons.svg](https://github.com/jzucker2/terminator/blob/master/app/web/static/icons.svg); the
   app keeps its own drawings of them.
+- `gear_kinds`' `sport_types` are Strava's sport types done in that kind of gear: shoes for
+  runs of every kind, walks and hikes; bikes for every kind of ride, handcycles and velomobiles;
+  none for `other`. A sport type is in one kind's at most, and one in none (Yoga, Workout,
+  Snowshoe, Wheelchair, ...) is done without gear: offer no gear for it.
 - `presets` are the default name presets' icons; a preset of the user's own has none.
 - `sport_groups` are sport types the web app counts together: Home's cards and chart show
   one "Running" for runs of every kind, and the Activities and Totals filters offer it.

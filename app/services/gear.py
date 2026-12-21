@@ -11,8 +11,7 @@ from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
 from rq import Queue
-from sqlalchemy.orm import aliased
-from sqlmodel import col, exists, false, func, select, update
+from sqlmodel import col, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import StravaActivity, StravaGear
@@ -24,28 +23,9 @@ from app.models.strava import (
     GearRefresh,
     GearUpdate,
 )
+from app.services import sports
+from app.services.gear_sql import ACTIVE, DEFAULT, RUNNING
 from app.worker import followups
-
-# Our fields as SQL, matching GearPublic.active and .running.
-ACTIVE = func.coalesce(col(StravaGear.is_active), ~func.coalesce(col(StravaGear.retired), false()))
-RUNNING = func.coalesce(col(StravaGear.is_running), col(StravaGear.kind) == GearKind.shoe.value)
-
-
-def _default() -> Any:
-    """Whether a row is the default of its kind here: the local default, or Strava's primary
-    when no gear of its kind (of the same user) is the local default."""
-    other = aliased(StravaGear)
-    local_of_kind = exists().where(
-        col(other.user_id) == col(StravaGear.user_id),
-        col(other.kind) == col(StravaGear.kind),
-        col(other.local_default),
-    )
-    return col(StravaGear.local_default) | (
-        func.coalesce(col(StravaGear.primary), false()) & ~local_of_kind
-    )
-
-
-DEFAULT = _default()
 
 
 @dataclass(frozen=True)
@@ -137,7 +117,8 @@ async def for_edit(
     session: AsyncSession, user_id: uuid.UUID, activity: StravaActivity
 ) -> list[GearPublic]:
     """Gear to offer in the activity edit dialog: active gear only, plus the activity's
-    current gear even if it isn't. For runs, running gear comes first; then the defaults;
+    current gear even if it isn't. For runs, running gear comes first; then the kind the sport
+    is done in (`sports.GEAR_SPORTS`: shoes for a walk, bikes for a ride); then the defaults;
     each group most recently used first. The sport type can change in the same form, so
     nothing is hidden by sport."""
     items = await list_gear(session, user_id, GearFilters(active=True))
@@ -146,7 +127,11 @@ async def for_edit(
         if current is not None:
             items.append(current)
     runs = activity.sport_type in RUN_SPORTS
-    return sorted(items, key=lambda g: (runs and not g.running, not g.default))
+    kind = sports.gear_kind_for(activity.sport_type)
+    return sorted(
+        items,
+        key=lambda g: (runs and not g.running, kind is not None and g.kind != kind, not g.default),
+    )
 
 
 async def defaults(session: AsyncSession, user_id: uuid.UUID) -> GearDefaults:

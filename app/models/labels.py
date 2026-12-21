@@ -24,6 +24,9 @@ class GearKindLabel(SQLModel):
     kind: str  # shoe, bike, other
     label: str  # "Shoes"
     icon: str
+    # Strava's sport types done in this kind of gear ("Run", "Walk"); empty for `other`. A sport
+    # type is in one kind's at most; one in none is done without gear.
+    sport_types: list[str]
 
 
 class PresetLabel(SQLModel):

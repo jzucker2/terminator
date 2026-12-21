@@ -40,7 +40,8 @@ Check your data is there (e.g. `GET /activities/count`), then remove the old vol
 
 ## CI / images
 
-- `.github/workflows/ci.yml`: `make lint`, `make test-cov` (the database tests, in parallel)
+- `.github/workflows/ci.yml`: `make lint` (ruff, mypy and pylint's check for import cycles, about
+  10 seconds of it), `make test-cov` (the database tests, in parallel)
   and `make test-scripts` (the tests needing no database, in parallel, beside the rest;
   together they're `make test`: see [Testing](testing.md)), `make alerts-check`, `make
   scripts-check` (shellcheck on `scripts/gcp/` and the git hooks), an `alembic
