@@ -155,7 +155,7 @@ ACTIVITY = {  # ActivityDTO
     "average_temp_c": Opt(float),
     "perceived_exertion": Opt(float),
     "raw": Opt({}),
-    # A short summary of its weather and air quality (server 0.87.0, #125), for list rows and
+    # Its 0.42.0: a short summary of its weather and air quality (server 0.87.0), for list rows and
     # Home; optional, as older servers leave it out. Each half is null without its reading.
     "conditions_summary": Opt(
         {
@@ -328,10 +328,11 @@ AIR_QUALITY_READING = {  # AirQualityReading
 # ActivityConditions: `weather` and `air_quality` (NWS's and AirNow's only) aren't read.
 CONDITIONS = {"weather_sources": [WEATHER_READING], "air_quality_sources": [AIR_QUALITY_READING]}
 LOOKUP_QUEUED = {"job_id": str, "status": str, "already_queued": bool}  # ConditionsLookupQueued
-# Not in the app yet (#127, terminator-iOS#78, for Settings' "Look up missing"): following the
-# lookups a press queued, until `done`.
+# Its 0.43.0 (the server's 0.88.0, terminator-iOS#77): Settings follows "Look up missing", first
+# what its job queued (GET /jobs/{id}'s `result`, ConditionsLookupResult), then the lookups
+# until `done` (ConditionsLookupProgress; `asked_at` isn't read).
+LOOKUP_RESULT = {"activities": int, "queued": int, "deferred": int, "tried_before": int}
 LOOKUP_PROGRESS = {
-    "asked_at": Opt(DATE),
     "queueing": bool,
     "lookups": int,
     "waiting": int,
@@ -2227,6 +2228,9 @@ async def test_weather_and_air_quality(client, account, sources, monkeypatch):
     assert [a["provider"] for a in found["air_quality_sources"]] == ["airnow", "open_meteo"]
 
     r = await client.post(f"{API}/activities/conditions/lookup-missing", headers=headers)
-    _decoded(r, LOOKUP_QUEUED, 202)
+    job = _decoded(r, LOOKUP_QUEUED, 202)
+    state = _decoded(await client.get(f"{API}/jobs/{job['job_id']}", headers=headers), JOB_STATUS)
+    assert state["status"] == "finished"
+    _check(state["result"], LOOKUP_RESULT)
     r = await client.get(f"{API}/activities/conditions/lookup-missing", headers=headers)
     assert _decoded(r, LOOKUP_PROGRESS)["done"] is True  # nothing was missing

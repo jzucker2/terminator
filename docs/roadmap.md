@@ -12,10 +12,6 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Conditions in the activity lists and Home**: each activity's `conditions_summary`
-  (0.87.0) on list rows and Home, credited with its `weather_source` and `air_quality_source`,
-  kept on the cached activity (sent again by `/changes` when its readings change)
-  ([terminator-iOS#74](https://github.com/jzucker2/terminator-iOS/issues/74)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -197,10 +193,18 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.87.0 and 0.88.0** (0.89.0, the app's 0.42.0 and 0.43.0):
+  each activity's `conditions_summary` on the rows in Activities and in Home's week, credited
+  with its source and refreshed by `/changes` (its 0.42.0,
+  [terminator-iOS#74](https://github.com/jzucker2/terminator-iOS/issues/74)); following "Look
+  up missing" in Settings, from what its job queued to what the lookups found, by polling
+  `GET /activities/conditions/lookup-missing` until `done` (its 0.43.0, which needs 0.88.0,
+  [terminator-iOS#77](https://github.com/jzucker2/terminator-iOS/pull/77)); the contract test
+  checks both ([#129](https://github.com/jzucker2/terminator/issues/129)).
 - [x] **Following "Look up missing"** (0.88.0): `GET /activities/conditions/lookup-missing`
   says where the lookups a user's last press queued have got to (waiting, running, finished,
   failed, how many found a reading, by kind) and when they're `done`, with those still
-  pending from the press before, for the phone app's Settings
+  pending from the press before, for the phone app's Settings (the app's 0.43.0)
   ([#127](https://github.com/jzucker2/terminator/issues/127)).
 - [x] **A conditions summary on each activity** (0.87.0): `conditions_summary` on every
   activity the API returns (lists, one activity, Home, `GET /changes`), the temperature,
