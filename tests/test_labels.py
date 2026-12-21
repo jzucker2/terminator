@@ -7,7 +7,7 @@ from stravalib.strava_model import SportType
 
 from app.models.strava import GearKind
 from app.models.user import Preferences
-from app.services import labels, push
+from app.services import labels, push, sports
 from app.services.presets import DEFAULT_PRESETS
 from app.web import charts
 from tests.test_web import signup
@@ -73,13 +73,13 @@ async def test_gear_kinds_and_presets(client, auth_headers):
 def test_each_sport_type_is_done_in_one_kind_of_gear_at_most():
     """Strava's own sport types, none in two kinds; those in none are done without gear."""
     strava_types = set(get_args(SportType.model_fields["root"].annotation))
-    every = [t for sports in labels.GEAR_SPORTS.values() for t in sports]
+    every = [t for sports in sports.GEAR_SPORTS.values() for t in sports]
     assert len(every) == len(set(every)) and set(every) <= strava_types
-    assert set(labels.GEAR_SPORTS) == set(GearKind)
-    assert labels.gear_kind_for("Walk") == GearKind.shoe
-    assert labels.gear_kind_for("Handcycle") == GearKind.bike
+    assert set(sports.GEAR_SPORTS) == set(GearKind)
+    assert sports.gear_kind_for("Walk") == GearKind.shoe
+    assert sports.gear_kind_for("Handcycle") == GearKind.bike
     for none in ("Yoga", "Workout", "Snowshoe", "Wheelchair", "StairStepper", None, "Nope"):
-        assert labels.gear_kind_for(none) is None
+        assert sports.gear_kind_for(none) is None
 
 
 async def test_every_kind_of_notification(client, auth_headers):

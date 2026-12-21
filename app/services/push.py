@@ -78,7 +78,7 @@ from app.models.device import SampleKind
 from app.models.strava import garmin_attribution, is_generic_name
 from app.models.user import NOTIFIED_AT_COLUMNS
 from app.services import apns, conditions, devices, presets, server_settings, strava
-from app.services.gear import ACTIVE, DEFAULT, RUNNING
+from app.services.gear_sql import ACTIVE, DEFAULT, RUNNING
 
 log = structlog.get_logger(__name__)
 

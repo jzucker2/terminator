@@ -19,7 +19,7 @@ Use the Makefile. Run `make help` for the full list.
 | Task | Command |
 | --- | --- |
 | Install deps | `make install` (uses `uv sync --locked`, and turns on the git hooks) |
-| Lint + types | `make lint` (ruff check, ruff format --check, mypy strict) |
+| Lint + types | `make lint` (ruff check, ruff format --check, mypy strict, import cycles: pylint's `cyclic-import` only) |
 | Auto-fix | `make fmt` |
 | Tests | `make test` (needs Docker: testcontainers starts a Postgres per worker; both halves run in parallel), `make test-scripts` (the tests needing no database only) |
 | Lint + tests | `make check` |
@@ -104,8 +104,11 @@ app/
   services/home.py      GET /home: the app's Home tab in one request, from the other services
                         (steps, the week, needs doing, Strava, injuries, rotation), in `tz`
   services/gear.py      Async reads of stored Strava gear plus usage (backs /gear). No API calls.
+  services/gear_sql.py  Gear's active, running and default as SQL (gear and push share them)
   services/labels.py    The web app's words and icons (sport types, gear kinds, presets,
                         notification kinds), for pages and the phone app (GET /labels)
+  services/sports.py    Sport types that go together: groups counted as one (runs), and the
+                        gear kind each is done in (in GET /labels too); imports only models
   services/jobs.py      RQ jobs for GET /jobs and Admin > Jobs: counts per kind, retry and
                         clear failed (_resubmit), stuck-job cleanup (sync; call via threadpool)
   services/nws.py       Weather from api.weather.gov (httpx, sync; jobs only)
@@ -164,6 +167,22 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   would turn it on (the `STRAVA_NIGHTLY_SYNCS`, `STRAVA_FORGET_UNLISTED` and
   `STRAVA_UNLINK_IF_REVOKED` settings are examples). That holds even when a policy seems to
   require it: say so in the docs, and leave turning it on to whoever runs the server.
+- **Use a tool that exists before building your own.** Before writing something general that a
+  maintained tool or library may already do (a checker or lint step, a parser, retries, a
+  scheduler, a file format), look for one, starting with what the repo already uses (`uv.lock`,
+  the Makefile). If one fits reasonably, use it. If you'd still build your own (nothing fits,
+  or what does is heavy, unmaintained or far more than the job needs), ask the user first, with
+  the alternatives: what each is good and bad at (fit, new dependencies, time added to
+  `make check`, upkeep), which you recommend and why. Keep working on whatever doesn't depend on
+  the answer meanwhile. This isn't for the app's own logic, helpers of a few lines, the tests'
+  fakes and fixtures, or throwaway scripts in the scratchpad to investigate something (never
+  committed): just write those.
+- **No import cycles.** `make lint` fails on one (pylint, with only its `cyclic-import` check
+  on). Break a cycle by moving what both sides need into a module that imports less, as
+  `services/gear_sql.py` and `services/sports.py` do, never by importing inside a function or
+  turning the check off: a cycle that only works because of load order breaks the first time
+  something imports the modules in another order. (Imports inside a function for another
+  reason stay: `create_app` loads metrics only when they're on, the worker stays light.)
 - **Models**: table models use `table=True`; API schemas are separate SQLModel classes
   (`UserCreate`, `UserPublic`, ...). Never return a table model that holds secrets.
   Import every new table in `app/models/__init__.py` or Alembic will not see it.
