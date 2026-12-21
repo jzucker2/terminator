@@ -40,6 +40,7 @@ leave most of Strava's rate limit to syncs.
 """
 
 import contextlib
+import json
 import uuid
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ from app.worker.queue import (
     LOCK_WAIT_S,
     Enqueued,
     active_ids,
+    claim_pending,
     enqueue,
     enqueue_unless_active,
     get_queue,
@@ -1241,6 +1243,10 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
         found = conditions.missing(session, uuid.UUID(user_id) if user_id else None)
     queue = get_queue()
     redis: Redis = queue.connection
+    asked: list[tuple[conditions.Lookup, uuid.UUID]] = []  # queued, or already pending
+    # Asked about before (tried_before): still the user's to wait for if their job is pending
+    # when the press is recorded (an earlier press's, or an overlapping one's, Admin's included).
+    asked_before: list[tuple[conditions.Lookup, uuid.UUID]] = []
     tried = _tried(redis, [(m.activity_id, k) for m in found for k in sorted(m.older)])
     now = server_time.now()
     histories = (AIRNOW_HISTORY, OPEN_METEO_HISTORY)
@@ -1262,9 +1268,11 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
             recent = m.kinds - m.older
             if recent:
                 queued += queue_lookups(queue, m.activity_id, m.user_id, recent)[0]
+                asked.extend((kind, m.activity_id) for kind in sorted(recent))
                 activities.add(m.activity_id)
             for kind in sorted(m.older):
                 if (m.activity_id, kind) in tried:
+                    asked_before.append((kind, m.activity_id))
                     continue
                 history = HISTORY_OF[kind]
                 if used[history] >= claims[history]:
@@ -1275,7 +1283,8 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
                 # Marked as asked before queueing, atomically, so an overlapping run (yours
                 # and Admin's for everyone) can't queue it again once this one's job finished.
                 if not redis.set(mark, "1", nx=True, ex=HISTORY_TRIED_TTL_S):
-                    raced += 1
+                    raced += 1  # the other press is queueing it now: followed too
+                    asked.append((kind, m.activity_id))
                     continue
                 try:
                     n, _ = queue_lookups(queue, m.activity_id, m.user_id, [kind])
@@ -1284,12 +1293,19 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
                     raise
                 # Not queued (n == 0): its job is still pending, and will ask.
                 queued += n
+                asked.append((kind, m.activity_id))
                 used[history] += n
                 activities.add(m.activity_id)
     finally:
         for h in histories:
             if claims[h] > used[h]:  # already pending, or an error: not spent
                 redis.decrby(keys[h], claims[h] - used[h])
+        if user_id:  # a user's own press (not Admin's, for everyone): theirs to follow
+            # What it queued, even if it failed partway (those lookups run all the same).
+            try:
+                _remember_press(queue, user_id, asked, asked_before, now)
+            except RedisError:
+                log.warning("conditions.press_not_remembered", user_id=user_id)
     for h in histories:
         counters.add(redis, h.counter, used[h], result="queued")
         counters.add(redis, h.counter, deferred[h], result="deferred")
@@ -1301,6 +1317,86 @@ def lookup_missing(user_id: str | None = None) -> dict[str, int]:
     }
     log.info("conditions.missing_queued", user_id=user_id, **result)
     return result
+
+
+# --- Following a press (#127) ------------------------------------------------------------
+#
+# GET /activities/conditions/lookup-missing says where the lookups a user's last "Look up
+# missing" queued have got to. The press stores them (kind and activity, which name the job:
+# `lookup_job_id`) and when, for as long as jobs' results are kept; a newer press replaces them,
+# carrying over those still pending, so "still looking up" counts every lookup it waits for.
+
+
+def pressed_key(user_id: uuid.UUID | str) -> str:
+    return f"conditions:pressed:{user_id}"
+
+
+@dataclass(frozen=True)
+class PressedLookup:
+    kind: conditions.Lookup
+    activity_id: uuid.UUID
+    status: str  # its job's (RQ's, or rate_limited), or "gone" once Redis no longer has it
+
+
+@dataclass(frozen=True)
+class Press:
+    at: datetime | None  # when its lookups were queued; None while the first is being queued
+    lookups: list[PressedLookup]
+    queueing: bool  # its lookup_missing job is still pending: more may come
+
+
+def _pressed(queue: Queue, user_id: uuid.UUID | str) -> tuple[datetime | None, list[PressedLookup]]:
+    raw = queue.connection.get(pressed_key(user_id))
+    if raw is None:
+        return None, []
+    stored = json.loads(raw)
+    pairs = [(conditions.Lookup(kind), uuid.UUID(activity)) for kind, activity in stored["lookups"]]
+    ids = [lookup_job_id(kind, activity) for kind, activity in pairs]
+    jobs = Job.fetch_many(ids, connection=queue.connection, serializer=queue.serializer)
+    lookups = []
+    for (kind, activity), job in zip(pairs, jobs, strict=True):
+        state = job.get_status(refresh=False) if job is not None else None
+        lookups.append(PressedLookup(kind, activity, state.value if state else "gone"))
+    return datetime.fromisoformat(stored["at"]), lookups
+
+
+# Still to run: RQ's active statuses, and `created` (saved, about to be queued).
+_PENDING = {s.value for s in ACTIVE_STATUSES} | {JobStatus.CREATED.value}
+
+
+def _remember_press(
+    queue: Queue,
+    user_id: str,
+    asked: list[tuple[conditions.Lookup, uuid.UUID]],
+    asked_before: list[tuple[conditions.Lookup, uuid.UUID]],
+    at: datetime,
+) -> None:
+    """Store what this press asked for, with those asked before (`asked_before`) and the last
+    press's lookups whose jobs are still pending now."""
+    _, before = _pressed(queue, user_id)
+    ids = [lookup_job_id(k, a) for k, a in asked_before]
+    jobs = Job.fetch_many(ids, connection=queue.connection, serializer=queue.serializer)
+    still = [
+        pair
+        for pair, job in zip(asked_before, jobs, strict=True)
+        if job is not None and job.get_status(refresh=False).value in _PENDING
+    ]
+    carried = [(p.kind, p.activity_id) for p in before if p.status in _PENDING]
+    pairs = list(dict.fromkeys([*asked, *still, *carried]))
+    value = {"at": at.isoformat(), "lookups": [[k.value, str(a)] for k, a in pairs]}
+    queue.connection.set(
+        pressed_key(user_id), json.dumps(value), ex=get_settings().job_result_ttl_s
+    )
+
+
+def press(queue: Queue, user_id: uuid.UUID) -> Press | None:
+    """The user's last "Look up missing" and its lookups' statuses, or None if there's none
+    (never pressed, or longer ago than jobs' results are kept). Fetched in one go."""
+    queueing = claim_pending(queue, missing_key(user_id))
+    at, lookups = _pressed(queue, user_id)
+    if at is None and not queueing:
+        return None
+    return Press(at, lookups, queueing)
 
 
 # --- A sync finishing, and check-in reminders --------------------------------------------

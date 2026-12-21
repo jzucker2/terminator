@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, QueueDep, SessionDep
 from app.core import time as server_time
-from app.models.conditions import ActivityConditions
+from app.models.conditions import ActivityConditions, LookupProgress
 from app.models.job import DetailsBackfill, LookupQueued
 from app.models.strava import (
     ActivityCount,
@@ -261,6 +261,22 @@ async def lookup_missing_conditions(user: CurrentUser, queue: QueueDep) -> Looku
     return LookupQueued(
         job_id=queued.job_id, status=queued.status, already_queued=not queued.created
     )
+
+
+@router.get("/conditions/lookup-missing")
+async def lookup_missing_progress(
+    user: CurrentUser, session: SessionDep, queue: QueueDep
+) -> LookupProgress:
+    """Where the lookups your last "Look up missing" queued have got to: how many are waiting
+    (for their source's turn, or a retry), running, finished or failed, and how many found a
+    reading, by kind, with those still pending from the press before. `done` once nothing
+    is left to wait for. 404 if you haven't pressed it (or not since jobs' results were kept,
+    JOB_RESULT_TTL_S). Reads Redis and what's stored: poll it, every few seconds at most."""
+    pressed = await run_in_threadpool(followups.press, queue, user.id)
+    if pressed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No lookups asked for")
+    lookups = [(p.kind, p.activity_id, p.status) for p in pressed.lookups]
+    return await conditions.progress(session, pressed.at, lookups, pressed.queueing)
 
 
 @router.post("/details/backfill", status_code=status.HTTP_202_ACCEPTED)

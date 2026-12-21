@@ -193,6 +193,20 @@ def active_job(queue: Queue, job_id: str) -> Job | None:
     return job if job.get_status() in ACTIVE_STATUSES else None
 
 
+def claim_pending(queue: Queue, key: str) -> bool:
+    """Whether a claim made by enqueue_once is still pending: its job is queued, waiting or
+    running, or it's being enqueued. A claim keeps its CLAIM_GRACE_S expiry until its job is
+    queued (enqueue_once removes it then), so one with that expiry is always being enqueued:
+    the job may not exist yet, or be saved but not queued (`created`)."""
+    raw = queue.connection.get(key)
+    if raw is None:
+        return False
+    ttl = queue.connection.ttl(key)
+    if isinstance(ttl, int) and 0 < ttl <= CLAIM_GRACE_S:
+        return True
+    return active_job(queue, _text(raw)) is not None
+
+
 def active_ids(queue: Queue, job_ids: list[str]) -> set[str]:
     """Which of these job ids are still queued, waiting or running (fetched in one go)."""
     jobs = Job.fetch_many(job_ids, connection=queue.connection, serializer=queue.serializer)

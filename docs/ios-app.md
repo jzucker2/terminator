@@ -65,6 +65,9 @@ screen uses it), with a
 ([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
+following "Look up missing" until its lookups are done (`GET /activities/conditions/lookup-missing`,
+since 0.88.0, [Following the lookups](follow-ups.md#following-the-lookups),
+[terminator-iOS#78](https://github.com/jzucker2/terminator-iOS/issues/78));
 each activity's short `conditions_summary` for list rows and Home (since 0.87.0, sent again by
 `/changes` when its readings change, [In the API](weather-and-air-quality.md#in-the-api),
 [terminator-iOS#74](https://github.com/jzucker2/terminator-iOS/issues/74));

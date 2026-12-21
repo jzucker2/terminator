@@ -328,6 +328,20 @@ AIR_QUALITY_READING = {  # AirQualityReading
 # ActivityConditions: `weather` and `air_quality` (NWS's and AirNow's only) aren't read.
 CONDITIONS = {"weather_sources": [WEATHER_READING], "air_quality_sources": [AIR_QUALITY_READING]}
 LOOKUP_QUEUED = {"job_id": str, "status": str, "already_queued": bool}  # ConditionsLookupQueued
+# Not in the app yet (#127, terminator-iOS#78, for Settings' "Look up missing"): following the
+# lookups a press queued, until `done`.
+LOOKUP_PROGRESS = {
+    "asked_at": Opt(DATE),
+    "queueing": bool,
+    "lookups": int,
+    "waiting": int,
+    "running": int,
+    "finished": int,
+    "failed": int,
+    "found": int,
+    "done": bool,
+    "by_kind": Map({"lookups": int, "found": int}),
+}
 CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
     "features": {
         "health_sync": bool,  # FeatureFlag.healthSync
@@ -2214,3 +2228,5 @@ async def test_weather_and_air_quality(client, account, sources, monkeypatch):
 
     r = await client.post(f"{API}/activities/conditions/lookup-missing", headers=headers)
     _decoded(r, LOOKUP_QUEUED, 202)
+    r = await client.get(f"{API}/activities/conditions/lookup-missing", headers=headers)
+    assert _decoded(r, LOOKUP_PROGRESS)["done"] is True  # nothing was missing
