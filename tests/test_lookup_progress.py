@@ -190,3 +190,63 @@ async def test_an_older_lookup_still_pending_from_admins_press_is_followed(
         1,
         {"air_quality": {"lookups": 1, "found": 0}},
     )
+
+
+async def test_a_press_saved_but_not_queued_yet_is_queueing(client, auth_headers, held):
+    """Within its grace expiry the claim's job may already be saved (`created`), not queued."""
+    from rq.job import Job
+
+    from app.worker.queue import CLAIM_GRACE_S
+
+    _opt_in()
+    job = Job.create(followups.lookup_missing, args=(str(_user_id()),), connection=held.connection)
+    job.save()  # created, not queued
+    held.connection.set(followups.missing_key(_user_id()), job.id, ex=CLAIM_GRACE_S)
+    got = await _progress(client, auth_headers)
+    assert got["queueing"] is True and got["done"] is False
+
+
+def _older(monkeypatch):
+    """An older activity whose air quality only a press reaches (AIRNOW_HISTORY)."""
+    monkeypatch.setattr(get_settings(), "airnow_history", True)
+    _opt_in(weather=False)
+    return _add(_user_id(), 1, NOW - timedelta(days=30), **WHERE)
+
+
+async def test_an_older_lookup_another_press_queues_meanwhile_is_followed(
+    client, auth_headers, held, monkeypatch
+):
+    """Marked as asked by an overlapping press (Admin's) before this one started, and queued by
+    it while this one ran: pending when this press is recorded, so followed."""
+    from app.services import conditions
+
+    activity = _older(monkeypatch)
+    uid = _user_id()
+    held.connection.set(followups.history_tried_key(activity), "1")  # the other press's mark
+    real = followups._remember_press
+
+    def other_press_queues_it_now(*args, **kwargs):
+        followups.queue_lookups(held, activity, uid, [conditions.Lookup.air_quality])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(followups, "_remember_press", other_press_queues_it_now)
+    assert followups.lookup_missing(str(uid))["tried_before"] == 1
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["waiting"]) == (1, 1)
+
+
+async def test_an_older_lookup_lost_in_the_mark_race_is_followed(
+    client, auth_headers, held, monkeypatch
+):
+    """Not marked when this press read the marks, marked by another before this one could: the
+    other press queues it, and this one follows it."""
+    from app.services import conditions
+
+    activity = _older(monkeypatch)
+    uid = _user_id()
+    monkeypatch.setattr(followups, "_tried", lambda redis, lookups: set())  # read before
+    held.connection.set(followups.history_tried_key(activity), "1")  # then the other's mark
+    followups.queue_lookups(held, activity, uid, [conditions.Lookup.air_quality])  # its job
+    assert followups.lookup_missing(str(uid))["tried_before"] == 1  # raced
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["waiting"]) == (1, 1)
