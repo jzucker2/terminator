@@ -1,0 +1,126 @@
+"""Following "Look up missing" (#127): GET /activities/conditions/lookup-missing says where the
+lookups the user's last press queued have got to, and how many found a reading. The sources are
+the fakes in tests/test_conditions.py; nothing calls NWS, AirNow or Open-Meteo."""
+
+import fakeredis
+import pytest
+from rq import Queue
+
+from app.core.config import get_settings
+from app.core.db import sync_session
+from app.models import User
+from app.worker import followups
+from app.worker.queue import get_queue
+from tests.test_activities import _add, _user_id
+from tests.test_conditions import (  # noqa: F401 (fixtures)
+    START,
+    WHERE,
+    _opt_in,
+    redis,
+    sources,
+)
+from tests.test_sync_once import run_jobs
+
+API = "/api/v1/activities/conditions/lookup-missing"
+
+
+@pytest.fixture
+def held(app, sources, monkeypatch) -> Queue:
+    """A queue that keeps jobs until `run_jobs`, for the API and for jobs queueing lookups."""
+    q = Queue("test-held", connection=fakeredis.FakeRedis(), is_async=True)
+    app.dependency_overrides[get_queue] = lambda: q
+    monkeypatch.setattr(followups, "get_queue", lambda: q)
+    return q
+
+
+async def _progress(client, headers, status: int = 200) -> dict:
+    r = await client.get(API, headers=headers)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+async def test_nothing_asked_for_yet(client, auth_headers):
+    await _progress(client, auth_headers, 404)
+
+
+async def test_what_a_press_found(client, auth_headers, sources):
+    """Lookups run at once on the test queue: done, with what each kind found."""
+    _opt_in()
+    uid = _user_id()
+    _add(uid, 1, START, **WHERE)
+    _add(uid, 2, START, **WHERE)
+    sources.air = []  # AirNow has nothing nearby
+    r = await client.post(API, headers=auth_headers)
+    assert r.status_code == 202
+    got = await _progress(client, auth_headers)
+    assert got["done"] is True and got["queueing"] is False and got["asked_at"]
+    assert (got["lookups"], got["finished"], got["waiting"], got["failed"]) == (4, 4, 0, 0)
+    assert got["found"] == 2
+    assert got["by_kind"] == {
+        "weather": {"lookups": 2, "found": 2},
+        "air_quality": {"lookups": 2, "found": 0},
+    }
+
+
+async def test_lookups_still_waiting(client, auth_headers, held):
+    """Queued but not run yet: waiting, not done; once they run, finished and found."""
+    _opt_in()
+    _add(_user_id(), 1, START, **WHERE)
+    r = await client.post(API, headers=auth_headers)
+    assert r.status_code == 202
+    # The press itself hasn't run: being queued.
+    queueing = await _progress(client, auth_headers)
+    assert queueing["queueing"] is True and queueing["done"] is False
+    assert queueing["asked_at"] is None and queueing["lookups"] == 0
+
+    followups.lookup_missing(str(_user_id()))  # the press runs (its job still in the queue)
+    waiting = await _progress(client, auth_headers)
+    assert (waiting["lookups"], waiting["waiting"], waiting["found"]) == (2, 2, 0)
+    assert waiting["done"] is False
+
+    run_jobs(held)
+    done = await _progress(client, auth_headers)
+    assert done["done"] is True and done["queueing"] is False
+    assert (done["finished"], done["found"]) == (2, 2)
+
+
+async def test_a_later_press_keeps_what_still_waits(client, auth_headers, held):
+    """A press that finds nothing new still counts the last one's lookups that wait."""
+    _opt_in()
+    uid = _user_id()
+    _add(uid, 1, START, **WHERE)
+    followups.lookup_missing(str(uid))
+    with sync_session() as s:  # nothing more to look up for a second press
+        user = s.get(User, uid)
+        assert user is not None
+        user.look_up_weather = user.look_up_air_quality = False
+        s.add(user)
+        s.commit()
+    assert followups.lookup_missing(str(uid))["queued"] == 0
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["waiting"], got["done"]) == (2, 2, False)
+
+
+async def test_a_lookup_out_of_retries_is_failed(client, auth_headers, sources, monkeypatch):
+    monkeypatch.setattr(followups, "RETRY", None)  # no retries: it fails at once
+    _opt_in(air_quality=False)
+    _add(_user_id(), 1, START, **WHERE)
+    sources.point_status = 500  # NWS is down
+    await client.post(API, headers=auth_headers)
+    got = await _progress(client, auth_headers)
+    assert (got["lookups"], got["failed"], got["found"], got["done"]) == (1, 1, 0, True)
+
+
+async def test_admins_press_for_everyone_is_nobodys(client, auth_headers, sources):
+    _opt_in()
+    _add(_user_id(), 1, START, **WHERE)
+    followups.lookup_missing(None)  # Admin > Weather and air quality, for everyone
+    await _progress(client, auth_headers, 404)
+
+
+async def test_kept_as_long_as_job_results(client, auth_headers, held, monkeypatch):
+    monkeypatch.setattr(get_settings(), "job_result_ttl_s", 120)
+    _opt_in()
+    _add(_user_id(), 1, START, **WHERE)
+    followups.lookup_missing(str(_user_id()))
+    assert 0 < held.connection.ttl(followups.pressed_key(_user_id())) <= 120

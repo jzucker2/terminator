@@ -197,6 +197,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Following "Look up missing"** (0.88.0): `GET /activities/conditions/lookup-missing`
+  says where the lookups a user's last press queued have got to (waiting, running, finished,
+  failed, how many found a reading, by kind) and when they're `done`, with those still
+  pending from the press before, for the phone app's Settings
+  ([#127](https://github.com/jzucker2/terminator/issues/127)).
 - [x] **A conditions summary on each activity** (0.87.0): `conditions_summary` on every
   activity the API returns (lists, one activity, Home, `GET /changes`), the temperature,
   description, AQI and category from the first source with a reading (NWS and AirNow, then

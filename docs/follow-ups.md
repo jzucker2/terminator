@@ -132,6 +132,36 @@ so those activities count as missing and are looked up again each time, until th
 than `FOLLOWUP_MAX_AGE_DAYS` (or `AIRNOW_HISTORY_DAYS` and `OPEN_METEO_HISTORY_DAYS`, with
 those on).
 
+### Following the lookups
+
+The press's result says what it queued, not what the lookups found: they run afterwards, one
+at a time per source, with retries, and with a long history that can take a while.
+`GET /activities/conditions/lookup-missing` says where they've got to:
+
+```json
+{"asked_at": "2026-12-21T09:30:00Z", "queueing": false,
+ "lookups": 8, "waiting": 5, "running": 1, "finished": 2, "failed": 0, "found": 2,
+ "done": false,
+ "by_kind": {"weather": {"lookups": 4, "found": 2}, "air_quality": {"lookups": 4, "found": 0}}}
+```
+
+- `lookups`: every lookup your last press queued (or found already pending), with those of the
+  press before that still wait. Older activities it `deferred` or left out (`tried_before`)
+  aren't in it.
+- `waiting` (for its source's turn, or a retry), `running`, `finished` (found something or
+  not), `failed` (out of retries): its job's status. `found`: a reading is stored for it now.
+  `by_kind`: per kind (`weather`, `air_quality`, `open_meteo_weather`,
+  `open_meteo_air_quality`), how many were asked and found.
+- `queueing`: the press itself hasn't run yet (`asked_at` is `null` until its first one has).
+  `done`: not queueing, and nothing waiting or running, so there's nothing more to ask.
+- `404`: you haven't pressed it, or not within `JOB_RESULT_TTL_S` (a week). Admin's press for
+  everyone isn't anyone's to follow.
+
+It reads Redis (the press's list, kept as long as job results, and its jobs' statuses, in one
+go) and what's stored (one query per table), never a source; poll it every few seconds at
+most, and stop once `done`. A job Redis no longer holds (cleared from Admin › Jobs) counts as
+finished.
+
 ### Older activities
 
 AirNow and Open-Meteo keep years of data, so they can reach much further back than NWS. Each

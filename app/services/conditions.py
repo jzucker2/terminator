@@ -43,6 +43,8 @@ from app.models.conditions import (
     OPEN_METEO,
     AirQualityPublic,
     ConditionsSummary,
+    LookupKindProgress,
+    LookupProgress,
     WeatherPublic,
 )
 from app.models.server_setting import (
@@ -107,6 +109,7 @@ class Lookup(StrEnum):
     open_meteo_air_quality = "open_meteo_air_quality"
 
 
+WEATHER_LOOKUPS = {Lookup.weather, Lookup.open_meteo_weather}
 PROVIDERS = {
     Lookup.weather: NWS,
     Lookup.air_quality: AIRNOW,
@@ -482,6 +485,57 @@ def changed_since(after: datetime) -> Any:
         select(col(ActivityAirQuality.activity_id)).where(
             col(ActivityAirQuality.updated_at) > after
         ),
+    )
+
+
+# GET /activities/conditions/lookup-missing groups RQ's statuses as Admin > Jobs does.
+_WAITING = {"queued", "rate_limited", "scheduled", "deferred", "ready_to_enqueue"}
+_FAILED = {"failed", "stopped", "canceled"}
+
+
+async def progress(
+    session: AsyncSession,
+    at: datetime | None,
+    lookups: Sequence[tuple[Lookup, uuid.UUID, str]],
+    queueing: bool,
+) -> LookupProgress:
+    """A press's lookups (kind, activity, its job's status) counted, with which found a reading:
+    its row is stored now (one query per table)."""
+    ids = list({activity for _, activity, _ in lookups})
+    stored: dict[Any, set[tuple[uuid.UUID, str]]] = {}
+    for table in (ActivityWeather, ActivityAirQuality):
+        query = select(col(table.activity_id), col(table.provider))
+        if ids:
+            rows = await session.exec(query.where(col(table.activity_id).in_(ids)))
+            stored[table] = {(a, p) for a, p in rows}
+        else:
+            stored[table] = set()
+    counts = dict.fromkeys(("waiting", "running", "finished", "failed", "found"), 0)
+    by_kind: dict[str, LookupKindProgress] = {}
+    for kind, activity, state in lookups:
+        group = (
+            "waiting"
+            if state in _WAITING
+            else "running"
+            if state == "started"
+            else "failed"
+            if state in _FAILED
+            else "finished"  # finished, or gone
+        )
+        counts[group] += 1
+        table = ActivityWeather if kind in WEATHER_LOOKUPS else ActivityAirQuality
+        found = (activity, PROVIDERS[kind]) in stored[table]
+        counts["found"] += found
+        row = by_kind.setdefault(kind.value, LookupKindProgress(lookups=0, found=0))
+        row.lookups += 1
+        row.found += found
+    return LookupProgress(
+        asked_at=at,
+        queueing=queueing,
+        lookups=len(lookups),
+        done=not queueing and counts["waiting"] == counts["running"] == 0,
+        by_kind=by_kind,
+        **counts,
     )
 
 

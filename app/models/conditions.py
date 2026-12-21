@@ -143,6 +143,30 @@ class ConditionsSummary(SQLModel):
         return summary
 
 
+class LookupKindProgress(SQLModel):
+    """One kind of lookup in a press: how many it asked for, and how many found a reading."""
+
+    lookups: int
+    found: int
+
+
+class LookupProgress(SQLModel):
+    """Where the lookups your last "Look up missing" queued have got to (GET
+    /activities/conditions/lookup-missing), with those still pending from the press before."""
+
+    asked_at: datetime | None  # when they were queued; null while the press is being queued
+    queueing: bool  # the press itself is still pending: more lookups may come
+    lookups: int  # every lookup it asked for
+    waiting: int  # queued, waiting for its source's turn (a rate limit), or a retry
+    running: int
+    finished: int  # done: found something or not (including any Redis no longer holds)
+    failed: int  # out of retries
+    found: int  # a reading is stored for it now
+    done: bool  # nothing more to wait for: not queueing, none waiting or running
+    # By kind (weather, air_quality, open_meteo_weather, open_meteo_air_quality), those asked.
+    by_kind: dict[str, LookupKindProgress]
+
+
 class ActivityConditions(SQLModel):
     """What was found for an activity's start: every source's answer (`weather_sources`,
     `air_quality_sources`, NWS and AirNow first), and as before, NWS's as `weather` and
