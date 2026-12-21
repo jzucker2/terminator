@@ -22,13 +22,14 @@ Jobs check all of them again when they run, so turning a source off stops jobs a
 
 import dataclasses
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 import structlog
+from sqlalchemy import func, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -36,13 +37,21 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core import time as server_time
 from app.core.config import get_settings
 from app.models import ActivityAirQuality, ActivityWeather, StravaActivity, User
-from app.models.conditions import AIRNOW, NWS, OPEN_METEO, AirQualityPublic, WeatherPublic
+from app.models.conditions import (
+    AIRNOW,
+    NWS,
+    OPEN_METEO,
+    AirQualityPublic,
+    ConditionsSummary,
+    WeatherPublic,
+)
 from app.models.server_setting import (
     ClientConditions,
     ConditionsSource,
     ConditionsSwitches,
     SourceSwitch,
 )
+from app.models.strava import ActivityPublic
 from app.services import airnow, nws, open_meteo, server_settings
 from app.worker.queue import get_redis
 
@@ -284,7 +293,8 @@ def _offset(activity: StravaActivity) -> timedelta | None:
 def _upsert(session: Session, table: Any, activity_id: uuid.UUID, values: dict[str, Any]) -> None:
     """Store a source's answer: one row per activity and `provider` (in `values`)."""
     row = {"id": uuid.uuid4(), "activity_id": activity_id, **values}
-    update = {**values, "updated_at": datetime.now(UTC)}
+    # The database's clock (as on insert), which GET /changes compares with.
+    update = {**values, "updated_at": func.now()}
     session.exec(
         insert(table)
         .values(**row)
@@ -439,6 +449,40 @@ ORDER = {NWS: 0, AIRNOW: 0, OPEN_METEO: 1}
 def ordered(rows: Iterable[Any]) -> list[Any]:
     """One activity's rows of a table, observations first."""
     return sorted(rows, key=lambda r: ORDER.get(r.provider, 2))
+
+
+async def fill_summaries(session: AsyncSession, items: Sequence[ActivityPublic]) -> None:
+    """Set each activity's `conditions_summary`: the first stored weather and air quality
+    reading of each, in the order shown (one query per table for them all)."""
+    if not items:
+        return
+    ids = [item.id for item in items]
+    weather: dict[uuid.UUID, list[ActivityWeather]] = {}
+    for row in await session.exec(
+        select(ActivityWeather).where(col(ActivityWeather.activity_id).in_(ids))
+    ):
+        weather.setdefault(row.activity_id, []).append(row)
+    air: dict[uuid.UUID, list[ActivityAirQuality]] = {}
+    for reading in await session.exec(
+        select(ActivityAirQuality).where(col(ActivityAirQuality.activity_id).in_(ids))
+    ):
+        air.setdefault(reading.activity_id, []).append(reading)
+    for item in items:
+        first_weather = next(iter(ordered(weather.get(item.id, []))), None)
+        first_air = next(iter(ordered(air.get(item.id, []))), None)
+        item.conditions_summary = ConditionsSummary.of(first_weather, first_air)
+
+
+def changed_since(after: datetime) -> Any:
+    """Activities whose weather or air quality was stored or replaced after `after` (for
+    GET /changes, so a phone that already has the activity gets its summary). Never by
+    touching the activity: its `updated_at` also decides which gear syncs fetch again."""
+    return union(
+        select(col(ActivityWeather.activity_id)).where(col(ActivityWeather.updated_at) > after),
+        select(col(ActivityAirQuality.activity_id)).where(
+            col(ActivityAirQuality.updated_at) > after
+        ),
+    )
 
 
 async def for_activity(

@@ -43,6 +43,11 @@ app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
 - `cursor`: keep it, once everything here is stored, and send it as `since` next time. It's
   opaque: don't read anything into it.
 
+An activity also comes again when its weather or air quality is stored or replaced (looked
+up after it synced, or by "Look up missing"), with its new `conditions_summary`
+([Weather and air quality](weather-and-air-quality.md#in-the-api)), so a phone that pulled it
+before its lookups ran gets the summary too.
+
 Something that changed in the few minutes before the last answer may come again (the server
 looks back a little before the cursor, so a change that was being saved at that moment isn't
 missed). Storing by id makes that harmless.

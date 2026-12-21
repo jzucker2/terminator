@@ -11,6 +11,24 @@ source's choice only when the server has it set up; the phone app learns the sam
 back each reaches, from `GET /client-config`'s `conditions`
 ([The server's feature switches](ios-app.md#the-servers-feature-switches)).
 
+## In the API
+
+`GET /activities/{id}/conditions` has every source's reading (`weather_sources` and
+`air_quality_sources`, in the order shown: NWS and AirNow first, then Open-Meteo), with
+`weather` and `air_quality` kept as NWS's and AirNow's for older clients.
+
+Every activity the API returns (`GET /activities` pages, one activity, Home, `GET /changes`)
+also has a short `conditions_summary` since 0.87.0, for rows in a list: the temperature and
+description, and the AQI and its category, each from the first source in that order with a
+reading (so an activity outside the US gets Open-Meteo's), with the source's `provider` and the
+name to credit (`weather_source`, `air_quality_source`: "National Weather Service", "AirNow
+(preliminary data)", "Open-Meteo.com (CC BY 4.0) ...", "... CAMS ..."). Show the credit
+wherever the summary is shown. It's `null` when nothing was found, and a half is `null` without
+its reading. An activity comes again in `GET /changes` whenever its readings are stored or
+replaced ([Changes since a time](changes.md#the-answer)), without counting as an edit of the
+activity (so syncs don't fetch its gear from Strava again). Webhooks leave it out: their payload
+has the full readings.
+
 ## Weather (National Weather Service)
 
 `api.weather.gov` needs no key or account, but asks every request to say what the app is and

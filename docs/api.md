@@ -182,6 +182,16 @@ the same filters, combined with AND:
 - Units are SI, with the unit in the field name: `distance_m`, `moving_time_s`,
   `average_speed_mps`. `start_date_local` is the wall-clock time where the activity happened.
 - The list leaves out `raw`; `GET /activities/{id}` includes it.
+- `conditions_summary` (since 0.87.0) is a short summary of the activity's weather and air
+  quality, for lists:
+  `{"temperature_c": 8.3, "description": "Clear", "weather_provider": "nws", "weather_source": "National Weather Service", "aqi": 57, "aqi_category_number": 2, "air_quality_provider": "airnow", "air_quality_source": "AirNow (preliminary data)"}`.
+  Each half comes from the first source with a reading, in the order the activity's page shows
+  them (NWS and AirNow, which observe, then Open-Meteo), with that source's name to credit
+  beside it; a half without a reading is all `null`, and the whole is `null` when nothing was
+  found (indoor activities, or none looked up). Every source's full reading is on
+  `GET /activities/{id}/conditions`
+  ([Weather and air quality](weather-and-air-quality.md#in-the-api)). Webhooks leave it out
+  (they carry the full readings).
 - `attribution` is "Garmin [device model]" (`"Garmin Forerunner 265"`) for an activity recorded
   on a Garmin device, else `null`. Garmin asks that it's shown with the data wherever it's shown
   or passed on ([Garmin attribution](web-gui.md#garmin-attribution)).

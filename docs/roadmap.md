@@ -12,15 +12,10 @@ used fully ([The iOS app](ios-app.md)).
 
 - [ ] **Adding measurements by hand** with a `client_id` (so a retry can't add one twice),
   which the server already takes (`POST /apple-health/measurements`).
-- [ ] **Weather and air quality in the app**: an activity's conditions from every source
-  (`GET /activities/{id}/conditions`: `weather_sources` and `air_quality_sources`, NWS and
-  AirNow first, then Open-Meteo's, 0.84.0), each with its `source` and the attribution the web
-  app shows (Open-Meteo's CC BY 4.0, and CAMS for its air quality); AirNow's older days as a
-  day's reading (`hour_observed` null, 0.83.0). The choices in Settings (`look_up_weather`,
-  `look_up_air_quality`, `look_up_open_meteo`) and "Look up missing"
-  (`POST /activities/conditions/lookup-missing`), showing only the choices the server offers
-  (`GET /client-config`'s `conditions`, 0.86.0)
-  ([terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67)).
+- [ ] **Conditions in the activity lists and Home**: each activity's `conditions_summary`
+  (0.87.0) on list rows and Home, credited with its `weather_source` and `air_quality_source`,
+  kept on the cached activity (sent again by `/changes` when its readings change)
+  ([terminator-iOS#74](https://github.com/jzucker2/terminator-iOS/issues/74)).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -60,9 +55,29 @@ Server work that features on the app's roadmap wait for.
     and the images', before bundling or serving them. Users can add their own and edit
     copies.
   - **Yoga poses** the same way: a library of poses (names, including Sanskrit ones, images,
-    cues), customizable per user, with their own images. An open data set with images whose
-    licence allows serving them is the first thing to find; user-uploaded images need storage
-    (the database or a volume, and Google Cloud's equivalent) and size limits.
+    cues), customizable per user, with their own images. User-uploaded images need storage
+    (the database or a volume, and Google Cloud's equivalent) and size limits. What's out
+    there (looked at December 2026; check each licence again before using any):
+    - [open-yoga-poses](https://github.com/syntithenai/open-yoga-poses): the clearest licence.
+      Its `catalog.json` (names, Sanskrit, category, difficulty, teaching cues) and each pose
+      as joint rotations are CC BY-SA 4.0 (credit "Pose data from Open Yoga Poses ..., CC BY-SA
+      4.0", and anything changed or made from them, renders included, shared alike); bodies
+      CC0, its viewer MIT. No pictures: they'd be rendered from its 3D poses. A young project.
+    - [yoga-api](https://github.com/alexcumplido/yoga-api): the richest fields (English and
+      Sanskrit names, with and without diacritics, translation, description, benefits,
+      difficulty, categories) and SVG and PNG images, but MIT covers only its code: the pose
+      text comes from other projects, and its images are partly CC0, partly Flaticon's (their
+      attribution and terms), without saying which. Not safe to bundle as it is; its hosted
+      API is a hobby one, so not something to depend on either.
+    - [yoga_api](https://github.com/rebeccaestes/yoga_api) (48 poses, Noun Project icons): no
+      licence, so not usable without asking.
+    - Wikipedia's [List of asanas](https://en.wikipedia.org/wiki/List_of_asanas) (CC BY-SA):
+      names, Sanskrit and English, to check names against; its pictures are Wikimedia Commons
+      files, each with its own licence.
+    - Datasets on Hugging Face (pose photos for machine learning): licences unchecked.
+
+    Likely start: open-yoga-poses' catalog for names and cues (kept as a data folder with its
+    licence and credit), and our own descriptions.
   - **Logging what was done**, attached to an activity (a Strava `WeightTraining` or `Yoga`
     one, say) or on its own: for lifts, sets with reps and weight (stored in kg, shown in the
     user's units); for yoga, the poses held and for how long. Then totals and progress over
@@ -161,7 +176,8 @@ Server work that features on the app's roadmap wait for.
 
 ### CI and tests
 
-Both halves of the tests run in parallel (0.57.0): `make test` takes about 2¼ minutes locally.
+Both halves of the tests run in parallel (0.57.0): `make test` takes about 2½ minutes locally
+(0.87.0).
 How they run, their times and everything tried so far are in [Testing](testing.md); nothing is
 planned here until they get slow again.
 
@@ -181,6 +197,17 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A conditions summary on each activity** (0.87.0): `conditions_summary` on every
+  activity the API returns (lists, one activity, Home, `GET /changes`), the temperature,
+  description, AQI and category from the first source with a reading (NWS and AirNow, then
+  Open-Meteo), each with its source's name for the credit; `GET /changes` sends an activity
+  again when its readings are stored or replaced, by the conditions rows' own `updated_at`
+  (indexed), so syncs don't fetch its gear again
+  ([#125](https://github.com/jzucker2/terminator/issues/125)).
+- [x] **Weather and air quality in the app** (0.86.0, the app's 0.40.0): an
+  activity's page shows every source's reading with its credit, Settings turns each source on
+  (only those the server offers), and "Look up missing"; `tests/test_mobile_app.py` holds what
+  it decodes ([terminator-iOS#67](https://github.com/jzucker2/terminator-iOS/issues/67)).
 - [x] **Which weather and air quality sources the server offers** (0.86.0): `GET /client-config`
   has a `conditions` section, one entry per choice (`weather`, `air_quality`, `open_meteo`),
   each `configured`, `enabled`, `on` and `days_back` (how far "Look up missing" reaches), so

@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
+from app.models.conditions import ConditionsSummary
 
 # Strava's workout_type codes worth showing (the rest are the defaults: 0 runs, 10 rides).
 WORKOUT_TYPES = {1: "Race", 2: "Long run", 3: "Workout", 11: "Race", 12: "Workout"}
@@ -382,6 +383,10 @@ class ActivityPublic(ActivityBase):
     # `name`; [] for anything else, or once it has them. The API fills it in; webhooks leave it
     # out.
     missing: list[str] = Field(default_factory=list)
+    # Its weather and air quality in a few figures, for lists (null if nothing was found, and
+    # for indoor activities): see ConditionsSummary. The API fills it in; webhooks leave it out
+    # (they have the full readings).
+    conditions_summary: ConditionsSummary | None = None
 
 
 class ActivityDetail(ActivityPublic):

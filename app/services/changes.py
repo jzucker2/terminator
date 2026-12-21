@@ -14,6 +14,10 @@
   differs, `refetch_activities`. A run's `stretch` also depends on the workouts after it: runs
   whose stretch window holds an activity that changed, was deleted or moved since (by its start,
   which deletions record) are sent again too (`_near_changed`).
+- An activity's `conditions_summary` comes from its weather and air quality rows: an activity
+  whose rows were stored or replaced since (their own `updated_at`) is sent again too. The
+  activity's `updated_at` isn't touched, since syncs fetch gear used by activities written
+  since the gear was (`strava.gear_to_fetch`).
 
 More than MAX_ITEMS of a kind, a cursor older than KEEP (its deletions may be cleared) or one
 that isn't this server's: `reset`, and the app pulls everything the usual way.
@@ -47,7 +51,7 @@ from app.models import (
 from app.models.changes import Changes, Deleted, Deletion
 from app.models.injury import CheckInChange
 from app.models.strava import ActivityPublic
-from app.services import activities, apple_health, gear, injuries, presets, push
+from app.services import activities, apple_health, conditions, gear, injuries, presets, push
 
 log = structlog.get_logger(__name__)
 
@@ -211,7 +215,11 @@ async def _rows(
 ) -> tuple[list[ActivityPublic], list[Any], list[Any], list[CheckInChange], Deleted] | None:
     """What changed and was deleted after `after`, or None if it's more than MAX_ITEMS of a
     kind."""
-    touched: ColumnElement[bool] = col(StravaActivity.updated_at) > after
+    touched: ColumnElement[bool] = or_(
+        col(StravaActivity.updated_at) > after,
+        # Its weather or air quality arrived (or was replaced) since: its summary changed.
+        col(StravaActivity.id).in_(conditions.changed_since(after)),
+    )
     if (near := _near_changed(user, after)) is not None:
         touched = or_(touched, near)
     rows = list(

@@ -30,7 +30,7 @@ from app.services import apns, names, pairing, presets, push, strava, users
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 from tests.test_activities import _add, _user_id
-from tests.test_conditions import NOW
+from tests.test_conditions import NOW, WHERE, _opt_in, redis, sources  # noqa: F401
 from tests.test_push import START, TOKEN, fake_apns, public_key  # noqa: F401 (fixtures)
 from tests.test_push_examples import _examples
 from tests.test_sync_once import async_queue, run_jobs  # noqa: F401 (a fixture)
@@ -107,6 +107,10 @@ USER = {  # UserDTO
     # Its 0.27.0: "Get everything from Strava again" for admins only, and each kind's goal.
     "is_superuser": bool,
     "measurement_goals": Map(str),
+    # Its 0.40.0 (the server's 0.84.0): the weather and air quality switches.
+    "look_up_weather": bool,
+    "look_up_air_quality": bool,
+    "look_up_open_meteo": bool,
 }
 MEASUREMENT_KIND = {"kind": str, "keep_within": float}  # MeasurementKindDTO
 DEVICE = {  # DeviceDTO
@@ -151,6 +155,20 @@ ACTIVITY = {  # ActivityDTO
     "average_temp_c": Opt(float),
     "perceived_exertion": Opt(float),
     "raw": Opt({}),
+    # A short summary of its weather and air quality (server 0.87.0, #125), for list rows and
+    # Home; optional, as older servers leave it out. Each half is null without its reading.
+    "conditions_summary": Opt(
+        {
+            "temperature_c": Opt(float),
+            "description": Opt(str),
+            "weather_provider": Opt(str),
+            "weather_source": Opt(str),  # the credit
+            "aqi": Opt(int),
+            "aqi_category_number": Opt(int),
+            "air_quality_provider": Opt(str),
+            "air_quality_source": Opt(str),
+        }
+    ),
 }
 GEAR = {  # GearDTO
     "strava_id": str,
@@ -278,6 +296,38 @@ PUSH_PAYLOAD = {  # PushPayload: every key optional (decodeIfPresent)
     "injury_ids": Opt([UUID]),  # a check-in reminder's (its 0.23.0)
 }
 # FastAPI's errors, as ServerErrorBody reads them: `detail` a string, or a list of {"msg"}.
+# Weather and air quality (API/Conditions.swift, its 0.40.0, the server's 0.84.0 and 0.86.0).
+CONDITIONS_SOURCE = {"configured": bool, "enabled": bool, "on": bool, "days_back": int}
+WEATHER_READING = {  # WeatherReading
+    "provider": str,
+    "source": str,
+    "observed_at": DATE,
+    "station_id": Opt(str),
+    "station_name": Opt(str),
+    "description": Opt(str),
+    "temperature_c": Opt(float),
+    "dewpoint_c": Opt(float),
+    "relative_humidity_pct": Opt(float),
+    "wind_speed_mps": Opt(float),
+    "wind_gust_mps": Opt(float),
+    "wind_direction_deg": Opt(float),
+}
+AIR_QUALITY_READING = {  # AirQualityReading
+    "provider": str,
+    "source": str,
+    "date_observed": str,  # the local day, kept as text
+    "hour_observed": Opt(int),
+    "local_time_zone": Opt(str),
+    "aqi": int,
+    "category": str,
+    "category_number": int,
+    "pollutant": str,
+    "reporting_area": Opt(str),
+    "state_code": Opt(str),
+}
+# ActivityConditions: `weather` and `air_quality` (NWS's and AirNow's only) aren't read.
+CONDITIONS = {"weather_sources": [WEATHER_READING], "air_quality_sources": [AIR_QUALITY_READING]}
+LOOKUP_QUEUED = {"job_id": str, "status": str, "already_queued": bool}  # ConditionsLookupQueued
 CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
     "features": {
         "health_sync": bool,  # FeatureFlag.healthSync
@@ -285,9 +335,15 @@ CLIENT_CONFIG = {  # ClientConfig (its 0.4.0: read on each refresh)
         "notification_actions": bool,  # .notificationActions
         "verbose_logging": bool,  # .verboseLogging
     },
-    "web_app": bool,  # not read yet: whether to show "Open on the server" (terminator-iOS#55)
+    "web_app": bool,  # its 0.38.0: whether to show "Open on the server" (terminator-iOS#55)
+    # Its 0.40.0 (the server's 0.86.0): which weather and air quality sources the server offers.
+    "conditions": {
+        "weather": CONDITIONS_SOURCE,
+        "air_quality": CONDITIONS_SOURCE,
+        "open_meteo": CONDITIONS_SOURCE,
+    },
 }
-# Not in the app yet (terminator-iOS issue for sign-up): what a sign-up screen would read.
+# Its 0.38.0's sign-up screen (terminator-iOS#57): who may sign up.
 SIGNUPS = {"signups": str}  # GET /auth/signups: "open", "invite" or "closed"
 # CreatedInvite (its 0.38.0): POST /admin/invites' answer.
 INVITE = {"code": str, "link": str, "expires_at": DATE}
@@ -2115,3 +2171,46 @@ async def test_a_sample_its_dry_runs_and_sending_again(client, account, fake, fa
     # Its notifications sent again (its 0.14.0), as a new one's: a job, read as JobAccepted.
     r = await client.post(f"{API}/activities/{run}/notify", headers=headers)
     _decoded(r, JOB, 202)
+
+
+async def test_activities_with_a_conditions_summary(client, auth_headers, sources):
+    """Lists, one activity and /changes carry the summary the app shows on rows and Home."""
+    _opt_in()
+    uid = _user_id()
+    run = _add(uid, 1, NOW - timedelta(hours=1), **WHERE)
+    cursor = (await client.get(f"{API}/changes", headers=auth_headers)).json()["cursor"]
+    followups.new_activities(uid, [run])
+    page = _decoded(await client.get(f"{API}/activities", headers=auth_headers), PAGE)
+    summary = page["items"][0]["conditions_summary"]
+    assert summary["temperature_c"] is not None and summary["aqi"] is not None
+    assert summary["weather_source"] and summary["air_quality_source"]
+    one = _decoded(await client.get(f"{API}/activities/{run}", headers=auth_headers), ACTIVITY)
+    assert one["conditions_summary"] == summary
+    r = await client.get(f"{API}/changes", headers=auth_headers, params={"since": cursor})
+    changed = _decoded(r, CHANGES)
+    assert changed["activities"][0]["conditions_summary"] == summary
+
+
+async def test_weather_and_air_quality(client, account, sources, monkeypatch):
+    """Its 0.40.0: Settings turns each source on (PreferencesUpdate.lookUp, one at a time), an
+    activity's page reads every source's reading, and "Look up missing" queues the lookups."""
+    from tests.test_conditions import START
+
+    monkeypatch.setattr(get_settings(), "open_meteo", True)
+    tokens = await _log_in(client)
+    headers = _bearer(tokens)
+    for choice in ("look_up_weather", "look_up_air_quality", "look_up_open_meteo"):
+        r = await client.patch(f"{API}/users/me/preferences", json={choice: True}, headers=headers)
+        assert _decoded(r, USER)[choice] is True
+    config = _decoded(await client.get(f"{API}/client-config", headers=headers), CLIENT_CONFIG)
+    assert all(source["on"] for source in config["conditions"].values())
+
+    run = _add(_user_id(EMAIL), 99, START, **WHERE)
+    followups.new_activities(_user_id(EMAIL), [run])
+    r = await client.get(f"{API}/activities/{run}/conditions", headers=headers)
+    found = _decoded(r, CONDITIONS)
+    assert [w["provider"] for w in found["weather_sources"]] == ["nws", "open_meteo"]
+    assert [a["provider"] for a in found["air_quality_sources"]] == ["airnow", "open_meteo"]
+
+    r = await client.post(f"{API}/activities/conditions/lookup-missing", headers=headers)
+    _decoded(r, LOOKUP_QUEUED, 202)
