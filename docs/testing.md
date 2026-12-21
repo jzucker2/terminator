@@ -34,7 +34,7 @@ As of 0.87.0, on a 10-core laptop and on GitHub's runners (4 CPUs):
 | What | Tests | Laptop | CI |
 | --- | --- | --- | --- |
 | Database tests (8 workers here, 4 in CI) | 1,747 | 1¼ min | |
-| The same, with coverage (`make test-cov`, CI's test job) | 1,747 | 1½ min | 3½ min (the job) |
+| The same, with coverage (`make test-cov`, CI's test job) | 1,747 | 1½ min | 3½ to 5¼ min (the job: GitHub's runners vary) |
 | Tests needing no database (CI's script tests job) | 270 | 1¼ min | 2 min |
 | `make test` | 2,017 | 2½ min | |
 
