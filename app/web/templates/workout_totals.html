@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Workout totals{% endblock %}
+{% block content %}
+{%- macro period_name(start) %}{% if period == "year" %}{{ start.year }}{% elif period == "month" %}{{ start.strftime("%b %Y") }}{% else %}Week of {{ start.strftime("%-d %b %Y") }}{% endif %}{% endmacro %}
+{%- macro choice(value, chosen, label) %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ label }}</option>{% endmacro %}
+<p><a href="/workouts">← Workouts</a></p>
+<h1>Workout totals <a class="docs-link" href="{{ docs_url('workouts', 'totals-and-progress') }}" target="_blank" rel="noopener" title="More about workout totals in the docs (opens in a new tab)">Docs</a></h1>
+<form class="filters" method="get" action="/workouts/totals"
+      hx-get="/workouts/totals" hx-target="#workout-totals" hx-select="#workout-totals" hx-swap="outerHTML" hx-push-url="true" hx-trigger="change, submit">
+  {% if only %}<input type="hidden" name="exercise" value="{{ only }}">{% endif %}
+  <label>Per <select name="period">{% for p in periods %}{{ choice(p, period, p) }}{% endfor %}</select></label>
+  <label>Show <select name="metric">{% for key, label in metrics.items() %}{{ choice(key, metric, label) }}{% endfor %}</select></label>
+  <label>Muscle <select name="muscle"><option value="">All</option>{% for m in muscles %}{{ choice(m.value, muscle, exercise_label(m)) }}{% endfor %}</select></label>
+  <label>Range <select name="span">{{ choice("default", span, "Recent") }}{{ choice("all", span, "All time") }}</select></label>
+  <noscript><button type="submit">Show</button></noscript>
+</form>
+<div id="workout-totals">
+{% if only %}<p>Only {% if only_there %}<a href="/exercises/{{ only }}">{{ only_name }}</a>{% else %}{{ only_name }}{% endif %}. <a href="{{ total_url(exercise="") }}">Show all</a></p>{% endif %}
+{% if muscle %}<p>Only what works {{ exercise_label(muscle) | lower }} most. <a href="{{ total_url(muscle="") }}">Show all</a></p>{% endif %}
+{% if totals.total.workouts %}
+<p class="muted">{{ metric_label }} per {{ period }}{% if span == "default" and period != "year" %}, recent{% endif %}.{% if metric == "volume" %} Volume is reps by weight: sets without a weight add nothing to it.{% endif %}</p>
+{% if chart %}
+<div class="scroll chart-box">
+  <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}">
+    <line class="grid" x1="0" x2="{{ chart.width }}" y1="8" y2="8"/>
+    <text class="axis max" x="4" y="20">{{ chart.max_label }}</text>
+    <line class="base" x1="0" x2="{{ chart.width }}" y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"/>
+    {% for b in chart.bars %}
+    <rect x="{{ "%.1f" | format(b.x) }}" y="{{ "%.1f" | format(b.y) }}" width="{{ "%.1f" | format(b.width) }}" height="{{ "%.1f" | format(b.height) }}"><title>{{ b.title }}</title></rect>
+    {% if b.show_label %}<text class="axis" x="{{ "%.1f" | format(b.x + b.width / 2) }}" y="{{ chart.baseline + 16 }}" text-anchor="middle">{{ b.label }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+</div>
+{% else %}
+<p class="card">None of these sets have {{ {"volume": "both reps and a weight", "time": "a time", "reps": "reps"}.get(metric, "anything in them") }}.</p>
+{% endif %}
+<dl class="stats">
+  <div><dt>Workouts</dt><dd>{{ "{:,}".format(totals.total.workouts) }}</dd></div>
+  <div><dt>Sets</dt><dd>{{ "{:,}".format(totals.total.sets) }}</dd></div>
+  <div><dt>Reps</dt><dd>{{ "{:,}".format(totals.total.reps) }}</dd></div>
+  <div><dt>Volume</dt><dd>{{ totals.total.volume_kg | volume }}</dd></div>
+  {% if totals.total.duration_s %}<div><dt>Time</dt><dd>{{ totals.total.duration_s | duration }}</dd></div>{% endif %}
+</dl>
+{%- macro numbers(row) %}
+    <td class="num">{{ "{:,}".format(row.sets) }}</td>
+    <td class="num">{{ "{:,}".format(row.reps) if row.reps else "–" }}</td>
+    <td class="num nowrap">{{ row.volume_kg | volume if row.volume_kg else "–" }}</td>
+    <td class="num nowrap">{{ row.duration_s | duration if row.duration_s else "–" }}</td>
+{%- endmacro %}
+{% if totals.muscles and not muscle %}
+<section class="card" id="muscles">
+  <h2>By muscle</h2>
+  <p class="muted">An exercise counts in full for each muscle it works most, so these add up to more than the total. "Helped" is sets where it only helps.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Muscle</th><th class="num">Sets</th><th class="num">Reps</th><th class="num">Volume</th><th class="num">Time</th><th class="num">Helped</th></tr></thead>
+    <tbody>
+    {% for m in totals.muscles %}
+    <tr><td><a href="{{ total_url(muscle=m.muscle.value) }}">{{ exercise_label(m.muscle) }}</a></td>{{ numbers(m) }}<td class="num">{{ "{:,}".format(m.helped_sets) if m.helped_sets else "–" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+<section class="card" id="exercises">
+  <h2>By exercise</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Exercise</th><th class="num">Workouts</th><th class="num">Sets</th><th class="num">Reps</th><th class="num">Volume</th><th class="num">Time</th></tr></thead>
+    <tbody>
+    {% for e in totals.exercises %}
+    <tr><td>{{ exercise_icon(e.kind) }}<a href="{{ total_url(exercise=e.exercise_id | string) if e.exercise_deleted else "/exercises/%s#progress" | format(e.exercise_id) }}">{{ e.name }}</a>{% if e.exercise_deleted %} <span class="muted">(deleted)</span>{% endif %}</td><td class="num">{{ "{:,}".format(e.workouts) }}</td>{{ numbers(e) }}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+<section class="card" id="periods">
+  <h2>By {{ period }}</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>{{ period | capitalize }}</th><th class="num">Workouts</th><th class="num">Sets</th><th class="num">Reps</th><th class="num">Volume</th><th class="num">Time</th></tr></thead>
+    <tbody>
+    {% for b in totals.buckets | reverse %}
+    <tr><td class="nowrap">{{ period_name(b.start) }}</td><td class="num">{{ "{:,}".format(b.workouts) }}</td>{{ numbers(b) }}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% else %}
+<p class="card">Nothing logged{% if only or muscle %} for this{% endif %}{% if span == "default" and period != "year" %} lately. <a href="{{ total_url(span="all") }}">Show all time</a>{% elif not (only or muscle) %} yet. <a href="/workouts/new">Log a workout</a>{% endif %}.</p>
+{% endif %}
+{% if only_attribution or totals.exercises | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+</div>
+{% endblock %}

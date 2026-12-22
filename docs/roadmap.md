@@ -49,12 +49,9 @@ Server work that features on the app's roadmap wait for.
 ### Activities and workouts
 
 Exercises, yoga poses and routines. The library (0.91.0,
-[Exercises and yoga poses](exercises.md)) and logging what was done (0.92.0,
-[Workouts](workouts.md)) are done; next, in order:
+[Exercises and yoga poses](exercises.md)), logging what was done (0.92.0,
+[Workouts](workouts.md)) and its totals (0.93.0) are done; next, in order:
 
-- [ ] **Totals and progress** from logged workouts: volume (reps by weight) per exercise and
-  per muscle, by week or month; best lifts, and an estimated one-rep max; a chart on each
-  exercise's page. An exercise's muscles are the user's version's, if they changed it.
 - [ ] **Routines**: preset sequences of exercises and poses (a sun salutation, a push day), from
   a few defaults and the user's own, picked when logging; perhaps tied to name presets, so a
   preset in the rotation brings its routine. Steps refer to exercises as log entries do. Open
@@ -182,6 +179,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Workout totals and progress** (0.93.0): volume, sets, reps and time from logged workouts
+  by week, month or year, per muscle and per exercise, on a page and with `GET /workouts/totals`;
+  best sets, an estimated one-rep max and a chart on each exercise's page, and with
+  `GET /exercises/{id}/progress` ([Totals and progress](workouts.md#totals-and-progress)).
 - [x] **Logging what was done** (0.92.0): workouts of exercises and poses with their sets (reps,
   weight, time), on a page of their own and with `/workouts`, on their own or for an activity.
   They're the user's, so they stay when the activity goes or Strava is unlinked

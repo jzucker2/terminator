@@ -415,16 +415,23 @@ def measurement(value: float | None, quantity: str, factor: float, units: str = 
 KG_PER_LB = 0.45359237
 
 
-def load(weight_kg: float | None, units: str = METRIC) -> str:
+def load(weight_kg: float | None, units: str = METRIC, digits: int = 2) -> str:
     """A lifted weight in the user's unit, without it, as it's shown and typed: 62.5, 135."""
     if weight_kg is None:
         return ""
-    return f"{weight_kg / (KG_PER_LB if units == IMPERIAL else 1):.2f}".rstrip("0").rstrip(".")
+    shown = f"{weight_kg / (KG_PER_LB if units == IMPERIAL else 1):.{digits}f}"
+    return shown.rstrip("0").rstrip(".") if digits else shown
 
 
 def stored_load(typed: float, units: str = METRIC) -> float:
     """A typed weight in kg."""
     return typed * KG_PER_LB if units == IMPERIAL else typed
+
+
+def volume(kg: float, units: str = METRIC) -> str:
+    """Reps by weight, added up: 12,450 kg."""
+    shown = kg / (KG_PER_LB if units == IMPERIAL else 1)
+    return f"{shown:,.0f} {measurement_unit('mass', units)}"
 
 
 def measurement_change(

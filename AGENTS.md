@@ -104,6 +104,9 @@ app/
                         their versions of its items (backs /exercises)
   services/workouts.py  Workouts logged by hand: exercises with their sets, for an activity or
                         not (backs /workouts)
+  services/workout_progress.py  What logged workouts add up to: totals by period, muscle and
+                        exercise, and an exercise's bests and days (worked out, never stored)
+  services/periods.py   Weeks, months and years in SQL, for activity and workout totals
   services/exercise_library.py  The library, read from data/exercises/ into memory; item ids
   data/exercises/       The library's JSON, its licence and README (scripts/exercises/build.py)
   services/apple_health.py  Body measurements from Apple Health (uploads keyed by sample id)

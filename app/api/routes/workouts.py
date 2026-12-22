@@ -7,8 +7,17 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models.workout import WorkoutCreate, WorkoutList, WorkoutPublic, WorkoutUpdate
-from app.services import workouts
+from app.models.exercise import Muscle
+from app.models.strava import Period
+from app.models.user import WeekStart
+from app.models.workout import (
+    WorkoutCreate,
+    WorkoutList,
+    WorkoutPublic,
+    WorkoutTotals,
+    WorkoutUpdate,
+)
+from app.services import workout_progress, workouts
 
 router = APIRouter(prefix="/workouts", tags=["workouts"])
 
@@ -65,6 +74,37 @@ async def create_workout(
     if not new:
         response.status_code = status.HTTP_200_OK
     return workout
+
+
+# Before /{workout_id}, which would try to read it as an id.
+@router.get("/totals")
+async def workout_totals(
+    session: SessionDep,
+    user: CurrentUser,
+    period: Period = Period.month,
+    first: Annotated[dt.date | None, Query(description="Done on this day or later")] = None,
+    last: Annotated[dt.date | None, Query(description="Done on this day or earlier")] = None,
+    exercise_id: Annotated[
+        uuid.UUID | None, Query(description="Only this exercise or pose, deleted or not")
+    ] = None,
+    muscle: Annotated[
+        Muscle | None, Query(description="Only exercises and poses that work this most")
+    ] = None,
+    week_start: Annotated[
+        WeekStart | None, Query(description="First day of a week; default: your preference")
+    ] = None,
+) -> WorkoutTotals:
+    """Sets, reps, volume (reps by weight, in kg) and time from your workouts: per week, month
+    or year (`buckets`, oldest first, empty ones left out), and over all of it per muscle and
+    per exercise, most volume first.
+
+    A set without a weight is in `sets` and `reps` but adds no volume. An exercise counts in
+    full for each muscle it works most (as you have it now), so `muscles` add up to more than
+    `total`; sets where a muscle only helps are its `helped_sets`."""
+    filters = workout_progress.TotalsFilters(first, last, exercise_id, muscle)
+    return await workout_progress.totals(
+        session, user.id, period, filters, week_start or user.week_start
+    )
 
 
 @router.get("/{workout_id}")

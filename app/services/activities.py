@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, literal, literal_column, or_
+from sqlalchemy import ColumnElement, and_, literal, or_
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -29,7 +29,7 @@ from app.models.strava import (
 )
 from app.models.user import User, WeekStart
 from app.services import conditions as conditions_service
-from app.services import names, paging, push
+from app.services import names, paging, periods, push
 from app.services import presets as preset_service
 from app.services import strava as strava_service
 from app.services.strava import SPORT_TYPES, ActivityChanges
@@ -405,16 +405,8 @@ async def activity_totals(
         conditions.append(workout_key().in_(spelling) if spelling else literal(False))
     zone_name = str(tz or get_settings().timezone)
     local = func.timezone(zone_name, col(StravaActivity.start_date))
-    # Postgres weeks start on Monday. For another first day, shift every time forward so that
-    # day lands on a Monday, truncate, and shift the bucket back.
     week_start = WeekStart(week_start)  # the column loads as a plain string
-    shift = (7 - week_start.weekday) % 7
-    if period is Period.week and shift:
-        # `shift` is 1..6, never user input, so a literal is safe here.
-        offset: ColumnElement[Any] = literal_column(f"interval '{shift} days'")
-        bucket = func.date_trunc(period.value, local + offset) - offset
-    else:
-        bucket = func.date_trunc(period.value, local)
+    bucket = periods.bucket(period, local, week_start)
     # Compute the bucket once in a subquery, then group the outer query by its column.
     # (Grouping by the expression itself would repeat its bound parameters, which
     # Postgres treats as a different expression from the one in SELECT.)

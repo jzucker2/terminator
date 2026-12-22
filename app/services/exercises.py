@@ -181,6 +181,11 @@ async def by_ids(
     return found | {item.id: item for item in map(_public, rows) if item.id in ids}
 
 
+async def working(session: AsyncSession, user_id: uuid.UUID, muscle: Muscle) -> list[uuid.UUID]:
+    """The ids of those that work a muscle most, as the user has them."""
+    return [i for i, item in (await _all(session, user_id)).items() if muscle in item.muscles]
+
+
 # --- Changing -----------------------------------------------------------------------------
 
 

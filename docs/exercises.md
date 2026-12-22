@@ -52,6 +52,7 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 | `GET /exercises` | The library and yours, by name: `q`, `kind` (`exercise` or `pose`), `category`, `muscle`, `equipment`, `level`, `source` (`library`, `customized` or `own`), `limit` (up to 500) and `offset`; `total` counts every match |
 | `POST /exercises` | Add your own: `name`, `kind` (`exercise` if left out; it can't be changed later) and any of the other fields, `client_id` ([below](#sending-one-again-safely)) |
 | `GET /exercises/{id}` | One, with your changes if you made any |
+| `GET /exercises/{id}/progress` | How it has gone in your workouts: best sets and each day ([Totals and progress](workouts.md#totals-and-progress)) |
 | `PATCH /exercises/{id}` | Change the fields given; `null` clears one. A built-in one becomes `customized` |
 | `DELETE /exercises/{id}` | Delete one of yours, or your changes to a built-in one (without any, nothing changes) |
 

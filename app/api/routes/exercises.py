@@ -1,5 +1,6 @@
 """Exercises and yoga poses: a built-in library, with your own beside it."""
 
+import datetime as dt
 import uuid
 from typing import Annotated
 
@@ -18,7 +19,8 @@ from app.models.exercise import (
     ExerciseUpdate,
     Muscle,
 )
-from app.services import exercises
+from app.models.workout import ExerciseProgress
+from app.services import exercises, workout_progress
 
 router = APIRouter(prefix="/exercises", tags=["exercises"])
 
@@ -92,6 +94,24 @@ async def read_exercise(
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     return item
+
+
+@router.get("/{exercise_id}/progress")
+async def read_exercise_progress(
+    exercise_id: uuid.UUID,
+    session: SessionDep,
+    user: CurrentUser,
+    first: Annotated[dt.date | None, Query(description="Done on this day or later")] = None,
+    last: Annotated[dt.date | None, Query(description="Done on this day or earlier")] = None,
+) -> ExerciseProgress:
+    """How it has gone in your workouts: the best sets (`heaviest`, `one_rep_max`,
+    `most_reps`, `longest`; null without one), and what you did each day, oldest first.
+
+    `one_rep_max_kg` is an estimate of the most you could lift once: weight x (1 + reps / 30)
+    (Epley's), from sets of 2 to 12 reps; a single counts as it is."""
+    if await exercises.get(session, user.id, exercise_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    return await workout_progress.progress(session, user.id, exercise_id, first, last)
 
 
 @router.patch("/{exercise_id}")
