@@ -288,7 +288,7 @@ async def progress(
     earliest = (c.done_on, c.created_at, c.workout_id, c.position, c.n)
 
     def best(kind: str, value: Any, then: Any) -> Any:
-        """The highest `value`, then the highest `then`, then the first."""
+        """The highest `value`, then the highest `then` (no weight is 0), then the first."""
         found = (
             select(  # type: ignore[call-overload]
                 literal(kind).label("kind"),
@@ -301,7 +301,7 @@ async def progress(
                 *(literal(0).label(f"all_{field}") for field in SetSums.model_fields),
             )
             .where(value > 0)
-            .order_by(value.desc(), then.desc().nulls_last(), *earliest)
+            .order_by(value.desc(), func.coalesce(then, 0).desc(), *earliest)
             .limit(1)
             .subquery()
         )

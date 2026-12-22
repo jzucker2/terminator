@@ -307,6 +307,15 @@ async def test_the_first_of_equal_bests(client, auth_headers):
         assert found[best]["done_on"] == "2026-11-01"
 
 
+async def test_a_weight_of_zero_is_no_weight(client, auth_headers):
+    for day, weight in (("2026-11-01", {}), ("2026-11-02", {"weight_kg": 0})):
+        one = {"reps": 10, "duration_s": 30} | weight
+        await _log(client, auth_headers, done_on=day, entries=[_entry(CURL, one)])
+    found = await _progress(client, auth_headers)
+    assert found["heaviest"] is None
+    assert found["most_reps"]["done_on"] == found["longest"]["done_on"] == "2026-11-01"
+
+
 async def test_they_are_each_users_own(logged, app):
     async with await other_client(app) as other:
         await signup(other, "other@example.com")
@@ -394,6 +403,40 @@ async def test_the_chart_of_an_old_history(client, auth_headers, day, week_start
     await _log(client, auth_headers, done_on=today, entries=[_entry(DOG, {"duration_s": 60})])
     page = (await client.get("/workouts/totals?span=all&period=week&metric=volume")).text
     assert "<rect" in page
+
+
+async def test_a_day_after_today(client, auth_headers, clock):
+    """Logged on Monday, then the user moves to where it's still Sunday."""
+    await signup_session(client)
+    clock(datetime(2026, 12, 21, 2, tzinfo=UTC))
+
+    async def move_to(zone: str) -> None:
+        url = "/api/v1/users/me/preferences"
+        r = await client.patch(url, headers=auth_headers, json={"time_zone": zone})
+        assert r.status_code == 200, r.text
+
+    await move_to("UTC")
+    sets = _sets((5, 60))
+    await _log(client, auth_headers, done_on="2026-12-21", entries=[_entry(CURL, *sets)])
+    await move_to("America/Los_Angeles")
+    for span in ("all", "default"):
+        page = (await client.get(f"/workouts/totals?period=week&span={span}")).text
+        assert "21 Dec 2026: 300 kg</title></rect>" in page
+
+
+async def test_a_deleted_exercise_has_one_name_on_the_page(client, auth_headers):
+    await signup_session(client)
+    body = {"name": "Sled"}
+    mine = (await client.post("/api/v1/exercises", headers=auth_headers, json=body)).json()["id"]
+    url, first = f"/api/v1/exercises/{mine}", _entry(mine, *_sets((5, 60)))
+    made = await _log(client, auth_headers, done_on="2020-01-01", entries=[first])
+    await client.patch(url, headers=auth_headers, json={"name": "Prowler"})
+    both = {"entries": [first, _entry(mine, *_sets((10, 60)))]}
+    await client.patch(f"{API}/{made['id']}", headers=auth_headers, json=both)
+    await client.delete(url, headers=auth_headers)
+    for span in ("all", "default"):  # with its totals, and without any
+        page = (await client.get(f"/workouts/totals?exercise={mine}&span={span}")).text
+        assert "Only Prowler" in page and "Sled" not in page
 
 
 async def test_an_exercise_that_isnt_one_is_no_filter(client, auth_headers):

@@ -2112,7 +2112,9 @@ async def workout_totals_page(
     if only and item is None:  # deleted, if it was ever logged: else it's no choice
         filters = workouts.WorkoutFilters(exercise_id=only)
         past = (await workouts.find(session, user.id, filters, 1)).items
-        only_name = next((e.name for w in past for e in w.entries if e.exercise_id == only), "")
+        only_name = next(
+            (e.name for w in past for e in reversed(w.entries) if e.exercise_id == only), ""
+        )
         only = only if past else None
     totals = await workout_progress.totals(
         session,
@@ -2133,8 +2135,10 @@ async def workout_totals_page(
     if values:
         days = {Period.week: 7, Period.month: 30, Period.year: 365}[per]
         window = timedelta(days=days * MOST_BARS)
-        # To today, or to the last there was if that's further back than the chart goes.
-        until = today if max(values) >= today - window else max(values)
+        # To today, or to the last there was: if that's further back than the chart goes, or
+        # after today (logged before the user moved to a time zone that's behind).
+        latest = max(values)
+        until = max(today, latest) if latest >= today - window else latest
         since = max(min(values), until - window) if until - date.min > window else min(values)
         chart_from = since if since > min(values) else None
         first_day = WeekStart(user.week_start).weekday
