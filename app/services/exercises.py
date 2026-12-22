@@ -226,10 +226,13 @@ async def create(
 
 
 async def _save(session: AsyncSession, row: Exercise) -> ExercisePublic:
+    """Store it: what was stored, read before the commit lets the next change (or a delete)
+    in."""
     session.add(row)
+    await session.flush()
+    saved = _public(row)
     await session.commit()
-    await session.refresh(row)
-    return _public(row)
+    return saved
 
 
 async def update(

@@ -7,7 +7,8 @@ import uuid
 from html.parser import HTMLParser
 
 import pytest
-from sqlmodel import select
+from sqlmodel import delete, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.db import sync_session
 from app.models import Exercise
@@ -217,6 +218,26 @@ async def test_muscles_changed_at_once_are_never_in_both_lists(client, auth_head
     for url in urls:
         item = (await client.get(url, headers=auth_headers)).json()
         assert (item["muscles"], item["secondary_muscles"]) == (["chest"], [])
+
+
+async def test_one_undone_right_after_its_saved_still_gets_its_answer(
+    client, auth_headers, monkeypatch
+):
+    """A delete waiting for the change goes in as soon as it commits, before the answer."""
+    commit = AsyncSession.commit
+
+    async def commit_then_deleted(session: AsyncSession) -> None:
+        await commit(session)
+        with sync_session() as s:
+            s.exec(delete(Exercise))
+            s.commit()
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_deleted)
+    r = await client.patch(f"{API}/{CURL}", headers=auth_headers, json={"name": "Curl"})
+    assert (r.status_code, r.json()["name"], r.json()["id"]) == (200, "Curl", str(CURL))
+    r = await client.post(API, headers=auth_headers, json={"name": "Mine"})
+    assert (r.status_code, r.json()["name"]) == (201, "Mine")
+    assert _stored() == 0
 
 
 async def test_one_sent_again_is_added_once(client, auth_headers, monkeypatch):
