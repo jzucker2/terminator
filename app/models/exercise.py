@@ -181,6 +181,13 @@ class ExerciseUpdate(SQLModel):
     gaze: str | None = Field(default=None, max_length=LINE_MAX)  # where to look (a drishti)
     hold_s: int | None = Field(default=None, ge=1, le=HOLD_MAX_S)  # how long it's usually held
 
+    @field_validator("hold_s", mode="before")
+    @classmethod
+    def _a_number(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("It isn't a number of seconds.")  # true would be read as 1
+        return value
+
 
 class ExerciseCreate(ExerciseUpdate):
     kind: ExerciseKind = ExerciseKind.exercise  # can't be changed later

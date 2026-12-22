@@ -1726,10 +1726,9 @@ async def exercises_page(
     )
     query = {name: str(value) for name, value in vars(filters).items() if value}
     size = EXERCISES_PER_PAGE
-    result = await exercises.find(session, user.id, filters, size, (page - 1) * size)
-    if result.total and not result.items:  # past the end (an old link): the last page there is
-        page = -(-result.total // size)
-        result = await exercises.find(session, user.id, filters, size, (page - 1) * size)
+    offset = (page - 1) * size
+    result = await exercises.find(session, user.id, filters, size, offset, last_page=True)
+    page = min(page, max(1, -(-result.total // size)))  # the one it gave, for an old link
     return render(
         request,
         "_exercises_partial.html" if _is_htmx(request) else "exercises.html",

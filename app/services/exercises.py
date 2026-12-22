@@ -126,8 +126,11 @@ async def find(
     filters: ExerciseFilters,
     limit: int,
     offset: int = 0,
+    *,
+    last_page: bool = False,
 ) -> ExerciseList:
-    """What matches, by name; with a search, the closest names first."""
+    """What matches, by name; with a search, the closest names first. `last_page`: past the
+    end, give the last page (of `limit`) instead of nothing."""
     wanted = _plain(filters.q)
     if filters.q.strip() and not wanted:
         return ExerciseList(total=0, items=[])  # nothing but punctuation
@@ -139,6 +142,8 @@ async def find(
         if rank is not None:
             found.append((rank, _plain(item.name), str(item.id), item))
     found.sort(key=lambda entry: entry[:3])
+    if last_page and found:
+        offset = min(offset, (len(found) - 1) // limit * limit)
     return ExerciseList(total=len(found), items=[e[3] for e in found[offset : offset + limit]])
 
 

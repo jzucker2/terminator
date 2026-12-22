@@ -171,6 +171,8 @@ async def test_add_change_and_delete_one(client, auth_headers):
         {"category": "inversion"},  # a pose's
         {"muscles": ["wings"]},
         {"hold_s": 0},
+        {"hold_s": 3601},
+        {"hold_s": True},
         {"cues": ["x" * 201]},
         {"cues": ["x"] * 21},
     ],
@@ -180,6 +182,20 @@ async def test_what_cant_be_saved(client, auth_headers, bad):
     assert r.status_code == 422, r.text
     r = await client.patch(f"{API}/{CURL}", headers=auth_headers, json=bad)
     assert r.status_code == 422, r.text
+    assert _stored() == 0
+
+
+@pytest.mark.parametrize("bad", ['"hold_s": 1e999', '"hold_s": NaN', '"name": "\\ud800"'])
+async def test_what_cant_be_sent_back_is_still_a_422(client, auth_headers, bad):
+    """The answer says what was sent: also when JSON or UTF-8 can't hold it as it was."""
+    headers = {**auth_headers, "Content-Type": "application/json"}
+    body = f'{{"name": "T", {bad}}}'
+    for r in (
+        await client.post(API, headers=headers, content=body),
+        await client.patch(f"{API}/{CURL}", headers=headers, content=body),
+    ):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"][0]["loc"][0] == "body"
     assert _stored() == 0
 
 
@@ -336,6 +352,21 @@ async def test_the_list_page_searches_and_filters(client):
     r = await client.get("/exercises?q=curl", headers={"HX-Request": "true"})
     assert "<html" not in r.text and "Barbell Curl" in r.text and "Open Yoga" not in r.text
     assert "Nothing matches" in (await client.get("/exercises?q=zzzz")).text
+
+
+async def test_the_last_page_is_worked_out_in_one_read(client, monkeypatch):
+    """Not from a count that something deleted meanwhile makes wrong."""
+    await signup(client)
+    reads = []
+    everything = exercises._all
+
+    async def counted(session, user_id):
+        reads.append(user_id)
+        return await everything(session, user_id)
+
+    monkeypatch.setattr(exercises, "_all", counted)
+    assert "Page 24 of 24" in (await client.get("/exercises?page=99")).text
+    assert len(reads) == 1
 
 
 @pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])

@@ -1,15 +1,13 @@
 """The web GUI. Mounted by create_app when WEB_ENABLED (see `mount`)."""
 
 from fastapi import FastAPI, Request
-from fastapi.exception_handlers import (
-    http_exception_handler,
-    request_validation_exception_handler,
-)
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
+from app.api.errors import invalid_request
 from app.core.config import Settings
 from app.web.routes import STATIC_DIR, error_page, router
 from app.web.session import LoginRequired, login_redirect
@@ -43,7 +41,7 @@ def mount(app: FastAPI, settings: Settings) -> None:
         assert isinstance(exc, RequestValidationError)
         if _is_gui(request, settings):
             return error_page(request, 400, "Some of the values in that request aren't valid.")
-        return await request_validation_exception_handler(request, exc)
+        return await invalid_request(request, exc)
 
     app.add_exception_handler(LoginRequired, on_login_required)
     app.add_exception_handler(HTTPException, on_http_error)

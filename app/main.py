@@ -1,8 +1,10 @@
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.errors import invalid_request
 from app.api.router import build_api_router
 from app.api.routes import health
 from app.core.config import Settings, get_settings
@@ -58,6 +60,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Added last, so it's the outermost middleware and times everything inside it.
         metrics.instrument(app)
         app.include_router(metrics_router(metrics))
+    # The web app's own (web/__init__.py) takes its place when it's on, and calls it for the API.
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(build_api_router(), prefix=settings.api_v1_prefix)
     # Whether the web app's pages are here: GET /client-config tells the phone app.
