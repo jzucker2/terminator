@@ -254,7 +254,15 @@ async def test_a_deleted_exercise_keeps_each_name_it_was_logged_with(client, aut
     assert [e["name"] for e in entries] == ["Prowler", "Sled"]
     moved = [entries[1] | {"note": "light"}, entries[0]]
     assert await names_after(moved) == ["Sled", "Prowler"]
-    entries = [entries[1], entries[0]]
+    # Two that are otherwise the same: the one that's still where it was is the unchanged one.
+    alike = [entries[1] | {"note": "same"}, entries[0] | {"note": "same"}]
+    assert await names_after(alike) == ["Sled", "Prowler"]
+    alike = [entry | {"sets": [SET]} for entry in alike]
+    assert await names_after(alike) == ["Sled", "Prowler"]
+    assert await names_after([alike[0] | {"note": "first"}, alike[1]]) == ["Sled", "Prowler"]
+    assert await names_after(alike) == ["Sled", "Prowler"]
+    assert await names_after([alike[0], alike[1] | {"note": "last"}]) == ["Sled", "Prowler"]
+    entries = [alike[0], alike[1] | {"note": "last"}]
     assert await names_after([entries[1]]) == ["Prowler"]  # without the other
     assert await names_after([entries[1]] * 2) == ["Prowler", "Prowler"]
 

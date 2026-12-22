@@ -13,8 +13,6 @@ added to, what the last one stored.
 """
 
 import uuid
-from collections import defaultdict
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -221,28 +219,31 @@ async def _attach(
     return activity
 
 
-def _logged_as(
-    given: list[WorkoutEntry], before: Iterable[WorkoutEntry]
-) -> dict[int, WorkoutEntry]:
+def _logged_as(given: list[WorkoutEntry], before: list[WorkoutEntry]) -> dict[int, WorkoutEntry]:
     """Which entry the workout had (`before`) each of these is, by place, for the names they were
     logged with: two of one exercise may have different ones. They come without ids, so first
-    those that are the same as one it had, then the rest in order. More of an exercise than
-    it had are the last of its."""
-    left: dict[uuid.UUID, list[WorkoutEntry]] = defaultdict(list)
-    for old in before:
-        left[old.exercise_id].append(old)
-    last = {exercise_id: olds[-1] for exercise_id, olds in left.items()}
-    found = {}
-    for place, entry in enumerate(given):
-        olds = left[entry.exercise_id]
-        for i, old in enumerate(olds):
-            if (old.sets, old.note) == (entry.sets, entry.note):
-                found[place] = olds.pop(i)
-                break
-    for place, entry in enumerate(given):
-        if place not in found and entry.exercise_id in last:
-            olds = left[entry.exercise_id]
-            found[place] = olds.pop(0) if olds else last[entry.exercise_id]
+    those unchanged where they were, then those unchanged but moved, then the rest in order.
+    More of an exercise than it had are the last of its."""
+
+    def same(old: WorkoutEntry, new: WorkoutEntry) -> bool:
+        return (old.exercise_id, old.sets, old.note) == (new.exercise_id, new.sets, new.note)
+
+    found = {
+        place: old
+        for place, (old, new) in enumerate(zip(before, given, strict=False))
+        if same(old, new)
+    }
+    left = [old for place, old in enumerate(before) if place not in found]
+    for alike in (same, lambda old, new: old.exercise_id == new.exercise_id):
+        for place, new in enumerate(given):
+            if place not in found:
+                i = next((i for i, old in enumerate(left) if alike(old, new)), None)
+                if i is not None:
+                    found[place] = left.pop(i)
+    last = {old.exercise_id: old for old in before}
+    for place, new in enumerate(given):
+        if place not in found and new.exercise_id in last:
+            found[place] = last[new.exercise_id]
     return found
 
 
@@ -251,7 +252,7 @@ async def _entries(
     user_id: uuid.UUID,
     workout_id: uuid.UUID,
     given: list[WorkoutEntryIn],
-    before: Iterable[WorkoutEntry] = (),
+    before: list[WorkoutEntry] | None = None,
 ) -> list[WorkoutEntry]:
     """The rows for these entries. One whose exercise is deleted can stay if the workout had it
     (`before`). Raises WorkoutError."""
@@ -268,7 +269,7 @@ async def _entries(
         )
         for position, entry in enumerate(given)
     ]
-    logged_as = _logged_as(rows, before)
+    logged_as = _logged_as(rows, before or [])
     for place, row in enumerate(rows):
         if item := known.get(row.exercise_id):
             row.exercise_name, row.exercise_kind = item.name, item.kind.value

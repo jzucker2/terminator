@@ -56,6 +56,19 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
   each time `entries` is replaced.
 - Workouts aren't in [`GET /changes`](changes.md) yet: list them.
 
+### Entries of a deleted exercise
+
+An entry keeps the name its exercise had when it was logged, for when the exercise is deleted.
+If a workout has the same deleted exercise more than once, those names may differ (it was renamed
+in between). Entries are sent without ids, so a `PATCH` with `entries` works out which is which:
+
+1. an entry with the same sets and note, in the same place, is the one that was there;
+2. then one with the same sets and note that moved;
+3. the rest are matched in order.
+
+So if several of them change and move at once, their names can end up swapped. To avoid that,
+send two requests: one that moves them, then one that changes them.
+
 ### Sending one again safely
 
 `POST /workouts` takes a `client_id`, the client's own id for what it adds (up to 100
