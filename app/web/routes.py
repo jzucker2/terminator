@@ -2036,17 +2036,22 @@ async def _new_workout_page(
     error: str = "",
     form: WorkoutForm | None = None,
 ) -> Response:
-    """The form to log one, for an activity if there's one with this id."""
-    activity = None
+    """The form to log one, for an activity if there's one with this id. On an error the form
+    comes back as it was given, whatever became of the activity."""
+    activity = logged = None
     if activity_id:
         try:
             activity = await activities.get_activity(session, user.id, uuid.UUID(activity_id))
         except ValueError:
             activity = None
-        if activity is None:
+        if activity is None and not error:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
-        if logged := await workouts.for_activity(session, user.id, activity.id):
-            return redirect(f"/workouts/{logged.id}")  # it has one: that's the one to change
+        if activity is None:
+            error = "That activity isn't here any more. You can log this on its own."
+        else:
+            logged = await workouts.for_activity(session, user.id, activity.id)
+            if logged and not error:
+                return redirect(f"/workouts/{logged.id}")  # that's the one to change
     day = await workouts.activity_day(session, user.id, activity) if activity else None
     today = server_time.today(user.time_zone)
     return render(
@@ -2055,6 +2060,7 @@ async def _new_workout_page(
         user,
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         activity=activity,
+        logged=logged,
         day=min(day or today, today),
         today=today,
         error=error,

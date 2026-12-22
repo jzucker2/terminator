@@ -11,12 +11,13 @@ from sqlmodel import col, delete, select
 from app.core.db import sync_session
 from app.models import Exercise, StravaAccount, StravaActivity, User, Workout, WorkoutEntry
 from app.models.exercise import ExerciseKind
-from app.services import strava, workouts
+from app.services import locks, strava, workouts
 from app.services.exercise_library import item_id
 from app.web import charts
 from app.web.session import CSRF_FIELD
 from tests.fakes import FakeStrava, make_activity
 from tests.test_exercises import _Form
+from tests.test_password_change import _lock_waits
 from tests.test_web import csrf, link_strava, other_client, signup
 
 API = "/api/v1/workouts"
@@ -339,6 +340,32 @@ async def test_it_outlives_the_link_to_strava(linked):
     assert (after["name"], after["activity_id"]) == ("Mine", None)
 
 
+async def test_unlinking_and_changing_a_workout_never_wait_for_each_other(linked):
+    """Unlinking takes the user's row before their activities, as changing a workout does."""
+    made = await _log(linked, await _headers(linked), activity_id=str(_activity().id))
+
+    def unlink() -> None:
+        with sync_session() as s:
+            strava.unlink_and_forget(s, s.exec(select(StravaAccount)).one())
+
+    with sync_session() as change:
+        user_id = change.exec(select(User.id)).one()
+        change.exec(locks.user_row(user_id))
+        unlinking = asyncio.create_task(asyncio.to_thread(unlink))
+        while not await _lock_waits():
+            assert not unlinking.done()
+            await asyncio.sleep(0.01)
+        # It waits for us, holding nothing we go on to take.
+        workout = change.exec(select(Workout).with_for_update(nowait=True)).one()
+        change.exec(select(StravaActivity).with_for_update(nowait=True)).all()
+        workout.name = "Changed"
+        change.add(workout)
+        change.commit()
+    await unlinking
+    after = (await linked.get(f"/workouts/{made['id']}")).text
+    assert "Changed" in after and _count(StravaActivity) == 0
+
+
 async def test_they_are_each_users_own(linked, app):
     headers = await _headers(linked)
     mine = await _log(linked, headers, entries=[{"exercise_id": CURL}])
@@ -504,6 +531,29 @@ async def test_an_error_keeps_what_was_typed(client):
         assert f'value="{(bad.get("weight") or bad["reps"])[0]}"' in r.text
     with sync_session() as s:
         assert s.exec(select(WorkoutEntry)).one().sets == []
+
+
+async def test_an_activity_that_went_or_was_logged_meanwhile_keeps_what_was_typed(linked):
+    for strava_id, message in ((1, "isn&#39;t here any more"), (2, "has a workout already")):
+        activity = _activity(strava_id)
+        page = (await linked.get(f"/workouts/new?activity_id={activity.id}")).text
+        form = _Form(page).data | {"name": "Kept", "note": "all of it"}
+        if strava_id == 1:
+            with sync_session() as s:
+                s.exec(delete(StravaActivity).where(col(StravaActivity.id) == activity.id))
+                s.commit()
+        else:
+            await _log(linked, await _headers(linked), activity_id=str(activity.id))
+        before = _count(Workout)
+        r = await linked.post("/workouts", data=form)
+        assert r.status_code == 400 and message in r.text
+        assert 'value="Kept"' in r.text and "all of it" in r.text and _count(Workout) == before
+        # Without its activity it can be sent again; with one that's logged, there's a link.
+        if strava_id == 1:
+            _where(await linked.post("/workouts", data=_Form(r.text).data))
+            assert _count(Workout) == before + 1
+        else:
+            assert ">Open it</a>" in r.text
 
 
 async def test_moving_and_removing_entries(client):
