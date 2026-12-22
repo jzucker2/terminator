@@ -9,7 +9,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from app.core import time as server_time
 from app.services import labels
 
 DASH = "\u2013"  # en dash, for missing values
@@ -291,7 +290,8 @@ def period_start(day: date, period: str, week_start: int = 0) -> date:
         return date(day.year, 1, 1)
     if period == "month":
         return date(day.year, day.month, 1)
-    return server_time.week_start(day, week_start)
+    back = (day.weekday() - week_start) % 7
+    return date.fromordinal(max(day.toordinal() - back, 1))  # the first day there is
 
 
 def next_period(start: date, period: str) -> date:
@@ -313,7 +313,8 @@ def fill_periods(
     end = period_start(last, period, week_start)
     while current <= end:
         points.append((current, values.get(current, 0.0)))
-        current = next_period(current, period)
+        # (The first week there is may be a short one.)
+        current = period_start(next_period(current, period), period, week_start)
     return points
 
 
@@ -415,16 +416,23 @@ def measurement(value: float | None, quantity: str, factor: float, units: str = 
 KG_PER_LB = 0.45359237
 
 
-def load(weight_kg: float | None, units: str = METRIC) -> str:
+def load(weight_kg: float | None, units: str = METRIC, digits: int = 2) -> str:
     """A lifted weight in the user's unit, without it, as it's shown and typed: 62.5, 135."""
     if weight_kg is None:
         return ""
-    return f"{weight_kg / (KG_PER_LB if units == IMPERIAL else 1):.2f}".rstrip("0").rstrip(".")
+    shown = f"{weight_kg / (KG_PER_LB if units == IMPERIAL else 1):.{digits}f}"
+    return shown.rstrip("0").rstrip(".") if digits else shown
 
 
 def stored_load(typed: float, units: str = METRIC) -> float:
     """A typed weight in kg."""
     return typed * KG_PER_LB if units == IMPERIAL else typed
+
+
+def volume(kg: float, units: str = METRIC) -> str:
+    """Reps by weight, added up: 12,450 kg."""
+    shown = kg / (KG_PER_LB if units == IMPERIAL else 1)
+    return f"{shown:,.0f} {measurement_unit('mass', units)}"
 
 
 def measurement_change(

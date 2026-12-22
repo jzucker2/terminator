@@ -29,6 +29,27 @@ last times you did it.
 Workouts are only for you, never sent on (webhooks included), and deleted with your account.
 You can have 10,000, each with up to 100 exercises of 100 sets.
 
+## Totals and progress
+
+**Totals**, on the Workouts page, adds up what you logged per week, month or year: volume, sets,
+reps, time or workouts, for everything, one muscle or one exercise, with a table by muscle and
+one by exercise.
+
+- **Volume** is reps by weight, added up over the sets. A set without a weight (body weight), or
+  without reps, counts as a set but adds no volume.
+- **By muscle**, an exercise counts in full for each muscle it works most, so the muscles add up
+  to more than the total. Sets where a muscle only helps are counted beside it, as "Helped". The
+  muscles are the ones the exercise has now: change them, on its page, and past totals follow.
+  One of yours that's deleted keeps its place by exercise, but is in no muscle.
+
+An exercise's page has its **Progress**: your heaviest set, the most reps and the longest, each
+with the day you first did it, and a line through every day you did it.
+
+The **estimated one-rep max** is the most you could probably lift once, from a set of a few:
+weight × (1 + reps ÷ 30) (Epley's formula), so 5 × 60 kg gives 70 kg. A single counts as it is,
+and sets of more than 12 reps give none, since they say more about endurance. It's a guide to
+whether you're getting stronger, not a weight to try.
+
 ## With the API
 
 ```sh
@@ -46,6 +67,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
 | `GET /workouts/{id}` | One |
 | `PATCH /workouts/{id}` | Change the fields given. `entries` replaces all of them, so send the whole list; `activity_id: null` detaches it |
 | `DELETE /workouts/{id}` | Delete one; its activity stays |
+| `GET /workouts/totals` | [Totals](#totals-and-progress): `period` (`week`, `month` or `year`), `first` and `last` (days), `exercise_id`, `muscle` (worked most), `week_start` (your preference if left out) |
+| `GET /exercises/{id}/progress` | An exercise's best sets and what you did each day, between `first` and `last` if given |
 
 - **A set** has `reps`, `duration_s` or both, and `weight_kg` unless it's body weight. Weights
   are always kg here, whatever you see in the web app.
@@ -54,6 +77,10 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
 - **An entry** comes back with its exercise's `name` and `kind`, `exercise_deleted` when it was
   one of yours and is gone, and the `attribution` to show with a built-in pose. Its `id` is new
   each time `entries` is replaced.
+- **Totals** have `buckets` (a period each, oldest first, empty ones left out), their `total`,
+  and `muscles` and `exercises` over all of it, most volume first.
+- **Progress** has `heaviest`, `one_rep_max`, `most_reps` and `longest` (a set each, with its
+  `done_on` and `workout_id`; `null` without one), and `days`, oldest first.
 - Workouts aren't in [`GET /changes`](changes.md) yet: list them.
 
 ### Entries of a deleted exercise

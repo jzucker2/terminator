@@ -13,7 +13,8 @@ from sqlmodel import Field, SQLModel
 
 from app.models.base import Timestamps, UUIDPrimaryKey
 from app.models.exercise import NAME_MAX as EXERCISE_NAME_MAX
-from app.models.exercise import ExerciseKind
+from app.models.exercise import ExerciseKind, Muscle
+from app.models.strava import Period
 
 NAME_MAX = 100
 NOTE_MAX = 2000
@@ -153,3 +154,76 @@ class WorkoutPublic(SQLModel):
 class WorkoutList(SQLModel):
     total: int  # how many match, on every page
     items: list[WorkoutPublic]
+
+
+# --- Totals and progress (app/services/workout_progress.py) ---------------------------------
+
+
+class SetSums(SQLModel):
+    sets: int
+    reps: int
+    # Each set's reps by its weight, added up. A set without a weight (body weight), or without
+    # reps, adds nothing.
+    volume_kg: float
+    duration_s: int  # only of the sets with a time
+
+
+class WorkoutSums(SetSums):
+    workouts: int  # with any of it in
+
+
+class WorkoutTotalsBucket(WorkoutSums):
+    start: dt.date  # the period's first day
+
+
+class MuscleTotals(SetSums):
+    """What was done with exercises that work a muscle most. One that works two counts in both,
+    so these add up to more than the total."""
+
+    muscle: Muscle
+    helped_sets: int  # sets of exercises it only helps in, counted in nothing else here
+
+
+class ExerciseTotals(WorkoutSums):
+    exercise_id: uuid.UUID
+    name: str  # as in a workout's entries
+    kind: ExerciseKind
+    exercise_deleted: bool = False
+    attribution: str | None = None  # the credit its licence asks for, to show with it
+
+
+class WorkoutTotals(SQLModel):
+    period: Period
+    week_start: str  # first day of a week bucket: "monday" or "sunday"
+    buckets: list[WorkoutTotalsBucket]  # oldest first; periods with nothing are left out
+    total: WorkoutSums  # everything in the buckets
+    muscles: list[MuscleTotals]  # most volume first, then most sets
+    exercises: list[ExerciseTotals]  # the same
+
+
+class ExerciseBest(SQLModel):
+    """A set that's the best of its kind, and when it was: the first time, if it was equalled."""
+
+    done_on: dt.date
+    workout_id: uuid.UUID
+    reps: int | None
+    weight_kg: float | None
+    duration_s: int | None
+    one_rep_max_kg: float | None  # estimated; null when it can't be
+
+
+class ExerciseDay(SetSums):
+    done_on: dt.date
+    heaviest_kg: float | None  # null: no weight
+    most_reps: int | None  # in one set
+    longest_s: int | None  # one set
+    one_rep_max_kg: float | None  # estimated, from the day's best set for it
+
+
+class ExerciseProgress(SQLModel):
+    exercise_id: uuid.UUID
+    heaviest: ExerciseBest | None  # null: never with a weight
+    one_rep_max: ExerciseBest | None  # the set with the highest estimate
+    most_reps: ExerciseBest | None
+    longest: ExerciseBest | None
+    days: list[ExerciseDay]  # oldest first: the days with sets of it

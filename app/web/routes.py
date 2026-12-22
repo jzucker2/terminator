@@ -14,7 +14,7 @@ import platform
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from itertools import zip_longest
 from pathlib import Path
@@ -104,6 +104,8 @@ from app.models.user import (
 )
 from app.models.webhook import URL_MAX
 from app.models.workout import (
+    ExerciseBest,
+    ExerciseProgress,
     WorkoutCreate,
     WorkoutEntryIn,
     WorkoutEntryPublic,
@@ -139,6 +141,7 @@ from app.services import (
     strava,
     users,
     webhooks,
+    workout_progress,
     workouts,
 )
 from app.services import home as home_service
@@ -440,13 +443,18 @@ def _measurement_change(ctx: Context, change: apple_health.Change, kind: str) ->
 
 
 @pass_context
-def _load(ctx: Context, weight_kg: float | None) -> str:
+def _load(ctx: Context, weight_kg: float | None, digits: int = 2) -> str:
     """A lifted weight in the viewer's unit, without it (62.5, 135)."""
-    return charts.load(weight_kg, ctx.get("units", Units.metric))
+    return charts.load(weight_kg, ctx.get("units", Units.metric), digits)
 
 
 @pass_context
-def _set_words(ctx: Context, one: WorkoutSet) -> str:
+def _volume(ctx: Context, kg: float) -> str:
+    return charts.volume(kg, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _set_words(ctx: Context, one: WorkoutSet | ExerciseBest) -> str:
     """One set as shown: its reps by its weight, just its reps, "45 s"."""
     units = ctx.get("units", Units.metric)
     parts = []
@@ -466,6 +474,7 @@ templates.env.filters.update(
     measurement=_measurement,
     load=_load,
     set_words=_set_words,
+    volume=_volume,
     measurement_change=_measurement_change,
     distance=_distance,
     duration=charts.duration,
@@ -1833,6 +1842,34 @@ async def _exercise(session: SessionDep, user: User, exercise_id: uuid.UUID) -> 
 LATELY = 5  # the last workouts with an exercise, on its page
 
 
+def _progress_chart(progress: ExerciseProgress, units: str) -> tuple[str, charts.LineChart] | None:
+    """What to follow an exercise by, and its line: the estimated one-rep max if it's done with
+    a weight, else the heaviest, the longest, or the most reps, whichever most days have."""
+
+    def weight(kg: float, digits: int = 2) -> str:
+        return f"{charts.load(kg, units, digits)} {charts.measurement_unit('mass', units)}"
+
+    choices: list[tuple[str, str, Callable[[float], str]]] = [
+        ("Estimated one-rep max", "one_rep_max_kg", lambda kg: weight(kg, 1)),
+        ("Heaviest set", "heaviest_kg", weight),
+        ("Longest set", "longest_s", charts.duration),
+        ("Most reps in a set", "most_reps", lambda reps: f"{reps:.0f}"),
+    ]
+    found = []
+    for title, field, fmt in choices:
+        points = [
+            (datetime.combine(d.done_on, datetime.min.time(), UTC), float(value))
+            for d in progress.days
+            if (value := getattr(d, field)) is not None
+        ]
+        found.append((title, points, fmt))
+    title, points, fmt = max(found, key=lambda one: len(one[1]))  # the first of equals
+    if len(points) < 2:
+        return None  # a line needs two days
+    chart = charts.line_chart(points, fmt, lambda t: t.strftime("%-d %b %Y"))
+    return (title, chart) if chart else None
+
+
 async def _exercise_page(
     request: Request,
     session: SessionDep,
@@ -1844,6 +1881,7 @@ async def _exercise_page(
     done = await workouts.find(
         session, user.id, workouts.WorkoutFilters(exercise_id=item.id), LATELY
     )
+    progress = await workout_progress.progress(session, user.id, item.id) if done.total else None
     return render(
         request,
         "exercise.html",
@@ -1852,6 +1890,8 @@ async def _exercise_page(
         item=item,
         kind=item.kind,
         done=done,
+        progress=progress,
+        progress_chart=_progress_chart(progress, user.units) if progress else None,
         error=error,
         form=form,
         **EXERCISE_CHOICES,
@@ -2030,6 +2070,117 @@ async def workouts_page(
         page=min(page, pages),
         pages=pages,
         page_url=lambda n: "/workouts?" + urlencode({**query, "page": n}),
+    )
+
+
+WORKOUT_METRICS = {
+    "volume": ("Volume", "volume_kg"),
+    "sets": ("Sets", "sets"),
+    "reps": ("Reps", "reps"),
+    "time": ("Time", "duration_s"),
+    "workouts": ("Workouts", "workouts"),
+}
+MOST_BARS = 260  # on a workout totals chart: a mistyped year could ask for thousands
+
+
+@router.get("/workouts/totals")
+async def workout_totals_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    period: str = "",
+    metric: str = "",
+    muscle: str = "",
+    exercise: str = "",
+    span: str = "",
+) -> Response:
+    """What logged workouts add up to, by period, muscle and exercise. Anything that isn't a
+    choice is as if it were left out."""
+    per = _picked(Period, period) or Period.week
+    metric = metric if metric in WORKOUT_METRICS else "volume"
+    worked = _picked(Muscle, muscle)
+    today = server_time.today(user.time_zone)
+    window = DEFAULT_SPAN.get(per) if span != "all" else None
+    first = today - window if window else None
+    only = None
+    try:
+        only = uuid.UUID(exercise) if exercise else None
+    except ValueError:
+        only = None
+    item = await exercises.get(session, user.id, only) if only else None
+    only_name = item.name if item else ""
+    if only and item is None:  # deleted, if it was ever logged: else it's no choice
+        filters = workouts.WorkoutFilters(exercise_id=only)
+        past = (await workouts.find(session, user.id, filters, 1)).items
+        only_name = next(
+            (e.name for w in past for e in reversed(w.entries) if e.exercise_id == only), ""
+        )
+        only = only if past else None
+    totals = await workout_progress.totals(
+        session,
+        user.id,
+        per,
+        workout_progress.TotalsFilters(first=first, exercise_id=only, muscle=worked),
+        user.week_start,
+    )
+    label, field = WORKOUT_METRICS[metric]
+
+    def fmt(value: float) -> str:
+        if metric == "volume":
+            return charts.volume(value, user.units)
+        return charts.duration(int(value)) if metric == "time" else f"{value:,.0f}"
+
+    chart = chart_from = None
+    values = {b.start: float(getattr(b, field)) for b in totals.buckets if getattr(b, field)}
+    if values:
+        days = {Period.week: 7, Period.month: 30, Period.year: 365}[per]
+        window = timedelta(days=days * MOST_BARS)
+        # To today, or to the last there was: if that's further back than the chart goes, or
+        # after today (logged before the user moved to a time zone that's behind).
+        latest = max(values)
+        until = max(today, latest) if latest >= today - window else latest
+        since = max(min(values), until - window) if until - date.min > window else min(values)
+        chart_from = since if since > min(values) else None
+        first_day = WeekStart(user.week_start).weekday
+        points = charts.fill_periods(values, per.value, since, until, first_day)
+        chart = charts.bar_chart(points, per.value, fmt, bar_width=_bar_width(per))
+    return render(
+        request,
+        "workout_totals.html",
+        user,
+        totals=totals,
+        chart=chart,
+        fmt=fmt,
+        metric=metric,
+        metric_label=label,
+        metrics={key: name for key, (name, _) in WORKOUT_METRICS.items()},
+        period=per.value,
+        periods=[p.value for p in Period],
+        muscles=list(Muscle),
+        muscle=worked,
+        only=only,
+        only_name=only_name,
+        chart_from=chart_from,
+        only_there=item is not None,
+        only_attribution=item.attribution if item else None,
+        span="all" if span == "all" else "default",
+        total_url=lambda **changes: (
+            "/workouts/totals?"
+            + urlencode(
+                {
+                    key: value
+                    for key, value in {
+                        "period": per.value,
+                        "metric": metric,
+                        "muscle": worked.value if worked else "",
+                        "exercise": str(only) if only else "",
+                        "span": "all" if span == "all" else "",
+                        **changes,
+                    }.items()
+                    if value
+                }
+            )
+        ),
     )
 
 

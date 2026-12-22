@@ -310,6 +310,7 @@ td form { margin: 0; }
 .stats div { min-width: 8rem; }
 .stats dt { font-size: 0.8rem; color: var(--muted); }
 .stats dd { margin: 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats .best-day { font-size: 0.9rem; font-weight: 400; }
 .pairs { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.25rem; margin: 0 0 1rem; }
 .pairs dt { color: var(--muted); }
 .pairs dd { margin: 0; }

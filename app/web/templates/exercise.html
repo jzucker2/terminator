@@ -35,6 +35,25 @@
   {% if item.attribution %}{% include "_pose_credit.html" %}{% endif %}
 </section>
 
+{% if progress and progress.days %}
+{% from "_line_chart.html" import line_chart %}
+{%- macro best(title, one, value) %}{% if one %}<div><dt>{{ title }}</dt><dd>{{ value }}</dd><dd class="best-day"><a href="/workouts/{{ one.workout_id }}">{{ one.done_on.strftime("%-d %b %Y") }}</a></dd></div>{% endif %}{% endmacro %}
+<section class="card" id="progress">
+  <h2>Progress</h2>
+  <dl class="stats">
+    {{ best("Heaviest set", progress.heaviest, progress.heaviest | set_words if progress.heaviest) }}
+    {{ best("Estimated one-rep max", progress.one_rep_max, "%s %s" | format(progress.one_rep_max.one_rep_max_kg | load(1), "lb" if units == "imperial" else "kg") if progress.one_rep_max) }}
+    {{ best("Most reps in a set", progress.most_reps, progress.most_reps | set_words if progress.most_reps) }}
+    {{ best("Longest set", progress.longest, progress.longest | set_words if progress.longest) }}
+  </dl>
+  {% if progress_chart %}
+  <p class="muted">{{ progress_chart[0] }}, each day you did it</p>
+  {{ line_chart(progress_chart[1], progress_chart[0]) }}
+  {% endif %}
+  <p><a href="/workouts/totals?exercise={{ item.id }}">Its totals by week</a></p>
+</section>
+{% endif %}
+
 {% if done.items %}
 <section class="card" id="done">
   <h2>Done lately</h2>
