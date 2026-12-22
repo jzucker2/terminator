@@ -57,9 +57,11 @@ Exercises, yoga poses and routines, in three steps. The library (0.91.0,
   exercise or muscle, best lifts). An entry refers to an exercise by its id (`GET /exercises`),
   which a built-in one keeps when a user changes it. The library isn't in the database, so
   that's no foreign key: an entry also keeps the name as it was, for when one of the user's own
-  is deleted. New tables of our own, so syncs never touch them; what's attached to a Strava
-  activity follows the rules for data derived from it (to decide: deleted on unlink, or kept
-  without the activity, since the user typed it).
+  is deleted. New tables of our own, so syncs never touch them; what the
+  user typed is theirs, not Strava's, so it's kept when its activity goes (deleted on Strava, or
+  Strava unlinked), only without the link to it (`ondelete="SET NULL"`). So it has a date of its
+  own, and copies nothing else from the activity (its name, times or heart rate), which must
+  still be deleted.
 - [ ] **Routines**: preset sequences of exercises and poses (a sun salutation, a push day), from
   a few defaults and the user's own, picked when logging; perhaps tied to name presets, so a
   preset in the rotation brings its routine. Steps refer to exercises as log entries do. Open
