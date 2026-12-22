@@ -10,6 +10,7 @@ library's back.
 import re
 import unicodedata
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -163,15 +164,24 @@ async def get(
     return _public(row) if row is not None else library().get(item_id)
 
 
-# --- Changing -----------------------------------------------------------------------------
-
-
-def _text(value: str) -> str | None:
-    """Text over several lines, without control characters (Postgres refuses NUL)."""
-    text = value.replace("\r\n", "\n").replace("\r", "\n")
-    return (
-        "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc").strip() or None
+async def by_ids(
+    session: AsyncSession, user_id: uuid.UUID, ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, ExercisePublic]:
+    """Those of these the user has, by id, as they have them now."""
+    if not ids:
+        return {}
+    items = library()
+    found = {item_id: items[item_id] for item_id in ids if item_id in items}
+    rows = await session.exec(
+        select(Exercise)
+        .where(col(Exercise.user_id) == user_id)
+        .where(col(Exercise.id).in_(ids) | col(Exercise.library_id).in_(ids))
+        .execution_options(populate_existing=True)
     )
+    return found | {item.id: item for item in map(_public, rows) if item.id in ids}
+
+
+# --- Changing -----------------------------------------------------------------------------
 
 
 def _clean(kind: ExerciseKind, values: dict[str, Any]) -> dict[str, Any]:
@@ -182,7 +192,7 @@ def _clean(kind: ExerciseKind, values: dict[str, Any]) -> dict[str, Any]:
         raise ExerciseError("Give it a name.")
     for field in ("sanskrit", "breath", "gaze"):
         cleaned[field] = names.tidy(values[field] or "") or None
-    cleaned["description"] = _text(values["description"] or "")
+    cleaned["description"] = names.tidy_text(values["description"] or "")
     for field in LINE_FIELDS:
         lines = [line for v in values[field] or [] if (line := names.tidy(v))]
         if any(len(line) > LINE_MAX for line in lines):

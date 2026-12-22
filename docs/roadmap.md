@@ -48,20 +48,13 @@ Server work that features on the app's roadmap wait for.
 
 ### Activities and workouts
 
-Exercises, yoga poses and routines, in three steps. The library (0.91.0,
-[Exercises and yoga poses](exercises.md)) is done; next, in order:
+Exercises, yoga poses and routines. The library (0.91.0,
+[Exercises and yoga poses](exercises.md)) and logging what was done (0.92.0,
+[Workouts](workouts.md)) are done; next, in order:
 
-- [ ] **Logging what was done**, attached to an activity (a Strava `WeightTraining` or `Yoga`
-  one, say) or on its own: for lifts, sets with reps and weight (stored in kg, shown in the
-  user's units); for poses and holds, how long. Then totals and progress over time (volume per
-  exercise or muscle, best lifts). An entry refers to an exercise by its id (`GET /exercises`),
-  which a built-in one keeps when a user changes it. The library isn't in the database, so
-  that's no foreign key: an entry also keeps the name as it was, for when one of the user's own
-  is deleted. New tables of our own, so syncs never touch them; what the
-  user typed is theirs, not Strava's, so it's kept when its activity goes (deleted on Strava, or
-  Strava unlinked), only without the link to it (`ondelete="SET NULL"`). So it has a date of its
-  own, and copies nothing else from the activity (its name, times or heart rate), which must
-  still be deleted.
+- [ ] **Totals and progress** from logged workouts: volume (reps by weight) per exercise and
+  per muscle, by week or month; best lifts, and an estimated one-rep max; a chart on each
+  exercise's page. An exercise's muscles are the user's version's, if they changed it.
 - [ ] **Routines**: preset sequences of exercises and poses (a sun salutation, a push day), from
   a few defaults and the user's own, picked when logging; perhaps tied to name presets, so a
   preset in the rotation brings its routine. Steps refer to exercises as log entries do. Open
@@ -76,7 +69,8 @@ Exercises, yoga poses and routines, in three steps. The library (0.91.0,
   commercial site, so they were left out. [wger](https://github.com/wger-project/wger)'s are under
   Creative Commons licences, said entry by entry: check each, keep each one's credit, and match
   them by name. Or write our own for the most used ones.
-- [ ] **Exercises in the phone app**: the user's own in `GET /changes`, and a way to tell whether
+- [ ] **Exercises in the phone app**: the user's own, and their
+  workouts, in `GET /changes` (deletions too), and a way to tell whether
   the library changed since the app's copy, once the app has a screen for them.
 
 ### Weather and air quality
@@ -188,6 +182,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Logging what was done** (0.92.0): workouts of exercises and poses with their sets (reps,
+  weight, time), on a page of their own and with `/workouts`, on their own or for an activity.
+  They're the user's, so they stay when the activity goes or Strava is unlinked
+  ([Workouts](workouts.md)).
 - [x] **A library of exercises and yoga poses** (0.91.0): 897 exercises and 290 poses built in,
   searched and filtered on a page of their own and with `GET /exercises`; users change any of
   them (undone at will, and its id stays) and add their own. Data from free-exercise-db (facts

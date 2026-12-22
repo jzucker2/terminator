@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ workout.name or "Workout" }}{% endblock %}
+{% block content %}
+{% from "_garmin.html" import garmin_tag %}
+<p><a href="/workouts">← Workouts</a></p>
+<div class="title-row">
+  <h1>{{ workout.name or "Workout" }}</h1>
+  <a class="button" href="/workouts/{{ workout.id }}/add">Add an exercise</a>
+</div>
+<p class="muted">{{ workout.done_on.strftime("%a %-d %b %Y") }}</p>
+{% if activity %}<p>Logged for {{ sport_icon(activity.sport_type) }}<a href="/activities/{{ activity.id }}">{{ activity.local_name or activity.name or "Untitled" }}</a> {{ garmin_tag(activity.device_name) }}</p>{% endif %}
+{% if workout.note %}<p class="description">{{ workout.note }}</p>{% endif %}
+
+{% for e in workout.entries %}
+{%- set wrong = entry_error if entry_error and entry_error[0] == e.id else none %}
+<section class="card workout-entry" id="entry-{{ e.id }}">
+  <div class="title-row">
+    <h2>{{ exercise_icon(e.kind) }}{% if e.exercise_deleted %}{{ e.name }} <span class="tag">deleted</span>{% else %}<a href="/exercises/{{ e.exercise_id }}">{{ e.name }}</a>{% endif %}</h2>
+    <div class="row-actions">
+    {% if not loop.first %}
+    <form method="post" action="/workouts/{{ workout.id }}/entries/{{ e.id }}/up">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="secondary-btn small" aria-label="Move {{ e.name }} up">Move up</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/workouts/{{ workout.id }}/entries/{{ e.id }}/delete">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <button type="submit" class="small danger" aria-label="Remove {{ e.name }}" data-confirm="Remove {{ e.name }}?" data-confirm-detail="Its sets here are deleted for good." data-confirm-button="Remove">Remove</button>
+    </form>
+    </div>
+  </div>
+  {% if e.sets %}<p>{% for s in e.sets %}{{ s | set_words }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if e.note %}<p class="description">{{ e.note }}</p>{% endif %}
+  <details{% if wrong or not e.sets %} open{% endif %}>
+    <summary>{{ "Change its sets" if e.sets else "Add its sets" }}</summary>
+    {% if wrong %}<p class="flash error">{{ wrong[1] }}</p>{% endif %}
+    <form method="post" action="/workouts/{{ workout.id }}/entries/{{ e.id }}" class="stack">
+      <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <div class="scroll">
+      <table class="sets-table">
+        <thead><tr><th>Set</th><th>Reps</th><th>Weight ({{ "lb" if units == "imperial" else "kg" }})</th><th>Seconds</th></tr></thead>
+        <tbody>
+        {%- macro set_row(n, reps, weight, seconds) %}
+        <tr>
+          <td>{{ n }}</td>
+          <td><input type="number" name="reps" value="{{ reps }}" min="1" max="{{ reps_max }}" inputmode="numeric" aria-label="Set {{ n }}: reps"></td>
+          <td><input type="number" name="weight" value="{{ weight }}" min="0" step="any" inputmode="decimal" aria-label="Set {{ n }}: weight"></td>
+          <td><input type="number" name="duration_s" value="{{ seconds }}" min="1" max="{{ duration_max }}" inputmode="numeric" aria-label="Set {{ n }}: seconds"></td>
+        </tr>
+        {%- endmacro %}
+        {% if wrong %}
+        {% for reps, weight, seconds in wrong[2].rows() %}{{ set_row(loop.index, reps, weight, seconds) }}{% endfor %}
+        {% else %}
+        {% for s in e.sets %}{{ set_row(loop.index, s.reps or "", s.weight_kg | load, s.duration_s or "") }}{% endfor %}
+        {% for n in range([spare_sets, sets_max - (e.sets | length)] | min) %}{{ set_row((e.sets | length) + n + 1, "", "", "") }}{% endfor %}
+        {% endif %}
+        </tbody>
+      </table>
+      </div>
+      <p class="hint muted">Reps, seconds or both for each set; leave the weight out for body weight. Empty a row to remove it. Save for more rows.</p>
+      <label>Note <input type="text" name="note" value="{{ (wrong[2].note if wrong else e.note) or "" }}" maxlength="{{ entry_note_max }}" placeholder="optional"></label>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+</section>
+{% else %}
+<p class="card">Nothing in it yet. <a href="/workouts/{{ workout.id }}/add">Add an exercise or a pose</a>.</p>
+{% endfor %}
+{% if workout.entries | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+
+<details class="filter-box" id="edit"{% if error %} open{% endif %}>
+<summary>Name, date and note</summary>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% include "_workout_fields.html" %}
+  <form method="post" action="/workouts/{{ workout.id }}/delete" class="delete-injury-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="danger" data-confirm="Delete this workout?" data-confirm-detail="Everything logged in it is deleted for good.{% if activity %} The activity stays.{% endif %}" data-confirm-button="Delete">Delete workout</button>
+  </form>
+</section>
+</details>
+{% endblock %}

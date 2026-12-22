@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
+from itertools import zip_longest
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -46,6 +47,7 @@ from app.core.version import get_version
 from app.models import Device, StravaAccount, StravaActivity, User
 from app.models import apple_health as health_model
 from app.models import injury as injury_model
+from app.models import workout as workout_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
 from app.models.bug_report import SIGNATURE_MAX, SIGNATURE_PATTERN
@@ -101,6 +103,14 @@ from app.models.user import (
     gear_columns,
 )
 from app.models.webhook import URL_MAX
+from app.models.workout import (
+    WorkoutCreate,
+    WorkoutEntryIn,
+    WorkoutEntryPublic,
+    WorkoutPublic,
+    WorkoutSet,
+    WorkoutUpdate,
+)
 from app.services import (
     activities,
     api_keys,
@@ -129,6 +139,7 @@ from app.services import (
     strava,
     users,
     webhooks,
+    workouts,
 )
 from app.services import home as home_service
 from app.services import jobs as job_service
@@ -312,6 +323,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "exercise_added": ("ok", "Added."),
     "exercise_saved": ("ok", "Saved."),
     "exercise_deleted": ("ok", "Deleted."),
+    "workout_added": ("ok", "Logged. Now add what you did."),
+    "workout_saved": ("ok", "Workout saved."),
+    "workout_deleted": ("ok", "Workout deleted."),
+    "workout_entry_refused": ("error", "That couldn't be added to this workout."),
+    "workout_entry_gone": (
+        "error",
+        "That exercise isn't in this workout any more.",
+    ),
     "exercise_reset": ("ok", "Back to how it came: your changes to it are gone."),
     "check_in_added": ("ok", "Check-in saved."),
     "check_in_deleted": ("ok", "Check-in deleted."),
@@ -420,8 +439,33 @@ def _measurement_change(ctx: Context, change: apple_health.Change, kind: str) ->
     return charts.measurement_change(change.amount, change.percent, quantity, factor, units)
 
 
+@pass_context
+def _load(ctx: Context, weight_kg: float | None) -> str:
+    """A lifted weight in the viewer's unit, without it (62.5, 135)."""
+    return charts.load(weight_kg, ctx.get("units", Units.metric))
+
+
+@pass_context
+def _set_words(ctx: Context, one: WorkoutSet) -> str:
+    """One set as shown: its reps by its weight, just its reps, "45 s"."""
+    units = ctx.get("units", Units.metric)
+    parts = []
+    weight = f"{charts.load(one.weight_kg, units)} {charts.measurement_unit('mass', units)}"
+    if one.reps:
+        parts.append(f"{one.reps} \u00d7 {weight}" if one.weight_kg is not None else str(one.reps))
+    elif one.weight_kg is not None:
+        parts.append(weight)
+    if one.duration_s:
+        parts.append(
+            f"{one.duration_s} s" if one.duration_s < 60 else charts.duration(one.duration_s)
+        )
+    return ", ".join(parts)
+
+
 templates.env.filters.update(
     measurement=_measurement,
+    load=_load,
+    set_words=_set_words,
     measurement_change=_measurement_change,
     distance=_distance,
     duration=charts.duration,
@@ -1186,6 +1230,7 @@ async def activity_page(
         laps=breakdowns.laps(activity.raw),
         splits=breakdowns.splits(activity.raw, user.units == Units.imperial),
         best_efforts=await breakdowns.for_activity(session, activity.id),
+        workout=await workouts.for_activity(session, user.id, activity.id),
     )
 
 
@@ -1785,9 +1830,20 @@ async def _exercise(session: SessionDep, user: User, exercise_id: uuid.UUID) -> 
     return item
 
 
-def _exercise_page(
-    request: Request, user: User, item: ExercisePublic, error: str = "", form: Any = None
+LATELY = 5  # the last workouts with an exercise, on its page
+
+
+async def _exercise_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    item: ExercisePublic,
+    error: str = "",
+    form: Any = None,
 ) -> Response:
+    done = await workouts.find(
+        session, user.id, workouts.WorkoutFilters(exercise_id=item.id), LATELY
+    )
     return render(
         request,
         "exercise.html",
@@ -1795,6 +1851,7 @@ def _exercise_page(
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         item=item,
         kind=item.kind,
+        done=done,
         error=error,
         form=form,
         **EXERCISE_CHOICES,
@@ -1805,7 +1862,8 @@ def _exercise_page(
 async def exercise_page(
     request: Request, session: SessionDep, user: WebUser, exercise_id: uuid.UUID
 ) -> Response:
-    return _exercise_page(request, user, await _exercise(session, user, exercise_id))
+    item = await _exercise(session, user, exercise_id)
+    return await _exercise_page(request, session, user, item)
 
 
 @router.post("/exercises/{exercise_id}", dependencies=[CSRFChecked])
@@ -1822,9 +1880,9 @@ async def save_exercise(
         changes = ExerciseUpdate.model_validate(form.values(item.kind, item))
         await exercises.update(session, user.id, exercise_id, changes)
     except ValidationError as exc:
-        return _exercise_page(request, user, item, _exercise_error(exc), form)
+        return await _exercise_page(request, session, user, item, _exercise_error(exc), form)
     except exercises.ExerciseError as exc:
-        return _exercise_page(request, user, item, str(exc), form)
+        return await _exercise_page(request, session, user, item, str(exc), form)
     return redirect(f"/exercises/{exercise_id}", "exercise_saved")
 
 
@@ -1836,6 +1894,365 @@ async def delete_exercise(session: SessionDep, user: WebUser, exercise_id: uuid.
     if item.source == ExerciseSource.own:
         return redirect("/exercises", "exercise_deleted")
     return redirect(f"/exercises/{exercise_id}", "exercise_reset")
+
+
+# --- Workouts logged by hand --------------------------------------------------------
+
+
+WORKOUTS_PER_PAGE = 20
+FOUND_PER_PAGE = 20  # exercises to pick from, on the page that adds one
+SPARE_SETS = 3  # empty rows under an entry's sets, to add more
+WORKOUT_LIMITS = {
+    "workout_name_max": workout_model.NAME_MAX,
+    "note_max": workout_model.NOTE_MAX,
+    "entry_note_max": workout_model.ENTRY_NOTE_MAX,
+    "reps_max": workout_model.REPS_MAX,
+    "duration_max": workout_model.DURATION_MAX_S,
+    "spare_sets": SPARE_SETS,
+    "sets_max": workout_model.SETS_MAX,
+}
+
+
+class WorkoutForm(BaseModel):
+    name: str = ""
+    done_on: str = ""
+    note: str = ""
+    activity_id: str = ""  # only when it's added
+    client_id: str = ""
+
+    def values(self) -> dict[str, Any]:
+        """What it says, as the API takes it. Browsers send CRLF, which would count twice."""
+        return {
+            "name": self.name,
+            "done_on": self.done_on.strip() or None,
+            "note": self.note.replace("\r\n", "\n"),
+        }
+
+
+class EntryForm(BaseModel):
+    """An entry's sets, a row each (three lists as long as each other), and its note."""
+
+    reps: list[str] = Field(default_factory=list)
+    weight: list[str] = Field(default_factory=list)  # in the user's unit
+    duration_s: list[str] = Field(default_factory=list)
+    note: str = ""
+
+    def rows(self) -> list[tuple[str, str, str]]:
+        return [
+            (reps.strip(), weight.strip(), duration.strip())
+            for reps, weight, duration in zip_longest(
+                self.reps, self.weight, self.duration_s, fillvalue=""
+            )
+        ]
+
+    def entry(self, now: WorkoutEntryPublic, units: str) -> WorkoutEntryIn:
+        """What it says, leaving out empty rows. A weight that's still as it was shown stays
+        exactly what it was (`now`): what's shown is rounded, and may be in pounds. Raises
+        WorkoutError."""
+        sets = []
+        for place, (reps, weight, duration) in enumerate(self.rows()):
+            if not (reps or weight or duration):
+                continue
+            was = now.sets[place].weight_kg if place < len(now.sets) else None
+            try:
+                kg = None
+                if weight:
+                    same = was is not None and weight == charts.load(was, units)
+                    kg = was if same else charts.stored_load(float(weight), units)
+                sets.append(
+                    WorkoutSet.model_validate(
+                        {"reps": reps or None, "weight_kg": kg, "duration_s": duration or None}
+                    )
+                )
+            except ValidationError as exc:
+                raise workouts.WorkoutError(
+                    f"Set {place + 1}: {_workout_error(exc, units)}"
+                ) from None
+            except ValueError:
+                raise workouts.WorkoutError(
+                    f"Set {place + 1}: the weight isn't a number."
+                ) from None
+        try:
+            return WorkoutEntryIn.model_validate(
+                {
+                    "exercise_id": now.exercise_id,
+                    "sets": sets,
+                    "note": self.note.replace("\r\n", "\n"),
+                }
+            )
+        except ValidationError as exc:
+            raise workouts.WorkoutError(_workout_error(exc, units)) from None
+
+
+def _workout_error(exc: ValidationError, units: str = "") -> str:
+    """A form's validation error, as one message naming the field."""
+    error = exc.errors()[0]
+    field = str(error["loc"][0]) if error["loc"] else ""
+    if field == "weight_kg":  # its message would be in kg, whatever was typed
+        most = charts.load(workout_model.WEIGHT_MAX_KG, units)
+        return f"the weight is from 0 to {most} {charts.measurement_unit('mass', units)}."
+    words = {"done_on": "Date: ", "duration_s": "seconds: ", "reps": "reps: "}
+    what = words.get(field, f"{field.capitalize()}: " if field else "")
+    return what + str(error["msg"]).removeprefix("Value error, ")
+
+
+@router.get("/workouts")
+async def workouts_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    exercise: str = "",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> Response:
+    """The user's workouts, latest first; with `exercise`, those with it in."""
+    only = None
+    if exercise:
+        try:
+            only = await exercises.get(session, user.id, uuid.UUID(exercise))
+        except ValueError:
+            only = None
+    filters = workouts.WorkoutFilters(exercise_id=only.id if only else None)
+    size = WORKOUTS_PER_PAGE
+    result = await workouts.find(session, user.id, filters, size, (page - 1) * size, last_page=True)
+    query = {"exercise": str(only.id)} if only else {}
+    pages = max(1, -(-result.total // size))
+    return render(
+        request,
+        "workouts.html",
+        user,
+        result=result,
+        only=only,
+        page=min(page, pages),
+        pages=pages,
+        page_url=lambda n: "/workouts?" + urlencode({**query, "page": n}),
+    )
+
+
+async def _new_workout_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    activity_id: str,
+    error: str = "",
+    form: WorkoutForm | None = None,
+) -> Response:
+    """The form to log one, for an activity if there's one with this id."""
+    activity = None
+    if activity_id:
+        try:
+            activity = await activities.get_activity(session, user.id, uuid.UUID(activity_id))
+        except ValueError:
+            activity = None
+        if activity is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Activity not found")
+        if logged := await workouts.for_activity(session, user.id, activity.id):
+            return redirect(f"/workouts/{logged.id}")  # it has one: that's the one to change
+    day = await workouts.activity_day(session, user.id, activity) if activity else None
+    today = server_time.today(user.time_zone)
+    return render(
+        request,
+        "workout_new.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        activity=activity,
+        day=min(day or today, today),
+        today=today,
+        error=error,
+        form=form,
+        **WORKOUT_LIMITS,
+    )
+
+
+@router.get("/workouts/new")
+async def new_workout(
+    request: Request, session: SessionDep, user: WebUser, activity_id: str = ""
+) -> Response:
+    return await _new_workout_page(request, session, user, activity_id)
+
+
+@router.post("/workouts", dependencies=[CSRFChecked])
+async def add_workout(
+    request: Request, session: SessionDep, user: WebUser, form: Annotated[WorkoutForm, Form()]
+) -> Response:
+    try:
+        values = form.values() | {
+            "activity_id": form.activity_id or None,
+            "client_id": form.client_id or None,
+        }
+        workout, _ = await workouts.create(session, user.id, WorkoutCreate.model_validate(values))
+    except (ValidationError, workouts.WorkoutError) as exc:
+        error = _workout_error(exc) if isinstance(exc, ValidationError) else str(exc)
+        return await _new_workout_page(request, session, user, form.activity_id, error, form)
+    return redirect(f"/workouts/{workout.id}", "workout_added")
+
+
+async def _workout(session: SessionDep, user: User, workout_id: uuid.UUID) -> WorkoutPublic:
+    workout = await workouts.get(session, user.id, workout_id)
+    if workout is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workout not found")
+    return workout
+
+
+async def _workout_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    workout: WorkoutPublic,
+    error: str = "",
+    form: WorkoutForm | None = None,
+    entry_error: tuple[uuid.UUID, str, EntryForm] | None = None,
+) -> Response:
+    """A workout and its entries, each with a form for its sets. On an error: the details'
+    `form` as given, or an entry's (its id, the error and its form)."""
+    activity = None
+    if workout.activity_id:
+        activity = await activities.get_activity(session, user.id, workout.activity_id)
+    return render(
+        request,
+        "workout.html",
+        user,
+        status_code=(status.HTTP_400_BAD_REQUEST if error or entry_error else status.HTTP_200_OK),
+        workout=workout,
+        activity=activity,
+        today=server_time.today(user.time_zone),
+        error=error,
+        form=form,
+        entry_error=entry_error,
+        **WORKOUT_LIMITS,
+    )
+
+
+@router.get("/workouts/{workout_id}")
+async def workout_page(
+    request: Request, session: SessionDep, user: WebUser, workout_id: uuid.UUID
+) -> Response:
+    return await _workout_page(request, session, user, await _workout(session, user, workout_id))
+
+
+@router.post("/workouts/{workout_id}", dependencies=[CSRFChecked])
+async def save_workout(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    form: Annotated[WorkoutForm, Form()],
+) -> Response:
+    """Its name, date and note."""
+    workout = await _workout(session, user, workout_id)
+    try:
+        await workouts.update(
+            session, user.id, workout_id, WorkoutUpdate.model_validate(form.values())
+        )
+    except (ValidationError, workouts.WorkoutError) as exc:
+        error = _workout_error(exc) if isinstance(exc, ValidationError) else str(exc)
+        return await _workout_page(request, session, user, workout, error, form)
+    return redirect(f"/workouts/{workout_id}", "workout_saved")
+
+
+@router.post("/workouts/{workout_id}/delete", dependencies=[CSRFChecked])
+async def delete_workout(session: SessionDep, user: WebUser, workout_id: uuid.UUID) -> Response:
+    if not await workouts.remove(session, user.id, workout_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workout not found")
+    return redirect("/workouts", "workout_deleted")
+
+
+@router.get("/workouts/{workout_id}/add")
+async def pick_exercise(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    q: Annotated[str, Query(max_length=100)] = "",
+    kind: str = "",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> Response:
+    """Find an exercise or a pose to add to a workout."""
+    workout = await _workout(session, user, workout_id)
+    filters = exercises.ExerciseFilters(q=q.strip(), kind=_picked(ExerciseKind, kind))
+    size = FOUND_PER_PAGE
+    result = await exercises.find(
+        session, user.id, filters, size, (page - 1) * size, last_page=True
+    )
+    query = {name: str(value) for name, value in vars(filters).items() if value}
+    pages = max(1, -(-result.total // size))
+    return render(
+        request,
+        "_workout_pick.html" if _is_htmx(request) else "workout_add.html",
+        user,
+        workout=workout,
+        result=result,
+        filters=filters,
+        page=min(page, pages),
+        pages=pages,
+        page_url=lambda n: f"/workouts/{workout_id}/add?" + urlencode({**query, "page": n}),
+        exercise_words=labels.exercise_labels(),
+    )
+
+
+@router.post("/workouts/{workout_id}/entries", dependencies=[CSRFChecked])
+async def add_entry(
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    exercise_id: Annotated[uuid.UUID, Form()],
+    entry_id: Annotated[uuid.UUID, Form()],
+) -> Response:
+    """Add an exercise at the end. `entry_id`, new for each page, makes a second click add
+    nothing."""
+    page = f"/workouts/{workout_id}"
+    try:
+        new = WorkoutEntryIn(exercise_id=exercise_id)
+        added = await workouts.add_entry(session, user.id, workout_id, new, entry_id)
+    except workouts.WorkoutError:
+        return redirect(page, "workout_entry_refused")
+    if not added:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workout not found")
+    return redirect(page, _anchor=f"entry-{entry_id}")
+
+
+@router.post("/workouts/{workout_id}/entries/{entry_id}", dependencies=[CSRFChecked])
+async def save_entry(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    form: Annotated[EntryForm, Form()],
+) -> Response:
+    """Its sets and note, as the form has them."""
+    workout = await _workout(session, user, workout_id)
+    entry = next((e for e in workout.entries if e.id == entry_id), None)
+    if entry is None:
+        return redirect(f"/workouts/{workout_id}", "workout_entry_gone")
+    try:
+        given = form.entry(entry, user.units)
+    except workouts.WorkoutError as error:
+        return await _workout_page(
+            request, session, user, workout, entry_error=(entry_id, str(error), form)
+        )
+    if not await workouts.change_entry(
+        session, user.id, workout_id, entry_id, sets=given.sets, note=given.note
+    ):
+        return redirect(f"/workouts/{workout_id}", "workout_entry_gone")
+    return redirect(f"/workouts/{workout_id}", "workout_saved", _anchor=f"entry-{entry_id}")
+
+
+@router.post("/workouts/{workout_id}/entries/{entry_id}/{change}", dependencies=[CSRFChecked])
+async def move_or_remove_entry(
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    change: Literal["up", "delete"],
+) -> Response:
+    done = await workouts.change_entry(
+        session, user.id, workout_id, entry_id, up=change == "up", drop=change == "delete"
+    )
+    if not done:
+        await _workout(session, user, workout_id)  # a 404 if it's the workout that isn't there
+        return redirect(f"/workouts/{workout_id}", "workout_entry_gone")
+    anchor = f"entry-{entry_id}" if change == "up" else None
+    return redirect(f"/workouts/{workout_id}", _anchor=anchor)
 
 
 # --- Injuries -----------------------------------------------------------------------

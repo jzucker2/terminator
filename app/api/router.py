@@ -21,6 +21,7 @@ from app.api.routes import (
     strava_webhook,
     users,
     webhooks,
+    workouts,
 )
 from app.core.config import get_settings
 
@@ -39,6 +40,7 @@ def build_api_router() -> APIRouter:
     router.include_router(rotation.router)
     router.include_router(injuries.router)
     router.include_router(exercises.router)
+    router.include_router(workouts.router)
     router.include_router(apple_health.router)
     router.include_router(bug_reports.router)
     router.include_router(strava.router)

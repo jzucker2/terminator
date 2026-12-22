@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Log a workout{% endblock %}
+{% block content %}
+{% from "_garmin.html" import garmin_tag %}
+<p><a href="{{ '/activities/%s' | format(activity.id) if activity else '/workouts' }}">← {{ "The activity" if activity else "Workouts" }}</a></p>
+<h1>Log a workout</h1>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% if activity %}<p class="muted">For {{ sport_icon(activity.sport_type) }}<a href="/activities/{{ activity.id }}">{{ activity.local_name or activity.name or "Untitled" }}</a> {{ garmin_tag(activity.device_name) }}</p>{% endif %}
+  <p class="muted">Then add the exercises and poses you did.</p>
+  {% include "_workout_fields.html" %}
+</section>
+{% endblock %}

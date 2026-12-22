@@ -35,6 +35,18 @@
   {% if item.attribution %}{% include "_pose_credit.html" %}{% endif %}
 </section>
 
+{% if done.items %}
+<section class="card" id="done">
+  <h2>Done lately</h2>
+  <ul class="done-list">
+  {% for w in done.items %}{% for e in w.entries if e.exercise_id == item.id %}
+    <li><a href="/workouts/{{ w.id }}#entry-{{ e.id }}">{{ w.done_on.strftime("%-d %b %Y") }}</a>{% if e.sets %}: {% for s in e.sets %}{{ s | set_words }}{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</li>
+  {% endfor %}{% endfor %}
+  </ul>
+  {% if done.total > done.items | length %}<p><a href="/workouts?exercise={{ item.id }}">All {{ "{:,}".format(done.total) }} workouts with it</a></p>{% endif %}
+</section>
+{% endif %}
+
 <details class="filter-box" id="edit"{% if error %} open{% endif %}>
 <summary>Change it</summary>
 <section class="card">

@@ -5,6 +5,7 @@ import asyncio
 import re
 import uuid
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from sqlmodel import delete, select
@@ -60,9 +61,17 @@ def test_the_library_is_whole_and_could_be_saved_as_it_is():
 
 @pytest.mark.no_database
 def test_ids_never_change():
-    """Users' versions are stored under them, and what refers to an exercise will be too."""
+    """Users' versions are stored under them, and what they logged refers to them. An id here
+    that's gone or different breaks those for good: keep it. New items are only ever added, a
+    line each (`released_exercise_ids.txt`: id, kind, name when released)."""
     assert str(CURL) == "683b06f2-1662-5b1e-887b-68298986271f"
     assert str(DOG) == "60deadef-3117-5ed3-9bc6-cb6c0686de05"
+    lines = (Path(__file__).parent / "released_exercise_ids.txt").read_text().splitlines()
+    released = {uuid.UUID(line.split("\t")[0]): line.split("\t")[1] for line in lines}
+    assert len(released) == len(lines) >= 1187
+    now = {item.id: item.kind.value for item in library().values()}
+    assert released.items() <= now.items(), "a released exercise's id is gone"
+    assert now.keys() <= released.keys(), "new ones: add them to released_exercise_ids.txt"
 
 
 @pytest.mark.no_database

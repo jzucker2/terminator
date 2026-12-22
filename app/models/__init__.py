@@ -12,6 +12,7 @@ from app.models.server_setting import ServerSetting
 from app.models.strava import StravaAccount, StravaActivity, StravaBestEffort, StravaGear
 from app.models.user import User
 from app.models.webhook import Webhook
+from app.models.workout import Workout, WorkoutEntry
 
 __all__ = [
     "ActivityAirQuality",
@@ -33,4 +34,6 @@ __all__ = [
     "StravaGear",
     "User",
     "Webhook",
+    "Workout",
+    "WorkoutEntry",
 ]

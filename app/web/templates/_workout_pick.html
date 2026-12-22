@@ -1,0 +1,28 @@
+{% if result.items %}
+<p class="muted">{{ "{:,}".format(result.total) }} found</p>
+<section class="card">
+  <ul class="pick-list">
+  {% for e in result.items %}
+    <li>
+      <form method="post" action="/workouts/{{ workout.id }}/entries">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+        <input type="hidden" name="exercise_id" value="{{ e.id }}">
+        <input type="hidden" name="entry_id" value="{{ new_client_id() }}">
+        <button type="submit" class="small" aria-label="Add {{ e.name }}">Add</button>
+      </form>
+      <span>{{ exercise_icon(e.kind) }}<a href="/exercises/{{ e.id }}">{{ e.name }}</a>{% if e.sanskrit %} <span class="muted">{{ e.sanskrit }}</span>{% endif %}</span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="{{ page_url(page - 1) }}" hx-get="{{ page_url(page - 1) }}" hx-target="#results" hx-push-url="true">← Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ page_url(page + 1) }}" hx-get="{{ page_url(page + 1) }}" hx-target="#results" hx-push-url="true">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% if result.items | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+{% else %}
+<p class="card">Nothing matches. <a href="/exercises/new{% if filters.kind %}?kind={{ filters.kind }}{% endif %}">Add your own</a> to the library, then come back to add it here.</p>
+{% endif %}
