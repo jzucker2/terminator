@@ -324,6 +324,17 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   only to users with a device) are written down the same way in `tests/app_link_cases.json`:
   a new page with a screen in the app adds its `Page`, its link on the page and its cases; a
   change to the format bumps `LINK_VERSION` if it could break the app.
+- **Every change the app could use or has to follow gets an issue on the app**
+  ([terminator-iOS](https://github.com/jzucker2/terminator-iOS/issues)), without being asked: a
+  new or changed endpoint, field, label, link, notification or shared case file, or a rule the
+  app applies too. Open it as soon as the server's pull request exists, and link it from there.
+  Look for an open one to add to first. It names the server's release (in its title) and pull
+  request, and says to wait for that release; what's sent, with an example from the code, what
+  can be `null` or missing, and what an older server answers; what to change in the app; and
+  what's left to do here once the app has it. If the server's change is altered before it
+  merges, update the issue. Say in the pull request when a change needs none (only the web app,
+  the worker, the docs). Only the issue: never change the app's code unless told to. The app's
+  repo is public too, so "Sensitive information" below applies.
 - **Safe to send again (`client_id`)**: the app queues changes offline and retries any whose
   answer was lost (a timeout, a dropped connection), so an endpoint the app uses to add
   something must not add it twice. Uploads with their own natural key use it (Apple Health
