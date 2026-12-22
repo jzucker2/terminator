@@ -773,6 +773,33 @@ that.
   `ScheduledJobRegistry` (as `tests/test_stretch.py` does).
 - Never hit Strava. Monkeypatch `app.services.strava.new_client` with `FakeStrava`.
 
+### Edge cases, bad input and two at once
+
+Before calling a feature done, go through this list for everything it adds, and test each line
+that applies. Much of it is from bugs that got past the tests and `make check` (#133 had seven).
+
+- **Text**: empty, only spaces, only invisible characters; exactly at the length limit and one
+  past it; a NUL (`\u0000`: Postgres refuses it, so unless validation does first it's a 500), in
+  ids such as `client_id` too, not only names. Browsers send a line break as two characters
+  (CRLF): normalize before checking a length.
+- **Numbers, dates and lists**: zero, negative, the limit and one past it; an empty list, one
+  too long, the same thing twice, the same thing in two lists that shouldn't share it; `null`
+  against left out in a `PATCH`.
+- **Lists of results**: none, exactly one page, the last page, a page or `offset` past the end
+  (never "nothing matches" when something does), a filter with an unknown value.
+- **Forms**: open the page, send its form back exactly as a browser would (parsed from the page,
+  not built by hand in the test), and check that nothing changed. After an error, what was typed
+  is still there.
+- **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
+- **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
+  part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
+  requests at once, not only copies of one. Read the answer before the commit that lets the next
+  one in. A delete can arrive between any two steps.
+
+Bad input is always a `4xx` that says what's wrong, never a `500` and never quietly stored as
+something else. When review finds a kind of mistake this list doesn't have, add it here in the
+same pull request, and look for the same mistake elsewhere in the app.
+
 ### Keeping tests fast and reliable
 
 - **Nothing waits for real time.** No `sleep`, no waiting out a lease, a retry interval or a
