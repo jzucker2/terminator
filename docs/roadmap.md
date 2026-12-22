@@ -48,15 +48,14 @@ Server work that features on the app's roadmap wait for.
 
 ### Activities and workouts
 
-Exercises, yoga poses and routines. The library (0.91.0,
-[Exercises and yoga poses](exercises.md)), logging what was done (0.92.0,
-[Workouts](workouts.md)) and its totals (0.93.0) are done; next, in order:
+The library (0.91.0, [Exercises and yoga poses](exercises.md)), logging what was done (0.92.0,
+[Workouts](workouts.md)), its totals (0.93.0) and [routines](routines.md) (0.94.0) are done. Next:
 
-- [ ] **Routines**: preset sequences of exercises and poses (a sun salutation, a push day), from
-  a few defaults and the user's own, picked when logging; perhaps tied to name presets, so a
-  preset in the rotation brings its routine. Steps refer to exercises as log entries do. Open
-  Yoga Poses has a few ready-made sequences (`routines/`, CC BY-SA 4.0 like its poses, by the
-  same ids).
+- [ ] **Link routines to the workout rotation**: tie a routine to a name preset, so a workout in
+  the [rotation](api.md#workout-rotation) brings its routine: start it from the Rotation page
+  and Home, and have it picked already when logging an activity renamed with that preset.
+  Presets are per user and can be renamed or removed, so decide what the link follows.
+- [ ] **Save a workout as a routine**, from the workout's page.
 - [ ] **Pictures of exercises and poses**: users' own first. Uploads need storage (the database
   or a volume, and Google Cloud's equivalent), size limits (the reverse proxies allow 1 MB a
   request), checking and re-encoding (photos carry where they were taken), as for a profile
@@ -179,6 +178,8 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **Routines** (0.94.0, [Routines](routines.md)): exercises and poses in order with the sets
+  to aim for, five built in and the user's own, to log a workout from.
 - [x] **Workout totals and progress** (0.93.0): volume, sets, reps and time from logged workouts
   by week, month or year, per muscle and per exercise, on a page and with `GET /workouts/totals`;
   best sets, an estimated one-rep max and a chart on each exercise's page, and with

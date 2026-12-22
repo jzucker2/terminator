@@ -47,6 +47,7 @@ from app.core.version import get_version
 from app.models import Device, StravaAccount, StravaActivity, User
 from app.models import apple_health as health_model
 from app.models import injury as injury_model
+from app.models import routine as routine_model
 from app.models import workout as workout_model
 from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
@@ -77,6 +78,13 @@ from app.models.injury import (
     Side,
 )
 from app.models.rotation import RotationRules
+from app.models.routine import (
+    RoutineCreate,
+    RoutineEntryIn,
+    RoutinePublic,
+    RoutineSource,
+    RoutineUpdate,
+)
 from app.models.server_setting import SourceSwitch
 from app.models.strava import (
     WORKOUT_TYPES,
@@ -137,6 +145,7 @@ from app.services import (
     push,
     rate_limit,
     rotation,
+    routines,
     server_settings,
     strava,
     users,
@@ -327,6 +336,13 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "exercise_saved": ("ok", "Saved."),
     "exercise_deleted": ("ok", "Deleted."),
     "workout_added": ("ok", "Logged. Now add what you did."),
+    "workout_from_routine": ("ok", "Logged as planned. Now change what went differently."),
+    "routine_added": ("ok", "Added. Now add its exercises and poses."),
+    "routine_copied": ("ok", "This copy is yours: change what you like."),
+    "routine_saved": ("ok", "Routine saved."),
+    "routine_deleted": ("ok", "Routine deleted."),
+    "routine_entry_refused": ("error", "That couldn't be added to this routine."),
+    "routine_entry_gone": ("error", "That exercise isn't in this routine any more."),
     "workout_saved": ("ok", "Workout saved."),
     "workout_deleted": ("ok", "Workout deleted."),
     "workout_entry_refused": ("error", "That couldn't be added to this workout."),
@@ -1957,7 +1973,8 @@ class WorkoutForm(BaseModel):
     name: str = ""
     done_on: str = ""
     note: str = ""
-    activity_id: str = ""  # only when it's added
+    activity_id: str = ""  # only when it's added, as is the next
+    routine_id: str = ""
     client_id: str = ""
 
     def values(self) -> dict[str, Any]:
@@ -2036,7 +2053,12 @@ def _workout_error(exc: ValidationError, units: str = "") -> str:
     if field == "weight_kg":  # its message would be in kg, whatever was typed
         most = charts.load(workout_model.WEIGHT_MAX_KG, units)
         return f"the weight is from 0 to {most} {charts.measurement_unit('mass', units)}."
-    words = {"done_on": "Date: ", "duration_s": "seconds: ", "reps": "reps: "}
+    words = {
+        "done_on": "Date: ",
+        "routine_id": "Routine: ",
+        "duration_s": "seconds: ",
+        "reps": "reps: ",
+    }
     what = words.get(field, f"{field.capitalize()}: " if field else "")
     return what + str(error["msg"]).removeprefix("Value error, ")
 
@@ -2191,6 +2213,7 @@ async def _new_workout_page(
     activity_id: str,
     error: str = "",
     form: WorkoutForm | None = None,
+    routine_id: str = "",
 ) -> Response:
     """The form to log one, for an activity if there's one with this id. On an error the form
     comes back as it was given, whatever became of the activity."""
@@ -2217,6 +2240,8 @@ async def _new_workout_page(
         status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
         activity=activity,
         logged=logged,
+        routines=await routines.choices(session, user.id),
+        routine_id=routine_id,
         day=min(day or today, today),
         today=today,
         error=error,
@@ -2227,9 +2252,14 @@ async def _new_workout_page(
 
 @router.get("/workouts/new")
 async def new_workout(
-    request: Request, session: SessionDep, user: WebUser, activity_id: str = ""
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    activity_id: str = "",
+    routine_id: str = "",
 ) -> Response:
-    return await _new_workout_page(request, session, user, activity_id)
+    """To log one. `routine_id`: a routine to have picked already."""
+    return await _new_workout_page(request, session, user, activity_id, routine_id=routine_id)
 
 
 @router.post("/workouts", dependencies=[CSRFChecked])
@@ -2239,13 +2269,15 @@ async def add_workout(
     try:
         values = form.values() | {
             "activity_id": form.activity_id or None,
+            "routine_id": form.routine_id or None,
             "client_id": form.client_id or None,
         }
         workout, _ = await workouts.create(session, user.id, WorkoutCreate.model_validate(values))
     except (ValidationError, workouts.WorkoutError) as exc:
         error = _workout_error(exc) if isinstance(exc, ValidationError) else str(exc)
         return await _new_workout_page(request, session, user, form.activity_id, error, form)
-    return redirect(f"/workouts/{workout.id}", "workout_added")
+    done = "workout_from_routine" if form.routine_id and workout.entries else "workout_added"
+    return redirect(f"/workouts/{workout.id}", done)
 
 
 async def _workout(session: SessionDep, user: User, workout_id: uuid.UUID) -> WorkoutPublic:
@@ -2318,18 +2350,17 @@ async def delete_workout(session: SessionDep, user: WebUser, workout_id: uuid.UU
     return redirect("/workouts", "workout_deleted")
 
 
-@router.get("/workouts/{workout_id}/add")
-async def pick_exercise(
+async def _pick_page(
     request: Request,
     session: SessionDep,
-    user: WebUser,
-    workout_id: uuid.UUID,
-    q: Annotated[str, Query(max_length=100)] = "",
-    kind: str = "",
-    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+    user: User,
+    base: str,
+    owner_name: str,
+    q: str,
+    kind: str,
+    page: int,
 ) -> Response:
-    """Find an exercise or a pose to add to a workout."""
-    workout = await _workout(session, user, workout_id)
+    """Find an exercise or a pose to add to the workout or routine at `base`."""
     filters = exercises.ExerciseFilters(q=q.strip(), kind=_picked(ExerciseKind, kind))
     size = FOUND_PER_PAGE
     result = await exercises.find(
@@ -2341,14 +2372,31 @@ async def pick_exercise(
         request,
         "_workout_pick.html" if _is_htmx(request) else "workout_add.html",
         user,
-        workout=workout,
+        base=base,
+        owner_name=owner_name,
         result=result,
         filters=filters,
         page=min(page, pages),
         pages=pages,
-        page_url=lambda n: f"/workouts/{workout_id}/add?" + urlencode({**query, "page": n}),
+        page_url=lambda n: f"{base}/add?" + urlencode({**query, "page": n}),
         exercise_words=labels.exercise_labels(),
     )
+
+
+@router.get("/workouts/{workout_id}/add")
+async def pick_exercise(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    workout_id: uuid.UUID,
+    q: Annotated[str, Query(max_length=100)] = "",
+    kind: str = "",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> Response:
+    """Find an exercise or a pose to add to a workout."""
+    name = (await _workout(session, user, workout_id)).name or "Workout"
+    base = f"/workouts/{workout_id}"
+    return await _pick_page(request, session, user, base, name, q, kind, page)
 
 
 @router.post("/workouts/{workout_id}/entries", dependencies=[CSRFChecked])
@@ -2415,6 +2463,239 @@ async def move_or_remove_entry(
         return redirect(f"/workouts/{workout_id}", "workout_entry_gone")
     anchor = f"entry-{entry_id}" if change == "up" else None
     return redirect(f"/workouts/{workout_id}", _anchor=anchor)
+
+
+# --- Routines -----------------------------------------------------------------------
+
+
+ROUTINE_LIMITS = WORKOUT_LIMITS | {"sets_max": routine_model.SETS_MAX}
+
+
+class RoutineForm(BaseModel):
+    name: str = ""
+    note: str = ""
+    client_id: str = ""  # only when it's added
+
+    def values(self) -> dict[str, Any]:
+        """What it says, as the API takes it. Browsers send CRLF, which would count twice."""
+        return {"name": self.name, "note": self.note.replace("\r\n", "\n")}
+
+
+def _routine_error(exc: ValidationError | routines.RoutineError) -> str:
+    return _workout_error(exc) if isinstance(exc, ValidationError) else str(exc)
+
+
+@router.get("/routines")
+async def routines_page(request: Request, session: SessionDep, user: WebUser) -> Response:
+    found = await routines.find(session, user.id)
+    return render(
+        request,
+        "routines.html",
+        user,
+        own=[r for r in found if r.source is RoutineSource.own],
+        library=[r for r in found if r.source is RoutineSource.library],
+    )
+
+
+@router.get("/routines/new")
+async def new_routine(request: Request, user: WebUser) -> Response:
+    return render(request, "routine_new.html", user, error="", form=None, **ROUTINE_LIMITS)
+
+
+@router.post("/routines", dependencies=[CSRFChecked])
+async def add_routine(
+    request: Request, session: SessionDep, user: WebUser, form: Annotated[RoutineForm, Form()]
+) -> Response:
+    try:
+        values = form.values() | {"client_id": form.client_id or None}
+        routine, _ = await routines.create(session, user.id, RoutineCreate.model_validate(values))
+    except (ValidationError, routines.RoutineError) as exc:
+        return render(
+            request,
+            "routine_new.html",
+            user,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error=_routine_error(exc),
+            form=form,
+            **ROUTINE_LIMITS,
+        )
+    return redirect(f"/routines/{routine.id}", "routine_added")
+
+
+async def _routine(session: SessionDep, user: User, routine_id: uuid.UUID) -> RoutinePublic:
+    routine = await routines.get(session, user.id, routine_id)
+    if routine is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found")
+    return routine
+
+
+async def _own_routine(session: SessionDep, user: User, routine_id: uuid.UUID) -> RoutinePublic:
+    """One that can be changed: the pages offer it only for these."""
+    routine = await _routine(session, user, routine_id)
+    if routine.source is RoutineSource.library:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, routines.BUILT_IN)
+    return routine
+
+
+async def _routine_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    routine: RoutinePublic,
+    error: str = "",
+    form: RoutineForm | None = None,
+    entry_error: tuple[uuid.UUID, str, EntryForm] | None = None,
+) -> Response:
+    """As `_workout_page`, for a routine."""
+    return render(
+        request,
+        "routine.html",
+        user,
+        status_code=(status.HTTP_400_BAD_REQUEST if error or entry_error else status.HTTP_200_OK),
+        routine=routine,
+        error=error,
+        form=form,
+        entry_error=entry_error,
+        **ROUTINE_LIMITS,
+    )
+
+
+@router.get("/routines/{routine_id}")
+async def routine_page(
+    request: Request, session: SessionDep, user: WebUser, routine_id: uuid.UUID
+) -> Response:
+    return await _routine_page(request, session, user, await _routine(session, user, routine_id))
+
+
+@router.post("/routines/{routine_id}", dependencies=[CSRFChecked])
+async def save_routine(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    form: Annotated[RoutineForm, Form()],
+) -> Response:
+    """Its name and note."""
+    routine = await _own_routine(session, user, routine_id)
+    try:
+        saved = await routines.update(
+            session, user.id, routine_id, RoutineUpdate.model_validate(form.values())
+        )
+    except (ValidationError, routines.RoutineError) as exc:
+        return await _routine_page(request, session, user, routine, _routine_error(exc), form)
+    if saved is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found")
+    return redirect(f"/routines/{routine_id}", "routine_saved")
+
+
+@router.post("/routines/{routine_id}/copy", dependencies=[CSRFChecked])
+async def copy_routine(
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    client_id: Annotated[str, Form(min_length=1, max_length=workout_model.CLIENT_ID_MAX)],
+) -> Response:
+    """The user's own copy of a built-in one, to change."""
+    routine = await _routine(session, user, routine_id)
+    try:
+        new = RoutineCreate.model_validate(routine.model_dump() | {"client_id": client_id})
+        copy, _ = await routines.create(session, user.id, new)
+    except routines.RoutineError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    return redirect(f"/routines/{copy.id}", "routine_copied")
+
+
+@router.post("/routines/{routine_id}/delete", dependencies=[CSRFChecked])
+async def delete_routine(session: SessionDep, user: WebUser, routine_id: uuid.UUID) -> Response:
+    await _own_routine(session, user, routine_id)
+    if not await routines.remove(session, user.id, routine_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found")
+    return redirect("/routines", "routine_deleted")
+
+
+@router.get("/routines/{routine_id}/add")
+async def pick_routine_exercise(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    q: Annotated[str, Query(max_length=100)] = "",
+    kind: str = "",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> Response:
+    """Find an exercise or a pose to add to a routine."""
+    name = (await _own_routine(session, user, routine_id)).name
+    base = f"/routines/{routine_id}"
+    return await _pick_page(request, session, user, base, name, q, kind, page)
+
+
+@router.post("/routines/{routine_id}/entries", dependencies=[CSRFChecked])
+async def add_routine_entry(
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    exercise_id: Annotated[uuid.UUID, Form()],
+    entry_id: Annotated[uuid.UUID, Form()],
+) -> Response:
+    """Add an exercise at the end. `entry_id`, new for each page, makes a second click add
+    nothing."""
+    page = f"/routines/{routine_id}"
+    try:
+        new = RoutineEntryIn(exercise_id=exercise_id)
+        added = await routines.add_entry(session, user.id, routine_id, new, entry_id)
+    except routines.RoutineError:
+        return redirect(page, "routine_entry_refused")
+    if not added:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found")
+    return redirect(page, _anchor=f"entry-{entry_id}")
+
+
+@router.post("/routines/{routine_id}/entries/{entry_id}", dependencies=[CSRFChecked])
+async def save_routine_entry(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    form: Annotated[EntryForm, Form()],
+) -> Response:
+    """Its sets and note, as the form has them."""
+    page = f"/routines/{routine_id}"
+    routine = await _own_routine(session, user, routine_id)
+    entry = next((e for e in routine.entries if e.id == entry_id), None)
+    if entry is None:
+        return redirect(page, "routine_entry_gone")
+    try:
+        given = form.entry(entry, form.typed_in(user.units))
+        if len(given.sets) > routine_model.SETS_MAX:
+            raise workouts.WorkoutError(f"At most {routine_model.SETS_MAX} sets.")
+    except workouts.WorkoutError as error:
+        return await _routine_page(
+            request, session, user, routine, entry_error=(entry_id, str(error), form)
+        )
+    if not await routines.change_entry(
+        session, user.id, routine_id, entry_id, sets=given.sets, note=given.note
+    ):
+        return redirect(page, "routine_entry_gone")
+    return redirect(page, "routine_saved", _anchor=f"entry-{entry_id}")
+
+
+@router.post("/routines/{routine_id}/entries/{entry_id}/{change}", dependencies=[CSRFChecked])
+async def move_or_remove_routine_entry(
+    session: SessionDep,
+    user: WebUser,
+    routine_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    change: Literal["up", "delete"],
+) -> Response:
+    await _own_routine(session, user, routine_id)
+    done = await routines.change_entry(
+        session, user.id, routine_id, entry_id, up=change == "up", drop=change == "delete"
+    )
+    if not done:
+        return redirect(f"/routines/{routine_id}", "routine_entry_gone")
+    anchor = f"entry-{entry_id}" if change == "up" else None
+    return redirect(f"/routines/{routine_id}", _anchor=anchor)
 
 
 # --- Injuries -----------------------------------------------------------------------

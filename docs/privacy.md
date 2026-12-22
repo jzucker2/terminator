@@ -13,7 +13,7 @@ The page is written from what the app does, and shows only what applies to the s
   the server has them configured), injuries and their check-ins (health information: only for
   the user, never sent anywhere, webhooks included), body measurements and daily totals (steps, ...) from Apple Health or
   added by hand, with the goal picked for each kind of measurement (health information too, kept
-  the same way), exercises and yoga poses the user added or changed, workouts
+  the same way), exercises and yoga poses the user added or changed, their routines, workouts
   they logged (kept when the activity one was for is deleted, or Strava unlinked), phone app devices, bug reports
   sent from the phone app, and crash reports the app sends by itself when the user turned on
   "Send crash reports" (iOS's report of a crash or hang: versions, the phone's model, where in

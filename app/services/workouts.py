@@ -24,6 +24,7 @@ from app.core import time as server_time
 from app.models import StravaActivity, User
 from app.models.base import utcnow
 from app.models.exercise import ExerciseKind
+from app.models.routine import RoutinePublic
 from app.models.workout import (
     ENTRIES_MAX,
     Workout,
@@ -36,7 +37,7 @@ from app.models.workout import (
     WorkoutSet,
     WorkoutUpdate,
 )
-from app.services import exercises, locks, names
+from app.services import exercises, locks, names, routines
 
 MAX_PER_USER = 10_000
 
@@ -249,9 +250,10 @@ async def _entries(
     workout_id: uuid.UUID,
     given: list[WorkoutEntryIn],
     before: list[WorkoutEntry] | None = None,
+    planned: RoutinePublic | None = None,
 ) -> list[WorkoutEntry]:
     """The rows for these entries. One whose exercise is deleted can stay if the workout had it
-    (`before`). Raises WorkoutError."""
+    (`before`), or if it's from a routine (`planned`). Raises WorkoutError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for entry in given})
     rows = [
         WorkoutEntry(
@@ -268,6 +270,7 @@ async def _entries(
     before = before or []
     logged_as = _logged_as(rows, before)
     last = {old.exercise_id: old for old in before}
+    in_plan = {entry.exercise_id: entry for entry in planned.entries} if planned else {}
     for place, row in enumerate(rows):
         if old := logged_as.get(place):  # its name then, also if it's been renamed since
             row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
@@ -275,6 +278,8 @@ async def _entries(
             row.exercise_name, row.exercise_kind = item.name, item.kind.value
         elif old := last.get(row.exercise_id):  # one more of a deleted one
             row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
+        elif plan := in_plan.get(row.exercise_id):
+            row.exercise_name, row.exercise_kind = plan.name, plan.kind.value
         else:
             raise WorkoutError(f"There's no exercise with the id {row.exercise_id}.")
     return rows
@@ -330,15 +335,21 @@ async def create(
     if new.activity_id is not None:
         activity = await _attach(session, user_id, new.activity_id, None)
         day = day or await activity_day(session, user_id, activity)
+    routine, given = None, new.entries
+    if new.routine_id is not None:
+        routine = await routines.get(session, user_id, new.routine_id)
+        if routine is None:
+            raise WorkoutError("That isn't one of your routines.")
+        given = [WorkoutEntryIn.model_validate(e.model_dump()) for e in routine.entries]
     row = Workout(
         user_id=user_id,
         activity_id=new.activity_id,
         done_on=await _check_day(session, user_id, day or await _today(session, user_id)),
-        name=names.tidy(new.name or "") or None,
+        name=names.tidy(new.name or "") or (routine.name if routine else None),
         note=names.tidy_text(new.note or ""),
         client_id=new.client_id,
     )
-    entries = await _entries(session, user_id, row.id, new.entries)
+    entries = await _entries(session, user_id, row.id, given, planned=routine)
     session.add(row)
     await session.flush()  # the workout before its entries: they refer to it
     session.add_all(entries)

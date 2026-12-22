@@ -17,6 +17,7 @@ from app.api.routes import (
     jobs,
     labels,
     rotation,
+    routines,
     strava,
     strava_webhook,
     users,
@@ -41,6 +42,7 @@ def build_api_router() -> APIRouter:
     router.include_router(injuries.router)
     router.include_router(exercises.router)
     router.include_router(workouts.router)
+    router.include_router(routines.router)
     router.include_router(apple_health.router)
     router.include_router(bug_reports.router)
     router.include_router(strava.router)

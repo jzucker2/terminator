@@ -4,7 +4,7 @@
   <ul class="pick-list">
   {% for e in result.items %}
     <li>
-      <form method="post" action="/workouts/{{ workout.id }}/entries">
+      <form method="post" action="{{ base }}/entries">
         <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
         <input type="hidden" name="exercise_id" value="{{ e.id }}">
         <input type="hidden" name="entry_id" value="{{ new_client_id() }}">

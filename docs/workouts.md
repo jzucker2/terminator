@@ -9,6 +9,7 @@ say). The **Workouts** page (in the menu behind your initials) lists yours; the 
 
 1. **Log a workout** on the Workouts page, or **Log exercises and sets** on an activity's page,
    which gives it the activity's day. Name it if you like ("Push day") and add a note.
+   Pick a [routine](routines.md) to have its exercises and sets filled in.
 2. **Add an exercise**: search the [library](exercises.md), your own included, and add each
    exercise or pose you did. The same one can be there more than once.
 3. Give each its **sets**: reps, seconds or both, and the weight, in kg or lb as you chose in
@@ -63,7 +64,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
 | Endpoint | What it does |
 | --- | --- |
 | `GET /workouts` | Yours, latest day first, each with its entries: `first` and `last` (days), `activity_id`, `exercise_id`, `limit` (up to 100) and `offset`; `total` counts every match |
-| `POST /workouts` | Log one: `name`, `done_on`, `note`, `activity_id`, `entries`, `client_id` ([below](#sending-one-again-safely)), all optional |
+| `POST /workouts` | Log one: `name`, `done_on`, `note`, `activity_id`, `entries` or a `routine_id` to copy them from ([Routines](routines.md)), `client_id` ([below](#sending-one-again-safely)), all optional |
 | `GET /workouts/{id}` | One |
 | `PATCH /workouts/{id}` | Change the fields given. `entries` replaces all of them, so send the whole list; `activity_id: null` detaches it |
 | `DELETE /workouts/{id}` | Delete one; its activity stays |

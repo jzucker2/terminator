@@ -8,6 +8,7 @@ from app.models.device import Device
 from app.models.exercise import Exercise
 from app.models.injury import Injury, InjuryCheckIn
 from app.models.invite import Invite
+from app.models.routine import Routine
 from app.models.server_setting import ServerSetting
 from app.models.strava import StravaAccount, StravaActivity, StravaBestEffort, StravaGear
 from app.models.user import User
@@ -27,6 +28,7 @@ __all__ = [
     "Injury",
     "InjuryCheckIn",
     "Invite",
+    "Routine",
     "ServerSetting",
     "StravaAccount",
     "StravaActivity",

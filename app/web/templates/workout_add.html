@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Add an exercise{% endblock %}
 {% block content %}
-<p><a href="/workouts/{{ workout.id }}">← {{ workout.name or "Workout" }}</a></p>
+<p><a href="{{ base }}">← {{ owner_name }}</a></p>
 <h1>Add an exercise or a pose</h1>
-<form class="filters" method="get" action="/workouts/{{ workout.id }}/add"
-      hx-get="/workouts/{{ workout.id }}/add" hx-target="#results" hx-push-url="true" hx-trigger="change, submit, input delay:300ms from:#exercise-search">
+<form class="filters" method="get" action="{{ base }}/add"
+      hx-get="{{ base }}/add" hx-target="#results" hx-push-url="true" hx-trigger="change, submit, input delay:300ms from:#exercise-search">
   <label>Search <input type="search" id="exercise-search" name="q" value="{{ filters.q }}" maxlength="100" placeholder="squat, savasana" autofocus></label>
   <label>Kind
     <select name="kind">

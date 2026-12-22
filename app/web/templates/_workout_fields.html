@@ -7,9 +7,20 @@
   <input type="hidden" name="client_id" value="{{ (form.client_id if form else '') or new_client_id() }}">
   {% if activity %}<input type="hidden" name="activity_id" value="{{ activity.id }}">{% endif %}
   {% endif %}
+  {% if not editing %}
+  {%- set picked = form.routine_id if form else routine_id %}
+  <label>Start from a routine
+    <select name="routine_id">
+      <option value="">None: add exercises yourself</option>
+      {% for label, those in (("Yours", routines.own), ("Built in", routines.library)) if those %}
+      <optgroup label="{{ label }}">{% for id, name in those %}<option value="{{ id }}"{% if picked == id | string %} selected{% endif %}>{{ name }}</option>{% endfor %}</optgroup>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <div class="row">
     <label>Date <input type="date" name="done_on" value="{{ form.done_on if form else (workout.done_on if editing else day) }}" max="{{ today }}" required></label>
-    <label>Name <input type="text" name="name" value="{{ (form.name if form else (workout.name if editing else '')) or '' }}" maxlength="{{ workout_name_max }}" placeholder="optional: Push day"></label>
+    <label>Name <input type="text" name="name" value="{{ (form.name if form else (workout.name if editing else '')) or '' }}" maxlength="{{ workout_name_max }}" placeholder="optional"></label>
   </div>
   <label>Note <textarea name="note" rows="2" maxlength="{{ note_max }}" placeholder="optional">{{ (form.note if form else (workout.note if editing else "")) or "" }}</textarea></label>
   <button type="submit">{{ "Save" if editing else "Log it" }}</button>

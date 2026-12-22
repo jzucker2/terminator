@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ routine.name }}{% endblock %}
+{% block content %}
+{%- set fixed = routine.source == "library" %}
+<p><a href="/routines">← Routines</a></p>
+<div class="title-row">
+  <h1>{{ routine.name }}</h1>
+  <div class="row-actions">
+    {% if not fixed %}<a class="button small secondary" href="/routines/{{ routine.id }}/add">Add an exercise</a>{% endif %}
+    <a class="button small" href="/workouts/new?routine_id={{ routine.id }}">Start a workout</a>
+  </div>
+</div>
+{% if routine.note %}<p class="description">{{ routine.note }}</p>{% endif %}
+{% if fixed %}
+<form method="post" action="/routines/{{ routine.id }}/copy" class="card">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  <input type="hidden" name="client_id" value="{{ new_client_id() }}">
+  <p>This one is built in. Make your own copy to change its exercises, sets or weights.</p>
+  <button type="submit" class="secondary-btn">Make my own copy</button>
+</form>
+{% endif %}
+
+{% set entries, base, what = routine.entries, "/routines/%s" | format(routine.id), "routine" %}
+{% include "_entries.html" %}
+{% if entries | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+
+{% if not fixed %}
+<details class="filter-box" id="edit"{% if error %} open{% endif %}>
+<summary>Name and note</summary>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% include "_routine_fields.html" %}
+  <form method="post" action="/routines/{{ routine.id }}/delete" class="delete-injury-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <button type="submit" class="danger" data-confirm="Delete this routine?" data-confirm-detail="It's deleted for good. Workouts you logged from it stay." data-confirm-button="Delete">Delete routine</button>
+  </form>
+</section>
+</details>
+{% endif %}
+{% endblock %}
