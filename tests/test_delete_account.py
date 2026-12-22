@@ -17,6 +17,7 @@ from app.models import (
     BugReport,
     Deletion,
     Device,
+    Exercise,
     Injury,
     InjuryCheckIn,
     StravaAccount,
@@ -56,6 +57,7 @@ def _counts() -> dict[str, int]:
         "devices": Device,
         "webhooks": Webhook,
         "api_keys": ApiKey,
+        "exercises": Exercise,
         "injuries": Injury,
         "injury_check_ins": InjuryCheckIn,
         "measurements": AppleHealthMeasurement,
@@ -77,6 +79,7 @@ EMPTY = dict.fromkeys(
         "devices",
         "webhooks",
         "api_keys",
+        "exercises",
         "injuries",
         "injury_check_ins",
         "measurements",
@@ -108,6 +111,7 @@ async def _user_with_everything(client) -> None:
         s.add(Webhook(user_id=user.id, url="https://hooks.example.com/x", secret_enc="x"))
         key, _ = new_api_key(user, "prometheus", [ApiKeyScope.metrics])
         s.add(key)
+        s.add(Exercise(user_id=user.id, kind="exercise", name="Sled push"))
         injury = Injury(user_id=user.id, name="Sprained ankle", started_on=date(2026, 12, 1))
         s.add(injury)
         s.flush()
@@ -141,6 +145,7 @@ async def _user_with_everything(client) -> None:
         "devices": 1,
         "webhooks": 1,
         "api_keys": 1,
+        "exercises": 1,
         "injuries": 1,
         "injury_check_ins": 1,
         "measurements": 1,

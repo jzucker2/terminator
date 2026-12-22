@@ -1,0 +1,355 @@
+"""Exercises and yoga poses: the built-in library, users' own and their versions of the
+library's, through the API and the pages, and that they stay their owner's."""
+
+import asyncio
+import re
+import uuid
+
+import pytest
+from sqlmodel import select
+
+from app.core.db import sync_session
+from app.models import Exercise
+from app.models.exercise import (
+    CATEGORIES,
+    ExerciseCategory,
+    ExerciseCreate,
+    ExerciseKind,
+    ExerciseSource,
+)
+from app.services import exercises
+from app.services.exercise_library import DATA, item_id, library
+from app.web.session import CSRF_FIELD
+from tests.test_web import csrf, other_client, signup
+
+API = "/api/v1/exercises"
+CURL = item_id(ExerciseKind.exercise, "Barbell_Curl")
+DOG = next(i.id for i in library().values() if i.name == "Downward-Facing Dog Pose")
+
+
+def _stored() -> int:
+    with sync_session() as s:
+        return len(s.exec(select(Exercise)).all())
+
+
+async def _find(client, headers, **params) -> list[str]:
+    r = await client.get(API, headers=headers, params=params)
+    assert r.status_code == 200, r.text
+    return [item["name"] for item in r.json()["items"]]
+
+
+# --- The library --------------------------------------------------------------------------
+
+
+@pytest.mark.no_database
+def test_the_library_is_whole_and_could_be_saved_as_it_is():
+    items = list(library().values())
+    assert sum(i.kind == ExerciseKind.exercise for i in items) == 897
+    assert sum(i.kind == ExerciseKind.pose for i in items) == 290
+    for item in items:
+        assert item.source == ExerciseSource.library
+        assert item.category in CATEGORIES[item.kind]
+        # Within the limits, and nothing is lost by cleaning it: changing one field of any of
+        # them never fails over, or alters, the others.
+        content = item.model_dump(include=set(exercises.CONTENT))
+        ExerciseCreate.model_validate(content | {"kind": item.kind})
+        assert exercises._clean(item.kind, content)["name"] == item.name
+
+
+@pytest.mark.no_database
+def test_ids_never_change():
+    """Users' versions are stored under them, and what refers to an exercise will be too."""
+    assert str(CURL) == "683b06f2-1662-5b1e-887b-68298986271f"
+    assert str(DOG) == "60deadef-3117-5ed3-9bc6-cb6c0686de05"
+
+
+@pytest.mark.no_database
+def test_licences():
+    """The poses carry the credit CC BY-SA asks for, and its text is beside them; of the
+    exercises, only facts are here (their instructions and pictures aren't free to use)."""
+    for item in library().values():
+        if item.kind == ExerciseKind.pose:
+            assert item.attribution and "CC BY-SA 4.0" in item.attribution
+        else:
+            assert (item.description, item.cues, item.attribution) == (None, [], None)
+    assert "Attribution-ShareAlike 4.0" in (DATA / "LICENSE-poses").read_text()
+
+
+@pytest.mark.no_database
+def test_every_category_belongs_to_one_kind():
+    every = [c for categories in CATEGORIES.values() for c in categories]
+    assert sorted(every) == sorted(ExerciseCategory)
+
+
+# --- Finding ------------------------------------------------------------------------------
+
+
+async def test_it_needs_a_login(client):
+    assert (await client.get(API)).status_code == 401
+
+
+async def test_searching(client, auth_headers):
+    assert (await _find(client, auth_headers, q="barbell curl"))[0] == "Barbell Curl"
+    # Hyphens, accents, case, and words run together or apart don't matter.
+    assert "Downward-Facing Dog Pose" in await _find(client, auth_headers, q="DOWNWARD facing")
+    assert "Pushups" in await _find(client, auth_headers, q="pushup")
+    assert "Downward-Facing Dog Pose" in await _find(client, auth_headers, q="ádho mukha shvan")
+    assert await _find(client, auth_headers, q="no such thing") == []
+    assert await _find(client, auth_headers, q="--") == []
+
+
+async def test_filters_and_pages(client, auth_headers):
+    async def total(**params) -> int:
+        return (await client.get(API, headers=auth_headers, params=params)).json()["total"]
+
+    assert await total() == 897 + 290
+    assert await total(kind="pose") == 290
+    r = await client.get(
+        API,
+        headers=auth_headers,
+        params={"muscle": "biceps", "equipment": "barbell", "level": "beginner", "limit": 500},
+    )
+    assert r.json()["items"]
+    for item in r.json()["items"]:
+        assert "biceps" in item["muscles"] + item["secondary_muscles"]
+        assert (item["equipment"], item["level"]) == ("barbell", "beginner")
+    first = await _find(client, auth_headers, limit=5)
+    assert (
+        await _find(client, auth_headers, limit=3, offset=2)
+        == (await _find(client, auth_headers, limit=5))[2:]
+    )
+    assert first == sorted(first, key=exercises._plain)
+    for bad in ({"muscle": "wings"}, {"limit": 501}, {"kind": "dance"}):
+        assert (await client.get(API, headers=auth_headers, params=bad)).status_code == 422
+
+
+# --- Their own ----------------------------------------------------------------------------
+
+
+async def test_add_change_and_delete_one(client, auth_headers):
+    body = {
+        "name": "  Sled   push ",
+        "category": "strongman",
+        "muscles": ["quadriceps", "glutes", "quadriceps"],
+        "secondary_muscles": ["glutes", "calves"],
+        "cues": [" stay low ", "", "short steps"],
+        "description": "Lean in.\r\nDrive.\x00",
+    }
+    r = await client.post(API, headers=auth_headers, json=body)
+    assert r.status_code == 201, r.text
+    item = r.json()
+    assert (item["name"], item["kind"], item["source"]) == ("Sled push", "exercise", "own")
+    assert item["muscles"] == ["quadriceps", "glutes"]
+    assert item["secondary_muscles"] == ["calves"]
+    assert item["cues"] == ["stay low", "short steps"]
+    assert item["description"] == "Lean in.\nDrive."
+    assert item["attribution"] is None
+    assert await _find(client, auth_headers, source="own") == ["Sled push"]
+
+    url = f"{API}/{item['id']}"
+    r = await client.patch(url, headers=auth_headers, json={"cues": None, "level": "expert"})
+    assert (r.json()["cues"], r.json()["level"], r.json()["name"]) == ([], "expert", "Sled push")
+    # A helper that becomes a main muscle isn't listed twice.
+    r = await client.patch(url, headers=auth_headers, json={"muscles": ["calves"]})
+    assert (r.json()["muscles"], r.json()["secondary_muscles"]) == (["calves"], [])
+    assert (await client.get(url, headers=auth_headers)).json() == r.json()
+
+    assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    for again in (client.get, client.delete):
+        assert (await again(url, headers=auth_headers)).status_code == 404
+    r = await client.patch(url, headers=auth_headers, json={"name": "x"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": " \u200b "},
+        {"name": None},
+        {"category": "inversion"},  # a pose's
+        {"muscles": ["wings"]},
+        {"hold_s": 0},
+        {"cues": ["x" * 201]},
+        {"cues": ["x"] * 21},
+    ],
+)
+async def test_what_cant_be_saved(client, auth_headers, bad):
+    r = await client.post(API, headers=auth_headers, json={"name": "Mine", **bad})
+    assert r.status_code == 422, r.text
+    r = await client.patch(f"{API}/{CURL}", headers=auth_headers, json=bad)
+    assert r.status_code == 422, r.text
+    assert _stored() == 0
+
+
+async def test_one_sent_again_is_added_once(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(exercises, "MAX_PER_USER", 1)
+    body = {"name": "Sled push", "client_id": "one"}
+    results = await asyncio.gather(
+        *(client.post(API, headers=auth_headers, json=body) for _ in range(5))
+    )
+    assert sorted(r.status_code for r in results) == [200, 200, 200, 200, 201]
+    assert len({r.json()["id"] for r in results}) == 1
+    # A retry gets its answer whatever else it says, at the limit too; anything new doesn't.
+    again = await client.post(API, headers=auth_headers, json={**body, "name": " "})
+    assert again.status_code == 200 and again.json() == results[0].json()
+    assert again.json()["client_id"] == "one"
+    r = await client.post(API, headers=auth_headers, json={"name": "Other", "client_id": "two"})
+    assert r.status_code == 422 and "already have 1" in r.json()["detail"]
+    r = await client.patch(f"{API}/{CURL}", headers=auth_headers, json={"name": "Curl"})
+    assert r.status_code == 422
+    assert _stored() == 1
+
+
+# --- Their version of a library item ------------------------------------------------------
+
+
+async def test_changing_a_library_item_keeps_its_id_and_can_be_undone(client, auth_headers):
+    url = f"{API}/{DOG}"
+    before = (await client.get(url, headers=auth_headers)).json()
+    r = await client.patch(url, headers=auth_headers, json={"name": "Down dog", "hold_s": 60})
+    assert r.status_code == 200, r.text
+    changed = r.json()
+    assert changed == {**before, "name": "Down dog", "hold_s": 60, "source": "customized"}
+    assert changed["attribution"]  # still made from the library's
+    assert (await client.get(url, headers=auth_headers)).json() == changed
+    # In the library's place, not beside it.
+    assert await _find(client, auth_headers, source="customized") == ["Down dog"]
+    assert "Downward-Facing Dog Pose" not in await _find(client, auth_headers, q="shvanasana")
+    # Changed again: the same one.
+    r = await client.patch(url, headers=auth_headers, json={"level": "beginner"})
+    assert (r.json()["name"], r.json()["level"]) == ("Down dog", "beginner")
+    assert _stored() == 1
+
+    for _ in range(2):  # undone; again, nothing to undo (a retry)
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        assert (await client.get(url, headers=auth_headers)).json() == before
+
+
+async def test_saving_a_library_item_as_it_came_stores_nothing(client, auth_headers):
+    url = f"{API}/{CURL}"
+    r = await client.patch(url, headers=auth_headers, json={"name": "Barbell Curl"})
+    assert (r.status_code, r.json()["source"]) == (200, "library")
+    assert _stored() == 0
+
+
+async def test_two_changes_at_once_both_count(client, auth_headers):
+    url = f"{API}/{CURL}"
+    results = await asyncio.gather(
+        client.patch(url, headers=auth_headers, json={"description": "Slowly."}),
+        client.patch(url, headers=auth_headers, json={"hold_s": 5}),
+    )
+    assert [r.status_code for r in results] == [200, 200]
+    item = (await client.get(url, headers=auth_headers)).json()
+    assert (item["description"], item["hold_s"]) == ("Slowly.", 5)
+    assert _stored() == 1
+
+
+async def test_they_are_each_users_own(client, app):
+    await signup(client)
+    token = csrf(client)
+    r = await client.post("/exercises", data={"name": "Mine", CSRF_FIELD: token})
+    mine = r.headers["location"].split("?")[0]
+    await client.post(f"/exercises/{CURL}", data={"name": "My curl", CSRF_FIELD: token})
+    async with await other_client(app) as other:
+        await signup(other, "other@example.com")
+        assert (await other.get(mine)).status_code == 404
+        theirs = csrf(other)
+        for path in (mine, f"{mine}/delete"):
+            r = await other.post(path, data={"name": "x", CSRF_FIELD: theirs})
+            assert r.status_code == 404
+        assert "My curl" not in (await other.get(f"/exercises/{CURL}")).text
+        await other.post(f"/exercises/{CURL}/delete", data={CSRF_FIELD: theirs})
+    assert _stored() == 2
+
+
+# --- The pages ----------------------------------------------------------------------------
+
+
+async def test_the_list_page_searches_and_filters(client):
+    await signup(client)
+    page = (await client.get("/exercises")).text
+    assert "1,187 found" in page and "Page 1 of 24" in page
+    page = (await client.get("/exercises", params={"q": "savasana", "kind": "pose"})).text
+    assert "Open Yoga Poses</a>" in page  # the credit
+    assert 'value="savasana"' in page
+    # An empty or unknown choice is no filter.
+    assert "1,187 found" in (await client.get("/exercises?muscle=&level=nope")).text
+    r = await client.get("/exercises?q=curl", headers={"HX-Request": "true"})
+    assert "<html" not in r.text and "Barbell Curl" in r.text and "Open Yoga" not in r.text
+    assert "Nothing matches" in (await client.get("/exercises?q=zzzz")).text
+
+
+async def test_adding_changing_and_deleting_on_the_pages(client):
+    await signup(client)
+    token = csrf(client)
+    page = (await client.get("/exercises/new?kind=pose")).text
+    client_id = re.search(r'name="client_id" value="([^"]+)"', page)
+    assert client_id and "Sanskrit name" in page and "Equipment" not in page
+    form = {
+        CSRF_FIELD: token,
+        "kind": "pose",
+        "client_id": client_id[1],
+        "name": "Sleepy <pigeon>",
+        "category": "floor",
+        "muscles": ["glutes", "hip_flexors"],
+        "cues": "breathe\r\n\r\nmelt",
+        "hold_s": "90",
+    }
+    r = await client.post("/exercises", data=form)
+    assert r.status_code == 303, r.text
+    again = await client.post("/exercises", data=form)  # a double click
+    assert again.headers["location"] == r.headers["location"] and _stored() == 1
+    url = r.headers["location"].split("?")[0]
+    page = (await client.get(url)).text
+    assert "Sleepy &lt;pigeon&gt;" in page and "<li>melt</li>" in page and "90 seconds" in page
+    assert "Glutes, Hip flexors" in page and "Open Yoga Poses" not in page
+
+    # An error keeps what was typed.
+    r = await client.post(url, data={**form, "name": "Kept", "hold_s": "soon"})
+    assert r.status_code == 400 and 'value="Kept"' in r.text and "Usually held:" in r.text
+    r = await client.post(url, data={CSRF_FIELD: token, "name": "Pigeon"})
+    assert r.status_code == 303
+    assert "<li>melt</li>" not in (await client.get(url)).text  # cleared, as the form was
+    r = await client.post(f"{url}/delete", data={CSRF_FIELD: token})
+    assert r.headers["location"].startswith("/exercises?")
+    assert (await client.get(url)).status_code == 404
+
+
+async def test_the_form_saves_a_library_item_whole_and_undoes_it(client):
+    """Sending the form as it's filled in changes nothing (so everything it shows is right),
+    and what it doesn't show is kept."""
+    await signup(client)
+    token = csrf(client)
+    dog = library()[DOG]
+    form = {
+        CSRF_FIELD: token,
+        "name": dog.name,
+        "sanskrit": dog.sanskrit,
+        "alt_names": "\r\n".join(dog.alt_names),
+        "category": dog.category,
+        "level": dog.level or "",
+        "muscles": dog.muscles,
+        "secondary_muscles": dog.secondary_muscles,
+        "description": dog.description,
+        "cues": "\r\n".join(dog.cues),
+        "modifications": "\r\n".join(dog.modifications),
+        "avoid_if": "\r\n".join(dog.avoid_if),
+        "breath": dog.breath or "",
+        "gaze": dog.gaze or "",
+        "hold_s": str(dog.hold_s),
+    }
+    assert (await client.post(f"/exercises/{DOG}", data=form)).status_code == 303
+    assert _stored() == 0
+    await client.post(f"/exercises/{DOG}", data={**form, "name": "Down dog"})
+    page = (await client.get(f"/exercises/{DOG}")).text
+    assert "Down dog" in page and "Undo my changes" in page and "Open Yoga Poses" in page
+    r = await client.post(f"/exercises/{DOG}/delete", data={CSRF_FIELD: token})
+    assert r.headers["location"].startswith(f"/exercises/{DOG}?")
+    page = (await client.get(f"/exercises/{DOG}")).text
+    assert "Downward-Facing Dog Pose" in page and "Undo my changes" not in page
+
+
+async def test_a_library_exercise_says_it_has_no_instructions(client):
+    await signup(client)
+    assert "come without instructions" in (await client.get(f"/exercises/{CURL}")).text
+    assert (await client.get(f"/exercises/{uuid.uuid4()}")).status_code == 404

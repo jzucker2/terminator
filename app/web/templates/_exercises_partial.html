@@ -1,0 +1,3 @@
+{% from "_clear_filters.html" import clear_filters %}
+{% include "_exercise_rows.html" %}
+{{ clear_filters("/exercises", query, oob=true) }}

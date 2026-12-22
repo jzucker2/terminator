@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% set title = "Add a yoga pose" if kind == "pose" else "Add an exercise" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p><a href="/exercises">← Exercises</a></p>
+<h1>{{ title }}</h1>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  <p class="muted">Only the name is needed. Only you see it.</p>
+  {% include "_exercise_fields.html" %}
+</section>
+{% endblock %}

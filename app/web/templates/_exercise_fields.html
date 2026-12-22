@@ -1,0 +1,56 @@
+{#- The form to add an exercise or a pose (no `item`) or change one. `kind`: which; `form`: what
+    was given, on an error. What it has for each kind: EXERCISE_FORM_FIELDS (web/routes.py). #}
+{%- set editing = item is defined and item %}
+{%- macro value(field) %}{{ (form[field] if form else (item[field] if editing else none)) or "" }}{% endmacro %}
+{%- macro lines(field) %}{{ form[field] if form else (item[field] | join("\n") if editing else "") }}{% endmacro %}
+{%- macro pick(field, title, choices) %}
+    {%- set current = value(field) | string %}
+    <label>{{ title }}
+      <select name="{{ field }}">
+        <option value="">—</option>
+        {% for c in choices %}<option value="{{ c.value }}" {% if current == c.value %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+      </select>
+    </label>
+{%- endmacro %}
+{%- macro muscles(field, title) %}
+  {%- set current = form[field] if form else (item[field] if editing else []) %}
+  <fieldset class="muscle-picker">
+    <legend>{{ title }}</legend>
+    <div class="column-options">
+    {% for m in exercise_words.muscles %}<label class="check"><input type="checkbox" name="{{ field }}" value="{{ m.value }}" {% if m.value in current %}checked{% endif %}> {{ m.label }}</label>{% endfor %}
+    </div>
+  </fieldset>
+{%- endmacro %}
+{%- set words = exercise_words.kinds | selectattr("kind", "equalto", kind) | first %}
+{%- set pose = kind == "pose" %}
+<form method="post" action="{{ '/exercises/%s' | format(item.id) if editing else '/exercises' }}" class="stack">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+  {% if not editing %}
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="client_id" value="{{ (form.client_id if form else '') or new_client_id() }}">
+  {% endif %}
+  <label>Name <input type="text" name="name" value="{{ value('name') }}" maxlength="{{ exercise_name_max }}" required></label>
+  {% if pose %}<label>Sanskrit name <input type="text" name="sanskrit" value="{{ value('sanskrit') }}" maxlength="{{ line_max }}" placeholder="optional"></label>{% endif %}
+  <label>Other names <textarea name="alt_names" rows="2" placeholder="optional, one a line: it's found by these too">{{ lines("alt_names") }}</textarea></label>
+  <div class="row">
+    {{ pick("category", "Category", words.categories) }}
+    {{ pick("level", "Level", exercise_words.levels) }}
+    {% if not pose %}
+    {{ pick("equipment", "Equipment", exercise_words.equipment) }}
+    {{ pick("mechanic", "Mechanic", exercise_words.mechanics) }}
+    {{ pick("force", "Force", exercise_words.forces) }}
+    {% endif %}
+    <label>Usually held (seconds) <input type="number" name="hold_s" value="{{ value('hold_s') }}" min="1" max="{{ hold_max }}" placeholder="optional"></label>
+  </div>
+  {{ muscles("muscles", "Muscles it works most") }}
+  {{ muscles("secondary_muscles", "Muscles that help") }}
+  <label>How to do it <textarea name="description" rows="5" maxlength="{{ description_max }}" placeholder="optional">{{ value("description") }}</textarea></label>
+  <label>Cues <textarea name="cues" rows="4" placeholder="optional, one a line: elbows close, seat at height 4">{{ lines("cues") }}</textarea></label>
+  {% if pose %}
+  <label>Easier ways <textarea name="modifications" rows="3" placeholder="optional, one a line">{{ lines("modifications") }}</textarea></label>
+  <label>Avoid it with <textarea name="avoid_if" rows="3" placeholder="optional, one a line">{{ lines("avoid_if") }}</textarea></label>
+  <label>Breath <input type="text" name="breath" value="{{ value('breath') }}" maxlength="{{ line_max }}" placeholder="optional"></label>
+  <label>Gaze <input type="text" name="gaze" value="{{ value('gaze') }}" maxlength="{{ line_max }}" placeholder="optional"></label>
+  {% endif %}
+  <button type="submit">{{ "Save" if editing else "Add" }}</button>
+</form>

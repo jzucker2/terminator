@@ -1,6 +1,6 @@
 """The web app's words and icons for what it shows, for the phone app to use the same
 (`GET /labels`): sport types, the groups of them counted together (runs), gear kinds, the
-default name presets and kinds of notification.
+default name presets, kinds of notification, and exercises' kinds, muscles and equipment.
 
 The web app reads them from here too (`app.web.icons`, `charts.sport_label`, the gear page,
 Settings), so the two can't drift apart. Icons are names of symbols in the web app's
@@ -8,8 +8,22 @@ Settings), so the two can't drift apart. Icons are names of symbols in the web a
 """
 
 import re
+from collections.abc import Iterable
+from enum import StrEnum
 
+from app.models.exercise import (
+    CATEGORIES,
+    Equipment,
+    ExerciseKind,
+    ExerciseLevel,
+    Force,
+    Mechanic,
+    Muscle,
+)
 from app.models.labels import (
+    Choice,
+    ExerciseKindLabel,
+    ExerciseLabels,
     GearKindLabel,
     Labels,
     NotificationKindLabel,
@@ -73,6 +87,44 @@ GEAR_LABELS: dict[str, str] = {
 }
 
 
+EXERCISE_KIND_LABELS: dict[str, str] = {
+    ExerciseKind.exercise: "Exercise",
+    ExerciseKind.pose: "Yoga pose",
+}
+EXERCISE_ICONS: dict[str, str] = {ExerciseKind.exercise: "weights", ExerciseKind.pose: "yoga"}
+
+
+def exercise_label(value: str | None) -> str:
+    """A muscle, piece of equipment, category, ..., as it's written: "lower_back" -> "Lower
+    back"."""
+    if value == Equipment.ez_curl_bar:
+        return "EZ curl bar"
+    return (value or "").replace("_", " ").capitalize()
+
+
+def _choices(values: Iterable[StrEnum]) -> list[Choice]:
+    return [Choice(value=v, label=exercise_label(v)) for v in values]
+
+
+def exercise_labels() -> ExerciseLabels:
+    return ExerciseLabels(
+        kinds=[
+            ExerciseKindLabel(
+                kind=kind,
+                label=EXERCISE_KIND_LABELS[kind],
+                icon=EXERCISE_ICONS[kind],
+                categories=_choices(CATEGORIES[kind]),
+            )
+            for kind in ExerciseKind
+        ],
+        muscles=_choices(Muscle),
+        equipment=_choices(Equipment),
+        levels=_choices(ExerciseLevel),
+        mechanics=_choices(Mechanic),
+        forces=_choices(Force),
+    )
+
+
 def sport_label(sport: str | None) -> str:
     """Strava's sport types, spaced: "WeightTraining" -> "Weight Training"."""
     if not sport:
@@ -109,4 +161,5 @@ def labels() -> Labels:
             )
             for c in push.Category
         ],
+        exercises=exercise_labels(),
     )

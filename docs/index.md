@@ -45,6 +45,7 @@ ios-app
 accounts
 follow-ups
 full-details
+exercises
 injuries
 apple-health
 weather-and-air-quality
