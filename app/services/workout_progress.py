@@ -6,14 +6,28 @@ the ones the user has it with now, so changing them changes past totals too.
 """
 
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
-from operator import attrgetter
-from typing import Any, NamedTuple
+from typing import Any
 
-from sqlalchemy import DateTime, Float, Integer, cast, literal, true, tuple_
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    Float,
+    Integer,
+    Numeric,
+    Uuid,
+    and_,
+    case,
+    cast,
+    literal,
+    null,
+    true,
+    tuple_,
+    union_all,
+)
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.sql.type_api import TypeEngine
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -47,12 +61,33 @@ class TotalsFilters:
     muscle: Muscle | None = None  # exercises that work it most
 
 
-def one_rep_max(reps: int | None, weight_kg: float | None) -> float | None:
+def _set_columns() -> tuple[Any, Any, Any, Any]:
+    """The sets of the entries selected, a row each, for `outerjoin` or `join`: the row itself
+    (`value`, and its place `n`), then its reps, its weight and its time (null without)."""
+    one = (
+        func.jsonb_array_elements(col(WorkoutEntry.sets))
+        .table_valued("value", with_ordinality="n")
+        .render_derived(name="one")
+    )
+
+    def number(field: str, kind: type[TypeEngine[Any]]) -> ColumnElement[Any]:
+        return cast(one.c.value.op("->>")(field), kind)
+
+    return one, number("reps", Integer), number("weight_kg", Float), number("duration_s", Integer)
+
+
+def _one_rep_max(reps: Any, weight_kg: Any) -> ColumnElement[Any]:
     """The most that could be lifted once, estimated from a set (Epley: weight x (1 + reps/30));
-    a single is what it was. None without a weight, or from too many reps."""
-    if not weight_kg or not reps or reps > ONE_REP_MAX_REPS:
-        return None
-    return weight_kg if reps == 1 else weight_kg * (1 + reps / 30)
+    a single is what it was. Null without a weight, or from too many reps. To a tenth of a
+    gram, so that equal estimates are equal (100 x 1.1 isn't quite 110)."""
+    estimate = case((reps == 1, weight_kg), else_=weight_kg * (1 + reps / 30.0))
+    return case(
+        (
+            and_(weight_kg > 0, reps.between(1, ONE_REP_MAX_REPS)),
+            cast(func.round(cast(estimate, Numeric), 4), Float),
+        ),
+        else_=None,
+    )
 
 
 # --- Totals -------------------------------------------------------------------------------
@@ -80,18 +115,18 @@ async def totals(
     day = cast(col(Workout.done_on), DateTime)
     # A week that starts on a Sunday can start before the first date there is.
     start = func.greatest(periods.bucket(period, day, week_start), literal(datetime.min))
-    one = func.jsonb_array_elements(col(WorkoutEntry.sets)).table_valued("value").lateral("one")
-    value = one.c.value
-    reps = cast(value.op("->>")("reps"), Integer)
+    one, reps, weight_kg, duration_s = _set_columns()
     rows = (
         select(  # type: ignore[call-overload]
             start.label("start"),
             col(WorkoutEntry.exercise_id).label("exercise_id"),
             col(Workout.id).label("workout_id"),
-            value.label("value"),
+            one.c.value.label("value"),
             reps.label("reps"),
-            (reps * cast(value.op("->>")("weight_kg"), Float)).label("volume_kg"),
-            cast(value.op("->>")("duration_s"), Integer).label("duration_s"),
+            (reps * weight_kg).label("volume_kg"),
+            duration_s.label("duration_s"),
+            col(WorkoutEntry.exercise_name).label("name"),
+            col(WorkoutEntry.exercise_kind).label("kind"),
         )
         .join(WorkoutEntry, col(WorkoutEntry.workout_id) == col(Workout.id))
         .outerjoin(one, true())
@@ -109,16 +144,20 @@ async def totals(
             func.coalesce(func.sum(rows.c.reps), 0),
             func.coalesce(func.sum(rows.c.volume_kg), 0.0),
             func.coalesce(func.sum(rows.c.duration_s), 0),
+            func.max(rows.c.name),
+            func.max(rows.c.kind),
         ).group_by(func.grouping_sets(tuple_(rows.c.start), tuple_(rows.c.exercise_id), tuple_()))
     )
     total = WorkoutSums(workouts=0, sets=0, reps=0, volume_kg=0.0, duration_s=0)
     buckets, by_exercise = [], {}
-    for starts, exercise_id, *sums in result:
+    logged: dict[uuid.UUID, tuple[str, str]] = {}  # a name and the kind each was logged with
+    for starts, exercise_id, *sums, name, kind in result:
         summed = WorkoutSums(**dict(zip(SUMMED, sums, strict=True)))
         if starts is not None:
             buckets.append(WorkoutTotalsBucket(start=starts.date(), **summed.model_dump()))
         elif exercise_id is not None:
             by_exercise[exercise_id] = summed
+            logged[exercise_id] = (name, kind)
         else:
             total = summed
     buckets.sort(key=lambda b: b.start)
@@ -129,7 +168,7 @@ async def totals(
         buckets=buckets,
         total=total,
         muscles=_by_muscle(by_exercise, known, filters.muscle),
-        exercises=await _by_exercise(session, user_id, by_exercise, known),
+        exercises=await _by_exercise(session, user_id, by_exercise, known, logged),
     )
 
 
@@ -175,8 +214,9 @@ async def _by_exercise(
     user_id: uuid.UUID,
     done: dict[uuid.UUID, WorkoutSums],
     known: dict[uuid.UUID, Any],
+    logged: dict[uuid.UUID, tuple[str, str]],
 ) -> list[ExerciseTotals]:
-    logged: dict[uuid.UUID, tuple[str, str]] = {}
+    """`logged`: what to call one that's deleted, if its last entry goes before it's read."""
     if gone := [i for i in done if i not in known]:  # as they were last logged
         result = await session.exec(
             select(WorkoutEntry.exercise_id, WorkoutEntry.exercise_name, WorkoutEntry.exercise_kind)
@@ -190,12 +230,10 @@ async def _by_exercise(
                 col(WorkoutEntry.position).desc(),
             )
         )
-        logged = {i: (name, kind) for i, name, kind in result}
+        logged = logged | {i: (name, kind) for i, name, kind in result}
     rows = []
     for exercise_id, sums in done.items():
         item = known.get(exercise_id)
-        if item is None and exercise_id not in logged:
-            continue  # its last entry was removed between the two reads
         name, kind = (item.name, item.kind) if item else logged[exercise_id]
         rows.append(
             ExerciseTotals(
@@ -213,17 +251,6 @@ async def _by_exercise(
 # --- One exercise's progress ----------------------------------------------------------------
 
 
-class _Set(NamedTuple):
-    """An ExerciseBest to be, light enough for years of them (they were checked when stored)."""
-
-    done_on: date
-    workout_id: uuid.UUID
-    reps: int | None
-    weight_kg: float | None
-    duration_s: int | None
-    one_rep_max_kg: float | None
-
-
 async def progress(
     session: AsyncSession,
     user_id: uuid.UUID,
@@ -231,61 +258,106 @@ async def progress(
     first: date | None = None,
     last: date | None = None,
 ) -> ExerciseProgress:
-    """How an exercise has gone: its best sets and each day's, between the days given."""
-    query = (
-        select(col(Workout.done_on), col(Workout.id), col(WorkoutEntry.sets))
+    """How an exercise has gone: its best sets and each day's, between the days given. Worked
+    out by the database, since there can be millions of sets, and in one read, so the bests are
+    always of the days."""
+    where = [col(Workout.user_id) == user_id, col(WorkoutEntry.exercise_id) == exercise_id]
+    if first is not None:
+        where.append(col(Workout.done_on) >= first)
+    if last is not None:
+        where.append(col(Workout.done_on) <= last)
+    one, reps, weight_kg, duration_s = _set_columns()
+    done = (
+        select(  # type: ignore[call-overload]
+            col(Workout.done_on).label("done_on"),
+            col(Workout.created_at).label("created_at"),
+            col(Workout.id).label("workout_id"),
+            col(WorkoutEntry.position).label("position"),
+            one.c.n.label("n"),
+            reps.label("reps"),
+            weight_kg.label("weight_kg"),
+            duration_s.label("duration_s"),
+            _one_rep_max(reps, weight_kg).label("one_rep_max_kg"),
+        )
         .join(WorkoutEntry, col(WorkoutEntry.workout_id) == col(Workout.id))
-        .where(col(Workout.user_id) == user_id, col(WorkoutEntry.exercise_id) == exercise_id)
-        .order_by(
-            col(Workout.done_on),
-            col(Workout.created_at),
-            col(Workout.id),
-            col(WorkoutEntry.position),
+        .join(one, true())
+        .where(*where)
+        .cte("done")
+    )
+    c = done.c
+    earliest = (c.done_on, c.created_at, c.workout_id, c.position, c.n)
+
+    def best(kind: str, value: Any, then: Any) -> Any:
+        """The highest `value`, then the highest `then`, then the first."""
+        found = (
+            select(  # type: ignore[call-overload]
+                literal(kind).label("kind"),
+                c.done_on,
+                c.workout_id,
+                c.reps,
+                c.weight_kg,
+                c.duration_s,
+                c.one_rep_max_kg,
+                *(literal(0).label(f"all_{field}") for field in SetSums.model_fields),
+            )
+            .where(value > 0)
+            .order_by(value.desc(), then.desc().nulls_last(), *earliest)
+            .limit(1)
+            .subquery()
+        )
+        return select(found)
+
+    # A day has the highest of each where a best has its set's.
+    days = select(  # type: ignore[call-overload]
+        literal("day"),
+        c.done_on,
+        cast(null(), Uuid),
+        func.max(c.reps),
+        func.max(c.weight_kg),
+        func.max(c.duration_s),
+        func.max(c.one_rep_max_kg),
+        func.count(),
+        func.coalesce(func.sum(c.reps), 0),
+        func.coalesce(func.sum(c.reps * c.weight_kg), 0.0),
+        func.coalesce(func.sum(c.duration_s), 0),
+    ).group_by(c.done_on)
+    result = await session.exec(  # type: ignore[call-overload]
+        union_all(
+            best("heaviest", c.weight_kg, c.reps),
+            best("one_rep_max", c.one_rep_max_kg, c.weight_kg),
+            best("most_reps", c.reps, c.weight_kg),
+            best("longest", c.duration_s, c.weight_kg),
+            days,
         )
     )
-    if first is not None:
-        query = query.where(col(Workout.done_on) >= first)
-    if last is not None:
-        query = query.where(col(Workout.done_on) <= last)
-    done = [
-        _Set(done_on, workout_id, reps, kg, one.get("duration_s"), one_rep_max(reps, kg))
-        for done_on, workout_id, sets in await session.exec(query)
-        for one in sets
-        for reps, kg in ((one.get("reps"), one.get("weight_kg")),)
-    ]
-    by_day: dict[date, list[_Set]] = defaultdict(list)
-    for one in done:
-        by_day[one.done_on].append(one)
-
-    def best(value: str, then: str) -> ExerciseBest | None:
-        """The highest `value`, then the highest `then`, then the first (max keeps it)."""
-        first_by, then_by = attrgetter(value), attrgetter(then)
-        found = max(
-            (one for one in done if first_by(one)),
-            key=lambda one: (first_by(one), then_by(one) or 0),
-            default=None,
+    bests: dict[str, ExerciseBest] = {}
+    by_day = []
+    for kind, done_on, workout_id, most, heaviest, longest, estimate, *sums in result:
+        if kind != "day":
+            bests[kind] = ExerciseBest(
+                done_on=done_on,
+                workout_id=workout_id,
+                reps=most,
+                weight_kg=heaviest,
+                duration_s=longest,
+                one_rep_max_kg=estimate,
+            )
+            continue
+        by_day.append(
+            ExerciseDay(
+                done_on=done_on,
+                heaviest_kg=heaviest or None,  # 0 is no weight
+                most_reps=most,
+                longest_s=longest,
+                one_rep_max_kg=estimate,
+                **dict(zip(SetSums.model_fields, sums, strict=True)),
+            )
         )
-        return ExerciseBest(**found._asdict()) if found else None
-
     return ExerciseProgress(
         exercise_id=exercise_id,
-        heaviest=best("weight_kg", "reps"),
-        one_rep_max=best("one_rep_max_kg", "weight_kg"),
-        most_reps=best("reps", "weight_kg"),
-        longest=best("duration_s", "weight_kg"),
-        days=[_day(done_on, sets) for done_on, sets in by_day.items()],
-    )
-
-
-def _day(done_on: date, sets: list[_Set]) -> ExerciseDay:
-    return ExerciseDay(
-        done_on=done_on,
-        sets=len(sets),
-        reps=sum(s.reps or 0 for s in sets),
-        volume_kg=sum((s.reps or 0) * (s.weight_kg or 0) for s in sets),
-        duration_s=sum(s.duration_s or 0 for s in sets),
-        heaviest_kg=max((s.weight_kg for s in sets if s.weight_kg), default=None),
-        most_reps=max((s.reps for s in sets if s.reps), default=None),
-        longest_s=max((s.duration_s for s in sets if s.duration_s), default=None),
-        one_rep_max_kg=max((s.one_rep_max_kg for s in sets if s.one_rep_max_kg), default=None),
+        heaviest=bests.get("heaviest"),
+        one_rep_max=bests.get("one_rep_max"),
+        most_reps=bests.get("most_reps"),
+        longest=bests.get("longest"),
+        days=sorted(by_day, key=lambda day: day.done_on),
     )

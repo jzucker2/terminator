@@ -18,7 +18,7 @@
 {% if only %}<p>Only {% if only_there %}<a href="/exercises/{{ only }}">{{ only_name }}</a>{% else %}{{ only_name }}{% endif %}. <a href="{{ total_url(exercise="") }}">Show all</a></p>{% endif %}
 {% if muscle %}<p>Only what works {{ exercise_label(muscle) | lower }} most. <a href="{{ total_url(muscle="") }}">Show all</a></p>{% endif %}
 {% if totals.total.workouts %}
-<p class="muted">{{ metric_label }} per {{ period }}{% if span == "default" and period != "year" %}, recent{% endif %}.{% if metric == "volume" %} Volume is reps by weight: sets without a weight add nothing to it.{% endif %}</p>
+<p class="muted">{{ metric_label }} per {{ period }}{% if span == "default" and period != "year" %}, recent{% endif %}.{% if metric == "volume" %} Volume is reps by weight: sets without a weight add nothing to it.{% endif %}{% if chart_from %} The chart starts in {{ chart_from.strftime("%b %Y") }}: the table by {{ period }} has everything.{% endif %}</p>
 {% if chart %}
 <div class="scroll chart-box">
   <svg class="chart" width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ metric_label }} per {{ period }}">

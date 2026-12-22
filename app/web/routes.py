@@ -2107,6 +2107,13 @@ async def workout_totals_page(
         only = uuid.UUID(exercise) if exercise else None
     except ValueError:
         only = None
+    item = await exercises.get(session, user.id, only) if only else None
+    only_name = item.name if item else ""
+    if only and item is None:  # deleted, if it was ever logged: else it's no choice
+        filters = workouts.WorkoutFilters(exercise_id=only)
+        past = (await workouts.find(session, user.id, filters, 1)).items
+        only_name = next((e.name for w in past for e in w.entries if e.exercise_id == only), "")
+        only = only if past else None
     totals = await workout_progress.totals(
         session,
         user.id,
@@ -2114,9 +2121,6 @@ async def workout_totals_page(
         workout_progress.TotalsFilters(first=first, exercise_id=only, muscle=worked),
         user.week_start,
     )
-    # Its name is with its totals, unless there are none.
-    shown = next((e.name for e in totals.exercises if e.exercise_id == only), None)
-    item = await exercises.get(session, user.id, only) if only else None
     label, field = WORKOUT_METRICS[metric]
 
     def fmt(value: float) -> str:
@@ -2124,13 +2128,17 @@ async def workout_totals_page(
             return charts.volume(value, user.units)
         return charts.duration(int(value)) if metric == "time" else f"{value:,.0f}"
 
-    chart = None
-    values = {b.start: float(getattr(b, field)) for b in totals.buckets}
-    if any(values.values()):
+    chart = chart_from = None
+    values = {b.start: float(getattr(b, field)) for b in totals.buckets if getattr(b, field)}
+    if values:
         days = {Period.week: 7, Period.month: 30, Period.year: 365}[per]
-        since = max(min(values), today - timedelta(days=days * MOST_BARS))
+        window = timedelta(days=days * MOST_BARS)
+        # To today, or to the last there was if that's further back than the chart goes.
+        until = today if max(values) >= today - window else max(values)
+        since = max(min(values), until - window) if until - date.min > window else min(values)
+        chart_from = since if since > min(values) else None
         first_day = WeekStart(user.week_start).weekday
-        points = charts.fill_periods(values, per.value, since, today, first_day)
+        points = charts.fill_periods(values, per.value, since, until, first_day)
         chart = charts.bar_chart(points, per.value, fmt, bar_width=_bar_width(per))
     return render(
         request,
@@ -2147,7 +2155,8 @@ async def workout_totals_page(
         muscles=list(Muscle),
         muscle=worked,
         only=only,
-        only_name=shown or (item.name if item else "a deleted exercise"),
+        only_name=only_name,
+        chart_from=chart_from,
         only_there=item is not None,
         only_attribution=item.attribution if item else None,
         span="all" if span == "all" else "default",

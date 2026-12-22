@@ -9,7 +9,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from app.core import time as server_time
 from app.services import labels
 
 DASH = "\u2013"  # en dash, for missing values
@@ -291,7 +290,8 @@ def period_start(day: date, period: str, week_start: int = 0) -> date:
         return date(day.year, 1, 1)
     if period == "month":
         return date(day.year, day.month, 1)
-    return server_time.week_start(day, week_start)
+    back = (day.weekday() - week_start) % 7
+    return date.fromordinal(max(day.toordinal() - back, 1))  # the first day there is
 
 
 def next_period(start: date, period: str) -> date:
@@ -313,7 +313,8 @@ def fill_periods(
     end = period_start(last, period, week_start)
     while current <= end:
         points.append((current, values.get(current, 0.0)))
-        current = next_period(current, period)
+        # (The first week there is may be a short one.)
+        current = period_start(next_period(current, period), period, week_start)
     return points
 
 

@@ -4,10 +4,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import event
+from sqlmodel import delete
 
+from app.core.db import get_async_engine, sync_session
+from app.models import Workout
 from app.models.exercise import ExerciseKind
 from app.services.exercise_library import item_id
-from app.services.workout_progress import one_rep_max
 from app.web.routes import MOST_BARS
 from tests.test_web import other_client, signup
 from tests.test_workouts import API, CURL, DOG, _headers, _log, signup_session
@@ -174,6 +177,30 @@ async def test_a_deleted_exercise(client, auth_headers):
     assert "Only Prowler" in page and f"/exercises/{mine}" not in page
 
 
+async def test_a_deleted_exercises_last_entry_removed_during_the_totals(client, auth_headers):
+    """After the sums and before its name is read: it's still with what was summed."""
+    body = {"name": "Sled"}
+    mine = (await client.post("/api/v1/exercises", headers=auth_headers, json=body)).json()["id"]
+    await _log(client, auth_headers, entries=[_entry(mine, *_sets((5, 60)))])
+    await client.delete(f"/api/v1/exercises/{mine}", headers=auth_headers)
+    engine, removed = get_async_engine().sync_engine, []
+
+    def remove(conn, cursor, statement, *args) -> None:
+        if "GROUPING SETS" in statement and not removed:
+            removed.append(statement)
+            with sync_session() as s:
+                s.exec(delete(Workout))
+                s.commit()
+
+    event.listen(engine, "after_cursor_execute", remove)
+    try:
+        found = await _totals(client, auth_headers)
+    finally:
+        event.remove(engine, "after_cursor_execute", remove)
+    assert removed and found["total"]["volume_kg"] == 300
+    assert [(e["name"], e["volume_kg"]) for e in found["exercises"]] == [("Sled", 300)]
+
+
 async def test_the_first_and_last_days_there_are(client, auth_headers):
     """The week the first day is in starts before there are dates."""
     for day in ("0001-01-01", "0205-12-01"):
@@ -195,12 +222,26 @@ async def test_the_biggest_sets_there_can_be(client, auth_headers):
     assert total["duration_s"] == 864_000_000
 
 
-@pytest.mark.no_database
-def test_one_rep_max():
-    of = one_rep_max
-    assert of(1, 100) == 100 and of(2, 100) == pytest.approx(106.67, abs=0.01)
-    assert of(12, 100) == 140 and of(13, 100) is None
-    assert of(5, None) is None and of(5, 0) is None and of(None, 100) is None
+async def test_one_rep_max(client, auth_headers):
+    cases = [(1, 100, 100), (2, 100, 106.6667), (12, 100, 140), (13, 100, None), (5, None, None)]
+    cases += [(5, 0, None), (1, 61.23496995, 61.235)]
+    for n, (reps, kg, _) in enumerate(cases, start=1):
+        sets = _sets((reps, kg))
+        await _log(client, auth_headers, done_on=f"2026-11-{n:02}", entries=[_entry(CURL, *sets)])
+    timed = {"duration_s": 30, "weight_kg": 100}
+    await _log(client, auth_headers, done_on="2026-11-20", entries=[_entry(CURL, timed)])
+    days = (await _progress(client, auth_headers))["days"]
+    assert [d["one_rep_max_kg"] for d in days] == [*(most for *_, most in cases), None]
+    assert days[5]["heaviest_kg"] is None  # 0 is no weight
+
+
+async def test_equal_estimates_are_equal(client, auth_headers):
+    """100 x 1.1 isn't quite 110 to a computer: that's no progress, and the heavier set wins."""
+    for day, one in (("2026-11-01", (1, 110)), ("2026-11-02", (3, 100))):
+        await _log(client, auth_headers, done_on=day, entries=[_entry(CURL, *_sets(one))])
+    found = await _progress(client, auth_headers)
+    assert [d["one_rep_max_kg"] for d in found["days"]] == [110, 110]
+    assert found["one_rep_max"]["weight_kg"] == 110
 
 
 async def test_progress(client, auth_headers):
@@ -330,3 +371,40 @@ async def test_an_exercises_page_shows_its_progress(client, auth_headers):
     for day in ("2026-11-01", "2026-11-03"):
         await _log(client, auth_headers, done_on=day, entries=[_entry(DOG, {"duration_s": 45})])
     assert "Longest set, each day" in (await client.get(f"/exercises/{DOG}")).text
+
+
+@pytest.mark.parametrize("week_start", ["monday", "sunday"])
+@pytest.mark.parametrize("day", ["2018-01-01", "0001-01-01"])
+async def test_the_chart_of_an_old_history(client, auth_headers, day, week_start):
+    """It ends where the history does, rather than showing years of nothing."""
+    prefs = {"week_start": week_start}
+    await client.patch("/api/v1/users/me/preferences", headers=auth_headers, json=prefs)
+    await signup_session(client)
+    await _log(client, auth_headers, done_on=day, entries=[_entry(CURL, *_sets((5, 60)))])
+    for period in ("week", "month", "year"):
+        page = (await client.get(f"/workouts/totals?span=all&period={period}")).text
+        assert ": 300 kg</title></rect>" in page, period
+        assert "The chart starts in" not in page
+    # With something recent too, it shows that, and says it leaves the rest out.
+    today = datetime.now(UTC).date().isoformat()
+    await _log(client, auth_headers, done_on=today, entries=[_entry(CURL, *_sets((5, 80)))])
+    page = (await client.get("/workouts/totals?span=all&period=week")).text
+    assert ": 400 kg</title></rect>" in page and "The chart starts in" in page
+    # What's recent has nothing of what's shown: the last that does is.
+    await _log(client, auth_headers, done_on=today, entries=[_entry(DOG, {"duration_s": 60})])
+    page = (await client.get("/workouts/totals?span=all&period=week&metric=volume")).text
+    assert "<rect" in page
+
+
+async def test_an_exercise_that_isnt_one_is_no_filter(client, auth_headers):
+    await signup_session(client)
+    body = {"name": "Sled"}
+    mine = (await client.post("/api/v1/exercises", headers=auth_headers, json=body)).json()["id"]
+    await _log(client, auth_headers, done_on="2020-01-01", entries=[_entry(mine, *_sets((5, 60)))])
+    await client.delete(f"/api/v1/exercises/{mine}", headers=auth_headers)
+    await _log(client, auth_headers, entries=[_entry(CURL, *_sets((5, 80)))])
+    page = (await client.get(f"/workouts/totals?exercise={uuid.uuid4()}")).text
+    assert "Only" not in page and "400 kg" in page
+    # A deleted one that was logged is, even before the range shown.
+    page = (await client.get(f"/workouts/totals?exercise={mine}")).text
+    assert "Only Sled" in page and "Nothing logged for this lately" in page
