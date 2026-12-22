@@ -2723,7 +2723,7 @@ def _own_job(queue: QueueDep, job_id: str, user: User) -> dict[str, Any] | None:
     """The job's status and outcome, if it's this user's."""
     try:
         job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
-    except NoSuchJobError:
+    except (NoSuchJobError, ValueError):  # ValueError: not an id a job can have
         return None
     if job.meta.get("user_id") != str(user.id):
         return None

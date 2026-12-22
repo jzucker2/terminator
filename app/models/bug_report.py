@@ -75,6 +75,12 @@ class BugReportCreate(SQLModel):
     # one with a count. Up to 100 letters, digits and `._:-`.
     signature: str | None = Field(default=None, min_length=1, max_length=SIGNATURE_MAX)
 
+    @field_validator("summary", "report", "app_version", mode="before")
+    @classmethod
+    def _without_nul(cls, text: object) -> object:
+        """Postgres can't store a NUL, and one in a log mustn't lose the report."""
+        return text.replace("\0", "") if isinstance(text, str) else text
+
     @field_validator("signature")
     @classmethod
     def _url_safe(cls, signature: str | None) -> str | None:

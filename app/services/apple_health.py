@@ -149,13 +149,15 @@ def _parse(sample: SampleIn, tz: tzinfo | None = None) -> _Row:
     kind = kind_for(sample.type)
     if kind is None:
         raise MeasurementError(f"Unknown type {sample.type!r}.")
+    if "\0" in (sample.id or ""):  # Postgres can't store one: refuse it alone, not the upload
+        raise MeasurementError("An id can't contain a NUL character.")
     when = _when(sample.date, tz)
     return _Row(
         sample_id=sample.id or f"{kind.value}@{when.isoformat()}",
         kind=kind,
         value=to_stored(kind, sample.value, sample.unit),
         measured_at=when,
-        source_name=(sample.source_name or "").strip() or None,
+        source_name=(sample.source_name or "").replace("\0", "").strip() or None,
     )
 
 
@@ -184,12 +186,12 @@ async def upload(
         rows[row.sample_id] = row
 
     deleted = 0
-    if body.deleted:
+    if gone := {sample_id for sample_id in body.deleted if "\0" not in sample_id}:
         result = await session.exec(
             delete(AppleHealthMeasurement)
             .where(col(AppleHealthMeasurement.user_id) == user_id)
             .where(col(AppleHealthMeasurement.source) == Source.health.value)
-            .where(col(AppleHealthMeasurement.sample_id).in_(set(body.deleted)))
+            .where(col(AppleHealthMeasurement.sample_id).in_(gone))
         )
         deleted = result.rowcount
 

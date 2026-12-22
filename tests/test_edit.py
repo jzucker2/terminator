@@ -333,3 +333,12 @@ async def test_a_dry_run_edit_needs_the_write_permission(linked, fake):
         json={"commute": True},
     )
     assert r.status_code == 403 and "activity:write" in r.json()["detail"]
+
+
+async def test_a_nul_in_a_description_never_reaches_strava(linked, fake):
+    """Postgres can't store one, so Strava would have changed and our copy not."""
+    _allow_edits()
+    url = f"{API}/activities/{_activity(2).id}"
+    r = await linked.patch(url, headers=await _headers(linked), json={"description": "a\0b"})
+    assert r.status_code == 422 and "NUL" in r.json()["detail"]
+    assert not _updates(fake)

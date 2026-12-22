@@ -545,6 +545,8 @@ async def check_changes(session: AsyncSession, user: User, changes: ActivityChan
         return "Nothing to change."
     if changes.gear_id == strava_service.NO_GEAR and not user.allow_gear_removal:
         return GEAR_REMOVAL_OFF
+    if "\0" in (changes.description or ""):  # Strava would be changed before we failed to store it
+        return "A description can't contain a NUL character."
     if changes.sport_type is not None and changes.sport_type not in SPORT_TYPES:
         return "That isn't one of Strava's sport types."
     if changes.gear_id not in (None, strava_service.NO_GEAR):
