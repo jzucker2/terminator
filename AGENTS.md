@@ -815,12 +815,17 @@ that applies. Much of it is from bugs that got past the tests and `make check` (
   (never "nothing matches" when something does), a filter with an unknown value.
 - **Forms**: open the page, send its form back exactly as a browser would (parsed from the page,
   not built by hand in the test), and check that nothing changed. After an error, what was typed
-  is still there.
+  is still there. A one-line field drops line breaks, so text that may have them gets a
+  `textarea`. What a form's values depend on (the user's units) may change while it's open: send
+  it with the form.
 - **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
 - **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
   part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
   requests at once, not only copies of one. Read the answer before the commit that lets the next
-  one in. A delete can arrive between any two steps.
+  one in. A delete can arrive between any two steps, the user's own account included (a row for
+  a user who's gone is a `401`, `app/api/errors.py`). Not everything waits for the user's row
+  (Strava's deletions don't): read again after writing what those may have changed. A list and
+  its count come from one statement.
 
 Bad input is always a `4xx` that says what's wrong, never a `500` and never quietly stored as
 something else. When review finds a kind of mistake this list doesn't have, add it here in the

@@ -447,7 +447,10 @@ class _Form(HTMLParser):
     def handle_starttag(self, tag, attrs):
         given = dict(attrs)
         if tag == "input" and (given.get("type") != "checkbox" or "checked" in given):
-            self.data.setdefault(given["name"], []).append(given["value"])
+            value = given["value"]
+            if given.get("type") == "text":  # one line: a browser drops the breaks
+                value = value.replace("\r", "").replace("\n", "")
+            self.data.setdefault(given["name"], []).append(value)
         elif tag in ("select", "textarea"):
             self._field = given["name"]
             self.data[self._field] = [""]

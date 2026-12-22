@@ -35,10 +35,12 @@
     <summary>{{ "Change its sets" if e.sets else "Add its sets" }}</summary>
     {% if wrong %}<p class="flash error">{{ wrong[1] }}</p>{% endif %}
     <form method="post" action="/workouts/{{ workout.id }}/entries/{{ e.id }}" class="stack">
+      {%- set typed_in = wrong[2].typed_in(units) if wrong else units %}
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+      <input type="hidden" name="units" value="{{ typed_in }}">
       <div class="scroll">
       <table class="sets-table">
-        <thead><tr><th>Set</th><th>Reps</th><th>Weight ({{ "lb" if units == "imperial" else "kg" }})</th><th>Seconds</th></tr></thead>
+        <thead><tr><th>Set</th><th>Reps</th><th>Weight ({{ "lb" if typed_in == "imperial" else "kg" }})</th><th>Seconds</th></tr></thead>
         <tbody>
         {%- macro set_row(n, reps, weight, seconds) %}
         <tr>
@@ -58,7 +60,7 @@
       </table>
       </div>
       <p class="hint muted">Reps, seconds or both for each set; leave the weight out for body weight. Empty a row to remove it. Save for more rows.</p>
-      <label>Note <input type="text" name="note" value="{{ (wrong[2].note if wrong else e.note) or "" }}" maxlength="{{ entry_note_max }}" placeholder="optional"></label>
+      <label>Note <textarea name="note" rows="2" maxlength="{{ entry_note_max }}" placeholder="optional">{{ (wrong[2].note if wrong else e.note) or "" }}</textarea></label>
       <button type="submit">Save</button>
     </form>
   </details>

@@ -1933,9 +1933,14 @@ class EntryForm(BaseModel):
     """An entry's sets, a row each (three lists as long as each other), and its note."""
 
     reps: list[str] = Field(default_factory=list)
-    weight: list[str] = Field(default_factory=list)  # in the user's unit
+    weight: list[str] = Field(default_factory=list)  # in `units`
     duration_s: list[str] = Field(default_factory=list)
     note: str = ""
+    units: str = ""  # what the form showed its weights in: the user's may have changed since
+
+    def typed_in(self, units: str) -> str:
+        """The units its weights are in (`units` if it doesn't say)."""
+        return self.units if self.units in set(Units) else units
 
     def rows(self) -> list[tuple[str, str, str]]:
         return [
@@ -2231,7 +2236,7 @@ async def save_entry(
     if entry is None:
         return redirect(f"/workouts/{workout_id}", "workout_entry_gone")
     try:
-        given = form.entry(entry, user.units)
+        given = form.entry(entry, form.typed_in(user.units))
     except workouts.WorkoutError as error:
         return await _workout_page(
             request, session, user, workout, entry_error=(entry_id, str(error), form)
@@ -2694,11 +2699,6 @@ MEASUREMENT_SPANS = (30, 90, 365, 0)
 MEASUREMENT_LIST = 100  # rows listed under the chart
 
 
-def _shown_unit(kind: MeasurementKind, user: User) -> str:
-    """The unit the user sees and types a kind in."""
-    return charts.measurement_unit(health_model.KINDS[kind].quantity, user.units)
-
-
 # Daily totals: what the chart can show (walking steps worked out), each a DayPublic field.
 DAILY_SERIES: dict[str, tuple[str, str]] = {
     "steps": ("Steps", "steps"),
@@ -2840,6 +2840,7 @@ async def _measurements_page(
     points = await apple_health.series(session, user.id, kind, since)
     quantity = health_model.KINDS[kind].quantity
     units = user.units
+    form_units = (form or {}).get("units", units)  # what its value is in, on an error
     factor = health_model.UNITS[quantity][charts.measurement_unit(quantity, units)]
     rows = await apple_health.list_measurements(
         session, user.id, kind, after=since, limit=MEASUREMENT_LIST
@@ -2869,7 +2870,11 @@ async def _measurements_page(
         lookbacks={name: back.days for name, back in apple_health.LOOKBACKS.items()},
         goals=user.measurement_goals or {},
         list_max=MEASUREMENT_LIST,
-        shown_units={k: _shown_unit(k, user) for k in health_model.KINDS},
+        form_units=form_units,
+        shown_units={
+            k: charts.measurement_unit(info.quantity, form_units)
+            for k, info in health_model.KINDS.items()
+        },
         # The form's time is read in it, as every time in the GUI is shown in it.
         timezone=str(tz),
         measurement_error=error,
@@ -2911,10 +2916,13 @@ async def add_measurement(
     kind: Annotated[str, Form()] = "",
     value: Annotated[str, Form()] = "",
     measured_at: Annotated[str, Form()] = "",
+    units: Annotated[str, Form()] = "",
 ) -> Response:
-    """Add a measurement by hand, typed in the user's units, at `measured_at` (a local
+    """Add a measurement by hand, typed in the `units` the form showed (the user's may have
+    changed since), at `measured_at` (a local
     yyyy-mm-ddThh:mm; now if blank)."""
-    form = {"kind": kind, "value": value, "measured_at": measured_at}
+    typed_in = units if units in set(Units) else user.units
+    form = {"kind": kind, "value": value, "measured_at": measured_at, "units": typed_in}
     chosen = health_model.kind_for(kind)
     try:
         if chosen is None:
@@ -2933,7 +2941,10 @@ async def add_measurement(
                 ) from None
         try:
             body = MeasurementCreate(
-                kind=chosen, value=number, unit=_shown_unit(chosen, user), measured_at=when
+                kind=chosen,
+                value=number,
+                unit=charts.measurement_unit(health_model.KINDS[chosen].quantity, typed_in),
+                measured_at=when,
             )
         except ValidationError as exc:
             raise apple_health.MeasurementError(

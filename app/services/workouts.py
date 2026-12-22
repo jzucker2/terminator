@@ -18,7 +18,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
-from sqlmodel import col, delete, func, select
+from sqlalchemy import ColumnElement
+from sqlmodel import case, col, delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
@@ -58,19 +59,9 @@ class WorkoutFilters:
 
 
 async def _public(
-    session: AsyncSession, user_id: uuid.UUID, rows: Iterable[Workout]
+    session: AsyncSession, user_id: uuid.UUID, found: list[tuple[Workout, list[WorkoutEntry]]]
 ) -> list[WorkoutPublic]:
-    rows = list(rows)
-    entries: dict[uuid.UUID, list[WorkoutEntry]] = defaultdict(list)
-    if rows:
-        found = await session.exec(
-            select(WorkoutEntry)
-            .where(col(WorkoutEntry.workout_id).in_([row.id for row in rows]))
-            .order_by(col(WorkoutEntry.position))
-        )
-        for entry in found:
-            entries[entry.workout_id].append(entry)
-    used = {entry.exercise_id for of_one in entries.values() for entry in of_one}
+    used = {entry.exercise_id for _, entries in found for entry in entries}
     known = await exercises.by_ids(session, user_id, used)
 
     def public_entry(entry: WorkoutEntry) -> WorkoutEntryPublic:
@@ -88,10 +79,45 @@ async def _public(
 
     return [
         WorkoutPublic.model_validate(
-            row.model_dump() | {"entries": [public_entry(e) for e in entries[row.id]]}
+            row.model_dump() | {"entries": [public_entry(e) for e in entries]}
         )
-        for row in rows
+        for row, entries in found
     ]
+
+
+async def _read(
+    session: AsyncSession, where: list[ColumnElement[bool]], limit: int = 1, offset: int = 0
+) -> tuple[int, list[tuple[Workout, list[WorkoutEntry]]]]:
+    """How many match, and a page of them, latest first, each with its entries; past the end,
+    the last page. All from one statement, so a change made meanwhile can't leave a page that
+    doesn't fit its count, or a workout without its entries."""
+    latest_first = (col(Workout.done_on).desc(), col(Workout.created_at).desc(), col(Workout.id))
+    matching = (
+        select(
+            col(Workout.id).label("id"),
+            func.count().over().label("total"),
+            func.row_number().over(order_by=latest_first).label("place"),
+        )
+        .where(*where)
+        .subquery()
+    )
+    total = matching.c.total
+    start = case((total > offset, offset), else_=(total - 1) // limit * limit)
+    query = (
+        select(Workout, WorkoutEntry, total)
+        .join(matching, matching.c.id == col(Workout.id))
+        .outerjoin(WorkoutEntry, col(WorkoutEntry.workout_id) == col(Workout.id))
+        .where(matching.c.place > start, matching.c.place <= start + limit)
+        .order_by(matching.c.place, col(WorkoutEntry.position))
+        .execution_options(populate_existing=True)
+    )
+    count = 0
+    found: dict[uuid.UUID, tuple[Workout, list[WorkoutEntry]]] = {}
+    for row, entry, count in await session.exec(query):  # noqa: B007
+        entries = found.setdefault(row.id, (row, []))[1]
+        if entry is not None:
+            entries.append(entry)
+    return count, list(found.values())
 
 
 async def find(
@@ -120,23 +146,11 @@ async def find(
                 )
             )
         )
-    # All their ids, from one read: a page is cut from the same list it's counted in.
-    ids = list(
-        await session.exec(
-            select(Workout.id)
-            .where(*where)
-            .order_by(col(Workout.done_on).desc(), col(Workout.created_at).desc(), col(Workout.id))
-        )
-    )
-    if last_page and ids:
-        offset = min(offset, (len(ids) - 1) // limit * limit)
-    page = ids[offset : offset + limit]
-    rows = {}
-    if page:
-        found = await session.exec(select(Workout).where(col(Workout.id).in_(page)))
-        rows = {row.id: row for row in found}
-    items = await _public(session, user_id, [rows[i] for i in page if i in rows])
-    return WorkoutList(total=len(ids), items=items)
+    offset = min(offset, MAX_PER_USER)  # past anyone's end, and a number Postgres takes
+    total, found = await _read(session, where, limit, offset)
+    if offset >= total and not last_page:
+        found = []
+    return WorkoutList(total=total, items=await _public(session, user_id, found))
 
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID) -> Workout | None:
@@ -148,8 +162,9 @@ async def _row(session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID)
 async def get(
     session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID
 ) -> WorkoutPublic | None:
-    row = await _row(session, user_id, workout_id)
-    return (await _public(session, user_id, [row]))[0] if row is not None else None
+    where = [col(Workout.user_id) == user_id, col(Workout.id) == workout_id]
+    _, found = await _read(session, where)
+    return (await _public(session, user_id, found))[0] if found else None
 
 
 async def for_activity(
@@ -216,13 +231,25 @@ async def _entries(
     """The rows for these entries. One whose exercise is deleted can stay if the workout had it
     (`before`). Raises WorkoutError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for entry in given})
-    kept = {entry.exercise_id: (entry.exercise_name, entry.exercise_kind) for entry in before}
-    kept |= {item.id: (item.name, item.kind.value) for item in known.values()}
+    had: dict[uuid.UUID, list[WorkoutEntry]] = defaultdict(list)
+    for old in before:
+        had[old.exercise_id].append(old)
     rows = []
     for position, entry in enumerate(given):
-        if entry.exercise_id not in kept:
+        sets = [s.model_dump(exclude_none=True) for s in entry.sets]
+        note = names.tidy_text(entry.note or "")
+        if item := known.get(entry.exercise_id):
+            name, kind = item.name, item.kind.value
+        elif olds := had[entry.exercise_id]:
+            # Deleted: it keeps the name it was logged with, which may differ between two
+            # entries. They come without ids, so the one that's the same, else the next.
+            same = (i for i, old in enumerate(olds) if (old.sets, old.note) == (sets, note))
+            place = next(same, 0)
+            name, kind = olds[place].exercise_name, olds[place].exercise_kind
+            if len(olds) > 1:
+                del olds[place]
+        else:
             raise WorkoutError(f"There's no exercise with the id {entry.exercise_id}.")
-        name, kind = kept[entry.exercise_id]
         rows.append(
             WorkoutEntry(
                 workout_id=workout_id,
@@ -230,8 +257,8 @@ async def _entries(
                 exercise_id=entry.exercise_id,
                 exercise_name=name,
                 exercise_kind=kind,
-                sets=[s.model_dump(exclude_none=True) for s in entry.sets],
-                note=names.tidy_text(entry.note or ""),
+                sets=sets,
+                note=note,
             )
         )
     return rows
@@ -253,7 +280,10 @@ async def _save(session: AsyncSession, user_id: uuid.UUID, row: Workout) -> Work
     row.updated_at = utcnow()  # also when only its entries changed
     session.add(row)
     await session.flush()
-    saved = (await _public(session, user_id, [row]))[0]
+    # Its activity may have been deleted since it was read, which doesn't wait for the user's
+    # row. From here it waits for this one.
+    await session.refresh(row)
+    saved = (await _public(session, user_id, [(row, await _entry_rows(session, row.id))]))[0]
     await session.commit()
     return saved
 
@@ -275,7 +305,8 @@ async def create(
     request says, and nothing is stored. Raises WorkoutError."""
     await locks.hold_user(session, user_id)
     if found := await _by_client_id(session, user_id, new.client_id):
-        return (await _public(session, user_id, [found]))[0], False
+        entries = await _entry_rows(session, found.id)
+        return (await _public(session, user_id, [(found, entries)]))[0], False
     count = select(func.count()).where(col(Workout.user_id) == user_id)
     if (await session.exec(count)).one() >= MAX_PER_USER:
         raise WorkoutError(f"You already have {MAX_PER_USER:,} workouts: delete an old one first.")

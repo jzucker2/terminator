@@ -176,6 +176,7 @@
   {% if measurement_error %}<p class="flash error">{{ measurement_error }}</p>{% endif %}
   <form method="post" action="/measurements" class="stack">
     <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    <input type="hidden" name="units" value="{{ form_units }}">
     {%- set chosen = value('kind', kind.value) %}
     <div class="row">
       <label>Measurement

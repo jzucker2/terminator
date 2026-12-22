@@ -6,9 +6,10 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import col, delete, select
 
-from app.core.db import sync_session
+from app.core.db import get_async_engine, sync_session
 from app.models import Exercise, StravaAccount, StravaActivity, User, Workout, WorkoutEntry
 from app.models.exercise import ExerciseKind
 from app.services import locks, strava, workouts
@@ -226,6 +227,32 @@ async def test_an_exercise_changed_or_deleted_since(client, auth_headers):
 # --- Sent again, and at once --------------------------------------------------------------
 
 
+async def test_a_deleted_exercise_keeps_each_name_it_was_logged_with(client, auth_headers):
+    mine = (
+        await client.post("/api/v1/exercises", headers=auth_headers, json={"name": "Sled"})
+    ).json()["id"]
+    made = await _log(client, auth_headers, entries=[{"exercise_id": mine, "sets": [SET]}])
+    exercise_url, url = f"/api/v1/exercises/{mine}", f"{API}/{made['id']}"
+    await client.patch(exercise_url, headers=auth_headers, json={"name": "Prowler"})
+    await signup_session(client)
+    await _entry(client, f"/workouts/{made['id']}", mine)
+    assert (await client.delete(exercise_url, headers=auth_headers)).status_code == 204
+
+    async def names_after(entries: list[dict]) -> list[str]:
+        sent = [{k: e[k] for k in ("exercise_id", "sets", "note")} for e in entries]
+        r = await client.patch(url, headers=auth_headers, json={"entries": sent})
+        return [e["name"] for e in r.json()["entries"]]
+
+    entries = (await client.get(url, headers=auth_headers)).json()["entries"]
+    assert [e["name"] for e in entries] == ["Sled", "Prowler"]
+    assert await names_after(entries) == ["Sled", "Prowler"]
+    changed = [entries[0] | {"note": "heavy"}, entries[1]]
+    assert await names_after(changed) == ["Sled", "Prowler"]
+    assert await names_after(changed[::-1]) == ["Prowler", "Sled"]
+    assert await names_after([entries[1]]) == ["Prowler"]  # without the other
+    assert await names_after([entries[1]] * 2) == ["Prowler", "Prowler"]
+
+
 async def test_one_sent_again_is_the_same_one(client, auth_headers, monkeypatch):
     body = {"client_id": "phone-1", "name": "Once", "entries": [{"exercise_id": CURL}]}
     made = await _log(client, auth_headers, **body)
@@ -326,6 +353,38 @@ async def test_it_outlives_its_activity(linked):
         s.commit()
     after = (await linked.get(f"{API}/{made['id']}", headers=headers)).json()
     assert after == {**made, "activity_id": None}
+
+
+async def test_its_activity_deleted_during_a_change(linked, monkeypatch):
+    """That doesn't wait for the user's row, so the answer is read again once it's stored."""
+    headers = await _headers(linked)
+    made = await _log(linked, headers, activity_id=str(_activity().id))
+    read = workouts._row
+
+    async def then_deleted(*args):
+        row = await read(*args)
+        with sync_session() as s:
+            s.exec(delete(StravaActivity))
+            s.commit()
+        return row
+
+    monkeypatch.setattr(workouts, "_row", then_deleted)
+    r = await linked.patch(f"{API}/{made['id']}", headers=headers, json={"name": "Changed"})
+    assert r.status_code == 200 and r.json()["activity_id"] is None
+    assert r.json() == (await linked.get(f"{API}/{made['id']}", headers=headers)).json()
+
+
+async def test_the_account_deleted_while_one_is_logged(client, auth_headers):
+    with sync_session() as deleting:
+        deleting.exec(delete(User))
+        logging = asyncio.create_task(client.post(API, headers=auth_headers, json={}))
+        while not await _lock_waits():
+            assert not logging.done()
+            await asyncio.sleep(0.01)
+        deleting.commit()
+    r = await logging
+    assert r.status_code == 401 and r.json() == {"detail": "This account was deleted."}
+    assert r.headers["www-authenticate"] == "Bearer"
 
 
 async def test_it_outlives_the_link_to_strava(linked):
@@ -470,7 +529,7 @@ async def test_saving_the_forms_unchanged_changes_nothing(client, auth_headers, 
         entries=[
             {
                 "exercise_id": CURL,
-                "note": "slow",
+                "note": "slow\nelbows in",
                 "sets": [
                     {"reps": 5, "weight_kg": 61.23496995},
                     {"reps": 3, "weight_kg": 33.333333, "duration_s": 20},
@@ -493,6 +552,34 @@ async def test_saving_the_forms_unchanged_changes_nothing(client, auth_headers, 
     assert _where(await client.post(url, data=sent)) == url
     after = (await client.get(f"{API}/{made['id']}", headers=auth_headers)).json()
     assert after == {**made, "updated_at": after["updated_at"]}
+
+
+@pytest.mark.parametrize(("shown", "now"), [("imperial", "metric"), ("metric", "imperial")])
+async def test_units_changed_while_the_sets_form_was_open(client, auth_headers, shown, now):
+    """Its weights are in the unit it showed, whatever the user's is by the time it's sent."""
+
+    async def use(units: str) -> None:
+        url = "/api/v1/users/me/preferences"
+        r = await client.patch(url, headers=auth_headers, json={"units": units})
+        assert r.status_code == 200
+
+    await use(shown)
+    sets = [{"reps": 5, "weight_kg": 61.23496995}]
+    made = await _log(client, auth_headers, entries=[{"exercise_id": CURL, "sets": sets}])
+    await signup_session(client)
+    url = f"/workouts/{made['id']}"
+    form = _Form((await client.get(url)).text).data
+    await use(now)
+    entry_url = f"{url}/entries/{made['entries'][0]['id']}"
+    # An error shows what was typed in the unit it was typed in, and sends that again.
+    r = await client.post(entry_url, data=form | {"reps": ["0"]})
+    unit = "lb" if shown == "imperial" else "kg"
+    assert r.status_code == 400 and f"Weight ({unit})" in r.text
+    again = _Form(r.text).data
+    assert again["units"] == [shown] and again["weight"][0] == form["weight"][0]
+    _where(await client.post(entry_url, data=again | {"reps": ["5"]}))
+    after = (await client.get(f"{API}/{made['id']}", headers=auth_headers)).json()
+    assert after["entries"][0]["sets"] == made["entries"][0]["sets"]
 
 
 async def signup_session(client) -> None:
@@ -608,6 +695,49 @@ async def test_pages_of_workouts(client, auth_headers):
     for odd in ("x", str(uuid.uuid4())):
         assert "40 workouts" in (await client.get(f"/workouts?exercise={odd}")).text
     assert "No workouts with it" in (await client.get(f"/workouts?exercise={CURL}")).text
+    # A pose's name is credited even with nothing under it.
+    page = (await client.get(f"/workouts?exercise={DOG}")).text
+    assert "No workouts with it" in page and "Open Yoga Poses" in page
+
+
+async def test_a_page_past_the_end(client, auth_headers):
+    for day in range(1, 6):
+        await _log(client, auth_headers, done_on=f"2026-12-0{day}")
+
+    async def days(limit: int, offset: int) -> list[int]:
+        r = await client.get(f"{API}?limit={limit}&offset={offset}", headers=auth_headers)
+        assert r.status_code == 200 and r.json()["total"] == 5
+        return [int(w["done_on"][-2:]) for w in r.json()["items"]]
+
+    assert await days(2, 0) == [5, 4] and await days(2, 4) == [1]
+    assert await days(3, 4) == [1]  # not a whole number of pages in
+    for past in (5, 6, 10_001, 10**12):
+        assert await days(2, past) == [], past
+
+
+async def test_one_deleted_while_the_last_page_is_read(client, auth_headers):
+    """The count and the page come from one read, so the page is never empty."""
+    await signup_session(client)
+    with sync_session() as s:
+        user_id = s.exec(select(User.id)).one()
+        s.add_all(Workout(user_id=user_id, done_on=date(2026, 12, d)) for d in range(1, 22))
+        s.commit()
+    engine, deleted = get_async_engine().sync_engine, []
+
+    def delete_the_oldest(conn, cursor, statement, *args) -> None:
+        if "FROM workouts" in statement and not deleted:
+            deleted.append(statement)
+            with sync_session() as s:
+                s.exec(delete(Workout).where(col(Workout.done_on) == date(2026, 12, 1)))
+                s.commit()
+
+    event.listen(engine, "after_cursor_execute", delete_the_oldest)
+    try:
+        page = (await client.get("/workouts?page=99")).text
+    finally:
+        event.remove(engine, "after_cursor_execute", delete_the_oldest)
+    assert deleted and _count(Workout) == 20
+    assert "No workouts yet" not in page and "Page 2 of 2" in page
 
 
 @pytest.mark.no_database
