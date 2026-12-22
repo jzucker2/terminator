@@ -1670,13 +1670,19 @@ class ExerciseForm(BaseModel):
     gaze: str = ""
     hold_s: str = ""
 
-    def values(self, kind: ExerciseKind) -> dict[str, Any]:
-        """What it says, as the API takes it."""
+    def values(self, kind: ExerciseKind, item: ExercisePublic | None = None) -> dict[str, Any]:
+        """What it says, as the API takes it. `item`: the one it changes, whose muscles keep
+        their order if the same ones are checked (checkboxes come in the page's order)."""
         given: dict[str, Any] = {}
         for field in EXERCISE_FORM_FIELDS[kind]:
             value = getattr(self, field)
             if field in exercises.LINE_FIELDS:
                 value = [line for line in value.splitlines() if line.strip()]
+            elif field in exercises.MUSCLE_FIELDS and item:
+                current = getattr(item, field)
+                value = current if set(value) == set(current) else value
+            elif field == "description":  # browsers send CRLF, which would count twice
+                value = value.replace("\r\n", "\n")
             given[field] = value if value or field == "name" else None
         return given
 
@@ -1810,7 +1816,7 @@ async def save_exercise(
     """Change one: a library item becomes the user's version of it."""
     item = await _exercise(session, user, exercise_id)
     try:
-        changes = ExerciseUpdate.model_validate(form.values(item.kind))
+        changes = ExerciseUpdate.model_validate(form.values(item.kind, item))
         await exercises.update(session, user.id, exercise_id, changes)
     except ValidationError as exc:
         return _exercise_page(request, user, item, _exercise_error(exc), form)

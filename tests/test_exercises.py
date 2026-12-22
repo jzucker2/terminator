@@ -4,6 +4,7 @@ library's, through the API and the pages, and that they stay their owner's."""
 import asyncio
 import re
 import uuid
+from html.parser import HTMLParser
 
 import pytest
 from sqlmodel import select
@@ -181,6 +182,43 @@ async def test_what_cant_be_saved(client, auth_headers, bad):
     assert _stored() == 0
 
 
+async def test_a_client_id_that_cant_be_stored_is_refused(client, auth_headers):
+    body = {"name": "Mine", "client_id": "a\0b"}
+    assert (await client.post(API, headers=auth_headers, json=body)).status_code == 422
+
+
+async def test_the_limit_holds_for_different_ones_at_once(client, auth_headers, monkeypatch):
+    """Added and changed ones share it, so both wait for each other."""
+    monkeypatch.setattr(exercises, "MAX_PER_USER", 2)
+    built_in = list(library())[:4]
+    results = await asyncio.gather(
+        *(client.post(API, headers=auth_headers, json={"name": f"Mine {n}"}) for n in range(4)),
+        *(
+            client.patch(f"{API}/{i}", headers=auth_headers, json={"name": "Changed"})
+            for i in built_in
+        ),
+    )
+    assert sorted(r.status_code for r in results)[2:] == [422] * 6
+    assert _stored() == 2
+
+
+async def test_muscles_changed_at_once_are_never_in_both_lists(client, auth_headers):
+    urls = []
+    for n in range(5):
+        r = await client.post(API, headers=auth_headers, json={"name": f"Mine {n}"})
+        urls.append(f"{API}/{r.json()['id']}")
+    await asyncio.gather(
+        *(
+            client.patch(url, headers=auth_headers, json={field: ["chest"]})
+            for url in urls
+            for field in ("muscles", "secondary_muscles")
+        )
+    )
+    for url in urls:
+        item = (await client.get(url, headers=auth_headers)).json()
+        assert (item["muscles"], item["secondary_muscles"]) == (["chest"], [])
+
+
 async def test_one_sent_again_is_added_once(client, auth_headers, monkeypatch):
     monkeypatch.setattr(exercises, "MAX_PER_USER", 1)
     body = {"name": "Sled push", "client_id": "one"}
@@ -315,38 +353,83 @@ async def test_adding_changing_and_deleting_on_the_pages(client):
     assert (await client.get(url)).status_code == 404
 
 
-async def test_the_form_saves_a_library_item_whole_and_undoes_it(client):
-    """Sending the form as it's filled in changes nothing (so everything it shows is right),
-    and what it doesn't show is kept."""
+class _Form(HTMLParser):
+    """What a browser would send for the edit form on a page, unchanged."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.data: dict[str, list[str]] = {}
+        self._field = ""  # the select or textarea it's in
+        self._text = False  # in a textarea
+        self.feed(page.split('class="stack">', 1)[1].split("</form>", 1)[0])
+
+    def handle_starttag(self, tag, attrs):
+        given = dict(attrs)
+        if tag == "input" and (given.get("type") != "checkbox" or "checked" in given):
+            self.data.setdefault(given["name"], []).append(given["value"])
+        elif tag in ("select", "textarea"):
+            self._field = given["name"]
+            self.data[self._field] = [""]
+        elif tag == "option" and "selected" in given:
+            self.data[self._field] = [given["value"]]
+        self._text = tag == "textarea"
+
+    def handle_data(self, data):
+        if self._text:
+            self.data[self._field] = [data.replace("\n", "\r\n")]
+
+    def handle_endtag(self, tag):
+        self._text = False
+
+
+# A pose with every field, and an exercise whose muscles aren't in the page's order.
+JOGGING = next(i.id for i in library().values() if i.name == "Aqua Jogging")
+
+
+@pytest.mark.parametrize("item_id", [DOG, JOGGING])
+async def test_the_form_sent_as_it_came_changes_nothing(client, item_id):
+    """So everything it shows is right, and only what's changed is kept as theirs."""
     await signup(client)
-    token = csrf(client)
-    dog = library()[DOG]
-    form = {
-        CSRF_FIELD: token,
-        "name": dog.name,
-        "sanskrit": dog.sanskrit,
-        "alt_names": "\r\n".join(dog.alt_names),
-        "category": dog.category,
-        "level": dog.level or "",
-        "muscles": dog.muscles,
-        "secondary_muscles": dog.secondary_muscles,
-        "description": dog.description,
-        "cues": "\r\n".join(dog.cues),
-        "modifications": "\r\n".join(dog.modifications),
-        "avoid_if": "\r\n".join(dog.avoid_if),
-        "breath": dog.breath or "",
-        "gaze": dog.gaze or "",
-        "hold_s": str(dog.hold_s),
-    }
-    assert (await client.post(f"/exercises/{DOG}", data=form)).status_code == 303
+    url = f"/exercises/{item_id}"
+    before = library()[item_id]
+    form = _Form((await client.get(url)).text).data
+    assert form["name"] == [before.name] and set(form["muscles"]) == set(before.muscles)
+    assert (await client.post(url, data=form)).status_code == 303
     assert _stored() == 0
-    await client.post(f"/exercises/{DOG}", data={**form, "name": "Down dog"})
-    page = (await client.get(f"/exercises/{DOG}")).text
-    assert "Down dog" in page and "Undo my changes" in page and "Open Yoga Poses" in page
-    r = await client.post(f"/exercises/{DOG}/delete", data={CSRF_FIELD: token})
-    assert r.headers["location"].startswith(f"/exercises/{DOG}?")
-    page = (await client.get(f"/exercises/{DOG}")).text
-    assert "Downward-Facing Dog Pose" in page and "Undo my changes" not in page
+
+    await client.post(url, data={**form, "name": "Mine now"})
+    with sync_session() as s:
+        stored = s.exec(select(Exercise)).one()
+        for field in set(exercises.CONTENT) - {"name"}:
+            assert getattr(stored, field) == getattr(before, field), field
+    page = (await client.get(url)).text
+    assert "Mine now" in page and "Undo my changes" in page
+    r = await client.post(f"{url}/delete", data={CSRF_FIELD: csrf(client)})
+    assert r.headers["location"].startswith(f"{url}?")
+    page = (await client.get(url)).text
+    assert before.name in page and "Undo my changes" not in page and _stored() == 0
+
+
+async def test_a_description_at_the_limit_can_be_saved_from_the_form(client, auth_headers):
+    """Browsers send each line break as two characters; it's one here."""
+    text = "a" * 2499 + "\n" + "b" * 2500
+    r = await client.post(API, headers=auth_headers, json={"name": "Long", "description": text})
+    assert r.status_code == 201, r.text
+    await client.get("/login")
+    await client.post(
+        "/login",
+        data={
+            "email": "runner@example.com",
+            "password": "hunter2hunter2",
+            CSRF_FIELD: csrf(client),
+        },
+    )
+    url = f"/exercises/{r.json()['id']}"
+    form = _Form((await client.get(url)).text).data
+    assert len(form["description"][0]) == 5001
+    assert (await client.post(url, data={**form, "name": "Longer"})).status_code == 303
+    item = (await client.get(f"/api/v1{url}", headers=auth_headers)).json()
+    assert (item["name"], item["description"]) == ("Longer", text)
 
 
 async def test_a_library_exercise_says_it_has_no_instructions(client):

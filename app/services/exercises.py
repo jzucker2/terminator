@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -33,7 +32,7 @@ from app.models.exercise import (
     ExerciseUpdate,
     Muscle,
 )
-from app.services import names
+from app.services import locks, names
 from app.services.exercise_library import library
 
 MAX_PER_USER = 500  # added and changed together
@@ -145,9 +144,10 @@ async def find(
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> Exercise | None:
     """What's stored for the item with this (public) id: theirs, or their version of the
-    library's."""
+    library's. As it is now, even if this session read it before (a change waits its turn)."""
     column = Exercise.library_id if item_id in library() else Exercise.id
     query = select(Exercise).where(col(Exercise.user_id) == user_id, col(column) == item_id)
+    query = query.execution_options(populate_existing=True)
     return (await session.exec(query)).first()
 
 
@@ -215,34 +215,21 @@ async def create(
     """Add one of their own: it, and whether it's new. With a `client_id` they've stored
     already (a retry whose answer was lost), that one is returned as it is, whatever the rest
     of the request says, and nothing is stored. Raises ExerciseError."""
+    await locks.hold_user(session, user_id)  # two copies at once, or two at the limit
     if found := await _by_client_id(session, user_id, new.client_id):
         return _public(found), False
     values = _clean(new.kind, new.model_dump(include=set(CONTENT)))
     if await _count(session, user_id) >= MAX_PER_USER:
-        # A copy sent at the same moment may have been stored since the look above, and be
-        # what's counted: a retry gets it back, never a refusal.
-        if found := await _by_client_id(session, user_id, new.client_id):
-            return _public(found), False
         raise _too_many()
-    row = {"id": uuid.uuid4(), "user_id": user_id, "kind": new.kind, "client_id": new.client_id}
-    # Two copies of one request at once: the unique (user_id, client_id) lets one in, and the
-    # other finds it.
-    inserted = (
-        await session.exec(
-            insert(Exercise)
-            .values(**row, **values)
-            .on_conflict_do_nothing(constraint="uq_exercises_client")
-            .returning(col(Exercise.id))
-        )
-    ).first()
+    row = Exercise(user_id=user_id, kind=new.kind, client_id=new.client_id, **values)
+    return await _save(session, row), True
+
+
+async def _save(session: AsyncSession, row: Exercise) -> ExercisePublic:
+    session.add(row)
     await session.commit()
-    if inserted is None:
-        found = await _by_client_id(session, user_id, new.client_id)
-        assert found is not None  # only a client id can clash
-        return _public(found), False
-    stored = await session.get(Exercise, inserted[0])
-    assert stored is not None
-    return _public(stored), True
+    await session.refresh(row)
+    return _public(row)
 
 
 async def update(
@@ -251,46 +238,31 @@ async def update(
     """Change the fields given. A library item's change is stored as the user's version of it,
     with the same id. None: there's no such item. Raises ExerciseError."""
     given = changes.model_dump(exclude_unset=True)
+    # One change at a time: each is checked against, and added to, what the last one stored.
+    await locks.hold_user(session, user_id)
     row = await _row(session, user_id, item_id)
     if row is None:
         original = library().get(item_id)
         if original is None:
             return None
-        values = _clean(original.kind, original.model_dump(include=set(CONTENT)) | given)
-        if values == _clean(original.kind, original.model_dump(include=set(CONTENT))):
+        came = original.model_dump(include=set(CONTENT))
+        values = _clean(original.kind, came | given)
+        if values == _clean(original.kind, came):
             return original  # saved as it came: nothing of theirs to keep
         if await _count(session, user_id) >= MAX_PER_USER:
             raise _too_many()
-        base = {"user_id": user_id, "library_id": item_id, "kind": original.kind}
-        inserted = (
-            await session.exec(
-                insert(Exercise)
-                .values(id=uuid.uuid4(), **base, **values)
-                .on_conflict_do_nothing(constraint="uq_exercises_library")
-                .returning(col(Exercise.id))
-            )
-        ).first()
-        await session.commit()
-        row = await _row(session, user_id, item_id)
-        if inserted is not None:
-            return _public(row) if row is not None else original
-        if row is None:  # another request's version, stored and deleted meanwhile
-            return original
-        # Another request stored their version first: this one's changes go on top of it.
-    kind = ExerciseKind(row.kind)
-    values = _clean(kind, {field: getattr(row, field) for field in CONTENT} | given)
-    for field in given:
-        setattr(row, field, values[field])
-    row.secondary_muscles = values["secondary_muscles"]  # less any that `muscles` now has
-    session.add(row)
-    await session.commit()
-    await session.refresh(row)
-    return _public(row)
+        row = Exercise(user_id=user_id, library_id=item_id, kind=original.kind, **values)
+        return await _save(session, row)
+    current = {field: getattr(row, field) for field in CONTENT}
+    for field, value in _clean(ExerciseKind(row.kind), current | given).items():
+        setattr(row, field, value)
+    return await _save(session, row)
 
 
 async def delete(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
     """Delete one of theirs, or their version of a library item (which is then as it came; one
     they never changed stays as it is). False: there's no such item."""
+    await locks.hold_user(session, user_id)
     row = await _row(session, user_id, item_id)
     if row is None:
         return item_id in library()

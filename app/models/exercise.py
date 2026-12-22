@@ -8,6 +8,7 @@ for a library item and a user's own version of it."""
 import uuid
 from enum import StrEnum
 
+from pydantic import field_validator
 from sqlalchemy import Column, ForeignKey, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -186,6 +187,13 @@ class ExerciseCreate(ExerciseUpdate):
     name: str = Field(max_length=NAME_MAX)
     # Your own id for it, so it's safe to send again: a second send with it gets the first back.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
+
+    @field_validator("client_id")
+    @classmethod
+    def _storable(cls, value: str | None) -> str | None:
+        if value and "\0" in value:
+            raise ValueError("It can't contain a NUL character.")  # Postgres refuses it
+        return value
 
 
 class ExercisePublic(SQLModel):
