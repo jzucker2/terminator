@@ -412,6 +412,21 @@ def measurement(value: float | None, quantity: str, factor: float, units: str = 
     return f"{shown:,.1f} {unit}"
 
 
+KG_PER_LB = 0.45359237
+
+
+def load(weight_kg: float | None, units: str = METRIC) -> str:
+    """A lifted weight in the user's unit, without it, as it's shown and typed: 62.5, 135."""
+    if weight_kg is None:
+        return ""
+    return f"{weight_kg / (KG_PER_LB if units == IMPERIAL else 1):.2f}".rstrip("0").rstrip(".")
+
+
+def stored_load(typed: float, units: str = METRIC) -> float:
+    """A typed weight in kg."""
+    return typed * KG_PER_LB if units == IMPERIAL else typed
+
+
 def measurement_change(
     amount: float, percent: float | None, quantity: str, factor: float, units: str = METRIC
 ) -> str:

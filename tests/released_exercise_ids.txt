@@ -1,0 +1,1187 @@
+7300db58-5977-58e7-87f5-8239880c945b	exercise	3/4 Sit-Up
+0027ff30-9d77-51de-8877-cf5f22176861	exercise	90/90 Hamstring
+71933e97-b0a4-5373-a081-b988687a2b81	exercise	Ab Crunch Machine
+d61096ef-e5f8-57ab-b039-01c31356e646	exercise	Ab Roller
+1720cee2-7656-50ef-b671-5a442db47af7	exercise	Adductor
+783865fc-ced0-563d-8aae-170f91d4695e	exercise	Adductor/Groin
+fdd019cc-984f-50ea-bca2-396b3d20943a	exercise	Advanced Kettlebell Windmill
+cbc6573a-942d-5d4a-9cad-9c78014e243b	exercise	Air Bike
+29d296a5-f53f-52e7-9d98-67c5b01084ee	exercise	All Fours Quad Stretch
+91b36519-dd75-5e3b-b4f5-c8fa4f1aa983	exercise	Alternate Hammer Curl
+9a6e9f05-ed9b-5a62-948a-ae7f3619ba4f	exercise	Alternate Heel Touchers
+0a7e1376-f8bb-5692-8bd4-69b5bced1088	exercise	Alternate Incline Dumbbell Curl
+ec995601-7f50-5b6f-817b-c00012c5a74d	exercise	Alternate Leg Diagonal Bound
+3d3ca811-0814-5908-8c91-801f907702d4	exercise	Alternating Cable Shoulder Press
+df74ca12-8261-55f2-8690-88f37c7c721d	exercise	Alternating Deltoid Raise
+07990191-f26a-59bb-bf40-d1733622b9db	exercise	Alternating Floor Press
+10000897-cd34-51e8-8a2d-8653a309ffa2	exercise	Alternating Hang Clean
+e3f8e850-5900-5c59-a4c5-d9188cf9abd8	exercise	Alternating Hanging Knee Raises
+7fb57ef0-0ce5-5518-b431-c670804273af	exercise	Alternating Kettlebell Press
+a4d3ee1a-041b-5a98-9015-fa4b50b516e6	exercise	Alternating Kettlebell Row
+0f7030de-4b76-5f3a-b546-4159746d2823	exercise	Alternating Renegade Row
+c3195c3f-0bbb-52e0-9e74-72387c83afae	exercise	Alternating Split Squat Jumps
+9ab991e0-84e0-593f-bb99-d6a21b19ff90	exercise	Ankle Circles
+e632c123-9c7a-5a20-900f-f60dcd97579c	exercise	Ankle On The Knee
+29ef508b-463d-5955-af6a-c04aadc1e4b4	exercise	Anterior Tibialis-SMR
+708bc3fe-328d-5ec0-bfc0-036654a6ea7c	exercise	Anti-Gravity Press
+15ecd2e5-71b4-5d58-b944-be2c1570a26f	exercise	Aqua Jogging
+8ea74c71-e58a-50f4-8eef-8ea73cac4939	exercise	Arm Circles
+abeee6c5-0828-5770-9889-90591714cffd	exercise	Arnold Dumbbell Press
+b9b0b38b-98a5-57f4-aa15-465ad9cbe377	exercise	Around The Worlds
+753ee9e3-189d-5ff7-a3d6-cb1fd3e6f322	exercise	Assault Runner
+8cf97f5e-368d-50ef-a99e-0e9d57c253de	exercise	Atlas Stone Trainer
+0e08804c-bff7-564d-8bf9-f71e6907466f	exercise	Atlas Stones
+d45e8ecb-d9a5-52ae-b430-458eec22271f	exercise	Axle Deadlift
+10d72665-bd74-5672-93b5-401549c0dfdf	exercise	Back Flyes - With Bands
+39cb9d10-7f99-539d-b578-097e64a180db	exercise	Backward Drag
+c92664f6-e74f-54f5-916d-ecc12f97ec88	exercise	Backward Medicine Ball Throw
+a5bb949e-6fdd-5195-9e98-28ec60d497a8	exercise	Balance Board
+a6e33f05-a26f-50e5-849e-9c29ef339a31	exercise	Ball Leg Curl
+e41eccbb-7d21-514f-af41-cf735d0f250d	exercise	Band Assisted Pull-Up
+55e79024-f65e-56fe-8ece-f00700c3a072	exercise	Band Good Morning
+dec171f9-c1ca-5e1e-8175-33e771d95584	exercise	Band Good Morning (Pull Through)
+2e1163a9-31fe-5b6a-ad15-084d0c1e0915	exercise	Band Hip Adductions
+7e46347a-4049-5fa5-ad36-0bc0b9c8365c	exercise	Band Pull Apart
+672aa958-373b-5685-9e6d-a7635699057d	exercise	Band Skull Crusher
+177b505f-719e-563e-bddb-9393891dd0ce	exercise	Barbell Ab Rollout
+e9692fd4-be03-549f-9f06-1b343209f507	exercise	Barbell Ab Rollout - On Knees
+5c8d1165-81cc-5d99-ae12-126829f580fb	exercise	Barbell Bench Press - Medium Grip
+683b06f2-1662-5b1e-887b-68298986271f	exercise	Barbell Curl
+60839866-b0c8-599a-a834-0508ccd6d235	exercise	Barbell Curls Lying Against An Incline
+c1461531-384f-5d22-9ac4-6f398c7677bc	exercise	Barbell Deadlift
+2c3c6b64-02d7-5527-8c0d-42d239ecbe79	exercise	Barbell Full Squat
+08f805eb-0930-5305-9b08-16d3e0ab593c	exercise	Barbell Glute Bridge
+fc25a451-da25-53cb-b016-3b661206e343	exercise	Barbell Guillotine Bench Press
+ad9e562d-9ad0-5235-b0ca-0b4ce40e8f16	exercise	Barbell Hack Squat
+bed24d34-14a8-5c95-b618-fcf689db56f3	exercise	Barbell Hip Thrust
+0dd4996c-2695-5c4d-8964-a1867007ec81	exercise	Barbell Incline Bench Press - Medium Grip
+8ac5b370-3d94-53ee-a69e-471113e516ee	exercise	Barbell Incline Shoulder Raise
+bf5a58e0-6b9b-5f06-99eb-3918d84c78e3	exercise	Barbell Lunge
+f18665ef-7a5c-5d6c-8b6f-2fdd9e920608	exercise	Barbell Rear Delt Row
+1c5899ea-bb7c-5952-8f07-5b4a5fa8fb51	exercise	Barbell Rollout from Bench
+200a4b89-d294-5b02-a82f-1991b5cdb6a6	exercise	Barbell Seated Calf Raise
+5082515c-553e-5ee5-b56a-d6b02ea63dfa	exercise	Barbell Shoulder Press
+94066bb2-4dc4-5899-b712-5b243751c4f3	exercise	Barbell Shrug
+92440e6b-8e66-5257-86b2-5451f28f2869	exercise	Barbell Shrug Behind The Back
+47dfb5a4-be94-59b9-8c21-18e90d114c39	exercise	Barbell Side Bend
+7d298919-3073-5b5b-a7df-b193c1db69c9	exercise	Barbell Side Split Squat
+8b7569e5-7999-533e-8bfa-bf3bb42b889c	exercise	Barbell Squat
+d58efb15-ed84-5cdd-9d6d-81faa767df57	exercise	Barbell Squat To A Bench
+2e31ce28-a475-5ff8-a019-fa1db3742ac2	exercise	Barbell Step Ups
+b45116ef-e46d-5a71-8049-7fba20b0fdcc	exercise	Barbell Walking Lunge
+32315e6e-1e06-5cc0-9f40-0f0dde03133a	exercise	Battling Ropes
+55a559c8-352a-5b96-bd11-e11584eb0b29	exercise	Bear Crawl Sled Drags
+326a274d-b90f-592e-804b-c2dd9fc87844	exercise	Behind Head Chest Stretch
+6c89c277-9ad4-5538-80ba-1a3ba0498146	exercise	Bench Dips
+09869f94-4d63-5d8d-9ded-f5edd5851bc2	exercise	Bench Jump
+f67147d3-56c0-5371-add9-fe0c60820ad1	exercise	Bench Press - Powerlifting
+0f17ee6a-f4da-5e92-a0ff-6c7664fb47b7	exercise	Bench Press - With Bands
+53cfbf95-942e-5763-9d98-fcc47067c404	exercise	Bench Press with Chains
+f014e76f-a15d-5b6d-8ae3-a2dbb91daf85	exercise	Bench Sprint
+ee66eb0f-66e2-5367-ac80-91d0c58e5606	exercise	Bent Over Barbell Row
+dc0b9c67-f55d-55c9-b996-f51b69568ca8	exercise	Bent Over Dumbbell Rear Delt Raise With Head On Bench
+9d498649-59f2-5498-b7fa-f7673196925d	exercise	Bent Over Low-Pulley Side Lateral
+0bcc1f86-bd61-5d4c-899b-269870b3b325	exercise	Bent Over One-Arm Long Bar Row
+27f96464-00f0-5150-8e9c-bf3ceef0f7ac	exercise	Bent Over Two-Arm Long Bar Row
+bbf9eb83-d417-5697-8e62-91482c6d676c	exercise	Bent Over Two-Dumbbell Row
+9bf45560-f0f2-5ff2-8bfb-1bfb2b6f54e1	exercise	Bent Over Two-Dumbbell Row With Palms In
+8e3e56c8-7173-5d01-aebd-9a52542ee234	exercise	Bent Press
+2e411806-76d4-55e9-b509-4ea14581f9a2	exercise	Bent-Arm Barbell Pullover
+d49d1171-4528-5426-9077-3aee8d437af7	exercise	Bent-Arm Dumbbell Pullover
+9e41419b-834d-5bd2-bc2d-03eaf479ecb8	exercise	Bent-Knee Hip Raise
+7dbcaab5-57af-5e23-8eb1-9d230d24110d	exercise	Bicycling
+0b212840-d532-5bec-96f0-2ff8e17f7973	exercise	Bicycling, Stationary
+781dc4f4-496d-5092-a349-476c2f32be2c	exercise	Board Press
+978913ec-fa16-5526-8d13-08cebeee6a1c	exercise	Body Tricep Press
+e56c5663-c225-5c06-8b44-73695389aa4f	exercise	Body-Up
+ccb251e6-95b1-5cc9-a711-a9ca1d79cbbf	exercise	Bodyweight Flyes
+6ed9f250-6619-5730-97a6-e22ea9d7cb1c	exercise	Bodyweight Mid Row
+74089e90-b919-5ecc-afb7-70cb07ef9ea9	exercise	Bodyweight Squat
+de4bfae6-8c41-5c5b-a16c-dd37f081cfd8	exercise	Bodyweight Walking Lunge
+c199032f-2b72-5bb5-8378-9a5e6fcfde9a	exercise	Bosu Ball Cable Crunch With Side Bends
+b3fecc90-cec4-5c93-b30a-e94ca837fb5b	exercise	Bottoms Up
+83639d16-fcc3-5b41-8fc5-4e46683f5791	exercise	Bottoms-Up Clean From The Hang Position
+05b93867-8278-5ed2-9b5e-1975c2dfcaf4	exercise	Box Jump (Multiple Response)
+20f36c95-79fd-5ddf-92a5-e4b4983bd730	exercise	Box Skip
+14799a6a-d09f-5272-9932-c7088968712d	exercise	Box Squat
+75a59c0e-91d3-5ce3-bc2b-bda4d99b48cf	exercise	Box Squat with Bands
+a31cd1e5-b828-5ff6-9e3c-facf9d61aada	exercise	Box Squat with Chains
+e61c1c37-1d87-54e7-8128-80aec0656ec2	exercise	Brachialis-SMR
+540cf703-36af-540e-ab37-46186238f018	exercise	Bradford/Rocky Presses
+076188cc-dddc-5ccc-97cd-753702f705a3	exercise	Burpees
+9db34190-a4b9-5a76-8111-448969ad965e	exercise	Butt Kicks
+bf7a1c03-9125-5938-8e0f-02a1e7a1e80c	exercise	Butt Lift (Bridge)
+1cc3e17f-224d-5215-9b76-39b99cd064d4	exercise	Butt-Ups
+5b18a283-dc95-5272-b9c5-f9faab0e0d02	exercise	Butterfly
+e3734d37-e097-5030-bbbe-82a01bf38f03	exercise	Cable Chest Press
+3725b18d-2fa9-591c-b126-ac3bba165f37	exercise	Cable Crossover
+2a45698d-ca8b-50fb-b704-2cc43484d4ab	exercise	Cable Crunch
+5e5a1d45-e255-5e96-bba1-fac9ffae22c1	exercise	Cable Deadlifts
+93513878-9b4b-5694-bb27-83a77fd16dc7	exercise	Cable Hammer Curls - Rope Attachment
+9d6f04a7-3fd0-5b59-8818-67aef4e3ad32	exercise	Cable Hip Adduction
+bde1b390-2ce7-5f40-9339-1a27d403e671	exercise	Cable Incline Pushdown
+6bae552f-9986-5b33-9165-ec7a21e206e6	exercise	Cable Incline Triceps Extension
+64664ded-c152-5acb-9471-1320ec1c5476	exercise	Cable Internal Rotation
+12e93f39-1371-539a-9afb-14dcab826b80	exercise	Cable Iron Cross
+c995b172-339a-5f93-a432-abc1470249a8	exercise	Cable Judo Flip
+57241a35-0f64-5b35-92a9-bf63eee15202	exercise	Cable Lying Triceps Extension
+a7389422-6385-5d84-aed1-b8da18d9b854	exercise	Cable One Arm Tricep Extension
+27142e54-cc49-5e0c-a973-e0b40deaf8a1	exercise	Cable Preacher Curl
+aa38e8dc-298a-5070-8837-b3c01d9deb2c	exercise	Cable Rear Delt Fly
+20d2062b-beff-5efb-971c-9f438b72ef80	exercise	Cable Reverse Crunch
+5d8eb0be-7847-5ba7-b5f0-413450c0ed76	exercise	Cable Rope Overhead Triceps Extension
+d696afe2-c93e-5bc9-a1ea-daab592f14a0	exercise	Cable Rope Rear-Delt Rows
+552bf868-55cb-5c8f-8b98-c67bd03bda0b	exercise	Cable Russian Twists
+92b17b37-807f-59c6-9aca-1e51812ea650	exercise	Cable Seated Crunch
+0c56cf36-865f-51cf-9495-6896f6c038da	exercise	Cable Seated Lateral Raise
+6b664763-851a-55a4-bdb9-e35452e46967	exercise	Cable Shoulder Press
+00372ba1-cd8f-5b84-ac87-b92c075a9e59	exercise	Cable Shrugs
+8e4010fc-b417-5533-a4c4-09b5beffc501	exercise	Cable Wrist Curl
+c31d24a6-a9ce-5394-9398-368ebdcecc05	exercise	Calf Press
+fcbea6f0-239c-5e32-a85d-37aa3ef73af0	exercise	Calf Press On The Leg Press Machine
+cccecf2d-6ec6-54e3-a98b-57d7520deeb7	exercise	Calf Raise On A Dumbbell
+b6ecd5b7-4e66-50a0-afc6-ec31500c568c	exercise	Calf Raises - With Bands
+3f76432b-fa34-50e3-a9db-8b7c8d59bc0d	exercise	Calf Stretch Elbows Against Wall
+00fb4efa-54e9-534f-8efa-54d682f8200e	exercise	Calf Stretch Hands Against Wall
+46702ce0-30f4-5acc-b82c-1e774463b8cb	exercise	Calf-Machine Shoulder Shrug
+fe5ee456-61f8-527e-a5c0-6343c4386447	exercise	Calves-SMR
+a7715112-e342-563e-a209-967c3d7c460c	exercise	Car Deadlift
+a4d00ac3-fa70-5645-b703-dc0fc09164b8	exercise	Car Drivers
+7202de24-f8b9-5f25-b113-0f2247971033	exercise	Carioca Quick Step
+423d0ea2-acc8-51b8-8f9e-1182a15ffafe	exercise	Cat Stretch
+f1d9032a-85b0-5c9b-9746-f1c755917dd7	exercise	Catch and Overhead Throw
+2bb9e8c0-44a6-5972-8c18-3b4baec94d22	exercise	Chain Handle Extension
+5e459dea-3b9f-543a-b73a-758c4e84e5e0	exercise	Chain Press
+c54a52e9-3a4c-573c-b32d-9fd10542aeed	exercise	Chair Leg Extended Stretch
+dc9c9278-132b-5812-b8db-7fef1b03ea37	exercise	Chair Lower Back Stretch
+4d7a1072-2373-5add-b3d1-ad8bc3be5f9b	exercise	Chair Squat
+f480d77b-6c63-5745-845d-091099572dcd	exercise	Chair Upper Body Stretch
+0f497f6b-7c3c-5f06-b28b-e39657eae80e	exercise	Chest And Front Of Shoulder Stretch
+88cab7b6-c584-50a5-bd80-062ec34e20a3	exercise	Chest Push (multiple response)
+733bd546-4d55-5b8c-9239-ec1262d07253	exercise	Chest Push (single response)
+a8fede53-f52b-544f-b340-4cd2fc8ebc8f	exercise	Chest Push from 3 point stance
+2a2625fd-c812-532f-9511-9868047a59c8	exercise	Chest Push with Run Release
+96278fc2-5cc7-533b-9cc2-661a3966285e	exercise	Chest Stretch on Stability Ball
+498de2f1-062c-58a9-8836-2cd8632e1fae	exercise	Child's Pose
+b7aed17f-1b08-5449-ae43-68813f8193fa	exercise	Chin To Chest Stretch
+a14961df-1e67-587f-9dc9-851d8015c412	exercise	Chin-Up
+52620fe5-027f-5b95-b9be-829e51990057	exercise	Circus Bell
+0426e568-c8f8-5ca4-a2b9-f9ac3d9e602c	exercise	Clean
+d5703aaf-252a-5c31-9d24-c3ff23b05ad1	exercise	Clean Deadlift
+2d26de65-127d-5bf3-8602-9c933ae67c08	exercise	Clean Pull
+0e62b4fc-cbb1-5a76-8226-b97a055e9718	exercise	Clean Shrug
+27c6f502-d873-5082-899e-e7a89ee6191e	exercise	Clean and Jerk
+c6193f74-0482-5e3f-b3be-a58bf36b3b47	exercise	Clean and Press
+e5be60b9-390c-55c6-a045-d48ddab2b5b3	exercise	Clean from Blocks
+1c65f1b9-15a1-56c9-a344-83319d6377ae	exercise	Clock Push-Up
+030cf295-0f96-5b55-a335-ec5121e852ae	exercise	Close-Grip Barbell Bench Press
+413a7b2e-5d15-5818-a550-72e18889130c	exercise	Close-Grip Dumbbell Press
+78a31ba4-2a2f-526b-ae93-37356ed9c20a	exercise	Close-Grip EZ Bar Curl
+d342e84a-0e6c-5cfe-a6fa-f6d634cff8e5	exercise	Close-Grip EZ-Bar Curl with Band
+c0159b41-4219-5692-b292-6f7590d15520	exercise	Close-Grip EZ-Bar Press
+c7fb455e-8c2f-59a9-b568-38aa76d6b00d	exercise	Close-Grip Front Lat Pulldown
+0b689a85-7607-5bfe-a8f9-ad11eb6033eb	exercise	Close-Grip Push-Up off of a Dumbbell
+3ca8d8ef-bc54-57e5-803a-01084dd9dbea	exercise	Close-Grip Standing Barbell Curl
+441b18ab-b65c-5152-8c85-054405e5da49	exercise	Cocoons
+0f8ae502-5b53-5e38-8453-7e06c3a91fc3	exercise	Conan's Wheel
+9c6c3161-9504-5bb9-af0b-94389992b35f	exercise	Concentration Curls
+e7943756-5ac3-5742-867c-d5a73c9c1b6c	exercise	Cross Body Hammer Curl
+d744504f-569d-525c-bbac-0f49a536ba35	exercise	Cross Over - With Bands
+7a8388f1-d039-5f8a-a97a-c792df73ab77	exercise	Cross-Body Crunch
+d52d4e03-ceb9-506f-be6d-5aa999a1e3e6	exercise	Crucifix
+e566bdcb-6c9a-5129-9a64-ef8ac461589f	exercise	Crunch - Hands Overhead
+1de984a4-0e5e-5a8c-980c-7fc463062f92	exercise	Crunch - Legs On Exercise Ball
+09c29aeb-0ae8-573d-9b17-6c32c2658a37	exercise	Crunches
+295d36d6-737b-5bea-939d-dcd134326f1d	exercise	Cuban Press
+82004f2e-9e4f-584a-8bad-3234c4869cfa	exercise	Dead Bug
+3515810a-f35b-5961-8e43-f6c21e6228da	exercise	Deadlift with Bands
+c807c69c-c4a2-5fbd-a5b7-cc86968ac528	exercise	Deadlift with Chains
+abf3b387-1c9e-559b-bb9a-2f2615653c89	exercise	Decline Barbell Bench Press
+9aac819d-09bc-56c6-93b7-ca8275e3f224	exercise	Decline Close-Grip Bench To Skull Crusher
+8dfdea58-bbab-5538-95d7-eb1f1fd90185	exercise	Decline Crunch
+5e377fba-032a-5867-be5e-ff6942ddd18e	exercise	Decline Dumbbell Bench Press
+9f86fbcd-b431-5574-b1fd-bbaf7d0c9854	exercise	Decline Dumbbell Flyes
+1cf04a9a-9df9-5436-aeb9-1b629391663e	exercise	Decline Dumbbell Triceps Extension
+fa9007c1-2e40-5085-83fd-7bf10f4bfe5a	exercise	Decline EZ Bar Triceps Extension
+3dd9ea10-5bb8-505a-b00c-e4c6e7e4e5c9	exercise	Decline Oblique Crunch
+d608b655-a20c-5324-b006-1d18ce42f2c8	exercise	Decline Push-Up
+af3981b9-f4be-519a-851c-49b6a1e91ee9	exercise	Decline Reverse Crunch
+1415994a-3d79-54b9-a8e7-65ec2893efe7	exercise	Decline Smith Press
+7a74242e-d46b-505b-a984-e267892ecf76	exercise	Deficit Deadlift
+1e28f82b-e20e-5b28-9701-06f4a3c091bc	exercise	Depth Jump Leap
+d25bcca8-fbc7-5cce-897e-e88bf46ecb77	exercise	Dip Machine
+20bf5cc8-6258-5213-96bb-ef7ec2963a2a	exercise	Dips - Chest Version
+77725f63-60d4-5321-abd3-c012a1233fb6	exercise	Dips - Triceps Version
+d8cc25dd-c5b1-57d5-9aa7-0b0e4041149c	exercise	Donkey Calf Raises
+38414d4e-13b6-55af-b8bd-5c0fd0a09e9c	exercise	Double Kettlebell Alternating Hang Clean
+8daf8d43-1b00-5218-8dbc-44ba83c8fb15	exercise	Double Kettlebell Jerk
+496b32a3-5be2-56a7-88e6-d6236d464d0e	exercise	Double Kettlebell Push Press
+a59c9fdd-92ad-50e2-9004-c6a632c9c227	exercise	Double Kettlebell Snatch
+fed49959-5643-5568-9c8f-2b7ff688dc65	exercise	Double Kettlebell Windmill
+1b86f083-b2f3-51d1-ad64-a0142c937089	exercise	Double Leg Butt Kick
+9ed96cb1-4b15-51c5-89b0-651efa2de375	exercise	Downward Facing Balance
+07feee69-ad97-5950-9cc7-c5cbe64837d0	exercise	Drag Curl
+a14aaf73-9f6a-5b95-bfae-1a01c501fb43	exercise	Drop Push
+64ec04af-7401-5720-b954-e836e9305a7c	exercise	Dumbbell Alternate Bicep Curl
+694ebc4f-c02a-5892-addd-e6cfca3b69c1	exercise	Dumbbell Bench Press
+4e90f98f-b712-5d4b-8bcc-0b17d78c11c2	exercise	Dumbbell Bench Press with Neutral Grip
+70eb37ff-9f27-5b0c-967f-5f5f3db26aee	exercise	Dumbbell Bicep Curl
+7addf114-52d8-5bb3-b7ba-2394108b3053	exercise	Dumbbell Clean
+99e81248-09c9-5e03-819d-26d6ce601be5	exercise	Dumbbell Floor Press
+b5128d47-8675-52ab-a4de-e370ecb79fd3	exercise	Dumbbell Flyes
+61d8a4d4-e11e-589a-8864-fc3413646abe	exercise	Dumbbell Incline Row
+1237549c-7940-5b2c-b6d6-6bfac0b9488b	exercise	Dumbbell Incline Shoulder Raise
+0bbb4b85-ef27-56a7-bf7a-d41da6904746	exercise	Dumbbell Lunges
+8b71d950-7964-515d-83b1-e33b848d6969	exercise	Dumbbell Lying One-Arm Rear Lateral Raise
+1a82b894-4e6c-59d6-8bfb-f9aa55cf35c6	exercise	Dumbbell Lying Pronation
+49aad212-9505-5755-ae99-bdf144156556	exercise	Dumbbell Lying Rear Lateral Raise
+94f3e8f1-c81b-5099-995a-7025087d343f	exercise	Dumbbell Lying Supination
+741f4079-72e0-55b6-8b70-d83ff8297cea	exercise	Dumbbell One-Arm Shoulder Press
+b0cd3476-fa2f-530a-b7f1-c136f0116141	exercise	Dumbbell One-Arm Triceps Extension
+c5709e59-dae0-5c8e-ad0d-54670c4a974a	exercise	Dumbbell One-Arm Upright Row
+f9785061-e9e2-5616-9f21-04952aadf2bd	exercise	Dumbbell Prone Incline Curl
+83c0d02d-57b5-50d8-afab-d3dbbc2e44b3	exercise	Dumbbell Raise
+7097a484-cabe-511b-a761-14e63b3bc64e	exercise	Dumbbell Rear Lunge
+05c94fa6-c0f0-51e3-ade2-04bfd3ca3bf2	exercise	Dumbbell Scaption
+98471e35-9ae0-5181-bffd-d93df4517582	exercise	Dumbbell Seated Box Jump
+08862991-8c3d-5c4b-bc24-16f645a2931d	exercise	Dumbbell Seated One-Leg Calf Raise
+ab193470-059c-5d17-826f-cd827852f006	exercise	Dumbbell Shoulder Press
+866145e2-1748-5418-ac15-2488f600b790	exercise	Dumbbell Shrug
+cd975226-050a-50be-85ac-95e584815624	exercise	Dumbbell Side Bend
+081a7b14-37cb-5e0c-868b-958db7fad080	exercise	Dumbbell Squat
+41586a94-e918-5790-8996-9e5635e40b82	exercise	Dumbbell Squat To A Bench
+ac1049da-547d-52f2-8548-05ecd3ec62f9	exercise	Dumbbell Step Ups
+6e3d59f7-8fd8-5a08-bb61-64929d0511f1	exercise	Dumbbell Tricep Extension -Pronated Grip
+ea2b68b5-fada-53c1-886b-24b086e4add8	exercise	Dynamic Back Stretch
+0d64eed0-77a9-57cd-bc41-8b77b5df8db2	exercise	Dynamic Chest Stretch
+e4cdf683-3e0f-5bbd-b8ea-9a3c80caaa35	exercise	EZ-Bar Curl
+e3578139-1d30-5036-b739-24ada7420328	exercise	EZ-Bar Skullcrusher
+65380197-4ec8-5c32-8980-ae9094372680	exercise	Elbow Circles
+ba971d23-fa82-594d-904a-0f4a9769ef8c	exercise	Elbow to Knee
+8338739c-6e4d-53e2-89ee-0295dc09f3b0	exercise	Elbows Back
+c245aee3-e43a-5fe3-a87a-d2660003797f	exercise	Elevated Back Lunge
+fb6b4c52-1c32-5bbf-9b1c-10b913ebfdc8	exercise	Elevated Cable Rows
+f2b81e45-a7ae-5003-b70f-ee7179979856	exercise	Elliptical Trainer
+ffa54701-9c0f-5886-be08-7d8276981c67	exercise	Exercise Ball Crunch
+b4359620-9efa-51a9-98c1-ec6de74f2767	exercise	Exercise Ball Pull-In
+993d3e9a-7e58-56c9-b212-c6545e9ab94e	exercise	Extended Range One-Arm Kettlebell Floor Press
+a5d926b6-128b-57e3-9553-e2af8b3fdf75	exercise	External Rotation
+e8fb890c-feaf-5e9f-91c6-93b2a4170b8a	exercise	External Rotation with Band
+91343b47-0382-569d-a686-0ad19ae2800d	exercise	External Rotation with Cable
+4f8d8e2a-a627-5e2b-addf-12785fec4568	exercise	Face Pull
+bd082013-26e6-50e3-9fa7-bc984d37b090	exercise	Fan Bike
+104eb48e-eb44-578c-b4d4-fc5283d463a6	exercise	Farmer's Walk
+e7e180dc-c1ce-5a54-8666-f866f6f8abed	exercise	Fast Skipping
+e004dd68-b1c5-5005-9af1-4d994f46d6bf	exercise	Finger Curls
+35d2c6e7-16d6-59b4-a8b9-71d2028d3da0	exercise	Flat Bench Cable Flyes
+a5ef53e8-6f87-5ae9-9d0d-5684679d8551	exercise	Flat Bench Leg Pull-In
+12956a7d-6c46-51f8-ad86-a6959f442faa	exercise	Flat Bench Lying Leg Raise
+f69d9c84-b6a7-5ef5-9b31-b56544b73f59	exercise	Flexor Incline Dumbbell Curls
+83b88570-c224-5896-b4d3-9dc71ae33342	exercise	Floor Glute-Ham Raise
+3611c372-893e-5f34-9492-c957379e2d04	exercise	Floor Press
+60dbcf26-029c-578d-b214-bb3ca27fa144	exercise	Floor Press with Chains
+51782db3-017b-5887-937d-607bb3ec9b9e	exercise	Flutter Kicks
+018b0dc9-261b-5d70-a09a-8347539d486e	exercise	Foot-SMR
+78239bd0-3c66-5031-9ca1-fc2ff640637a	exercise	Forward Drag with Press
+3316c1cd-3c02-5d2e-88bd-c58a60ed7678	exercise	Frankenstein Squat
+da5ec3a5-dff1-5c7b-824e-9d86fb035498	exercise	Freehand Jump Squat
+fabc56db-a3ca-5610-8ac3-7b50b37d9f02	exercise	Frog Hops
+080ceb7b-3d20-5737-8f1e-ab6c5eed943a	exercise	Frog Sit-Ups
+f85fcb4c-5f6a-5e52-a3e0-773a9e46ea22	exercise	Front Barbell Squat
+88dbef2a-0d30-5a2d-ab11-72276e56105a	exercise	Front Barbell Squat To A Bench
+da83e48c-e972-588d-ade3-d2e9bc52ee82	exercise	Front Box Jump
+ada293d9-b564-5892-b6d7-024406209063	exercise	Front Cable Raise
+f938a10c-7a76-5c31-a42b-025106cdb006	exercise	Front Cone Hops (or hurdle hops)
+4d09bfc9-810b-5f2a-be6e-8da678bf71fe	exercise	Front Dumbbell Raise
+9a47d380-6225-5050-b719-e17e60efd190	exercise	Front Incline Dumbbell Raise
+ddb47c8c-5cb3-5fa3-834c-12a284b114a2	exercise	Front Leg Raises
+891eba95-d441-5867-8b89-03a87f23e5d4	exercise	Front Plate Raise
+fa6d16fe-e15f-5c0b-a6ee-3aba1f25f0f6	exercise	Front Raise And Pullover
+802f003c-42fa-5d23-a815-84aeee8312d1	exercise	Front Squat (Clean Grip)
+d3afba60-a772-500e-9315-d4c4219e7801	exercise	Front Squats With Two Kettlebells
+b18cc8ad-8861-5d11-968b-13b11583956b	exercise	Front Two-Dumbbell Raise
+1dbedb19-521f-5f67-b107-df754e68c18f	exercise	Full Range-Of-Motion Lat Pulldown
+bc232df8-cf45-5dd2-803a-5aee65514db4	exercise	Gironda Sternum Chins
+11ae6493-005e-551f-ab4d-950733a11277	exercise	Glute Ham Raise
+adc6784f-fd52-590b-8af3-081a97a12c0e	exercise	Glute Kickback
+fd808dc3-83ef-595f-9045-61a92e568be4	exercise	Goblet Squat
+e4cfafb1-4bce-548c-889f-afbe0f43daed	exercise	Good Morning
+2e4b6919-ba99-5e4b-8f35-51e31c5a19ab	exercise	Good Morning off Pins
+ce83ccb2-4e14-59c3-a335-3ee17b9b9431	exercise	Gorilla Chin/Crunch
+b8aaf038-3004-5e7e-9048-caab183ce781	exercise	Groin and Back Stretch
+81fa8b4d-c1dc-5d18-9976-3c6cc41cfaed	exercise	Groiners
+c8d41f4c-3d5e-5ec3-8a79-fa84a528f781	exercise	Hack Squat
+dfdacb93-2a9b-50dd-809a-075e90583ec9	exercise	Hammer Curls
+a3f53a82-93b9-58ac-8914-a03a981accce	exercise	Hammer Grip Incline DB Bench Press
+186c847b-43d6-5e01-adc1-e0d7889ef48f	exercise	Hamstring Stretch
+6271938f-164d-5bb1-8974-4b69be9a1f2a	exercise	Hamstring-SMR
+2306fcba-050f-5af4-b249-334dd99e08c8	exercise	Handstand Push-Ups
+40a970f1-3d1d-5564-aa83-445a62f153c2	exercise	Hang Clean
+171a8b20-2db7-5035-9948-f50c7d21b1be	exercise	Hang Clean - Below the Knees
+d7583328-72d2-5fd1-b459-a8d6b2ea21ce	exercise	Hang Snatch
+fcc893a8-bbeb-5875-8929-4d951033934d	exercise	Hang Snatch - Below Knees
+f3beacb7-e924-5f5d-84e0-3573b8b04bbe	exercise	Hanging Bar Good Morning
+0ad8fc70-25eb-5244-ace7-f32acf5a773f	exercise	Hanging Leg Raise
+e54dd5fa-88c4-5602-b723-ff12bd6dfa27	exercise	Hanging Pike
+471d69dc-b903-58d0-8bad-d90bcf39ebb5	exercise	Heaving Snatch Balance
+08793a63-0f0e-54fd-866f-58913785fa93	exercise	Heavy Bag Thrust
+422c633f-c2e0-50ed-b8a7-800f165e01e0	exercise	High Cable Curls
+56d2c9c1-aad8-5968-940e-a4ee84444846	exercise	High Knees
+2550549d-29a8-5f22-b7e4-39a4b4a1e1f4	exercise	Hiking
+c2dda9c3-100b-5061-9aa8-88d9d1b5a80f	exercise	Hill Sprints
+f95c753e-0bd5-5f71-9b77-3a052deab258	exercise	Hip Circles (prone)
+72bebd18-7f01-5daa-800d-476bf270d778	exercise	Hip Extension with Bands
+d11bad3a-35ad-58cc-990d-de7a59442744	exercise	Hip Flexion with Band
+b7b09096-64e5-54fd-8953-1e1712103b88	exercise	Hip Lift with Band
+df03cd10-5b19-5953-95b2-ad0e32e072d5	exercise	Hug A Ball
+41d7397c-6c5d-542d-8da2-9665afdd0759	exercise	Hug Knees To Chest
+0a9ee13d-39ec-572e-bcc1-794921ece18d	exercise	Hurdle Hops
+d2305e26-84de-5eb7-a2b2-973299f502fa	exercise	Hyperextensions (Back Extensions)
+977c46cb-404a-55c7-9e5d-70bf7c15d52d	exercise	Hyperextensions With No Hyperextension Bench
+ac4e8fd2-0f7a-5655-aede-fab4aaf7173d	exercise	IT Band and Glute Stretch
+55158227-05b2-5fda-bc91-5408d7c7c83a	exercise	Iliotibial Tract-SMR
+068c11f0-9f38-528c-9a8b-a6171473c66a	exercise	Inchworm
+70d59534-335c-5c59-9ab2-f38be5f1ad37	exercise	Incline Barbell Triceps Extension
+8a18a726-bfd0-52f6-9aff-32c704d07278	exercise	Incline Bench Pull
+912609f6-e104-562d-9e99-6b0f0b5e1adf	exercise	Incline Cable Chest Press
+4f4e818f-b311-5e22-a8cb-be838d037cc7	exercise	Incline Cable Flye
+fc07a7c2-af28-5178-870c-17bb0da82f46	exercise	Incline Dumbbell Bench With Palms Facing In
+612a6f03-b4cc-5fd8-8d03-639adbc2e1c4	exercise	Incline Dumbbell Curl
+5aa1c748-88a4-560e-ab06-4da6083857ac	exercise	Incline Dumbbell Flyes
+9eebf5c9-1995-513c-86e8-5186f589495b	exercise	Incline Dumbbell Flyes - With A Twist
+c291ab4b-8969-5ba9-93ed-e72b529d9bcc	exercise	Incline Dumbbell Press
+c3ec5db0-2553-5118-a86f-31c46376a7d0	exercise	Incline Hammer Curls
+82c6880c-e226-5061-bc9a-e56b30b49e6e	exercise	Incline Inner Biceps Curl
+8b704769-db23-5a72-8f24-608601ccc21a	exercise	Incline Push-Up
+9395a8e1-b6fe-52d8-8bfd-c7d866c7d65e	exercise	Incline Push-Up Close-Grip
+066045d9-d568-5beb-9df9-602f331e6fcf	exercise	Incline Push-Up Depth Jump
+b3076091-292a-54bb-9de7-86b0b5cfbdef	exercise	Incline Push-Up Medium
+e1d71038-4053-57ab-8761-6662c0a948da	exercise	Incline Push-Up Reverse Grip
+e78278cb-9fb9-5f3e-9371-e55caefd87e1	exercise	Incline Push-Up Wide
+d2d8ba2d-6f25-5dda-9c8a-bc8fbc6afef5	exercise	Intermediate Groin Stretch
+721b61bc-6916-5486-b470-0ac899edaa98	exercise	Intermediate Hip Flexor and Quad Stretch
+b454963a-1a88-5f28-a98e-85c820622af7	exercise	Internal Rotation with Band
+f8872d9f-cbb0-5c14-96f7-49c7489b5b09	exercise	Inverted Row
+ebb4cda6-0902-52f5-a401-8e31c2006a8c	exercise	Inverted Row with Straps
+83b27613-58fe-5f6e-ad90-c1c67e0efcba	exercise	Iron Cross
+1c845a10-7490-5ee2-a25e-67349cfe5fbb	exercise	Iron Crosses (stretch)
+69208efa-fcf4-5794-b14f-3e1bef192f81	exercise	Isometric Chest Squeezes
+033412ff-b85e-5489-a665-3f78b54da0ce	exercise	Isometric Neck Exercise - Front And Back
+3e64d425-4caf-54b0-8cf7-b6a001eadd72	exercise	Isometric Neck Exercise - Sides
+cfa50774-637b-5d92-b2f5-02711673dd09	exercise	Isometric Wipers
+072aebe1-0e1c-558d-bed4-3e2f0707fb04	exercise	JM Press
+ecaf5cb0-d396-5ca9-b8f3-eceb38c71956	exercise	Jackknife Sit-Up
+8b58f156-0328-5f48-962b-be017f4dbc06	exercise	Janda Sit-Up
+6ffc5fb2-fa59-5987-8f5a-747a01d7323e	exercise	Jefferson Squats
+f4e5b600-4552-5a40-aaa2-21463e5e4fd8	exercise	Jerk Balance
+f083e7e5-c669-531a-af94-dc837bfc9c5c	exercise	Jerk Dip Squat
+220ff104-ea51-585d-b799-41e1f0af20ee	exercise	Jogging, Treadmill
+3de0ebf4-654a-5e0d-b8af-6b7dfa2027fa	exercise	Jumping Jacks
+cf29e97f-0003-515a-9be2-7e001a92b1e3	exercise	Keg Load
+a91337b7-93aa-5c6f-ad01-cfbab4deadcc	exercise	Kettlebell Arnold Press
+3fb56dcc-f5d3-5684-afca-8c9a6c9d3d0b	exercise	Kettlebell Dead Clean
+78046bd4-7827-52ad-b241-8671bf3f449d	exercise	Kettlebell Figure 8
+ef8a97d5-9104-5a31-b1d2-8f33fc503dfa	exercise	Kettlebell Halo
+8e6fb4b0-420f-5bf9-8169-4f87bfd09c32	exercise	Kettlebell Halo with Overhead Extension
+938a183c-dd4e-5070-9bd6-e815a80dbb1e	exercise	Kettlebell Hang Clean
+686752b2-6a30-505b-a9fd-5b4ad4f827c1	exercise	Kettlebell One-Legged Deadlift
+4d1bc86c-3888-549c-b666-bc496d334516	exercise	Kettlebell Overhead Triceps Extension
+729d1d7d-3ae6-5564-bea1-cae59bea3c66	exercise	Kettlebell Pass Between The Legs
+4805f892-3470-5cf3-8a49-0b0bd9cd14be	exercise	Kettlebell Pirate Ships
+abd0444a-0d90-5d7e-87ab-9dcb97190e69	exercise	Kettlebell Pistol Squat
+b3938a04-0b52-58b6-9b27-366ea5b3283d	exercise	Kettlebell Seated Press
+394a3bff-6a18-5c60-9c03-04ab6879b720	exercise	Kettlebell Seesaw Press
+347ef88b-9bd6-5bc9-a4ac-6d6d4cb7f91d	exercise	Kettlebell Sumo High Pull
+5260f31b-397e-5aa8-96fd-9a1552247be9	exercise	Kettlebell Thruster
+dd56969d-1b8d-5314-bae7-4a5d9eff240c	exercise	Kettlebell Turkish Get-Up (Lunge style)
+f73d6313-8522-53be-a67e-fe2da03f47b1	exercise	Kettlebell Turkish Get-Up (Squat style)
+114bb546-cb1e-53f1-a918-2262f267d016	exercise	Kettlebell Windmill
+67cccfeb-7431-53ce-9afe-e402b0aa5761	exercise	Kickboard Swimming
+747cf564-5033-52b3-a622-c102bc702d4c	exercise	Kipping Muscle Up
+8618ab05-5c5f-5eca-9908-ab808e499c78	exercise	Knee Across The Body
+7bb94cda-412c-59a8-a758-52798bd9e85f	exercise	Knee Circles
+ab95bcb5-fd89-5697-9557-6ca403033ab4	exercise	Knee Tuck Jump
+cc389d4c-492c-5a25-a6ae-20289833ccca	exercise	Knee/Hip Raise On Parallel Bars
+1d594881-8c65-526c-ace8-698bb3facba1	exercise	Kneeling Arm Drill
+841942f3-bed3-5423-9491-f416b6b3387b	exercise	Kneeling Cable Crunch With Alternating Oblique Twists
+56e67048-4241-5965-a1b6-9eece7c8c338	exercise	Kneeling Cable Triceps Extension
+dc0d9c1b-29d4-501a-8206-39c71df6bcf6	exercise	Kneeling Forearm Stretch
+8fd50d49-ef90-5e0d-b328-5ef0a89e495f	exercise	Kneeling High Pulley Row
+01a5722e-7bde-5905-8102-6fa8589e5874	exercise	Kneeling Hip Flexor
+e2edbdcc-14e6-5c82-be9a-ca509158174c	exercise	Kneeling Jump Squat
+dca4710f-7e41-580d-aa07-ef853af6112e	exercise	Kneeling Single-Arm High Pulley Row
+19aa33a7-29e7-58f8-bfbd-6c2f4dba6a88	exercise	Kneeling Squat
+c80c30bf-89f6-51c7-98c0-de2eb0836f9e	exercise	Landmine 180's
+448eca2d-d15a-5bb1-9fc8-4c99d5d6b8ac	exercise	Landmine Linear Jammer
+0d982067-9a95-5869-8aec-e8a57ed5d00e	exercise	Lateral Bound
+454528a1-099d-5b12-908b-8b8d8730115f	exercise	Lateral Box Jump
+a657f47f-d1b4-5fe3-9bec-0fe5d60ea4da	exercise	Lateral Cone Hops
+10e0e8dd-1398-5dec-93ae-ee9f7dd08001	exercise	Lateral Raise - With Bands
+7e632693-ae9d-5cd8-9642-0dcb05d0e8f1	exercise	Latissimus Dorsi-SMR
+9014c9d6-87ca-5aa4-b422-c98cde50c902	exercise	Leg Extensions
+b9accb9d-f6e9-5e49-a960-1fe47e25c876	exercise	Leg Lift
+bc5d8014-6b14-5b7e-8a61-7187b37c18f8	exercise	Leg Press
+6293a462-f587-507d-ac7e-2a808f75f4f9	exercise	Leg Pull-In
+2dae3364-bee4-5f63-ab0e-b00d962e9f22	exercise	Leg-Over Floor Press
+83adc8f7-bbac-5eb5-8bb6-e4fd7688758f	exercise	Leg-Up Hamstring Stretch
+a2c240fd-cdb7-521a-b339-50d05b242cfe	exercise	Leverage Chest Press
+559fd159-29b2-5aed-bdbc-8e615bddf1a9	exercise	Leverage Deadlift
+876a9a8c-21b3-57c1-9a0d-97816ce9119b	exercise	Leverage Decline Chest Press
+48d8705a-6638-5c1e-be37-2824b050be49	exercise	Leverage High Row
+bbce13e7-1472-5d14-a29c-c6af1c97d128	exercise	Leverage Incline Chest Press
+39854f7c-4cc0-51ee-a7c0-1574414c29e9	exercise	Leverage Iso Row
+e9056a1e-da16-5fba-bd7d-4d07b1627d57	exercise	Leverage Shoulder Press
+7e6b118d-ac81-56dd-9f11-6c451e4e29e2	exercise	Leverage Shrug
+3c270581-af6f-5b27-93ef-3e664757b35d	exercise	Linear 3-Part Start Technique
+2289c877-7b8b-5575-aec8-b237aba1c7b2	exercise	Linear Acceleration Wall Drill
+2c13a62e-8c3e-5d50-a728-737903793677	exercise	Linear Depth Jump
+4a21d9f0-a45e-5522-ab65-fd456ef12977	exercise	Log Lift
+0cf3c386-2e04-5b94-8ff4-192832ca6af9	exercise	London Bridges
+e1ed04df-3877-5ece-a2a7-c71035f4acd5	exercise	Looking At Ceiling
+105c1860-a9cd-577f-b069-5d0a1f181122	exercise	Low Cable Crossover
+4b6ad667-0896-529d-8b13-f8e7c01ebd41	exercise	Low Cable Triceps Extension
+1c5ec753-cbbc-54f9-b528-6ce5144ad77a	exercise	Low Pulley Row To Neck
+c1e19054-c84a-55d4-81d1-c17796165206	exercise	Lower Back Curl
+ce01ac6f-2287-504d-84fe-f5f89b357429	exercise	Lower Back-SMR
+ee50e7df-e40a-5b69-a182-e613c1e92632	exercise	Lunge Pass Through
+edd63e18-7791-5256-9491-91d5a6be6055	exercise	Lunge Sprint
+be4bc34b-016a-5496-99ee-22504b0e4f7f	exercise	Lying Bent Leg Groin
+f97a0f62-838f-5ce0-bf20-11c03f72b761	exercise	Lying Cable Curl
+e2fb1df0-16ad-5a6d-a0ba-b2f5d3b81d67	exercise	Lying Cambered Barbell Row
+94c53596-a269-5187-b9c9-dc83ab509665	exercise	Lying Close-Grip Bar Curl On High Pulley
+a5a1d610-a558-5c9a-9426-027444339c44	exercise	Lying Close-Grip Barbell Triceps Extension Behind The Head
+7a0fc0e4-acaa-5129-a014-ce5606ea0669	exercise	Lying Close-Grip Barbell Triceps Press To Chin
+d3a99310-d49e-52e2-9ced-bb2bda598cb6	exercise	Lying Crossover
+cac94bd3-b17a-51bd-9d5f-6f8ec63595e3	exercise	Lying Dumbbell Tricep Extension
+90e40c55-1834-545d-892b-62fc4b5e12fc	exercise	Lying Face Down Plate Neck Resistance
+0d02f7d9-ca2e-593d-9254-57316afc96c3	exercise	Lying Face Up Plate Neck Resistance
+3459c2ee-c19b-5d65-b2f9-7f87afefe1d7	exercise	Lying Glute
+41cc5a3a-7327-5b7e-87be-1eadeb8e23ed	exercise	Lying Hamstring
+06450761-bb23-50ae-bb74-adf2a9c9fad3	exercise	Lying High Bench Barbell Curl
+7d7b6c21-26c2-5f5f-b55b-5a25f76aaa16	exercise	Lying Leg Curls
+b1ddca51-6e84-5b98-9db8-941424d33bb2	exercise	Lying Machine Squat
+805c58cd-6f4e-5aa4-a1c7-6a210652f5db	exercise	Lying One-Arm Lateral Raise
+6b890aad-e7e1-528a-b5ea-788346875cf5	exercise	Lying Prone Quadriceps
+e81b6d67-04a8-568d-af7a-a40c3660052f	exercise	Lying Rear Delt Raise
+1a10c486-8efb-5ea8-bdd6-eb3f9a28a264	exercise	Lying Supine Dumbbell Curl
+bd13c89b-846c-55c7-9f1e-406cf553aa38	exercise	Lying T-Bar Row
+f267ae40-951a-57f0-a043-791867dd08fb	exercise	Lying Triceps Press
+74d2ca06-7c66-5b6e-a7f9-8c0b3614a542	exercise	Machine Bench Press
+da6f52da-b5ca-5791-bea2-52370506b337	exercise	Machine Bicep Curl
+e988798e-146e-5bab-8c38-90cb4fcaed9b	exercise	Machine Preacher Curls
+b00cf286-6707-5bdd-a8dc-22e95cfb046b	exercise	Machine Shoulder (Military) Press
+e50eb3ef-7dd1-50aa-a4ed-160096c6058c	exercise	Machine Triceps Extension
+3a13eee4-95bd-57b5-b1f9-f4d6557176bd	exercise	Medicine Ball Chest Pass
+239cfef9-af62-5ab7-92ff-5be261cc3c33	exercise	Medicine Ball Full Twist
+0fcb463d-98c8-5b5a-b704-393a8f9d19df	exercise	Medicine Ball Scoop Throw
+909addd5-7eca-5ebc-a9fa-bc704eff1e96	exercise	Middle Back Shrug
+a2eac7ac-cd3b-521c-8d2b-ebcaf760f599	exercise	Middle Back Stretch
+15fd8c73-6b7e-5616-b2e0-d96a30b5a5dd	exercise	Mixed Grip Chin
+644a623f-38e6-5c7d-bed0-05f8fddbd4f4	exercise	Monster Walk
+5df80b58-dc9c-562f-b55c-355d291e4866	exercise	Mountain Climbers
+9febd75b-8921-5494-a7b8-1588910223db	exercise	Moving Claw Series
+e7bf2621-c627-5529-a367-773c80bca0ac	exercise	Muscle Snatch
+d8498596-f140-568f-95aa-619736419d6e	exercise	Muscle Up
+d6ed02d2-f435-5f1f-9eba-aa449d67af49	exercise	Narrow Stance Hack Squats
+5e893872-3e41-5bbb-a5d6-81172c96835a	exercise	Narrow Stance Leg Press
+00c2446d-dafb-5633-92d8-fe0e3c585a11	exercise	Narrow Stance Squats
+a416e0dc-9d65-5029-9e77-b9d7099ebdff	exercise	Natural Glute Ham Raise
+cee8ef44-2e8e-575d-88b2-b6062fb925de	exercise	Neck Press
+0dde8e96-7bb4-546a-8387-990ac018758a	exercise	Neck-SMR
+3031e7d2-14f0-5694-8172-495a10d2c105	exercise	Oblique Crunches
+63f82387-fc9a-5879-9cb2-9390de0b8b43	exercise	Oblique Crunches - On The Floor
+877af812-c0d2-501c-bb21-71b84f4ef487	exercise	Olympic Squat
+6c9f7360-3432-5e9f-9f54-e0914b3a64dd	exercise	On Your Side Quad Stretch
+07a6b019-df81-5738-ab62-9b2db53d833e	exercise	On-Your-Back Quad Stretch
+75105458-bc0a-5ad2-b3cc-6e7dc990eaa1	exercise	One Arm Against Wall
+0ffb602f-ae8c-5da9-9e3f-bfdc6a652c97	exercise	One Arm Chin-Up
+db3ccf31-53c0-54ea-88dc-9aa9ef7337df	exercise	One Arm Dumbbell Bench Press
+4d88ed81-2288-58cc-b043-119f397836b0	exercise	One Arm Dumbbell Preacher Curl
+fc415e37-66b9-5ab9-b4b8-1e472cfab051	exercise	One Arm Floor Press
+c23cdbb3-07b9-55b0-912b-3c1615f99e51	exercise	One Arm Lat Pulldown
+01145041-b9c0-5b65-9667-aabe83fe5f0d	exercise	One Arm Pronated Dumbbell Triceps Extension
+89d277f1-b502-5764-9f7c-17108cd405a1	exercise	One Arm Supinated Dumbbell Triceps Extension
+1bcaef8a-321f-573f-b614-2b502b609dad	exercise	One Half Locust
+9502d8ce-f0c5-55dd-a372-5bf4c8b4f49a	exercise	One Handed Hang
+0bd80db0-28e2-5366-a86e-0b61b1daca3b	exercise	One Knee To Chest
+87ca1cc4-d2a6-5c7f-a0a2-a14804ed88ef	exercise	One Leg Barbell Squat
+0c9b3866-d1f6-5af2-bea4-de0436804057	exercise	One-Arm Dumbbell Row
+7a5ddffc-3def-59ed-8b42-f3985ce3cce4	exercise	One-Arm Flat Bench Dumbbell Flye
+8f2d2f79-d5c5-57e9-86f2-85595bdfa133	exercise	One-Arm High-Pulley Cable Side Bends
+9d5f6ecc-af76-5067-8979-6c6ab2041cf5	exercise	One-Arm Incline Lateral Raise
+31150ddf-19ea-52ea-b3b7-4a174032ccad	exercise	One-Arm Kettlebell Clean
+299dd918-2519-5808-992c-e8366f6ac8c0	exercise	One-Arm Kettlebell Clean and Jerk
+baea4cdd-13e1-5885-9bd4-b607639a807c	exercise	One-Arm Kettlebell Floor Press
+35aa2d07-6b39-5cc2-a42a-e679cb4a219d	exercise	One-Arm Kettlebell Jerk
+06272daf-a71d-526e-bd19-a9b6e8a6f2f7	exercise	One-Arm Kettlebell Military Press To The Side
+b560f59d-3580-5751-9efe-306284f1a5f7	exercise	One-Arm Kettlebell Para Press
+007956c9-d889-5b91-a7bc-6aeed2efb56d	exercise	One-Arm Kettlebell Push Press
+c514d79a-f886-5840-91ff-0c45db5bbc5f	exercise	One-Arm Kettlebell Row
+407567db-1ada-510c-b1c9-f3eeae0cb286	exercise	One-Arm Kettlebell Snatch
+634ad77b-4bc0-5a0f-a733-dd6e6ff01472	exercise	One-Arm Kettlebell Split Jerk
+d91993f8-4106-54de-8a88-cb3c8dc437da	exercise	One-Arm Kettlebell Split Snatch
+3cee5588-d08d-5019-a848-e1615f27b72e	exercise	One-Arm Kettlebell Swings
+05e3778b-ad0a-5384-8a8e-4e2f4898c73b	exercise	One-Arm Long Bar Row
+77d2dacb-7506-5c20-b99f-821271416835	exercise	One-Arm Medicine Ball Slam
+334b3a6c-ff65-5d99-8260-6ee80613facb	exercise	One-Arm Open Palm Kettlebell Clean
+70f8468e-f76f-540a-99b2-d138b6d17f3f	exercise	One-Arm Overhead Kettlebell Squats
+9a6952b0-8265-563d-b8fe-bb005fbca447	exercise	One-Arm Side Deadlift
+8122a460-d2ef-5228-88a5-05a7a3c837fc	exercise	One-Arm Side Laterals
+80f55bd3-e88d-5a5a-afe0-51244df09f65	exercise	One-Legged Cable Kickback
+c12a0d9c-7044-5fe8-856f-c8fde764f5b5	exercise	Open Palm Kettlebell Clean
+d6751f72-d9b2-5605-a945-c1b965d1b7d4	exercise	Otis-Up
+85f5e3bf-ce20-5ae4-ac45-619a6016c767	exercise	Overhead Cable Curl
+d540adba-b1ca-5c0b-806f-80f1d097814b	exercise	Overhead Lat
+2e9dbe0a-38f6-5e24-9240-b1e2e12d4a23	exercise	Overhead Slam
+a0fe7abf-e55d-53f9-9b4b-3f639027baaf	exercise	Overhead Squat
+8ec0fdaa-408d-538f-a3b2-4383190c5b18	exercise	Overhead Stretch
+17a663f3-0b57-5b41-8553-bb6aa4890c68	exercise	Overhead Triceps
+01f09cf3-013a-5a7b-b910-74cc024d1594	exercise	Pallof Press
+00ee0aaa-bc5b-5190-b474-60aefdfb2f71	exercise	Pallof Press With Rotation
+09b1f3d8-5f27-531f-a6fc-cf98d8de0fc5	exercise	Palms-Down Dumbbell Wrist Curl Over A Bench
+b4e35c8a-cde5-5810-aff1-3c13729eaf00	exercise	Palms-Down Wrist Curl Over A Bench
+b09dbe47-ee78-5d1c-9936-bd11c8131550	exercise	Palms-Up Barbell Wrist Curl Over A Bench
+32ae3cb3-245a-59fd-a320-55a73618c252	exercise	Palms-Up Dumbbell Wrist Curl Over A Bench
+861750c5-83ec-55c6-940b-2d0988fc4bc7	exercise	Parallel Bar Dip
+0ba2a0ad-9199-5e92-9aee-3747edaafca2	exercise	Pelvic Tilt Into Bridge
+379b674f-ea30-59d3-8dfe-86d4b73ee5e8	exercise	Peroneals Stretch
+843a5d0c-fafc-5424-9355-1ffe87b25a6a	exercise	Peroneals-SMR
+5a4016ff-ab29-5e08-af9d-d5f45e224544	exercise	Physioball Hip Bridge
+8be47fd2-b2fc-5acd-99be-0ff5d0a157c6	exercise	Pin Presses
+d5642167-1cb7-53b3-9991-e838de18c9dc	exercise	Piriformis-SMR
+6cbd43b0-0b42-5785-8d09-275432bb7055	exercise	Plank
+27e2e3ba-511e-5035-9046-d2c8a067f2f0	exercise	Plate Pinch
+e7f58f58-5fac-551a-9322-2f135f9adb0d	exercise	Plate Twist
+7b3b7552-c96a-547a-901c-fc28707ae551	exercise	Platform Hamstring Slides
+90f70213-a70c-525e-a390-4cb6293329ec	exercise	Plie Dumbbell Squat
+ae34434d-842e-5a31-8be0-cc865aec2956	exercise	Plyo Kettlebell Pushups
+d15aeb27-0f0f-5c4f-a493-5852e1e2d2bf	exercise	Plyo Push-up
+f8a923e5-8253-58d7-a0cc-70b7a1060149	exercise	Posterior Tibialis Stretch
+d7b787f9-5feb-5432-b116-02208b4b372b	exercise	Power Clean
+50d79d33-8a18-58c2-a989-c58b3bd306b1	exercise	Power Clean from Blocks
+59dda39b-1c19-53e4-97a1-e9554dbd9679	exercise	Power Jerk
+3b8a98b2-f2a4-573b-b594-7d3c5de83f82	exercise	Power Partials
+6d7f9db5-de32-5a55-98b2-b3f8384c9ce2	exercise	Power Snatch
+ea5fda31-72bc-5e94-8ac9-36d13b5a536f	exercise	Power Snatch from Blocks
+791f4eb3-4853-52b4-a00d-10acaedeccd1	exercise	Power Stairs
+e4e37e63-ea67-5dc6-a372-a00cfa66dd36	exercise	Preacher Curl
+19d0fd37-93a6-5865-90f1-c5deb65a261b	exercise	Preacher Hammer Dumbbell Curl
+2131bc74-560e-5940-aa81-31d85c0adf9f	exercise	Press Sit-Up
+b11ceef2-61a7-5030-b1ae-fb45cab32239	exercise	Prone Manual Hamstring
+549710d1-b86c-5fd5-9cb4-f1b547b79b92	exercise	Prowler Sprint
+378aba00-26c7-5dc5-90ca-2cdd5054df09	exercise	Pull Through
+3ae9fbca-dbdf-5cd1-8d82-7de0e92a8233	exercise	Pullups
+777e5d5f-51e7-5bdf-bdaf-7e93ad012370	exercise	Push Press
+fe1ab2c1-0866-50b9-a293-d8d2e2581979	exercise	Push Press - Behind the Neck
+7fb42b10-a4f0-5399-95d1-8b60441de5b0	exercise	Push Up to Side Plank
+0e6718a1-c0bf-5384-be67-9b6941fd7716	exercise	Push-Up Wide
+9c4a78fa-d5b2-512e-b4cc-3d1633f92464	exercise	Push-Ups - Close Triceps Position
+75224e2c-40f7-5ae8-b9a8-87a441d67756	exercise	Push-Ups With Feet Elevated
+aa5f88ae-2ee3-5f18-ad4f-53d2bd68b560	exercise	Push-Ups With Feet On An Exercise Ball
+38456606-be21-58e3-8bd7-2f892ed476ea	exercise	Pushups
+636e8193-00ed-52f8-bf38-f9c77291e326	exercise	Pushups (Close and Wide Hand Positions)
+d9c01f72-69cf-571d-ad9a-49d1c732cc94	exercise	Pyramid
+c2a4f5f6-4a17-54d3-9e2d-4a156452864e	exercise	Quad Stretch
+102d4c53-cb3e-536f-9f46-9dfdf870ce54	exercise	Quadriceps-SMR
+463ff50e-22d9-5022-a708-419dbd27190f	exercise	Quick Leap
+ed102958-89eb-53bd-8d14-049a666051e2	exercise	Rack Delivery
+351a40ad-be65-5078-aff3-a267c8658524	exercise	Rack Pull with Bands
+301326c9-fc31-5a65-b6fe-461160742b10	exercise	Rack Pulls
+d3db9e84-8445-598a-8e6f-4d3729316b25	exercise	Rear Leg Raises
+1bcffb47-58c9-5624-ad11-f0c98d7431bf	exercise	Recumbent Bike
+38723dbb-6149-5263-9cfd-efaf81c42c84	exercise	Return Push from Stance
+9712bd8f-52d8-58d0-85df-f4076b025ae8	exercise	Reverse Band Bench Press
+ca36a427-dec6-56be-8bdc-6dde140ce7e3	exercise	Reverse Band Box Squat
+9272a0bb-1e1a-534a-8bf4-742d9acdec14	exercise	Reverse Band Deadlift
+292f3a51-0782-5879-bc51-4310e5bb2880	exercise	Reverse Band Power Squat
+da9a465a-938a-5abf-a276-9ebebfe854b9	exercise	Reverse Band Sumo Deadlift
+fee58ef1-1e87-566f-a733-b7716a985976	exercise	Reverse Barbell Curl
+b6084cf6-a6b6-5e1d-860c-6af20434a338	exercise	Reverse Barbell Preacher Curls
+c8ca93c7-c08e-56eb-9b0c-98d116c3d57a	exercise	Reverse Cable Curl
+e85fe5e3-c163-5aec-8538-c72cd33fade3	exercise	Reverse Crunch
+dd3967aa-033f-5368-9fb4-9f76c37b365a	exercise	Reverse Flyes
+b99107d5-4173-5b2b-9b56-87f51ee3aaeb	exercise	Reverse Flyes With External Rotation
+5e84e4a0-ba8e-543d-94bb-ff0d5313c454	exercise	Reverse Grip Bent-Over Rows
+46c10410-89e7-55c2-811c-a731fafc6d00	exercise	Reverse Grip Triceps Pushdown
+5cb85f0d-b914-5db2-ad14-9360ecf78072	exercise	Reverse Hyperextension
+197a7625-1fd1-538c-bebd-0ca2711c2d34	exercise	Reverse Lunge with Torso Rotation
+56f106b3-13f2-506c-bfc8-40ec46f28cb6	exercise	Reverse Machine Flyes
+e8d12660-28c3-5c98-9caa-22cc90e4fd9f	exercise	Reverse Plate Curls
+3793f094-7842-5403-b215-4bfab49d2926	exercise	Reverse Triceps Bench Press
+c9698957-f138-59b5-b00a-38300a92eaa2	exercise	Rhomboids-SMR
+8d47373f-856f-5a2c-a1bd-638bf1305433	exercise	Rickshaw Carry
+b8c79eaf-c35e-512c-b5e4-058a4c31a2fb	exercise	Rickshaw Deadlift
+d28e76e1-c310-5b2c-974f-a7d8bd74c22e	exercise	Ring Dips
+d3b6f21f-523e-5916-9ae0-16f016334c93	exercise	Rocket Jump
+e47258cf-2a9c-556b-b091-a27b9f438e3b	exercise	Rocking Standing Calf Raise
+f81dfba3-ab41-5d2b-8e7d-3dfe9708dfb9	exercise	Rocky Pull-Ups/Pulldowns
+f9b08a11-56de-5a5e-bc9d-e3d9b176b1c7	exercise	Romanian Deadlift
+1b64ebe9-7de0-5aad-8632-d4cc8aacd986	exercise	Romanian Deadlift from Deficit
+d6d13d35-43f4-5602-a10e-da81fb813b42	exercise	Rope Climb
+e6a87cf0-721b-5e94-aef9-5611dede5cfb	exercise	Rope Crunch
+d1e9f345-99a6-5df3-a752-cbe11b7ef16e	exercise	Rope Jumping
+6e4d8c9b-8df1-56dd-82e3-8df9dd9b9af4	exercise	Rope Straight-Arm Pulldown
+c17abcf2-c37d-56ba-9681-886e65c1bd03	exercise	Round The World Shoulder Stretch
+0cdb10a6-bfe5-5caa-94b9-a79b5d12a737	exercise	Rowing, On Water
+2d84e282-630e-53b3-b5a2-ac433baae5f2	exercise	Rowing, Stationary
+0663eb51-fef8-5c97-8b29-013035f5ef8f	exercise	Rucking
+19917362-dafe-5415-a773-72b25af4d011	exercise	Runner's Stretch
+bbdbde43-1b13-592a-b56a-64bc3ad97db2	exercise	Running, Outdoor
+a1869993-032d-5c0c-89b9-2ada90f86300	exercise	Running, Treadmill
+6e3cad54-8054-5e65-9558-d1715f5e213e	exercise	Russian Twist
+88bce377-3b53-5a76-b0f1-7588eaf5b467	exercise	Sandbag Load
+0cc70637-1236-5514-8018-6bf60e8ce764	exercise	Scapular Pull-Up
+7f8cac97-98d4-5d51-b394-91c0f0518ad3	exercise	Scissor Kick
+29200887-73b6-5218-afcf-6973bcb66190	exercise	Scissors Jump
+37e0db8b-fb13-504a-b932-290acfa92019	exercise	Seated Band Hamstring Curl
+0f04c89a-be08-5121-895b-1fd38b50ea08	exercise	Seated Barbell Military Press
+bb958891-c809-546e-baad-21567aee0b1e	exercise	Seated Barbell Twist
+1eaf336f-8a15-5983-9460-03d4c2b1f70c	exercise	Seated Bent-Over One-Arm Dumbbell Triceps Extension
+020fa314-9ed0-593e-91cd-2757f1e4dc0e	exercise	Seated Bent-Over Rear Delt Raise
+d36fab52-1830-5ba2-98bf-f4347fafb35d	exercise	Seated Bent-Over Two-Arm Dumbbell Triceps Extension
+2c0b5c6e-8368-5841-877e-bf87428ab102	exercise	Seated Biceps
+72d3e880-f071-59ed-bbc2-a27504b2a44a	exercise	Seated Cable Rows
+f62f1b70-3968-57af-afd5-6932a394c4f1	exercise	Seated Cable Shoulder Press
+3149deb4-cf17-5148-88ac-e1700a0d1ed9	exercise	Seated Calf Raise
+fdfcb464-b0bb-5a52-9c70-05d354d5a91d	exercise	Seated Calf Stretch
+2f561a9d-18fe-513f-8419-34892243d598	exercise	Seated Close-Grip Concentration Barbell Curl
+74a4af5c-9841-58e7-9343-e2a09774fbd8	exercise	Seated Dumbbell Curl
+c124f5dd-0a4f-596b-882e-fe8cbb56db6e	exercise	Seated Dumbbell Inner Biceps Curl
+2112e87e-71b1-5a83-821f-2b33e4d88f23	exercise	Seated Dumbbell Palms-Down Wrist Curl
+d8553a21-c545-59eb-9b67-113e22fe5a1a	exercise	Seated Dumbbell Palms-Up Wrist Curl
+71612fdc-780c-51c1-af5d-44b761039988	exercise	Seated Dumbbell Press
+9b5439fd-c2c9-54de-b632-fee854b43b65	exercise	Seated Flat Bench Leg Pull-In
+d25cadde-863b-53b0-8ec1-31944b2052fe	exercise	Seated Floor Hamstring Stretch
+e19f45f2-e35c-5c19-b6bc-f08e94112c5d	exercise	Seated Front Deltoid
+ce9d6efb-b5f2-5d6b-85b1-07905ff40e04	exercise	Seated Glute
+505f8aeb-0e11-5d0f-8ace-1a3422e8c3b4	exercise	Seated Good Mornings
+09ceee16-2b1e-5071-8078-b1e904a70c82	exercise	Seated Hamstring
+2a8d5ec0-3138-51e2-b016-4586dfd4954c	exercise	Seated Hamstring and Calf Stretch
+fee9ed38-e94f-5f3f-97b0-79eb797bb146	exercise	Seated Head Harness Neck Resistance
+c5021527-fc36-56b2-9ffa-b2bd58bb9ef0	exercise	Seated Leg Curl
+94216b62-6f2c-5ff2-8caa-c33edf46270c	exercise	Seated Leg Tucks
+ab3a9350-b55e-576c-a8c9-a3897a6f7e9a	exercise	Seated One-Arm Dumbbell Palms-Down Wrist Curl
+f725aad9-ada3-51d6-b68b-98bd56b78834	exercise	Seated One-Arm Dumbbell Palms-Up Wrist Curl
+5b306693-5fb8-5607-b2fd-cacdcd1fb2a1	exercise	Seated One-arm Cable Pulley Rows
+3f9df60f-fa7c-54bf-a612-e1ee18260493	exercise	Seated Overhead Stretch
+874b052c-a2ef-5b55-afb8-0e577b318180	exercise	Seated Palm-Up Barbell Wrist Curl
+3e2a28b8-df1c-567c-8224-0783b79467f4	exercise	Seated Palms-Down Barbell Wrist Curl
+bb46f0ad-c200-56a4-8aa9-c93067b7ecc6	exercise	Seated Side Lateral Raise
+6ac9fd08-1589-525d-a9f8-91f8a53d436a	exercise	Seated Spinal Twist
+c4e36beb-a798-51f3-af9e-204af3b184f9	exercise	Seated Triceps Press
+fc000332-16f7-505b-9f54-6a5bcf9597a2	exercise	Seated Two-Arm Palms-Up Low-Pulley Wrist Curl
+225352fd-e858-5393-a372-d4cfdb5762ce	exercise	See-Saw Press (Alternating Side Press)
+ea8d6675-a0c6-53c7-b698-f6bf0d450ac6	exercise	Shadow Boxing
+fee1bb5c-ef68-50a2-aebb-8fbdba841359	exercise	Shotgun Row
+b96bf4a5-ce7c-583f-8b9b-7702225e7b07	exercise	Shoulder Circles
+609618df-85b2-5a0f-bd98-3ea23513b152	exercise	Shoulder Press - With Bands
+b270b00a-4765-5d90-8a70-4bde533e3d65	exercise	Shoulder Raise
+155c2169-ed9a-540c-a33f-cab42e784fcd	exercise	Shoulder Stretch
+f997158c-3f3d-5256-ac8d-5e90f803e343	exercise	Shuttle Runs
+03b51534-e213-56e7-8245-08662131fef1	exercise	Side Bridge
+93a6bef1-0d3f-5dc8-94a1-f497a58bf505	exercise	Side Hop-Sprint
+ae585c6a-d464-5eef-a089-d047bc66938d	exercise	Side Jackknife
+4bec6b61-e7ab-51b2-bbb0-d2860a163f8c	exercise	Side Lateral Raise
+3e4d75ab-d18e-5528-8224-7cfe2f9a33a2	exercise	Side Laterals to Front Raise
+c8af54a0-02bd-5f15-90f4-b37046b27ba6	exercise	Side Leg Raises
+d2852a11-50be-5297-bfa7-7610070e3630	exercise	Side Lying Groin Stretch
+48aa9847-b782-565a-95a3-55c08a950509	exercise	Side Neck Stretch
+211f170b-953f-5467-8833-218bc0d9c2a4	exercise	Side Standing Long Jump
+397ca3fa-953f-5268-aab6-830a4869ffd5	exercise	Side To Side Chins
+397b72ce-aad6-5297-a59a-4ee6edfa3e9b	exercise	Side Wrist Pull
+3b498005-66d5-5f38-b0f8-17e97a3cb7a5	exercise	Side to Side Box Shuffle
+5181a7f0-2d76-533a-aa68-df63ef142397	exercise	Side-Lying Floor Stretch
+4654a2b5-4018-5357-be54-8b78c4d0e920	exercise	Single Dumbbell Raise
+9938417c-a439-5090-9278-39d69ea463c8	exercise	Single Leg Butt Kick
+2735e773-17ce-56d1-a6d1-efa17af6c8ab	exercise	Single Leg Glute Bridge
+d99006a7-21fe-5adb-8753-f157900b01c0	exercise	Single Leg Push-off
+11053476-9114-58a8-a0e8-90118ae7b6b4	exercise	Single-Arm Cable Crossover
+9a21f2ba-17cc-5817-a507-6722bc2b0bf0	exercise	Single-Arm Linear Jammer
+8cc4f1dc-8d33-5135-9fe6-ee83407f0daa	exercise	Single-Arm Push-Up
+d3b984eb-e2bd-5927-a2fc-524b8dc1f654	exercise	Single-Cone Sprint Drill
+d348afe1-bc63-5b59-b6cb-14aa4cf2e791	exercise	Single-Leg High Box Squat
+542a1a0d-99cf-5a74-b6d0-cd893ddb8f04	exercise	Single-Leg Hop Progression
+c746fa2c-8928-5eb4-b695-d06f340c48cf	exercise	Single-Leg Lateral Hop
+f288dda7-3a8f-5750-843f-1f82b6ae4c2f	exercise	Single-Leg Leg Extension
+025d9832-8d46-591b-9756-fd8ecbe29a90	exercise	Single-Leg Stride Jump
+2b818782-f4bf-5c58-829b-b30881f161c6	exercise	Sit Squats
+16c1246a-f816-52ce-ae0e-2953af341a22	exercise	Sit-Up
+1f156d20-468b-5c8d-ae66-79d57898f806	exercise	Skating
+115cf743-f91f-5805-8b02-958dd4c6d5b8	exercise	Sled Drag - Harness
+fbe1280b-ee62-5299-bcff-29dd55302a76	exercise	Sled Overhead Backward Walk
+772c49d8-bc09-54fb-b5f1-dac5d4a202b4	exercise	Sled Overhead Triceps Extension
+cb00637e-bb6f-5e70-845e-087042255dcf	exercise	Sled Push
+ce05b89f-e02f-5129-9aa9-5978e22cb855	exercise	Sled Reverse Flye
+c3e9c497-cca4-5bbc-b8a3-b445718a9cc2	exercise	Sled Row
+c441b33d-12c2-5ecb-97e6-a9a99fcfe3bd	exercise	Sledgehammer Swings
+998df977-91fd-5e5b-8003-75e7c85c70be	exercise	Smith Incline Shoulder Raise
+27c86650-86ce-5020-a581-10fd8af614b7	exercise	Smith Machine Behind the Back Shrug
+28f84b50-6e6c-5d00-834f-af541993362c	exercise	Smith Machine Bench Press
+c986e4e8-8816-5cc5-a123-30667ceaa436	exercise	Smith Machine Bent Over Row
+315388aa-54ce-5730-b649-d62a59f19a29	exercise	Smith Machine Calf Raise
+82c3578c-ca5a-57ae-98b2-ae9ab1d97f9a	exercise	Smith Machine Close-Grip Bench Press
+308e40c3-054b-56fe-8a3a-d8cef895c70c	exercise	Smith Machine Decline Press
+c1037dd3-1505-55a1-ae75-38e5cd6698d5	exercise	Smith Machine Hang Power Clean
+dc161323-3e5c-5906-90ca-61483f16e42a	exercise	Smith Machine Hip Raise
+b18340f4-b4c4-5874-a9d2-56948f295ce8	exercise	Smith Machine Incline Bench Press
+662d6ea5-da72-552c-abc7-57acab8e81ce	exercise	Smith Machine Leg Press
+8495b36e-53ed-5aa3-9b19-a5f38dc0b456	exercise	Smith Machine One-Arm Upright Row
+f4d44f6c-0ce7-5a0f-a3d6-9b652121fc97	exercise	Smith Machine Overhead Shoulder Press
+bd2de5ba-e93b-5525-8a01-650ada4e0753	exercise	Smith Machine Pistol Squat
+86de24a7-020c-51cd-9ab7-658222d4f37a	exercise	Smith Machine Reverse Calf Raises
+7ccb70a0-2fcb-5b4b-94a0-79975c24ae22	exercise	Smith Machine Squat
+d9b9919d-848f-5181-a95f-4833d1d5a5d9	exercise	Smith Machine Stiff-Legged Deadlift
+3138567b-6974-55fa-8e66-5382843563f8	exercise	Smith Machine Upright Row
+1ebcf0b8-508f-5886-a8d4-2660588093d9	exercise	Smith Single-Leg Split Squat
+537a97fa-1e6d-5843-8244-b62945422108	exercise	Snatch
+6eac1700-af91-5396-89b9-90a8a5a11a62	exercise	Snatch Balance
+7d385f3b-f902-5c99-9984-c1f1bbf5f245	exercise	Snatch Deadlift
+a5fcecbc-80da-5132-8f78-9e2b6e6f1285	exercise	Snatch Pull
+aab7a820-556f-5eaf-90d0-0faf6c21df56	exercise	Snatch Shrug
+d91d0a33-4d87-5cf6-9856-0032672956ca	exercise	Snatch from Blocks
+19ec4dc9-79f3-57a0-9114-58f9ab98600f	exercise	Speed Band Overhead Triceps
+e9916aca-e5ce-524c-a981-f337ba85fb3d	exercise	Speed Box Squat
+aa49eb77-20ce-5aa6-8969-4dee61f6995f	exercise	Speed Squats
+b652a853-d9c5-5ab9-97d3-196e40564e7e	exercise	Spell Caster
+dc6b4c68-c331-54d2-bf92-08cf81b20fe6	exercise	Spider Crawl
+9b834b9b-971f-5da6-aaa5-f4cda6b16dbd	exercise	Spider Curl
+95142132-d739-5202-a043-79459f580fbc	exercise	Spinal Stretch
+791b2520-170f-55b1-b76a-769edf2b7c21	exercise	Split Clean
+5560468d-bd4f-5b05-9c0f-f3f270373001	exercise	Split Jerk
+be0659bc-0761-5e29-98d2-5f04a385067f	exercise	Split Jump
+82d2991f-7240-51fd-b1fc-0783c4779e90	exercise	Split Snatch
+8aa467e9-ff66-51cd-970a-985ed3b47e51	exercise	Split Squat with Dumbbells
+e85cc219-99a9-53de-bb6e-67a3cfb7d4f9	exercise	Sprints
+a98eb8d5-9850-5953-8d14-7d174a7373e6	exercise	Squat Jerk
+6080d865-2205-5308-b49f-eb9ad58d38b2	exercise	Squat with Bands
+b25f4a34-10d0-5c24-927c-9676d58777e3	exercise	Squat with Chains
+38c72088-4c5b-5b9e-ab09-31a1cc736645	exercise	Squat with Plate Movers
+b910111c-90d5-5332-8078-66a0ad4dadbb	exercise	Squats - With Bands
+ce93624d-9591-515c-8abb-53045484feba	exercise	Stairmaster
+1338d113-3595-5a9f-a4bb-4f36b0bd70d8	exercise	Standing Alternating Dumbbell Press
+a079576b-27b0-58fa-b4b2-4cd090eeb881	exercise	Standing Barbell Calf Raise
+d9ed7727-40e0-5328-8842-434f2a617c71	exercise	Standing Barbell Press Behind Neck
+fca73c60-f04d-5c55-869f-5fb78bab3982	exercise	Standing Bent-Over One-Arm Dumbbell Triceps Extension
+a0d94623-56b4-53a6-b3c7-e35a8a4e1c68	exercise	Standing Bent-Over Two-Arm Dumbbell Triceps Extension
+0e7211c0-0ee4-5362-96c8-60c263bbe286	exercise	Standing Biceps Cable Curl
+3eb64938-a476-5550-8816-84ad9305b6a0	exercise	Standing Biceps Stretch
+5e7fdb4a-879a-547e-b870-eca99a1b798e	exercise	Standing Bradford Press
+5c446b34-dbeb-5c88-ab06-113a15869f7f	exercise	Standing Cable Chest Press
+f7253b01-79da-5793-8bf9-cc67b939549a	exercise	Standing Cable Lift
+63447472-aa63-5bff-8a3b-c90b08f07484	exercise	Standing Cable Wood Chop
+2f6f7d25-6855-5662-ba90-b8ad6d73a042	exercise	Standing Calf Raises
+553aa27d-87df-536b-9d48-15f758a28004	exercise	Standing Concentration Curl
+6730d6d7-0aff-5443-9340-0cbf3096f7f5	exercise	Standing Dumbbell Calf Raise
+8931cf5f-b342-52b8-bdfa-de2709f9cce2	exercise	Standing Dumbbell Press
+0ebace18-f6bd-54c3-ac4b-66e2e0f69ad2	exercise	Standing Dumbbell Reverse Curl
+c84038db-bb00-5e83-8a1f-c641583c577e	exercise	Standing Dumbbell Straight-Arm Front Delt Raise Above Head
+1255c128-bc20-5807-b426-76f9f203832d	exercise	Standing Dumbbell Triceps Extension
+11cac479-5fb1-5624-ba76-25e61fbe18c9	exercise	Standing Dumbbell Upright Row
+1de21f34-7465-5dad-a64a-16af89d1be74	exercise	Standing Elevated Quad Stretch
+14f22a80-94e3-504c-9cb4-11590d757684	exercise	Standing Front Barbell Raise Over Head
+92f2a107-c850-5caa-b891-fe29f8fd8155	exercise	Standing Gastrocnemius Calf Stretch
+7a48ebe6-3949-5179-818c-d26d633b8f08	exercise	Standing Hamstring and Calf Stretch
+717d4283-1226-552a-bbb0-75956f098933	exercise	Standing Hip Circles
+6aa8dded-954d-526d-a500-c1e401c846fe	exercise	Standing Hip Flexors
+60b6e8b3-18af-500a-834a-dd44e6d01ea6	exercise	Standing Inner-Biceps Curl
+d9971970-4457-59cc-94ed-8aaa8ea7c333	exercise	Standing Lateral Stretch
+63751ad5-51bf-59c3-a391-f366b947e279	exercise	Standing Leg Curl
+73fb93c9-15a5-5cd3-9a4e-6aae651af937	exercise	Standing Long Jump
+0485a0ef-c1d1-5921-bd46-bc12f61fa46c	exercise	Standing Low-Pulley Deltoid Raise
+3d9d5c31-e1f4-599b-880a-ab31375f7ba6	exercise	Standing Low-Pulley One-Arm Triceps Extension
+5138a766-16ba-543a-8927-6084c401d72c	exercise	Standing Military Press
+f5380fec-6e4e-51f0-ac7b-d548932922ae	exercise	Standing Olympic Plate Hand Squeeze
+4a48a2b4-7354-5fd0-92a9-9f0b2590c0d9	exercise	Standing One-Arm Cable Curl
+2eff023d-6d55-504e-93a0-9cb1bea7661d	exercise	Standing One-Arm Dumbbell Curl Over Incline Bench
+84f88034-2cfb-54f0-96dd-67e49cf3feb7	exercise	Standing One-Arm Dumbbell Triceps Extension
+51ed8133-729f-5bc3-82bb-daf8c9757fe4	exercise	Standing Overhead Barbell Triceps Extension
+c2615fc2-4404-5077-9a67-585df5088485	exercise	Standing Palm-In One-Arm Dumbbell Press
+6ea2f716-d3d7-5fdd-bd6c-205e78190e6f	exercise	Standing Palms-In Dumbbell Press
+8089923d-5331-59ad-a6c1-4c72f9e54be7	exercise	Standing Palms-Up Barbell Behind The Back Wrist Curl
+00996e7d-c820-5927-9d5e-339591f11ba3	exercise	Standing Pelvic Tilt
+62ec162d-b119-5c9e-a6a5-f258a65f4a44	exercise	Standing Rope Crunch
+5959f4f5-88f8-5573-b8a6-b40400682013	exercise	Standing Soleus And Achilles Stretch
+adeb28bd-d0ac-5f50-a3e3-3350d28eae01	exercise	Standing Toe Touches
+386a2b6a-70f0-51b1-a79e-47751ec007f2	exercise	Standing Towel Triceps Extension
+ed5fc8ea-7da8-5901-9a09-adfa757eed0e	exercise	Standing Two-Arm Overhead Throw
+f45919a1-714d-5c94-afc3-f006099d3ac5	exercise	Star Jump
+c7965c31-6bba-5e8e-bdd5-0b93af99bdfc	exercise	Step Mill
+3d1a8e06-45ce-5f11-959d-5d5c245861b0	exercise	Step-up with Knee Raise
+71105316-ffe6-5b47-93a9-40ad7546a5f5	exercise	Stiff Leg Barbell Good Morning
+33ab0bb6-df05-579c-9b36-124d2b9c4197	exercise	Stiff-Legged Barbell Deadlift
+c070cc6d-56b6-5dd4-83a2-4cd3dae450cb	exercise	Stiff-Legged Dumbbell Deadlift
+ab625cf5-be7e-505d-b4e9-de9da9b4bb20	exercise	Stomach Vacuum
+1c211acf-ab7d-5a06-a547-168a22d65ec3	exercise	Straight Bar Bench Mid Rows
+e16fe611-e0c3-5a9a-880a-774b5e8f260d	exercise	Straight Raises on Incline Bench
+fe231f50-0df7-5cc6-961b-e64bef3d6df2	exercise	Straight-Arm Dumbbell Pullover
+447e0c9b-1496-581e-96aa-82d7c0244197	exercise	Straight-Arm Pulldown
+195aa0e0-2eb6-5d11-9a4a-1586d796e9f1	exercise	Stride Jump Crossover
+67c6b302-8f79-5568-9c6e-acbd7a0686f2	exercise	Sumo Deadlift
+8c1cf07b-521a-559b-918f-2ff808ae19cc	exercise	Sumo Deadlift with Bands
+c1f24167-ae56-5b58-82ce-ffb23b5e516c	exercise	Sumo Deadlift with Chains
+914c87c6-ec8e-5464-a959-5194fe7f3abf	exercise	Superman
+26cbe920-0125-59be-b4ff-4bd9a5d0b6ae	exercise	Supine Chest Throw
+677725a1-44a4-5309-9167-7ee9436a1145	exercise	Supine One-Arm Overhead Throw
+8c6c6a17-6be5-5cdc-ae36-e04cb4b3c2d0	exercise	Supine Two-Arm Overhead Throw
+f5d91eb8-f036-5d03-a94b-d1a56faee4c6	exercise	Suspended Fallout
+536ffa61-d545-5c8e-aab5-7eadae85a155	exercise	Suspended Push-Up
+a7fdf62b-b2cd-54a9-963f-c9718a82c17e	exercise	Suspended Reverse Crunch
+037c74d2-e967-5e1f-812e-6df1b035e241	exercise	Suspended Row
+9abf8882-8055-5213-b081-7d1bc6f942d2	exercise	Suspended Split Squat
+2442a1d6-6be1-5a87-a7a9-b517f970be66	exercise	Svend Press
+8f5da423-f6a5-556d-9b0a-585e9dc8d870	exercise	Swimming, Backstroke
+571ee296-8659-59d7-988c-8afe428e0e5e	exercise	Swimming, Breaststroke
+c097f3d0-fab5-537e-9db5-640a220810b5	exercise	Swimming, Butterfly
+8eb780af-6efa-5714-a98a-52b71a17b764	exercise	Swimming, Freestyle
+8cc15bb2-b655-5c69-b01e-953c24302142	exercise	T-Bar Row with Handle
+977af26c-d9b8-564f-a332-06c9b61a67e6	exercise	Tate Press
+c1ace1af-0c6a-5290-8251-c6d83bdfd772	exercise	The Straddle
+5e0ab842-7360-528f-b238-b3cd4bf66c8f	exercise	Thigh Abductor
+bc6d944c-7ff9-5a63-8524-ea5e25124496	exercise	Thigh Adductor
+71676814-5f91-59fa-8051-6a2e6a852f39	exercise	Tire Flip
+d0c37c4c-468b-5553-8e2a-484746dd4479	exercise	Toe Touchers
+c5c0273e-7e8b-54f6-9893-2aeef7fd5b5f	exercise	Torso Rotation
+1e9b8679-c3aa-55ba-9aac-b9e178b61099	exercise	Trail Running/Walking
+597deefc-6322-5c83-ac04-8943d170eee9	exercise	Trap Bar Deadlift
+35885e80-a6d3-5d43-91b1-0bb37d374571	exercise	Tricep Dumbbell Kickback
+51ec7e66-8751-5faa-ac87-bce85a8e9b60	exercise	Tricep Side Stretch
+38e9adfb-c1bb-5dfe-a188-44b167026d4b	exercise	Triceps Overhead Extension with Rope
+f16ff30a-b1bb-5988-95e6-4ed47c41a20d	exercise	Triceps Pushdown
+5a1c4c23-acb3-5c73-8d26-78ef072a27d3	exercise	Triceps Pushdown - Rope Attachment
+5ef4b12b-e9e3-5b20-97b4-1c6209a7afc4	exercise	Triceps Pushdown - V-Bar Attachment
+caa87e27-c41d-527e-b597-6fd217180bf7	exercise	Triceps Stretch
+aa48b0b3-1f04-5c33-874f-2fc54b0d1c97	exercise	Tuck Crunch
+45a71866-64db-5192-b7d4-714cf18621f2	exercise	Two-Arm Dumbbell Preacher Curl
+4d32e3cd-2ebf-5702-946a-3dd4cf6081a6	exercise	Two-Arm Kettlebell Clean
+4eb3bd97-b815-52d9-bddc-bf888bd57a2e	exercise	Two-Arm Kettlebell Jerk
+3670bf13-37b9-55b9-b5c3-a9fcc9cd1a0e	exercise	Two-Arm Kettlebell Military Press
+ebc9091d-2515-5b6c-97b1-026a5f319b57	exercise	Two-Arm Kettlebell Row
+863cef4f-d86a-5454-9a77-52854a6bffc9	exercise	Underhand Cable Pulldowns
+2f4f7bca-f5bd-55bf-a96a-e4dc6cf82ce1	exercise	Upper Back Stretch
+949cab38-3ec7-5093-bcba-152ca55105cc	exercise	Upper Back-Leg Grab
+93ca7c81-09fa-56e1-869e-878c1968de80	exercise	Upright Barbell Row
+c905c974-e823-5485-b8d8-3c4aa1cea9d5	exercise	Upright Cable Row
+34847765-e0be-5659-8c8e-5891f6d74484	exercise	Upright Row - With Bands
+06d1b081-111b-5be9-ac80-f07509d4200c	exercise	Upward Stretch
+cb9db0cd-3971-56a1-a08f-1e124ed61338	exercise	V-Bar Pulldown
+70f5480a-b3c7-5c79-abdb-92cb7e148d97	exercise	V-Bar Pullup
+50f59fcb-e397-5c08-8f31-ecd2c399323f	exercise	Vertical Swing
+1ca95d91-30e4-5167-9057-0af6c43e41ad	exercise	Walking, Outdoor
+abf31cfe-8671-5c09-bd4d-38b367e024d2	exercise	Walking, Treadmill
+b0da1dda-906a-5a56-a3ee-0e841bfe0cf1	exercise	Weighted Ball Hyperextension
+a21966f3-2b15-591e-84d2-ebc9f70a12f8	exercise	Weighted Ball Side Bend
+fe4d26bf-98f1-53dc-a895-1556f92c596b	exercise	Weighted Bench Dip
+4c86f7af-1f9c-5376-8910-d8c15c09c474	exercise	Weighted Crunches
+230868af-e42b-5ff9-8dee-bbd044409103	exercise	Weighted Jump Squat
+8778aef7-acc9-5256-b45e-67e55961e759	exercise	Weighted Pull Ups
+3315ced4-6bb3-5c82-99e7-c6e6123c8faf	exercise	Weighted Sissy Squat
+b4f1ff06-f5f2-5698-8a2c-1edb5de13146	exercise	Weighted Sit-Ups - With Bands
+4261af0f-228c-5d1b-9064-92bbb00769a5	exercise	Weighted Squat
+f1b77c4d-3e7b-5f9f-8275-a6ac3e8760e6	exercise	Wide Stance Barbell Squat
+0160d66d-7928-56f7-af1d-e2cbeb932978	exercise	Wide Stance Stiff Legs
+9054cdab-d736-5633-90e2-168627f2ba91	exercise	Wide-Grip Barbell Bench Press
+6db8ec45-f5c2-56bf-928b-311f4341dbe8	exercise	Wide-Grip Decline Barbell Bench Press
+1ed0808c-a5d2-5e20-93fb-a639c7c54a2a	exercise	Wide-Grip Decline Barbell Pullover
+8ce602c6-ddb3-5e23-aad0-666e2d83bf04	exercise	Wide-Grip Lat Pulldown
+2c5faee0-bf49-5f06-8237-c76e88f9b973	exercise	Wide-Grip Pulldown Behind The Neck
+1fdc9003-d0b9-53fc-a779-b3cb23538b40	exercise	Wide-Grip Rear Pull-Up
+dbef30e6-cded-5d2c-8b8d-2999ad707009	exercise	Wide-Grip Standing Barbell Curl
+e9288cb6-8596-5045-ae5a-f955385b9d9f	exercise	Windmills
+370330b1-dc9f-5be9-addb-67e787d25429	exercise	World's Greatest Stretch
+5cadfcb3-6008-5aa8-aa71-4e7d5f977a5e	exercise	Wrist Circles
+52b023d6-4a4f-5db8-a760-2239d79c2ab3	exercise	Wrist Roller
+2f1e7e25-1568-56be-941b-b234fe330686	exercise	Wrist Rotations with Straight Bar
+0e455621-5382-5c2b-8af8-ac9b6ae2a896	exercise	Yoke Walk
+c22bda54-512e-5226-a4af-d2beffc7a7b1	exercise	Zercher Squats
+841350e7-18c3-5bcd-ba19-a20051154958	exercise	Zottman Curl
+41b41b97-d423-5bbe-9b20-18c67339f3d5	exercise	Zottman Preacher Curl
+a05587bb-6112-515e-80fb-602dcf2f6d30	pose	Alternate Nostril Breath
+2085cc4e-1808-5088-8692-044e38074879	pose	Angle Pose
+675f03e3-21ce-538a-906b-eafda0c03fdb	pose	Archer Pose
+91058249-4219-5dbd-b05c-8a1179205b2f	pose	Baby Cradle Pose
+0975eeaf-3cf6-5ba7-83ac-a6d2ccd791c5	pose	Balancing Bound Angle Pose
+c968abe3-9422-5b3a-93a0-8c189326ea4e	pose	Banana Pose
+71c00e56-7682-565d-a9b7-b5a57b5ca20a	pose	Bellows Breath
+60d332c1-71a9-5a44-9a58-b1cff664a081	pose	Belly Breath
+caa15767-5808-512b-b353-6ba80b6b0af0	pose	Bharadvaja's Twist
+83986910-1730-5655-81eb-a636d6b3b397	pose	Big Toe Bow Pose
+fe972f91-cd57-5657-91ad-0105fd5ab0d8	pose	Big Toe Pose
+f93d5e61-30cf-5114-aa17-e4e246d2b7bb	pose	Bird Dog
+bc2b89d4-d85e-5ef5-9316-4a4aa35b552c	pose	Bird of Paradise
+a28e7f05-1214-5bf9-8914-51e210a78780	pose	Boat Pose
+bc608c0b-810c-57c7-b10a-a9c76802c19a	pose	Both Feet Behind the Head I Pose
+3fa0e73b-9ea7-5a4a-864c-2551f573ebb4	pose	Both Feet Behind the Head II Pose
+dad8df20-4280-552d-96b6-5e3aa08fb0a0	pose	Bound Angle
+5eb39162-f021-580a-a31f-d729205add9d	pose	Bound Garland Pose
+bb210564-02d1-571f-ac7f-bde8788ed354	pose	Bound Lord of the Dance Pose
+2fb2e9c5-80df-5008-86b8-4fa6eac7fcbd	pose	Bound Revolved Chair Pose
+7ad4fad6-a8cd-5ee1-aa86-9da51178824c	pose	Bound Side Angle
+998d4356-1203-583e-a746-42d99f6f7ac0	pose	Bow Pose
+c295cf0d-804d-51bd-8d22-3dd25691ce4a	pose	Breath Retention
+08f78ee3-fecf-5b44-9136-c0a10a7169af	pose	Bridge Pose
+cb8f0fcf-eb6a-57e1-b659-cdf6bf4dc27d	pose	Camel Pose
+1c4340a4-69a9-54f5-b62a-10375791ce94	pose	Cat Pose
+60c00724-c2ff-5aee-9989-ab3fdb7328e5	pose	Chair Pose
+93c50044-e34c-5481-bba7-fef1f02cbf8c	pose	Child's Pose
+38680813-af15-5ce9-ad0c-75becd468f59	pose	Chin Stand Pose
+a814d9da-6859-54b5-95f1-4ea6301b76e1	pose	Classic Lunge
+7f51f005-721b-58b2-96e6-ffab1816be60	pose	Cobra Pose
+2f19e8c6-f3e8-5adc-a087-d5504d62bee0	pose	Cobra Pose 1
+76af6685-c940-5469-8d5c-d2451fab218f	pose	Compass
+cd596bca-6063-5bb6-a45d-49967e75a7cf	pose	Complete Boat Pose
+7fd7ecf0-79a1-52c7-baa8-a14d41c33e38	pose	Complete Cobra Pose
+b301a575-7c78-5ed2-b744-fe284eead65a	pose	Cooling Breath
+642c7a8a-46a9-57e8-b0a6-505b5c0b21c3	pose	Corpse Pose
+5b86af54-47e0-5c48-a432-e4954b352989	pose	Cow Face Pose
+fd1d773d-f0f0-5def-b0da-44688640c34c	pose	Cow Pose
+149141e6-c6cc-56fd-9855-c8958a1a2430	pose	Cowherd Pose
+97d2e4b8-8714-55f2-b338-daf02995de8d	pose	Crane Pose
+4f48713e-00ed-5e06-a642-f25753948071	pose	Crocodile Pose
+d444b7ae-3296-50fb-a993-5436b7e0c23d	pose	Cross-Legged Forward Fold
+493d8488-0187-5b2f-bdc8-8df6d5e935d5	pose	Crow (Kakasana)
+bac126c5-1da3-5048-a785-f313f97f7ae7	pose	Crow Prep
+daf532e0-c68c-54e3-a5fe-7cc3e55dd275	pose	Dancer Pose
+267dae50-838e-5789-8d18-f34e82e72c51	pose	Deaf Man's Pose
+1272d355-7378-5d0b-aaf4-8473f39024b1	pose	Dolphin Pose
+60deadef-3117-5ed3-9bc6-cb6c0686de05	pose	Downward-Facing Dog Pose
+107058a8-9227-5faa-8e40-7292e0fa0ad5	pose	Dragonfly Pose
+bdc4ade5-5778-58dc-8585-09ba4fa15827	pose	Eagle Pose
+3b38c1e3-c84d-5713-a27f-e29238e06407	pose	Easy Fish Pose
+a4be168f-f8bc-5e51-b57f-bd984174d3b4	pose	Easy Noose Pose
+1c66f00b-f4cb-59d4-a8e4-ba0491553904	pose	Easy Seat
+93886728-30c0-5e25-acab-b0dcc8ff79d6	pose	Easy Tree Pose Modification
+a5065b81-4bec-5c8e-bac0-fb248988db60	pose	Eight Angle Pose
+cdd2db0a-b3a0-5174-bb6d-d6670be14e27	pose	Eight-Point Pose
+94e9160f-5b09-50d2-a6fc-1065de8f88de	pose	Elbow Balance Pose
+9b483440-ac8e-5070-8fa2-4a81380fb5ad	pose	Elephant Trunk Pose
+6fed236d-d47a-5b0d-8be9-89e023386c55	pose	Embryo in Womb Pose
+0f0ba068-2fdb-55fb-b215-2f5f9c463499	pose	Equal Breath
+f74fd65f-8e70-5274-9c5e-3d19e25c6a7d	pose	Extended Side Angle
+8ad0be26-dce5-58ed-b1d0-35b8a8eb73f6	pose	Extended Side Plank
+7ec84f84-a371-558b-b0be-ae4abf314378	pose	Extended Standing Hand to Big Toe Pose
+a28cd9e6-70fb-5609-b20d-5169acc736e7	pose	Extended Supine Hand to Big Toe Pose
+8c031737-cd7d-567f-ae09-6884b11389bb	pose	Extended Triangle Pose
+c508bf80-cd8f-5e8c-bb21-f8c1f9614488	pose	Feet Spread Out Intense Stretch Pose 1
+19c4ffb3-ca35-5b79-a304-af23540e401c	pose	Fire Log Pose
+c8e4c5f2-783f-53fc-b974-2975af0847fb	pose	Firefly Pose
+90d4419a-3bfe-5fd0-ab44-2337f2b95f06	pose	Firefly Pose 3 A
+7040d03c-33f5-5713-a068-cb58a179a1ae	pose	Fish Pose
+ed840e0d-6922-52d8-ad36-dd6e54af328f	pose	Floating Stick Pose
+9af993d0-66cd-5fe1-9bc3-f5076158563f	pose	Flying Man Pose
+058b09c2-1e51-5d3c-ae1f-4f1f626781f1	pose	Flying Pigeon Pose
+31a0e59b-0992-5134-9a6b-a3689fc6dbbe	pose	Flying Warrior Pose
+92ff4a4e-81fc-5060-b4f9-5ef9ecdbb6b1	pose	Foot Behind the Head I Pose
+039a3e12-af6d-5c13-ad38-b110f0613987	pose	Foot Behind the Head II Pose
+adf63da3-a299-54cf-92ae-46834def6612	pose	Forearm Balance
+463601da-b19a-54ab-8c92-5bb187125453	pose	Forearm Plank
+f2030360-cdde-575b-b20a-cb1ae607581d	pose	Four Limbed Staff Pose
+4300d028-b117-5f2e-95e0-c0d8ce70fffc	pose	Frog Pose
+89325173-4e9b-55af-8045-1668b56fa321	pose	Front Splits
+326f0c03-1194-537d-83d0-25e092206a98	pose	Full Lord of the Fishes
+aea0120e-fb64-5099-a76a-6ed1772353e6	pose	Garland Pose
+65ec5113-6b44-566f-b344-0eb76ba2b216	pose	Gate Pose
+4832cefc-5752-574c-9fb0-c1517ee10955	pose	Goddess Pose
+dc5626be-508f-56dd-b656-7eb1caa21258	pose	Gorilla Pose
+328144e8-9b9e-56db-9191-2736617120f5	pose	Half Boat Pose
+ec52cb6a-85aa-5feb-b71d-d9424d580f3c	pose	Half Bow
+f0984322-2042-5929-9d7e-9bd93c21ac6b	pose	Half Camel Pose
+7491013c-c1df-5679-95a6-28cec7cfba31	pose	Half Handstand
+fd15e4ef-1fe2-5325-a6c8-4129080c3081	pose	Half Lord of The Fishes Pose 2
+60b585b9-1bd3-562d-9028-50dd8093ac0a	pose	Half Lotus Pose
+c07355f3-f79d-5f07-acec-cdfda5f9f67c	pose	Half Moon Bow Pose Prep
+21cdb541-6ef5-55eb-986f-cf22a18f0d5b	pose	Half Moon Pose
+55b3d835-5342-54f7-9b1a-fa24428d778a	pose	Half Pigeon
+7261976f-8046-537a-a486-a11b4affabf4	pose	Half Splits Pose
+d48aae8f-d575-5266-8f1b-aeaa180db4e6	pose	Half Standing Forward Bend Pose
+e46b1917-68aa-5a01-8760-b1b0fdbbf083	pose	Half Wind Relieving Pose
+1904653f-fe2f-5037-9ec8-6ef3afb6d2d7	pose	Hand Bound Rising Standing Wind Relieving Pose Prep
+bd98e7a0-556b-5a6e-a78f-ed2c5058d90d	pose	Hand to Foot Revolved Half Moon Bow Pose
+e3dd3444-5d2a-593b-8178-f58d2d3dffc4	pose	Handstand
+58223b6a-d2ff-5634-bbfa-155f4ff57a67	pose	Happy Baby
+cd8afb5a-f776-5a3f-91f8-fc481ffb7441	pose	Head to Knee I Pose
+0c5f7014-372b-555a-97ee-9cd0c756a4fc	pose	Head to Knee II Pose
+64ba5a9d-c79f-5515-9cdc-3cee4bdc445a	pose	Head to Knee III Pose
+30ca1b95-f5d1-59b3-8e24-2dba6380ac2e	pose	Headstand Prep
+e4f0b790-abdd-54a0-8680-9b229b9c5665	pose	Hero Pose
+6d202a25-9a99-5bb6-9bbf-eb43d1b449d5	pose	Heron Pose
+295813c1-c7b8-50d6-ab30-5b64f829e798	pose	High Lunge
+505bfb7c-41c6-5fae-b2ca-df515e3a2636	pose	Horse Pose
+c3a89dd7-bc67-5035-a636-2f053bc5b73c	pose	Humble Flamingo Pose
+e1329268-931c-5468-9860-61793bbf5656	pose	Humble Warrior
+abd57ffd-2a92-5246-9906-03c99c936e80	pose	Humming Bee Breath
+9456358d-ae42-55ea-a5ba-34341d819d22	pose	Infinity Pose
+d0b43142-862f-50f3-b9f8-e79db5b1a36f	pose	Inverted Locust Pose
+842a045e-ca22-55da-8efc-e77533fd46e7	pose	Inverted Staff Pose
+36eb3ea6-0482-513d-897a-3f929b3786bd	pose	Inverted Tortoise Pose
+7f12216e-e82d-5689-8434-ee3d9a26ad81	pose	Kali Pose
+8d3ee88e-d73e-5b14-95dc-0fac37fe4650	pose	King Pigeon Pose
+fb61c042-4bb6-545c-9347-95b91bff5d6b	pose	Knee Lift
+dced490c-2057-5978-b7c1-7c21d0a42976	pose	Kneeling
+999fd7a6-03a0-5d9e-bf1d-2509514d8650	pose	Kneeling Eagle Pose
+d8704043-1adb-5ea1-befc-3be12ff46ff4	pose	Kneeling Pigeon Backbend
+3016d4c1-30fe-5f76-9c70-dfae7e2e271c	pose	Knees to Chest
+8632501c-effa-5886-99a5-65acefc7f32e	pose	Leg Extended Uneven Supported Cobra Pose
+9d87163c-7772-50cb-9bbd-ba1e3ddbfbca	pose	Legs-Up-the-Wall
+b5518083-4c35-578f-a5ba-d6305b73c23c	pose	Little Thunderbolt Pose
+b4af7155-6156-5620-a48b-71616a5273aa	pose	Lizard Pose
+8cd31956-351d-5a3d-a6a8-f3f96b2b243c	pose	Locust I Pose
+611c440d-df0e-5fbf-9a2c-489cbf6b2023	pose	Locust II Pose
+fac4c564-c749-5e4e-9cbf-831148f9f5f6	pose	Locust III Pose
+1690fce8-b423-59b5-8958-9ca76da79f93	pose	Locust Pose
+5bfb0b3f-0e20-53ef-a0b2-788db8d6b349	pose	Lotus Pose
+fd9a35b1-9978-5b62-9ba8-d690d62a2074	pose	Low Lunge
+09fb63ab-0fa5-5b35-9534-e1b6660b934f	pose	Low Lunge Quad Stretch
+d4ff1e1f-1f69-5515-b03a-e8e8fd377f7b	pose	Mat Eagle Arms
+59309c94-0847-5c31-9099-4240ade35405	pose	Morning Stretch
+2aeadf2c-e917-5f7f-8f13-992d78f69050	pose	Mountain Pose
+0386c683-fafb-582a-a1c4-baeeaa1d888a	pose	Mountain Pose with Hands in Prayer
+be5328af-d295-5f86-b3e4-246a1ed5222a	pose	Mountain Pose—Raised Bound Hands
+d5d9092f-159b-5661-9dc7-0fd37ec141ab	pose	Noose Pose
+ee217d40-4e18-583f-903b-ae58e8f71d86	pose	Ocean Breath
+614f1b29-feba-5930-bd73-d2d54f72a020	pose	One Big Toe Pose Dedicated to Sage Vasishta
+fa7b685c-d48a-5698-b053-7a5f8509dbbe	pose	One Hand Side Stretch Pose
+3a00fb92-b9bb-527c-aebf-b1110642de77	pose	One Legged King Pigeon Pose
+dd44156e-e4e4-530e-9bb6-3dc886d9cbed	pose	One-Legged Bridge Pose
+b1e5cd26-a4ef-5d54-8973-29b865257ef7	pose	One-Legged Fierce Pose 2
+19a41852-7fc0-5b29-96fd-4aa3cc028d06	pose	One-Legged Intense Stretch Pose 2
+a1d82aad-9107-53b8-b6a6-2e9a2a4fc60f	pose	One-Legged King Pigeon Pose 1 Version B
+9515521c-2ef4-577c-9d21-9c8445a00ca4	pose	One-Legged Standing Crescent Pose
+3594dfe7-9f58-561a-9edc-274a530cc8ad	pose	Open Heart Dancer Pose
+69ffd155-83d5-5fc9-b977-1d0239798176	pose	Peacock Pose
+862cc727-32a1-5c6a-bf75-8a318876802b	pose	Pendant Pose
+10dbe3a8-6f3d-551f-875d-f300740a3107	pose	Pigeon Pose
+b91cc574-96ed-54dc-83ed-7b374497c202	pose	Plank Pose
+d10c1e98-4437-5dbf-a8c8-1202813aa32d	pose	Plow Pose
+01e68137-ba04-5068-bf93-8669587f6a3a	pose	Pose Dedicated to Goddess Arani
+4c49644d-8ed0-57a3-b610-e0d65da64f38	pose	Pose Inspired by Shiva’s Vigorous Cycle of Life Dance
+6273a844-39db-5d25-8cb3-78f8bbbce789	pose	Puppy Pose
+d9fa6e6a-0316-531e-9970-fa48a92fd2ef	pose	Pyramid Pose
+0e1e551e-8a3e-505c-b6a3-2a1ada3e2b6d	pose	Rabbit Pose
+37f1eefe-b614-5d17-8be8-d50929e690ea	pose	Raised Arms Tiptoe Squat
+d117bd34-bba4-57e4-862f-9f73c02daf69	pose	Reclined Bent Knees
+53cf812a-b347-5823-9701-162d384706a9	pose	Reclined Figure Four
+015758b3-3ae9-535b-abdd-ab0371a769a4	pose	Reclined Hero
+b48667c7-1e50-579c-8a90-78214573878d	pose	Reclining Butterfly
+4d5e9672-2fee-5c28-8611-bdf6040a011f	pose	Reclining Lotus Pose
+84dd856a-c2ad-5bc3-9138-8a43c17f2bd7	pose	Repose Staff Pose
+3a466482-0628-5c65-86d6-7052130ffd36	pose	Reverse Corpse
+72d5c8e6-c3ef-5bad-b098-aa68083aa208	pose	Reverse Facing Intense Stretch Pose
+3ed16249-a9ff-5272-b6d6-42317447d93b	pose	Reverse Tabletop
+36c2f25c-2e53-5203-9fa1-6ef93fa4d67b	pose	Reverse Warrior
+49016e17-e905-520e-bc5b-f2c0f51b028e	pose	Revolved Bird of Paradise Pose
+0468a880-cbd9-5e32-b42f-b411ab9ae384	pose	Revolved Bound Easy Pose
+ddc32734-3548-5b9a-88fd-8fb3334ab794	pose	Revolved Chair
+ec6c380f-9801-5a88-9d8a-e2ba949025b7	pose	Revolved Child’s Pose
+91feca59-5aee-5ba5-a3f0-f80370bcaa3a	pose	Revolved Easy Pose
+ad8968a9-81c0-5832-86ea-7808b76d71f9	pose	Revolved Half Bound Equal Angle Pose
+78301c18-93ed-5ee4-843c-61ee00dd09f2	pose	Revolved Half Moon
+81f10152-8f8c-570c-a93d-3aead245209a	pose	Revolved Head-to-Knee
+706cd15f-702a-5dad-b1ac-6ce68cbc0ac9	pose	Revolved Hero Pose
+8b4daefe-d19a-52b2-b32e-4f9ac4d6b3cb	pose	Revolved Heron Pose
+9f8d35bb-9419-5190-863d-ac35e1d0b765	pose	Revolved Low Lunge
+8e7e89a3-3603-55ab-b509-f30e48473e8c	pose	Revolved Side Angle Pose
+52ea4f96-b441-5f9d-865b-cc0a140beece	pose	Revolved Standing Hand to Big Toe Pose
+8d95de2c-065f-5dea-9724-d68760737d52	pose	Revolved Triangle
+f691b185-383e-57c3-b2de-3924cb555a26	pose	Revolved Wide Legged Forward Bend
+07239826-b6fd-53a7-80c8-e05fb5700db6	pose	Rooster Pose
+a633239e-08a5-5475-9670-a4d386e2a659	pose	Sage Gheranda
+9c2a7ecc-835e-5813-b1ea-ab4702eb02e9	pose	Sage Gheranda Pose 6
+3a69f4cd-a467-515d-8869-3a2c58d2870b	pose	Sage Marichi's I Pose
+158454d9-55bb-5fe4-beb4-435c99ebb26f	pose	Sage Marichi's II Pose
+8b51b533-a836-5e39-a309-eddc1cb5d906	pose	Sage Marichi's III Pose
+0d668e04-0683-5a4f-bfe0-cebfbf02487b	pose	Sage Marichi's IV Pose
+9504faaa-af47-5eb8-914c-625452c36607	pose	Scorpion Pose
+7b8ccb1b-3b6e-5dbe-b0d0-daa9ac8ac131	pose	Seated Cactus Arms
+8fe464e1-11cc-51d4-a13c-2089181068f5	pose	Seated Cat
+29c9e9da-303f-5af6-8982-a86794bd570a	pose	Seated Cow
+58f6dbbb-6cb9-5b0f-864c-ebd27a567589	pose	Seated Eagle Arms
+79ff7cb0-f3d2-5e26-bfc7-0e1d1839aca2	pose	Seated Figure-Four
+cab12a6b-cb0f-5415-83f2-f65d761dc7f9	pose	Seated Forward Bend I Pose
+2e99b28b-7a8b-5ca0-87ce-69967dcc60e0	pose	Seated Forward Bend II Pose
+9ac0bb1b-9ba3-575d-9260-fc13993b7427	pose	Seated Forward Bend III Pose
+711ac264-d589-567c-8b5d-28b55e7e1fa8	pose	Seated Forward Hinge
+96260d7b-d613-5df0-bd6f-b7b44220f8a1	pose	Seated Gate Pose
+7e2cd254-7d3b-5bde-afba-6d4b2bc84fc7	pose	Seated Half Bound Lotus Forward Bend Pose
+221d406c-81ed-5438-8e19-3868db5c850b	pose	Seated Mountain
+45afa209-716e-5e34-806f-b91c31171a05	pose	Seated Pigeon
+7e73bc57-d926-592b-99bf-23ec3e80c6fb	pose	Seated Rest
+5587f40d-8cd1-57de-8e24-1068fb66b7a5	pose	Seated Spine Twist
+562041eb-e5f0-5437-8b07-3c61f14b56b1	pose	Seated Three Limbed Forward Bend Pose
+8f417120-b379-55ee-bc1c-2bd3ff1bbb3f	pose	Seated Tip Toe Pose
+f46cc018-b78c-5c54-b356-bf42035d9e53	pose	Seated Twist
+1ad74218-8f1e-58fd-91c6-32ce752bd56a	pose	Seated Warrior Arms
+6ce86155-94f7-5bca-a2e5-0ab5d141169d	pose	Shoulder Pressing Pose
+98e807a6-4b44-5017-9e49-9a8bdf24194f	pose	Side Crow
+890e1587-e2c5-5884-ba89-ad1c4034e6c0	pose	Side Lunge
+0b45e1dc-cc3d-5051-9498-332a34b759f8	pose	Side Plank
+3d652721-98b9-5670-8aa6-4627046732a4	pose	Side Rooster Pose
+961deac4-82f5-560a-bd73-4461dd9e29dc	pose	Side Stretch Pose
+e91adc2a-9322-56cd-a24f-c4a0f913d628	pose	Side Wide Legged Forward Bend
+eda241ca-92f6-54f8-9909-b41b4628fb84	pose	Sideways Ear Pressure Pose
+2e54ccae-751a-580a-9f6f-de5f4def6df2	pose	Sideways Easy Pose
+213abc40-21de-5e36-9b0d-c3c29f59bbf1	pose	Sideways Intense Stretch
+0f7046d9-4706-5205-8396-ae01b061ce7b	pose	Sideways Low Lunge
+1cfbe4bb-2e14-50cd-bf24-3ada6fed0af5	pose	Sideways Tree Pose
+b8f6c0e1-e7bd-58c7-bc10-13b0aae113f0	pose	Sit-to-Stand
+0cf66264-f59f-55ce-98e4-a974d361243a	pose	Skull-Shining Breath
+7582d88d-4664-5bc9-91e0-ef809a6cbf61	pose	Sleeping Yogi Pose
+60526c6a-a1ed-576c-ac85-e7bdbe0a96ad	pose	Snake Pose
+0fcf133a-a9e0-51a4-9f43-4bc46083a414	pose	Sphinx Pose
+f77bc16f-b5c7-5913-9ea9-5b57eec9f3f2	pose	Staff Pose
+417ed338-3045-5dad-8598-25dbe0b48436	pose	Standing Back Bend
+f20b4aa5-4dac-5537-bafa-8d1294609d8c	pose	Standing Crescent Pose
+8dd66847-49b4-5569-9bce-6f961cc8b51d	pose	Standing Figure Four
+7ff4e0e9-4408-50ec-95b9-3293ac8a51dd	pose	Standing Foot Behind the Head Pose
+d49c5fbc-6989-5ad7-b169-59fd820cd75f	pose	Standing Foot to Head Pose
+b3914c65-be1c-5119-b1e6-09f9a9d91470	pose	Standing Forward Bend Pose
+d77a7f71-0462-535f-b769-df7578a4a033	pose	Standing Half Bound Lotus Forward Bend Pose
+6fdf42c9-3e2a-542b-aa36-11a85c6c2e82	pose	Standing Hand to Big Toe Pose
+503cbfb5-814a-5ded-9a43-c8a9d657eceb	pose	Standing Hinge
+fd2df5ea-b961-5d3c-9ede-811e131295b3	pose	Standing Side Bend
+bb395ad8-3584-5dc3-8b87-45d72c5f8a01	pose	Standing Splits Pose
+185f3025-e792-560f-8ece-6f78e33fa8ba	pose	Supine Foot to Head Pose
+8ad66664-a664-5300-91af-119879317f13	pose	Supine Hand to Big Toe Pose
+6bc42f78-18b1-5769-bf5e-b95dbc4c11d3	pose	Supine Spinal Twist Pose
+16256325-77f4-502b-9be0-42e521a36e8d	pose	Supine Straddle
+73519ded-deb4-5bab-948f-74a16e5d6769	pose	Supported Calf Raise
+5b19f269-048f-5a8f-bc88-968987154615	pose	Supported Headstand
+543a1c8c-056e-5fce-a980-7b165f22de9a	pose	Supported Shoulder Stand Pose
+1721ef69-4048-5449-94c4-f4341bb74246	pose	Supported Standing Hinge
+7c973428-1b3f-56c5-adff-ed749fdb8ae6	pose	Supported Twined Legs Cobra Pose
+4004e6bc-977c-59ed-ab8c-30cd05cc5617	pose	Table Pose
+74480b18-24a8-54e4-975e-94393c41d10f	pose	Thread the Needle
+a597fcc4-3585-555a-8117-ac119f236775	pose	Three-Limbed Forward Bend
+fa26b8d5-24d6-5f8a-8237-ebddcb1e75ad	pose	Three-Part Breath
+30e7804e-2a87-52c5-a259-e66224dfe444	pose	Thunderbolt Pose
+9a0709f6-55dc-52ed-8d18-08bbc743b46b	pose	Tiger Pose
+b53ab853-18c6-5939-84b7-c681859304be	pose	Tip Toe Fierce Pose
+6bf9521d-b0be-53cf-b147-35e742826d28	pose	Tiptoe Squat
+7a8187f2-39f5-50ed-b10a-c1ece2dba194	pose	Toe Stand
+66726668-61a1-532f-9a85-82679c19caa5	pose	Toppling Tree Pose
+c0fd295f-83b7-5cd6-b204-ac4b42e02840	pose	Tortoise Pose
+5c2a8876-6a47-5369-a5cd-b5a26867f900	pose	Tree Pose
+40ea4bf2-d6a4-5f71-bbf9-0d0625d7e45e	pose	Tree Pose with Hands in Prayer
+98440d48-87f2-56e8-a411-a28ceaf46f7e	pose	Triangle Pose
+dadff13d-8585-5e2b-84d2-3afd514ca7f5	pose	Tripod Headstand
+6169701d-d25c-5cfc-98fa-52dd35349d60	pose	Twisted Stomach Pose
+fe4671e0-2d90-50c3-abe0-9a6d22c8eccd	pose	Uneven Bridge Pose
+8d292857-1c6e-5984-8b3b-b9c00cf40830	pose	Uneven Eight-Angle Pose
+b41c78ae-d974-51cc-b41b-208c02093cae	pose	Unsupported Shoulder Stand
+0c11de83-8ae5-551a-9f9b-ae9b7d9f5623	pose	Unsupported Tiger Pose
+39ced859-030b-5d36-b244-36817fe7b73e	pose	Upward Plank
+2bb766d7-9700-5a47-a6bc-fc0498218376	pose	Upward Salute
+872889d9-1a2d-58ac-b973-51ad536c9d0a	pose	Upward-Facing Dog Pose
+4342cfef-afbc-5122-9194-490beb26cda4	pose	Wagtail Bird Pose
+759cbc1a-162c-51bd-a276-6972fec1a6f6	pose	Warrior I Pose
+f9153fba-6385-58df-8818-34e00a92cc2d	pose	Warrior II Pose
+d857e46c-b51a-55f1-9083-3ee0ffbf40cb	pose	Warrior III Pose
+2a38cdf0-329f-5365-ac3d-dcdaf868f3ef	pose	Waterfall Pose
+d86f200c-7fc7-593e-9ab6-d1a425a8a353	pose	Wheel Pose
+2f44f94f-0ce4-58d3-8d9f-493cd46d9dc8	pose	Wide Legged Forward Bend II Pose
+3cded75d-c410-5e4d-9901-c5d44028c641	pose	Wide Legged Forward Bend III Pose
+d0d7bce0-ef94-5a20-8e2e-666cead7a067	pose	Wide Legged Forward Bend IV Pose
+1d8fb513-cafd-5c5e-b0e3-78d18ab63255	pose	Wide Splits
+4eee834b-f2fb-5aae-a49f-d781d0cc155e	pose	Wide-Angle Seated Fold
+5e5bc274-6bca-5a68-9d19-8a28eabb1030	pose	Wide-Legged Forward Bend V
+b86e2a0d-0d0a-57e0-bbfb-dae35a6839fa	pose	Wide-Legged Forward Bend, Arms Wrapped Behind the Legs
+0fa18c6b-28e6-5710-afad-c61aec3908ab	pose	Wild Thing

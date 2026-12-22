@@ -882,7 +882,15 @@ async def test_profile_menu(client):
     for href in ('href="/integrations"', 'href="/settings"', 'action="/logout"'):
         assert href not in nav and href in menu
     # In this order, and not in the bar.
-    order = ["/integrations", "/rotation", "/gear", "/exercises", "/injuries", "/settings"]
+    order = [
+        "/integrations",
+        "/rotation",
+        "/gear",
+        "/workouts",
+        "/exercises",
+        "/injuries",
+        "/settings",
+    ]
     assert [menu.index(f'href="{h}"') for h in order] == sorted(
         menu.index(f'href="{h}"') for h in order
     )
@@ -1072,6 +1080,7 @@ async def test_static_urls_carry_a_content_hash(client, tmp_path, monkeypatch):
         ("/gear", "api/#gear"),
         ("/rotation", "api/#workout-rotation"),
         ("/exercises", "exercises/"),
+        ("/workouts", "workouts/"),
         ("/injuries", "injuries/"),
         ("/integrations", "web-gui/#integrations"),
         ("/settings", "web-gui/"),

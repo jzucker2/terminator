@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Workouts{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1>Workouts <a class="docs-link" href="{{ docs_url('workouts') }}" target="_blank" rel="noopener" title="More about Workouts in the docs (opens in a new tab)">Docs</a></h1>
+  <a class="button small secondary" href="/workouts/new">Log a workout</a>
+</div>
+<p class="muted">What you did, exercise by exercise: sets, reps, weight, how long you held it. To log one for an activity, open the activity.</p>
+{% if only %}<p>Those with {{ exercise_icon(only.kind) }}<a href="/exercises/{{ only.id }}">{{ only.name }}</a>. <a href="/workouts">Show all</a></p>{% endif %}
+{% if result.items %}
+<p class="muted">{{ "{:,}".format(result.total) }} workout{{ "" if result.total == 1 else "s" }}</p>
+<section class="card">
+  <div class="scroll">
+  <table class="workouts-table">
+    <thead><tr><th>Date</th><th>Workout</th><th>What you did</th></tr></thead>
+    <tbody>
+    {% for w in result.items %}
+    <tr>
+      <td class="nowrap">{{ w.done_on.strftime("%a %-d %b %Y") }}</td>
+      <td><a href="/workouts/{{ w.id }}">{{ w.name or "Workout" }}</a></td>
+      <td>{% for e in w.entries %}{{ e.name }}{% if e.sets %} <span class="muted">({{ e.sets | length }} set{{ "" if e.sets | length == 1 else "s" }})</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">nothing yet</span>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="{{ page_url(page - 1) }}">← Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ page_url(page + 1) }}">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p class="card">{% if only %}No workouts with it yet.{% else %}No workouts yet. <a href="/workouts/new">Log one</a>.{% endif %}</p>
+{% endif %}
+{% set shown = result.items | map(attribute="entries") | sum(start=[only] if only else []) %}
+{% if shown | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+{% endblock %}

@@ -102,6 +102,8 @@ app/
                         on), each one's course beside the activities
   services/exercises.py  Exercises and yoga poses: the built-in library with each user's own, and
                         their versions of its items (backs /exercises)
+  services/workouts.py  Workouts logged by hand: exercises with their sets, for an activity or
+                        not (backs /workouts)
   services/exercise_library.py  The library, read from data/exercises/ into memory; item ids
   data/exercises/       The library's JSON, its licence and README (scripts/exercises/build.py)
   services/apple_health.py  Body measurements from Apple Health (uploads keyed by sample id)
@@ -346,7 +348,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   something must not add it twice. Uploads with their own natural key use it (Apple Health
   samples by `sample_id`); any other `POST` that adds a row and that the app sends (or will)
   takes an optional `client_id`, as `POST /apple-health/measurements`, `POST /injuries`,
-  `POST /injuries/{id}/check-ins`, `POST /exercises` and the device at `POST /auth/device-login` do (sign-up,
+  `POST /injuries/{id}/check-ins`, `POST /exercises`, `POST /workouts` and the device at `POST /auth/device-login` do (sign-up,
   `POST /auth/register`, is keyed by its email instead: a retry gets `409`, and the app logs in
   with the same email and password, docs/accounts.md "Signing up in the app"):
   - optional (left out, each request adds one, as before), 1 to 100 characters, on the same
@@ -670,6 +672,15 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   hand. Poses are CC BY-SA 4.0 (`LICENSE-poses`), not MIT: every page showing the library's
   includes `_pose_credit.html`, and the API sends `attribution`. Never add free-exercise-db's
   pictures or instructions, or anything else whose licence hasn't been checked at its source.
+- **Workouts** (`services/workouts.py`, docs/workouts.md): what the user typed is theirs, not
+  Strava's, so a workout stays when its activity goes (`ondelete="SET NULL"`), and is never
+  deleted by `unlink_and_forget`. That holds only while it copies nothing of the activity's but
+  its day: show the activity's name or heart rate from the activity, never store it here.
+  Entries refer to exercises by public id with the name and kind kept beside it. Every change
+  holds the user's row. Weights are kg (`weight_kg`); pages show and take the user's unit
+  (`charts.load`, `stored_load`), and a weight sent back as it was shown keeps its exact value.
+- **Released exercise ids** (`tests/released_exercise_ids.txt`): workouts refer to them, so one
+  in it must never go or change. A new library item adds its line.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
   `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
   `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from
@@ -804,12 +815,17 @@ that applies. Much of it is from bugs that got past the tests and `make check` (
   (never "nothing matches" when something does), a filter with an unknown value.
 - **Forms**: open the page, send its form back exactly as a browser would (parsed from the page,
   not built by hand in the test), and check that nothing changed. After an error, what was typed
-  is still there.
+  is still there. A one-line field drops line breaks, so text that may have them gets a
+  `textarea`. What a form's values depend on (the user's units) may change while it's open: send
+  it with the form.
 - **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
 - **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
   part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
   requests at once, not only copies of one. Read the answer before the commit that lets the next
-  one in. A delete can arrive between any two steps.
+  one in. A delete can arrive between any two steps, the user's own account included (a row for
+  a user who's gone is a `401`, `app/api/errors.py`). Not everything waits for the user's row
+  (Strava's deletions don't): read again after writing what those may have changed. A list and
+  its count come from one statement.
 
 Bad input is always a `4xx` that says what's wrong, never a `500` and never quietly stored as
 something else. When review finds a kind of mistake this list doesn't have, add it here in the

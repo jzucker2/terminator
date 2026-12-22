@@ -8,8 +8,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from psycopg import DataError
-from psycopg.errors import UntranslatableCharacter
+from psycopg.errors import ForeignKeyViolation, UntranslatableCharacter
 from sqlalchemy.exc import DBAPIError
+from starlette.exceptions import HTTPException
 
 
 def _sendable(value: Any) -> Any:
@@ -46,13 +47,30 @@ def _holds_nul(error: BaseException | None) -> bool:
     )
 
 
+def _owner_gone(error: BaseException | None) -> bool:
+    """Whether the database refused a row because the user it's for isn't there."""
+    return isinstance(error, ForeignKeyViolation) and (error.diag.constraint_name or "").endswith(
+        "_user_id_fkey"
+    )
+
+
 async def refused_by_database(request: Request, exc: Exception) -> Response:
     """Text with a NUL in it is the sender's mistake, so it's answered as any invalid request
-    is, wherever it was sent. Any other database error stays a 500.
+    is, wherever it was sent. A row for a user whose account was deleted while the request ran is
+    answered as the next request will be: they aren't logged in. Any other database error stays
+    a 500.
 
     Checked here rather than on the way in, because some text may hold one: names are tidied
     of control characters (services/names.py), and what's never stored doesn't matter."""
     assert isinstance(exc, DBAPIError)
+    if _owner_gone(exc.orig):
+        gone = HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "This account was deleted.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        refused: Response = await request.app.exception_handlers[HTTPException](request, gone)
+        return refused
     if not _holds_nul(exc.orig):
         raise exc
     problem = {

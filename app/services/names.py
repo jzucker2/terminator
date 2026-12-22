@@ -54,6 +54,15 @@ def tidy(name: str) -> str:
     return tidied[start:end]
 
 
+def tidy_text(text: str) -> str | None:
+    """Text over several lines (a note, a description): plain line breaks, no control
+    characters (Postgres refuses a NUL), and None when nothing is left."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        "".join(c for c in lines if c in "\n\t" or unicodedata.category(c) != "Cc").strip() or None
+    )
+
+
 # tidy's character classes, for SQL (`sql_tidy`), as a regex bracket's contents in Postgres's
 # syntax: control characters (`_control`), whitespace (`str.isspace`) and what's invisible at
 # an end (`_invisible`, less a flag's tag characters, which SQL keeps: tidy drops only tags that

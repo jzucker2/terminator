@@ -2,8 +2,8 @@
 
 A library to pick from: 897 exercises and 290 yoga poses, built in, which you can search, change
 to suit you and add to. The **Exercises** page (in the menu behind your initials) lists them;
-the API is under `/exercises`. It's the first of three steps: logging what you did with them,
-then routines made of them, are [planned](roadmap.md#activities-and-workouts).
+the API is under `/exercises`. [Workouts](workouts.md) log what you
+did with them; routines made of them are [planned](roadmap.md#activities-and-workouts).
 
 ## The library
 
@@ -30,6 +30,9 @@ Filters narrow it by kind, category, muscle, equipment, level, and whose it is.
   see your version in its place, marked "changed", and it keeps its id, so whatever refers to it
   still does. A newer version of the built-in one doesn't alter yours. **Undo my changes** goes
   back to it.
+
+An exercise's page shows when you last did it, with the sets you [logged](workouts.md). Delete one
+of yours and what you logged with it stays, under the name it had.
 
 Both are only for you: nobody else sees them. You can have at most 500, added and changed
 together. They're deleted with your account.

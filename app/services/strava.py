@@ -30,6 +30,7 @@ from app.core.version import get_version
 from app.models import StravaAccount, StravaActivity, StravaBestEffort, StravaGear, User
 from app.models.strava import gear_kind
 from app.models.user import NOTIFIED_AT_COLUMNS
+from app.services import locks
 from app.services.sports import sport_types_for
 from app.services.strava_metrics import calls_strava_as, record_response
 
@@ -898,6 +899,8 @@ def unlink_and_forget(session: Session, account: StravaAccount) -> None:
     user_id = account.user_id
     session.delete(account)
     session.flush()
+    # Before their activities, as changing a workout does: it's locked below anyway.
+    session.exec(locks.user_row(user_id))
     session.exec(delete(StravaActivity).where(col(StravaActivity.user_id) == user_id))
     session.exec(delete(StravaGear).where(col(StravaGear.user_id) == user_id))
     # When notifications about its activities were last sent: derived from them too.

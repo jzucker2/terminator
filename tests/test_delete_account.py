@@ -1,6 +1,7 @@
 """Deleting an account: Settings, DELETE /users/me and the delete-user command. Everything of
 the user's goes, after revoking our access at Strava; if Strava can't be reached, nothing does."""
 
+import uuid
 from datetime import UTC, date, datetime
 
 import pytest
@@ -26,6 +27,8 @@ from app.models import (
     StravaGear,
     User,
     Webhook,
+    Workout,
+    WorkoutEntry,
 )
 from app.models.api_key import ApiKeyScope
 from app.models.device import DevicePlatform
@@ -58,6 +61,8 @@ def _counts() -> dict[str, int]:
         "webhooks": Webhook,
         "api_keys": ApiKey,
         "exercises": Exercise,
+        "workouts": Workout,
+        "workout_entries": WorkoutEntry,
         "injuries": Injury,
         "injury_check_ins": InjuryCheckIn,
         "measurements": AppleHealthMeasurement,
@@ -80,6 +85,8 @@ EMPTY = dict.fromkeys(
         "webhooks",
         "api_keys",
         "exercises",
+        "workouts",
+        "workout_entries",
         "injuries",
         "injury_check_ins",
         "measurements",
@@ -118,6 +125,18 @@ async def _user_with_everything(client) -> None:
         s.add(InjuryCheckIn(injury_id=injury.id, checked_on=date(2026, 12, 2), pain=3))
         run = s.exec(select(StravaActivity)).first()
         assert run is not None
+        workout = Workout(user_id=user.id, activity_id=run.id, done_on=date(2026, 12, 1))
+        s.add(workout)
+        s.flush()
+        s.add(
+            WorkoutEntry(
+                workout_id=workout.id,
+                position=0,
+                exercise_id=uuid.uuid4(),
+                exercise_name="Sled push",
+                exercise_kind="exercise",
+            )
+        )
         s.add(StravaBestEffort(activity_id=run.id, name="5K", distance_m=5000, elapsed_time_s=1500))
         s.add(
             AppleHealthMeasurement(
@@ -146,6 +165,8 @@ async def _user_with_everything(client) -> None:
         "webhooks": 1,
         "api_keys": 1,
         "exercises": 1,
+        "workouts": 1,
+        "workout_entries": 1,
         "injuries": 1,
         "injury_check_ins": 1,
         "measurements": 1,

@@ -112,6 +112,19 @@
   </figure>
   {% endif %}
 </div>
+{% if workout %}
+<section class="breakdown" aria-labelledby="workout-title">
+  <h2 id="workout-title">What you did</h2>
+  <ul class="done-list">
+  {% for e in workout.entries %}<li>{{ exercise_icon(e.kind) }}{{ e.name }}{% if e.sets %}: {% for s in e.sets %}{{ s | set_words }}{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</li>
+  {% else %}<li class="muted">Nothing in it yet.</li>{% endfor %}
+  </ul>
+  <p><a class="button small secondary" href="/workouts/{{ workout.id }}">Change it</a></p>
+  {% if workout.entries | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+</section>
+{% else %}
+<p><a class="button small secondary" href="/workouts/new?activity_id={{ activity.id }}">Log exercises and sets</a></p>
+{% endif %}
 {% from "_breakdowns.html" import segments_table with context %}
 {% if best_efforts %}
 <section class="breakdown" aria-labelledby="best-efforts-title">

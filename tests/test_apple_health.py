@@ -527,3 +527,21 @@ async def test_the_page_says_where_each_measurement_came_from(client):
     assert 'RENPHO<span class="muted">, via Apple Health</span>' in rows
     assert '<td class="nowrap">Apple Health</td>' in rows
     assert "Added here by hand" in rows
+
+
+async def test_units_changed_while_the_form_was_open(client):
+    """A measurement is in the unit the form showed, whatever the user's is by then."""
+    await signup(client)
+    token = {"csrf": csrf(client)}
+    await client.post("/settings/preferences", data=token | {"units": "imperial"})
+    page = (await client.get("/measurements")).text
+    assert '<input type="hidden" name="units" value="imperial">' in page
+    await client.post("/settings/preferences", data=token | {"units": "metric"})
+    form = token | {"kind": "weight", "units": "imperial"}
+    r = await client.post("/measurements", data=form | {"value": "heavy"})
+    assert r.status_code == 400 and "Weight (lb)" in r.text and 'value="imperial"' in r.text
+    r = await client.post("/measurements", data=form | {"value": "150"})
+    assert r.status_code == 303
+    with sync_session() as s:
+        stored = s.exec(select(AppleHealthMeasurement)).one()
+    assert stored.value == pytest.approx(68.04, abs=0.01)
