@@ -338,6 +338,16 @@ async def test_the_list_page_searches_and_filters(client):
     assert "Nothing matches" in (await client.get("/exercises?q=zzzz")).text
 
 
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+async def test_a_page_past_the_end_shows_the_last_one(client, headers):
+    await signup(client)
+    page = (await client.get("/exercises?kind=pose&page=99", headers=headers)).text
+    assert "290 found" in page and "Page 6 of 6" in page and "Nothing matches" not in page
+    assert 'href="/exercises?kind=pose&amp;page=5"' in page  # and a way back
+    # Nothing to show at all is still said so.
+    assert "Nothing matches" in (await client.get("/exercises?q=zzzz&page=9", headers=headers)).text
+
+
 async def test_adding_changing_and_deleting_on_the_pages(client):
     await signup(client)
     token = csrf(client)

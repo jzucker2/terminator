@@ -1725,16 +1725,20 @@ async def exercises_page(
         source=_picked(ExerciseSource, source),
     )
     query = {name: str(value) for name, value in vars(filters).items() if value}
-    offset = (page - 1) * EXERCISES_PER_PAGE
+    size = EXERCISES_PER_PAGE
+    result = await exercises.find(session, user.id, filters, size, (page - 1) * size)
+    if result.total and not result.items:  # past the end (an old link): the last page there is
+        page = -(-result.total // size)
+        result = await exercises.find(session, user.id, filters, size, (page - 1) * size)
     return render(
         request,
         "_exercises_partial.html" if _is_htmx(request) else "exercises.html",
         user,
-        result=await exercises.find(session, user.id, filters, EXERCISES_PER_PAGE, offset),
+        result=result,
         filters=filters,
         query=query,
         page=page,
-        per_page=EXERCISES_PER_PAGE,
+        per_page=size,
         page_url=lambda n: "/exercises?" + urlencode({**query, "page": n}),
         **EXERCISE_CHOICES,
     )
