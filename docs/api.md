@@ -215,6 +215,13 @@ works; not both at once). `total` counts everything matching the filters. A curs
 don't build or change one; one this server didn't give is a `422`. Measurements and daily
 totals page too ([Apple Health](apple-health.md#reading-them)).
 
+## Text that can't be stored
+
+Postgres can't store a NUL character (`\u0000`), so a request that would store or look for text
+with one is a `422`, and nothing is stored. Three kinds of text are accepted without it: names
+the server tidies, a bug report's text, and an Apple Health sample's `source_name`. A sample
+with one in its `id` is refused alone, in `refused`, and the rest of the upload is stored.
+
 ## Totals
 
 `GET /activities/totals` adds up matching activities per period, for charts and training logs:

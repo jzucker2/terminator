@@ -61,7 +61,7 @@ async def get_job(
     everything (`full`)."""
     try:
         job = Job.fetch(job_id, connection=queue.connection)
-    except NoSuchJobError:
+    except (NoSuchJobError, ValueError):  # ValueError: not an id a job can have
         job = None
     # Yours; a superuser may read anyone's (Admin > Push notifications' tests, say).
     if job is None or (job.meta.get("user_id") != str(user.id) and not user.is_superuser):

@@ -77,6 +77,7 @@ app/
   models/               SQLModel tables AND request/response schemas, side by side
   api/deps.py           SessionDep, CurrentUser, QueueDep
   api/errors.py         The 422 for a request that isn't valid, safe to write whatever was sent
+                        and for text Postgres can't store (a NUL), for every endpoint
   api/routes/           One router per area. Webhook router only mounts if enabled.
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
   services/strava_metrics.py  Response hook counting every Strava answer, its rate-limit

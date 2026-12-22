@@ -7,6 +7,9 @@ from fastapi import Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from psycopg import DataError
+from psycopg.errors import UntranslatableCharacter
+from sqlalchemy.exc import DBAPIError
 
 
 def _sendable(value: Any) -> Any:
@@ -33,3 +36,32 @@ async def invalid_request(request: Request, exc: Exception) -> Response:
         {"detail": _sendable(jsonable_encoder(exc.errors(), custom_encoder=as_text))},
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
+
+
+def _holds_nul(error: BaseException | None) -> bool:
+    """Whether the database refused a value for a NUL character (`\\u0000`), which Postgres can't
+    store: psycopg says so for text, and Postgres itself for JSON."""
+    return isinstance(error, UntranslatableCharacter) or (
+        isinstance(error, DataError) and "NUL (0x00)" in str(error)
+    )
+
+
+async def refused_by_database(request: Request, exc: Exception) -> Response:
+    """Text with a NUL in it is the sender's mistake, so it's answered as any invalid request
+    is, wherever it was sent. Any other database error stays a 500.
+
+    Checked here rather than on the way in, because some text may hold one: names are tidied
+    of control characters (services/names.py), and what's never stored doesn't matter."""
+    assert isinstance(exc, DBAPIError)
+    if not _holds_nul(exc.orig):
+        raise exc
+    problem = {
+        "type": "nul_character",
+        "loc": ("request",),
+        "msg": "Text can't contain a NUL character (\\u0000).",
+        "input": None,
+    }
+    # The web app has its own (a page rather than JSON): whichever is on answers.
+    answer = request.app.exception_handlers[RequestValidationError]
+    response: Response = await answer(request, RequestValidationError([problem]))
+    return response
