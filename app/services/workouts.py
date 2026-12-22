@@ -223,7 +223,7 @@ def _logged_as(given: list[WorkoutEntry], before: list[WorkoutEntry]) -> dict[in
     """Which entry the workout had (`before`) each of these is, by place, for the names they were
     logged with: two of one exercise may have different ones. They come without ids, so first
     those unchanged where they were, then those unchanged but moved, then the rest in order.
-    More of an exercise than it had are the last of its."""
+    More of an exercise than it had are new: they aren't here."""
 
     def same(old: WorkoutEntry, new: WorkoutEntry) -> bool:
         return (old.exercise_id, old.sets, old.note) == (new.exercise_id, new.sets, new.note)
@@ -240,10 +240,6 @@ def _logged_as(given: list[WorkoutEntry], before: list[WorkoutEntry]) -> dict[in
                 i = next((i for i, old in enumerate(left) if alike(old, new)), None)
                 if i is not None:
                     found[place] = left.pop(i)
-    last = {old.exercise_id: old for old in before}
-    for place, new in enumerate(given):
-        if place not in found and new.exercise_id in last:
-            found[place] = last[new.exercise_id]
     return found
 
 
@@ -269,11 +265,15 @@ async def _entries(
         )
         for position, entry in enumerate(given)
     ]
-    logged_as = _logged_as(rows, before or [])
+    before = before or []
+    logged_as = _logged_as(rows, before)
+    last = {old.exercise_id: old for old in before}
     for place, row in enumerate(rows):
-        if item := known.get(row.exercise_id):
+        if old := logged_as.get(place):  # its name then, also if it's been renamed since
+            row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
+        elif item := known.get(row.exercise_id):
             row.exercise_name, row.exercise_kind = item.name, item.kind.value
-        elif old := logged_as.get(place):
+        elif old := last.get(row.exercise_id):  # one more of a deleted one
             row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
         else:
             raise WorkoutError(f"There's no exercise with the id {row.exercise_id}.")

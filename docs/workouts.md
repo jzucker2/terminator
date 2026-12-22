@@ -66,8 +66,13 @@ in between). Entries are sent without ids, so a `PATCH` with `entries` works out
 2. then one with the same sets and note that moved;
 3. the rest are matched in order.
 
-So if several of them change and move at once, their names can end up swapped. To avoid that,
-send two requests: one that moves them, then one that changes them.
+So if several of them change at once, or change and move, their names can end up swapped. To
+avoid that, move them in one request, then change one entry in each request after it. Entries
+with the same sets and note can't be told apart when they move: each place keeps its name.
+
+While the exercise is still there, entries show its name as it is now, and matching works the
+same way: sending an entry again after a rename doesn't change the name it was logged with. One
+that's new to the workout is logged with the name the exercise has now.
 
 ### Sending one again safely
 

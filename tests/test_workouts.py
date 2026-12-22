@@ -267,6 +267,42 @@ async def test_a_deleted_exercise_keeps_each_name_it_was_logged_with(client, aut
     assert await names_after([entries[1]] * 2) == ["Prowler", "Prowler"]
 
 
+async def test_sending_entries_again_after_a_rename_keeps_the_logged_name(client, auth_headers):
+    mine = (
+        await client.post("/api/v1/exercises", headers=auth_headers, json={"name": "Sled"})
+    ).json()["id"]
+    first, more = {"exercise_id": mine, "sets": [SET]}, {"exercise_id": mine, "note": "more"}
+    exercise_url = f"/api/v1/exercises/{mine}"
+    urls = [f"{API}/{(await _log(client, auth_headers, entries=[first]))['id']}" for _ in range(4)]
+    await client.patch(exercise_url, headers=auth_headers, json={"name": "Prowler"})
+    again = ([first], [first, {"exercise_id": DOG}], [first | {"note": "heavy"}], [first, more])
+    for url, entries in zip(urls, again, strict=True):
+        r = await client.patch(url, headers=auth_headers, json={"entries": entries})
+        assert r.json()["entries"][0]["name"] == "Prowler"  # as it is now
+    assert (await client.delete(exercise_url, headers=auth_headers)).status_code == 204
+    names = [
+        [e["name"] for e in (await client.get(url, headers=auth_headers)).json()["entries"]]
+        for url in urls
+    ]
+    assert names == [["Sled"], ["Sled", "Downward-Facing Dog Pose"], ["Sled"], ["Sled", "Prowler"]]
+
+
+async def test_moving_then_changing_one_at_a_time_keeps_the_names(client, auth_headers):
+    """What docs/workouts.md says to do, with an edit that looks like the other entry did."""
+    mine = (
+        await client.post("/api/v1/exercises", headers=auth_headers, json={"name": "Sled"})
+    ).json()["id"]
+    five, ten, eight = ({"exercise_id": mine, "sets": [{"reps": n}]} for n in (5, 10, 8))
+    exercise_url = f"/api/v1/exercises/{mine}"
+    url = f"{API}/{(await _log(client, auth_headers, entries=[five]))['id']}"
+    await client.patch(exercise_url, headers=auth_headers, json={"name": "Prowler"})
+    await client.patch(url, headers=auth_headers, json={"entries": [five, ten]})
+    await client.delete(exercise_url, headers=auth_headers)
+    for entries in ([ten, five], [five, five], [five, eight]):
+        r = await client.patch(url, headers=auth_headers, json={"entries": entries})
+        assert [e["name"] for e in r.json()["entries"]] == ["Prowler", "Sled"], entries
+
+
 async def test_one_sent_again_is_the_same_one(client, auth_headers, monkeypatch):
     body = {"client_id": "phone-1", "name": "Once", "entries": [{"exercise_id": CURL}]}
     made = await _log(client, auth_headers, **body)
