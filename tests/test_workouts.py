@@ -249,6 +249,12 @@ async def test_a_deleted_exercise_keeps_each_name_it_was_logged_with(client, aut
     changed = [entries[0] | {"note": "heavy"}, entries[1]]
     assert await names_after(changed) == ["Sled", "Prowler"]
     assert await names_after(changed[::-1]) == ["Prowler", "Sled"]
+    # One edited and moved in one go: the other, as it was, keeps its name.
+    entries = (await client.get(url, headers=auth_headers)).json()["entries"]
+    assert [e["name"] for e in entries] == ["Prowler", "Sled"]
+    moved = [entries[1] | {"note": "light"}, entries[0]]
+    assert await names_after(moved) == ["Sled", "Prowler"]
+    entries = [entries[1], entries[0]]
     assert await names_after([entries[1]]) == ["Prowler"]  # without the other
     assert await names_after([entries[1]] * 2) == ["Prowler", "Prowler"]
 

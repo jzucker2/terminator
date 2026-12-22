@@ -221,6 +221,31 @@ async def _attach(
     return activity
 
 
+def _logged_as(
+    given: list[WorkoutEntry], before: Iterable[WorkoutEntry]
+) -> dict[int, WorkoutEntry]:
+    """Which entry the workout had (`before`) each of these is, by place, for the names they were
+    logged with: two of one exercise may have different ones. They come without ids, so first
+    those that are the same as one it had, then the rest in order. More of an exercise than
+    it had are the last of its."""
+    left: dict[uuid.UUID, list[WorkoutEntry]] = defaultdict(list)
+    for old in before:
+        left[old.exercise_id].append(old)
+    last = {exercise_id: olds[-1] for exercise_id, olds in left.items()}
+    found = {}
+    for place, entry in enumerate(given):
+        olds = left[entry.exercise_id]
+        for i, old in enumerate(olds):
+            if (old.sets, old.note) == (entry.sets, entry.note):
+                found[place] = olds.pop(i)
+                break
+    for place, entry in enumerate(given):
+        if place not in found and entry.exercise_id in last:
+            olds = left[entry.exercise_id]
+            found[place] = olds.pop(0) if olds else last[entry.exercise_id]
+    return found
+
+
 async def _entries(
     session: AsyncSession,
     user_id: uuid.UUID,
@@ -231,36 +256,26 @@ async def _entries(
     """The rows for these entries. One whose exercise is deleted can stay if the workout had it
     (`before`). Raises WorkoutError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for entry in given})
-    had: dict[uuid.UUID, list[WorkoutEntry]] = defaultdict(list)
-    for old in before:
-        had[old.exercise_id].append(old)
-    rows = []
-    for position, entry in enumerate(given):
-        sets = [s.model_dump(exclude_none=True) for s in entry.sets]
-        note = names.tidy_text(entry.note or "")
-        if item := known.get(entry.exercise_id):
-            name, kind = item.name, item.kind.value
-        elif olds := had[entry.exercise_id]:
-            # Deleted: it keeps the name it was logged with, which may differ between two
-            # entries. They come without ids, so the one that's the same, else the next.
-            same = (i for i, old in enumerate(olds) if (old.sets, old.note) == (sets, note))
-            place = next(same, 0)
-            name, kind = olds[place].exercise_name, olds[place].exercise_kind
-            if len(olds) > 1:
-                del olds[place]
-        else:
-            raise WorkoutError(f"There's no exercise with the id {entry.exercise_id}.")
-        rows.append(
-            WorkoutEntry(
-                workout_id=workout_id,
-                position=position,
-                exercise_id=entry.exercise_id,
-                exercise_name=name,
-                exercise_kind=kind,
-                sets=sets,
-                note=note,
-            )
+    rows = [
+        WorkoutEntry(
+            workout_id=workout_id,
+            position=position,
+            exercise_id=entry.exercise_id,
+            exercise_name="",  # both below
+            exercise_kind="",
+            sets=[s.model_dump(exclude_none=True) for s in entry.sets],
+            note=names.tidy_text(entry.note or ""),
         )
+        for position, entry in enumerate(given)
+    ]
+    logged_as = _logged_as(rows, before)
+    for place, row in enumerate(rows):
+        if item := known.get(row.exercise_id):
+            row.exercise_name, row.exercise_kind = item.name, item.kind.value
+        elif old := logged_as.get(place):
+            row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
+        else:
+            raise WorkoutError(f"There's no exercise with the id {row.exercise_id}.")
     return rows
 
 
