@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -26,7 +27,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from jinja2.runtime import Context
 from markupsafe import Markup
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from rq import Queue
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
@@ -49,6 +50,21 @@ from app.models.api_key import SUPERUSER_SCOPES, ApiKeyScope
 from app.models.apple_health import MeasurementCreate, MeasurementGoal, MeasurementKind
 from app.models.bug_report import SIGNATURE_MAX, SIGNATURE_PATTERN
 from app.models.device import SampleKind
+from app.models.exercise import (
+    DESCRIPTION_MAX,
+    HOLD_MAX_S,
+    LINE_MAX,
+    Equipment,
+    ExerciseCategory,
+    ExerciseCreate,
+    ExerciseKind,
+    ExerciseLevel,
+    ExercisePublic,
+    ExerciseSource,
+    ExerciseUpdate,
+    Muscle,
+)
+from app.models.exercise import NAME_MAX as EXERCISE_NAME_MAX
 from app.models.home import HomeWeek
 from app.models.injury import (
     CheckInCreate,
@@ -97,6 +113,8 @@ from app.services import (
     conditions,
     config_view,
     devices,
+    exercise_library,
+    exercises,
     gear,
     injuries,
     labels,
@@ -291,6 +309,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "injury_saved": ("ok", "Injury saved."),
     "injury_over": ("ok", "Marked as over today. Hope it stays that way."),
     "injury_deleted": ("ok", "Injury deleted, with its check-ins."),
+    "exercise_added": ("ok", "Added."),
+    "exercise_saved": ("ok", "Saved."),
+    "exercise_deleted": ("ok", "Deleted."),
+    "exercise_reset": ("ok", "Back to how it came: your changes to it are gone."),
     "check_in_added": ("ok", "Check-in saved."),
     "check_in_deleted": ("ok", "Check-in deleted."),
     "measurement_added": ("ok", "Measurement added."),
@@ -450,6 +472,11 @@ def _gear_icon(kind: str | None) -> Markup:
     return icons.icon_svg(static_url("icons.svg"), icons.gear_icon(kind))
 
 
+def _exercise_icon(kind: str) -> Markup:
+    """The icon for an exercise or a yoga pose, for templates."""
+    return icons.icon_svg(static_url("icons.svg"), labels.EXERCISE_ICONS[kind])
+
+
 def _injury_where(injury: Any) -> str:
     """Where an injury is, as shown: "Knee (left)", "Knee", "Left side", or ""."""
     side = injury.side.value if injury.side else None
@@ -502,6 +529,11 @@ templates.env.globals.update(
     sport_icon=_sport_icon,
     gear_icon=_gear_icon,
     preset_icon=_preset_icon,
+    exercise_icon=_exercise_icon,
+    exercise_label=labels.exercise_label,
+    exercise_kind_labels=labels.EXERCISE_KIND_LABELS,
+    poses_url=exercise_library.POSES_URL,
+    poses_license_url=exercise_library.LICENSE_URL,
     injury_where=_injury_where,
     garmin_attribution=garmin_attribution,
     initials=_initials,
@@ -1591,6 +1623,219 @@ async def save_rotation(
 async def clear_rotation(session: SessionDep, user: WebUser) -> Response:
     await rotation.clear(session, user)
     return redirect("/rotation", "rotation_removed")
+
+
+# --- Exercises and yoga poses -------------------------------------------------------
+
+
+EXERCISES_PER_PAGE = 50
+# What the form has for each kind; what it leaves out isn't changed by saving it.
+_FORM_FIELDS = (
+    "name", "alt_names", "category", "level", "muscles", "secondary_muscles", "description",
+    "cues", "hold_s",
+)  # fmt: skip
+EXERCISE_FORM_FIELDS = {
+    ExerciseKind.exercise: (*_FORM_FIELDS, "equipment", "mechanic", "force"),
+    ExerciseKind.pose: (*_FORM_FIELDS, "sanskrit", "modifications", "avoid_if", "breath", "gaze"),
+}
+EXERCISE_CHOICES: dict[str, Any] = {
+    "exercise_words": labels.exercise_labels(),
+    "exercise_name_max": EXERCISE_NAME_MAX,
+    "line_max": LINE_MAX,
+    "description_max": DESCRIPTION_MAX,
+    "hold_max": HOLD_MAX_S,
+}
+
+
+class ExerciseForm(BaseModel):
+    """The form as sent: a list of lines comes as one text, and nothing picked as ""."""
+
+    kind: ExerciseKind = ExerciseKind.exercise
+    client_id: str = ""
+    name: str = ""
+    alt_names: str = ""
+    sanskrit: str = ""
+    category: str = ""
+    level: str = ""
+    equipment: str = ""
+    mechanic: str = ""
+    force: str = ""
+    muscles: list[str] = Field(default_factory=list)
+    secondary_muscles: list[str] = Field(default_factory=list)
+    description: str = ""
+    cues: str = ""
+    modifications: str = ""
+    avoid_if: str = ""
+    breath: str = ""
+    gaze: str = ""
+    hold_s: str = ""
+
+    def values(self, kind: ExerciseKind, item: ExercisePublic | None = None) -> dict[str, Any]:
+        """What it says, as the API takes it. `item`: the one it changes, whose muscles keep
+        their order if the same ones are checked (checkboxes come in the page's order)."""
+        given: dict[str, Any] = {}
+        for field in EXERCISE_FORM_FIELDS[kind]:
+            value = getattr(self, field)
+            if field in exercises.LINE_FIELDS:
+                value = [line for line in value.splitlines() if line.strip()]
+            elif field in exercises.MUSCLE_FIELDS and item:
+                current = getattr(item, field)
+                value = current if set(value) == set(current) else value
+            elif field == "description":  # browsers send CRLF, which would count twice
+                value = value.replace("\r\n", "\n")
+            given[field] = value if value or field == "name" else None
+        return given
+
+
+def _exercise_error(exc: ValidationError) -> str:
+    """A form's validation error, as one message naming the field."""
+    error = exc.errors()[0]
+    field = str(error["loc"][0]) if error["loc"] else ""
+    what = "Usually held" if field == "hold_s" else labels.exercise_label(field)
+    return f"{what}: {error['msg']}"
+
+
+def _picked[E: StrEnum](choices: type[E], value: str) -> E | None:
+    """A filter from the address, or None if it's empty or not one of ours."""
+    return choices(value) if value in choices else None
+
+
+@router.get("/exercises")
+async def exercises_page(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    q: Annotated[str, Query(max_length=100)] = "",
+    kind: str = "",
+    category: str = "",
+    muscle: str = "",
+    equipment: str = "",
+    level: str = "",
+    source: str = "",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> Response:
+    """The library of exercises and yoga poses with the user's own, searched and filtered."""
+    filters = exercises.ExerciseFilters(
+        q=q.strip(),
+        kind=_picked(ExerciseKind, kind),
+        category=_picked(ExerciseCategory, category),
+        muscle=_picked(Muscle, muscle),
+        equipment=_picked(Equipment, equipment),
+        level=_picked(ExerciseLevel, level),
+        source=_picked(ExerciseSource, source),
+    )
+    query = {name: str(value) for name, value in vars(filters).items() if value}
+    size = EXERCISES_PER_PAGE
+    offset = (page - 1) * size
+    result = await exercises.find(session, user.id, filters, size, offset, last_page=True)
+    page = min(page, max(1, -(-result.total // size)))  # the one it gave, for an old link
+    return render(
+        request,
+        "_exercises_partial.html" if _is_htmx(request) else "exercises.html",
+        user,
+        result=result,
+        filters=filters,
+        query=query,
+        page=page,
+        per_page=size,
+        page_url=lambda n: "/exercises?" + urlencode({**query, "page": n}),
+        **EXERCISE_CHOICES,
+    )
+
+
+def _new_exercise_page(
+    request: Request, user: User, kind: ExerciseKind, error: str = "", form: Any = None
+) -> Response:
+    return render(
+        request,
+        "exercise_new.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        kind=kind,
+        error=error,
+        form=form,
+        **EXERCISE_CHOICES,
+    )
+
+
+@router.get("/exercises/new")
+async def new_exercise(request: Request, user: WebUser, kind: str = "") -> Response:
+    picked = _picked(ExerciseKind, kind) or ExerciseKind.exercise
+    return _new_exercise_page(request, user, picked)
+
+
+@router.post("/exercises", dependencies=[CSRFChecked])
+async def add_exercise(
+    request: Request, session: SessionDep, user: WebUser, form: Annotated[ExerciseForm, Form()]
+) -> Response:
+    try:
+        values = form.values(form.kind) | {"kind": form.kind, "client_id": form.client_id or None}
+        item, _ = await exercises.create(session, user.id, ExerciseCreate.model_validate(values))
+    except ValidationError as exc:
+        return _new_exercise_page(request, user, form.kind, _exercise_error(exc), form)
+    except exercises.ExerciseError as exc:
+        return _new_exercise_page(request, user, form.kind, str(exc), form)
+    return redirect(f"/exercises/{item.id}", "exercise_added")
+
+
+async def _exercise(session: SessionDep, user: User, exercise_id: uuid.UUID) -> ExercisePublic:
+    item = await exercises.get(session, user.id, exercise_id)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exercise not found")
+    return item
+
+
+def _exercise_page(
+    request: Request, user: User, item: ExercisePublic, error: str = "", form: Any = None
+) -> Response:
+    return render(
+        request,
+        "exercise.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        item=item,
+        kind=item.kind,
+        error=error,
+        form=form,
+        **EXERCISE_CHOICES,
+    )
+
+
+@router.get("/exercises/{exercise_id}")
+async def exercise_page(
+    request: Request, session: SessionDep, user: WebUser, exercise_id: uuid.UUID
+) -> Response:
+    return _exercise_page(request, user, await _exercise(session, user, exercise_id))
+
+
+@router.post("/exercises/{exercise_id}", dependencies=[CSRFChecked])
+async def save_exercise(
+    request: Request,
+    session: SessionDep,
+    user: WebUser,
+    exercise_id: uuid.UUID,
+    form: Annotated[ExerciseForm, Form()],
+) -> Response:
+    """Change one: a library item becomes the user's version of it."""
+    item = await _exercise(session, user, exercise_id)
+    try:
+        changes = ExerciseUpdate.model_validate(form.values(item.kind, item))
+        await exercises.update(session, user.id, exercise_id, changes)
+    except ValidationError as exc:
+        return _exercise_page(request, user, item, _exercise_error(exc), form)
+    except exercises.ExerciseError as exc:
+        return _exercise_page(request, user, item, str(exc), form)
+    return redirect(f"/exercises/{exercise_id}", "exercise_saved")
+
+
+@router.post("/exercises/{exercise_id}/delete", dependencies=[CSRFChecked])
+async def delete_exercise(session: SessionDep, user: WebUser, exercise_id: uuid.UUID) -> Response:
+    """Delete one of theirs, or their changes to a library item."""
+    item = await _exercise(session, user, exercise_id)
+    await exercises.delete(session, user.id, exercise_id)
+    if item.source == ExerciseSource.own:
+        return redirect("/exercises", "exercise_deleted")
+    return redirect(f"/exercises/{exercise_id}", "exercise_reset")
 
 
 # --- Injuries -----------------------------------------------------------------------

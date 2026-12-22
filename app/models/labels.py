@@ -41,6 +41,29 @@ class NotificationKindLabel(SQLModel):
     preference: str | None
 
 
+class Choice(SQLModel):
+    value: str  # as the API gives and takes it ("lower_back")
+    label: str  # as the web app writes it ("Lower back")
+
+
+class ExerciseKindLabel(SQLModel):
+    kind: str  # exercise, pose
+    label: str
+    icon: str
+    categories: list[Choice]  # those one of this kind can have
+
+
+class ExerciseLabels(SQLModel):
+    """The words for exercises and yoga poses (GET /exercises)."""
+
+    kinds: list[ExerciseKindLabel]
+    muscles: list[Choice]
+    equipment: list[Choice]
+    levels: list[Choice]
+    mechanics: list[Choice]
+    forces: list[Choice]
+
+
 class Labels(SQLModel):
     generic_icon: str  # for a sport type not in `sports`
     sports: list[SportLabel]
@@ -48,3 +71,4 @@ class Labels(SQLModel):
     presets: list[PresetLabel]
     sport_groups: list[SportGroupLabel]
     notification_kinds: list[NotificationKindLabel]
+    exercises: ExerciseLabels

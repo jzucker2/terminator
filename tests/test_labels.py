@@ -109,3 +109,14 @@ async def test_the_web_app_uses_the_same_words(client):
         push.Category.yoga,
     ):
         assert push.KIND_LABELS[category].replace("'", "&#39;") in settings
+
+
+async def test_exercises_words(client, auth_headers):
+    body = (await _labels(client, auth_headers))["exercises"]
+    assert [k["kind"] for k in body["kinds"]] == ["exercise", "pose"]
+    pose = body["kinds"][1]
+    assert (pose["label"], pose["icon"]) == ("Yoga pose", "yoga")
+    assert {"value": "arm_balance", "label": "Arm balance"} in pose["categories"]
+    assert {"value": "lower_back", "label": "Lower back"} in body["muscles"]
+    assert {"value": "ez_curl_bar", "label": "EZ curl bar"} in body["equipment"]
+    assert [c["value"] for c in body["levels"]] == ["beginner", "intermediate", "expert"]

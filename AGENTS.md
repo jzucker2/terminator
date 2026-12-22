@@ -76,6 +76,7 @@ app/
                         (no prometheus)
   models/               SQLModel tables AND request/response schemas, side by side
   api/deps.py           SessionDep, CurrentUser, QueueDep
+  api/errors.py         The 422 for a request that isn't valid, safe to write whatever was sent
   api/routes/           One router per area. Webhook router only mounts if enabled.
   services/strava.py    All stravalib calls. Sync code: called from worker or via threadpool.
   services/strava_metrics.py  Response hook counting every Strava answer, its rate-limit
@@ -98,6 +99,10 @@ app/
                         paused workouts
   services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
                         on), each one's course beside the activities
+  services/exercises.py  Exercises and yoga poses: the built-in library with each user's own, and
+                        their versions of its items (backs /exercises)
+  services/exercise_library.py  The library, read from data/exercises/ into memory; item ids
+  data/exercises/       The library's JSON, its licence and README (scripts/exercises/build.py)
   services/apple_health.py  Body measurements from Apple Health (uploads keyed by sample id)
                         or by hand, and daily totals (steps, ...: a value per kind and day);
                         health data like injuries. Kinds: models/apple_health.py
@@ -329,7 +334,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   something must not add it twice. Uploads with their own natural key use it (Apple Health
   samples by `sample_id`); any other `POST` that adds a row and that the app sends (or will)
   takes an optional `client_id`, as `POST /apple-health/measurements`, `POST /injuries`,
-  `POST /injuries/{id}/check-ins` and the device at `POST /auth/device-login` do (sign-up,
+  `POST /injuries/{id}/check-ins`, `POST /exercises` and the device at `POST /auth/device-login` do (sign-up,
   `POST /auth/register`, is keyed by its email instead: a retry gets `409`, and the app logs in
   with the same email and password, docs/accounts.md "Signing up in the app"):
   - optional (left out, each request adds one, as before), 1 to 100 characters, on the same
@@ -644,6 +649,15 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   `DAILY_KINDS`, replaced on `(user_id, kind, day)`), sent in the same upload's `daily`; never
   in the measurements table. Walking steps are worked out (steps less running steps), never
   stored.
+- **Exercises and poses** (`services/exercises.py`, docs/exercises.md): the library is JSON in
+  `app/data/exercises`, the same for everyone, never in the database; the `exercises` table holds
+  only what users added and their versions of library items (`library_id`). An item's public id is
+  the library's (`exercise_library.item_id`, from its slug) whether or not it's changed: refer to
+  exercises by it (no foreign key, so keep the name beside it), and never change or drop a
+  released slug or `NAMESPACE`. The JSON is written by `scripts/exercises/build.py`, never by
+  hand. Poses are CC BY-SA 4.0 (`LICENSE-poses`), not MIT: every page showing the library's
+  includes `_pose_credit.html`, and the API sends `attribution`. Never add free-exercise-db's
+  pictures or instructions, or anything else whose licence hasn't been checked at its source.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
   `apply_gear_summaries`) with ours (`is_active`, `is_running`, `local_default`), which only
   `services/gear.py` changes, so syncs never touch them. Gear JSON comes whole from

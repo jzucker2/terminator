@@ -218,7 +218,16 @@ icon it draws, so the app can use the same words without copying them by hand:
   "sport_groups": [
     {"group": "Running", "label": "Running", "icon": "run",
      "sport_types": ["Run", "TrailRun", "VirtualRun"]}
-  ]
+  ],
+  "exercises": {
+    "kinds": [{"kind": "pose", "label": "Yoga pose", "icon": "yoga",
+               "categories": [{"value": "arm_balance", "label": "Arm balance"}]}],
+    "muscles": [{"value": "lower_back", "label": "Lower back"}],
+    "equipment": [{"value": "ez_curl_bar", "label": "EZ curl bar"}],
+    "levels": [{"value": "beginner", "label": "Beginner"}],
+    "mechanics": [{"value": "compound", "label": "Compound"}],
+    "forces": [{"value": "push", "label": "Push"}]
+  }
 }
 ```
 

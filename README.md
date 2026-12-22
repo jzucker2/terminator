@@ -74,4 +74,6 @@ make docs           # build the docs site (strict); make docs-serve to read it l
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE), except the yoga poses' data (`app/data/exercises/poses.json`), which is from
+[Open Yoga Poses](https://github.com/syntithenai/open-yoga-poses) under
+[CC BY-SA 4.0](app/data/exercises/LICENSE-poses).

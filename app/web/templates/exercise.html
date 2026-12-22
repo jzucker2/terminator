@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block content %}
+{%- macro listed(title, lines) %}{% if lines %}
+  <h2>{{ title }}</h2>
+  <ul>{% for line in lines %}<li>{{ line }}</li>{% endfor %}</ul>
+{% endif %}{% endmacro %}
+{%- macro named(values) %}{% for v in values %}{{ exercise_label(v) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}
+<p><a href="/exercises">← Exercises</a></p>
+<h1>{{ exercise_icon(item.kind) }}{{ item.name }}
+  {%- if item.source == "own" %} <span class="tag">yours</span>{% elif item.source == "customized" %} <span class="tag">changed</span>{% endif %}</h1>
+{% if item.sanskrit or item.alt_names %}<p class="muted">{{ (([item.sanskrit] if item.sanskrit else []) + item.alt_names) | join(" · ") }}</p>{% endif %}
+
+<section class="card">
+  <dl class="exercise-facts">
+    <div><dt>Kind</dt><dd>{{ exercise_kind_labels[item.kind] }}{% if item.category %}, {{ exercise_label(item.category) | lower }}{% endif %}</dd></div>
+    {% if item.level %}<div><dt>Level</dt><dd>{{ exercise_label(item.level) }}</dd></div>{% endif %}
+    {% if item.equipment %}<div><dt>Equipment</dt><dd>{{ exercise_label(item.equipment) }}</dd></div>{% endif %}
+    {% if item.muscles %}<div><dt>Works most</dt><dd>{{ named(item.muscles) }}</dd></div>{% endif %}
+    {% if item.secondary_muscles %}<div><dt>Helped by</dt><dd>{{ named(item.secondary_muscles) }}</dd></div>{% endif %}
+    {% if item.mechanic or item.force %}<div><dt>Movement</dt><dd>{{ named([item.mechanic, item.force] | select | list) }}</dd></div>{% endif %}
+    {% if item.hold_s %}<div><dt>Usually held</dt><dd>{{ item.hold_s }} seconds</dd></div>{% endif %}
+    {% if item.breath %}<div><dt>Breath</dt><dd>{{ item.breath }}</dd></div>{% endif %}
+    {% if item.gaze %}<div><dt>Gaze</dt><dd>{{ item.gaze }}</dd></div>{% endif %}
+  </dl>
+  {% if item.description %}
+  <h2>How to do it</h2>
+  <p class="description">{{ item.description }}</p>
+  {% elif item.source == "library" %}
+  <p class="muted">The built-in exercises come without instructions. Write your own below: a cue that helps, the seat's height, how wide the grip.</p>
+  {% endif %}
+  {{ listed("Cues", item.cues) }}
+  {{ listed("Easier ways", item.modifications) }}
+  {{ listed("Avoid it with", item.avoid_if) }}
+  {% if item.attribution %}{% include "_pose_credit.html" %}{% endif %}
+</section>
+
+<details class="filter-box" id="edit"{% if error %} open{% endif %}>
+<summary>Change it</summary>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  {% if item.source == "library" %}<p class="muted">Your changes are only for you, and you can go back to how it came.</p>{% endif %}
+  {% include "_exercise_fields.html" %}
+  {% if item.source != "library" %}
+  <form method="post" action="/exercises/{{ item.id }}/delete" class="delete-injury-form">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
+    {% if item.source == "own" %}
+    <button type="submit" class="danger" data-confirm="Delete {{ item.name }}?" data-confirm-detail="It's deleted for good." data-confirm-button="Delete">Delete</button>
+    {% else %}
+    <button type="submit" class="danger" data-confirm="Undo your changes?" data-confirm-detail="It goes back to how it came. What you wrote here is deleted for good." data-confirm-button="Undo changes">Undo my changes</button>
+    {% endif %}
+  </form>
+  {% endif %}
+</section>
+</details>
+{% endblock %}

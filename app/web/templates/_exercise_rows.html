@@ -1,0 +1,34 @@
+{%- set pages = ((result.total + per_page - 1) // per_page) or 1 %}
+{% if result.items %}
+<p class="muted">{{ "{:,}".format(result.total) }} found</p>
+<section class="card">
+  <div class="scroll">
+  <table class="exercises-table">
+    <thead><tr><th>Name</th><th>Category</th><th>Muscles</th><th>Equipment</th><th>Level</th></tr></thead>
+    <tbody>
+    {% for e in result.items %}
+    <tr>
+      <td>{{ exercise_icon(e.kind) }}<a href="/exercises/{{ e.id }}">{{ e.name }}</a>
+        {%- if e.source == "own" %} <span class="tag">yours</span>{% elif e.source == "customized" %} <span class="tag">changed</span>{% endif %}
+        {%- if e.sanskrit %}<br><span class="muted">{{ e.sanskrit }}</span>{% endif %}</td>
+      <td>{{ exercise_kind_labels[e.kind] }}{% if e.category %}, {{ exercise_label(e.category) | lower }}{% endif %}</td>
+      <td>{% for m in e.muscles %}{{ exercise_label(m) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{{ exercise_label(e.equipment) }}</td>
+      <td>{{ exercise_label(e.level) }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="{{ page_url(page - 1) }}" hx-get="{{ page_url(page - 1) }}" hx-target="#results" hx-push-url="true">← Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ page_url(page + 1) }}" hx-get="{{ page_url(page + 1) }}" hx-target="#results" hx-push-url="true">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% if result.items | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+{% else %}
+<p class="card">Nothing matches. <a href="/exercises">Clear the filters</a>, or <a href="/exercises/new{% if filters.kind %}?kind={{ filters.kind }}{% endif %}">add your own</a>.</p>
+{% endif %}

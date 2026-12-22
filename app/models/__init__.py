@@ -5,6 +5,7 @@ from app.models.bug_report import BugReport
 from app.models.changes import Deletion
 from app.models.conditions import ActivityAirQuality, ActivityWeather
 from app.models.device import Device
+from app.models.exercise import Exercise
 from app.models.injury import Injury, InjuryCheckIn
 from app.models.invite import Invite
 from app.models.server_setting import ServerSetting
@@ -21,6 +22,7 @@ __all__ = [
     "BugReport",
     "Deletion",
     "Device",
+    "Exercise",
     "Injury",
     "InjuryCheckIn",
     "Invite",

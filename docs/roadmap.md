@@ -48,45 +48,36 @@ Server work that features on the app's roadmap wait for.
 
 ### Activities and workouts
 
-- [ ] **Exercises, poses and routines** (a project's worth of work, best split into steps):
-  - **An exercise library**: start from an open data set rather than writing our own, such as
-    [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (an `exercises.json` of
-    800-odd exercises, with muscles, equipment, instructions and images); check its licence,
-    and the images', before bundling or serving them. Users can add their own and edit
-    copies.
-  - **Yoga poses** the same way: a library of poses (names, including Sanskrit ones, images,
-    cues), customizable per user, with their own images. User-uploaded images need storage
-    (the database or a volume, and Google Cloud's equivalent) and size limits. What's out
-    there (looked at December 2026; check each licence again before using any):
-    - [open-yoga-poses](https://github.com/syntithenai/open-yoga-poses): the clearest licence.
-      Its `catalog.json` (names, Sanskrit, category, difficulty, teaching cues) and each pose
-      as joint rotations are CC BY-SA 4.0 (credit "Pose data from Open Yoga Poses ..., CC BY-SA
-      4.0", and anything changed or made from them, renders included, shared alike); bodies
-      CC0, its viewer MIT. No pictures: they'd be rendered from its 3D poses. A young project.
-    - [yoga-api](https://github.com/alexcumplido/yoga-api): the richest fields (English and
-      Sanskrit names, with and without diacritics, translation, description, benefits,
-      difficulty, categories) and SVG and PNG images, but MIT covers only its code: the pose
-      text comes from other projects, and its images are partly CC0, partly Flaticon's (their
-      attribution and terms), without saying which. Not safe to bundle as it is; its hosted
-      API is a hobby one, so not something to depend on either.
-    - [yoga_api](https://github.com/rebeccaestes/yoga_api) (48 poses, Noun Project icons): no
-      licence, so not usable without asking.
-    - Wikipedia's [List of asanas](https://en.wikipedia.org/wiki/List_of_asanas) (CC BY-SA):
-      names, Sanskrit and English, to check names against; its pictures are Wikimedia Commons
-      files, each with its own licence.
-    - Datasets on Hugging Face (pose photos for machine learning): licences unchecked.
+Exercises, yoga poses and routines, in three steps. The library (0.91.0,
+[Exercises and yoga poses](exercises.md)) is done; next, in order:
 
-    Likely start: open-yoga-poses' catalog for names and cues (kept as a data folder with its
-    licence and credit), and our own descriptions.
-  - **Logging what was done**, attached to an activity (a Strava `WeightTraining` or `Yoga`
-    one, say) or on its own: for lifts, sets with reps and weight (stored in kg, shown in the
-    user's units); for yoga, the poses held and for how long. Then totals and progress over
-    time (volume per exercise or muscle, best lifts).
-  - **Routines**: preset sequences of exercises or poses (a sun salutation, a push day), from
-    a few defaults and the user's own, picked when logging; perhaps tied to name presets, so
-    a preset in the rotation brings its routine.
-  - New tables of our own (not Strava's), so syncs never touch them; anything attached to a
-    Strava activity follows the rules for data derived from it (deleted on unlink).
+- [ ] **Logging what was done**, attached to an activity (a Strava `WeightTraining` or `Yoga`
+  one, say) or on its own: for lifts, sets with reps and weight (stored in kg, shown in the
+  user's units); for poses and holds, how long. Then totals and progress over time (volume per
+  exercise or muscle, best lifts). An entry refers to an exercise by its id (`GET /exercises`),
+  which a built-in one keeps when a user changes it. The library isn't in the database, so
+  that's no foreign key: an entry also keeps the name as it was, for when one of the user's own
+  is deleted. New tables of our own, so syncs never touch them; what the
+  user typed is theirs, not Strava's, so it's kept when its activity goes (deleted on Strava, or
+  Strava unlinked), only without the link to it (`ondelete="SET NULL"`). So it has a date of its
+  own, and copies nothing else from the activity (its name, times or heart rate), which must
+  still be deleted.
+- [ ] **Routines**: preset sequences of exercises and poses (a sun salutation, a push day), from
+  a few defaults and the user's own, picked when logging; perhaps tied to name presets, so a
+  preset in the rotation brings its routine. Steps refer to exercises as log entries do. Open
+  Yoga Poses has a few ready-made sequences (`routines/`, CC BY-SA 4.0 like its poses, by the
+  same ids).
+- [ ] **Pictures of exercises and poses**: users' own first. Uploads need storage (the database
+  or a volume, and Google Cloud's equivalent), size limits (the reverse proxies allow 1 MB a
+  request), checking and re-encoding (photos carry where they were taken), as for a profile
+  picture. Built-in ones need a source that's free to use: free-exercise-db's were collected
+  from the web, so not those; Open Yoga Poses' 3D poses could be rendered (CC BY-SA 4.0).
+- [ ] **Instructions for the built-in exercises**: free-exercise-db's are copied from a
+  commercial site, so they were left out. [wger](https://github.com/wger-project/wger)'s are under
+  Creative Commons licences, said entry by entry: check each, keep each one's credit, and match
+  them by name. Or write our own for the most used ones.
+- [ ] **Exercises in the phone app**: the user's own in `GET /changes`, and a way to tell whether
+  the library changed since the app's copy, once the app has a screen for them.
 
 ### Weather and air quality
 
@@ -197,6 +188,11 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **A library of exercises and yoga poses** (0.91.0): 897 exercises and 290 poses built in,
+  searched and filtered on a page of their own and with `GET /exercises`; users change any of
+  them (undone at will, and its id stays) and add their own. Data from free-exercise-db (facts
+  only: its pictures and instructions aren't free to use) and Open Yoga Poses (CC BY-SA 4.0)
+  ([Exercises and yoga poses](exercises.md)).
 - [x] **Which sport types each gear kind is for** (0.90.0): `sport_types` on each of
   `GET /labels`' `gear_kinds` (shoes for runs, walks and hikes; bikes for every kind of ride,
   handcycles and velomobiles; none for `other`, and a sport type in none is done without gear),
