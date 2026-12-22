@@ -199,6 +199,16 @@ async def test_what_cant_be_sent_back_is_still_a_422(client, auth_headers, bad):
     assert _stored() == 0
 
 
+async def test_a_body_that_isnt_utf8_is_still_a_422(client, auth_headers):
+    headers = {**auth_headers, "Content-Type": "text/plain; charset=iso-8859-1"}
+    for r in (
+        await client.post(API, headers=headers, content="café".encode("latin-1")),
+        await client.patch(f"{API}/{CURL}", headers=headers, content="café".encode("latin-1")),
+    ):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"][0]["input"] == "caf\\xe9"
+
+
 async def test_a_client_id_that_cant_be_stored_is_refused(client, auth_headers):
     body = {"name": "Mine", "client_id": "a\0b"}
     assert (await client.post(API, headers=auth_headers, json=body)).status_code == 422

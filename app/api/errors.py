@@ -27,7 +27,9 @@ async def invalid_request(request: Request, exc: Exception) -> Response:
     """FastAPI's own answer, except that it holds what was sent, which it can't always write:
     that would be a 500."""
     assert isinstance(exc, RequestValidationError)
+    # A body that isn't JSON is there as bytes, which may not be UTF-8.
+    as_text = {bytes: lambda sent: sent.decode("utf-8", "backslashreplace")}
     return JSONResponse(
-        {"detail": _sendable(jsonable_encoder(exc.errors()))},
+        {"detail": _sendable(jsonable_encoder(exc.errors(), custom_encoder=as_text))},
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
