@@ -53,7 +53,9 @@ async def list_exercises(
     with your changes) or `own`. `total` counts every match.
 
     Page with `next_cursor` (send it as `cursor`, with the same filters) rather than `offset`,
-    so items added, renamed or deleted while you page don't repeat or skip one."""
+    so one added, renamed or deleted while you page doesn't make another repeat or be skipped.
+    One renamed meanwhile may itself come twice or not at all: keep them by `id`, and
+    `GET /changes`, with a cursor from before you started, has it."""
     filters = exercises.ExerciseFilters(
         q=q,
         kind=kind,

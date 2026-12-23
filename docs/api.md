@@ -219,6 +219,11 @@ don't build or change one; one this server didn't give is a `422`. `GET /workout
 `GET /exercises` page the same way (since 0.96.0). Measurements and daily
 totals page too ([Apple Health](apple-health.md#reading-them)).
 
+One that changes place in the list while you page (a workout moved to another day, an exercise
+renamed) may itself come twice, or not at all. So keep what you read by `id`, the later one
+winning, and then pull [`GET /changes`](changes.md) with a cursor from before you started: it has
+whatever changed meanwhile.
+
 ## Text that can't be stored
 
 Postgres can't store a NUL character (`\u0000`), so a request that would store or look for text

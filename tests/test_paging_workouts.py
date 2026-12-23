@@ -101,6 +101,32 @@ async def test_an_exercise_deleted_and_renamed_between_pages(client, auth_header
     assert phone == {e["id"]: e for e in now}
 
 
+async def test_ranks_no_search_gives(client, auth_headers):
+    for rank, status in ((-1, 422), (0, 200), (3, 200), (4, 422)):
+        cursor = paging.encode_key("exercises", rank, "sled", str(CURL))
+        params = {"q": "curl", "cursor": cursor}
+        r = await client.get(EXERCISES, headers=auth_headers, params=params)
+        assert r.status_code == status, rank
+
+
+async def test_exercises_crossing_where_a_page_ended(client, auth_headers):
+    """The one renamed may come twice or not at all; GET /changes makes up for it."""
+    names = ("Alpha", "Beta", "Gamma")
+    alpha, beta, gamma = [await _exercise(client, auth_headers, name) for name in names]
+    since = (await _pull(client, auth_headers))["cursor"]
+    page = await _page(client, auth_headers, EXERCISES, source="own", limit=1)
+    seen = _ids(page["items"])
+    for item, name in ((alpha, "Zed"), (gamma, "Aaron")):
+        await _ok(client.patch(f"{EXERCISES}/{item}", headers=auth_headers, json={"name": name}))
+    while page["next_cursor"]:
+        params = {"source": "own", "limit": 1, "cursor": page["next_cursor"]}
+        page = await _page(client, auth_headers, EXERCISES, **params)
+        seen += _ids(page["items"])
+    assert seen == [alpha, beta, alpha]
+    got = await _pull(client, auth_headers, since)
+    assert {alpha, gamma} <= set(_ids(got["exercises"]))
+
+
 async def test_nothing_after_it_any_more(client, auth_headers):
     logged = [(await _log(client, auth_headers, done_on=f"2026-12-0{n}"))["id"] for n in (1, 2)]
     cursor = (await _page(client, auth_headers, WORKOUTS, limit=1))["next_cursor"]
@@ -122,6 +148,8 @@ async def test_cursors_it_never_gave(client, auth_headers, url, name):
         paging.encode_key(name, "2026-12-01", "2026-12-01T10:00:00", str(CURL)),  # no zone
         paging.encode_key(name, "2026-13-01", *key[1:]),
         paging.encode_key(name, *key[:2], "\0"),
+        paging.encode_key(name, *key[:2], ""),
+        paging.encode_key(name, *key[:2], str(CURL).upper()),
         paging.encode_key(name, "0", "x", str(CURL)),
         paging.encode_key(name, True, "x", str(CURL)),
         "W10",  # []
@@ -130,6 +158,10 @@ async def test_cursors_it_never_gave(client, auth_headers, url, name):
     ]
     if name == "exercises":
         bad.append(paging.encode_key("workouts", *key))
+        ids = ("oops", "", "\0", str(CURL).upper())
+        bad += [paging.encode_key(name, 0, "sled", bad_id) for bad_id in ids]
+        # Only a search ranks what it finds.
+        bad += [paging.encode_key(name, rank, "sled", str(CURL)) for rank in (-1, 1, 4, 10**30)]
     for cursor in bad:
         r = await client.get(url, headers=auth_headers, params={"cursor": cursor})
         assert r.status_code == 422, cursor

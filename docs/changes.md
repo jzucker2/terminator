@@ -94,7 +94,9 @@ Since 0.96.0. An app that starts keeping them reads each whole once (`GET /exerc
 `GET /workouts`, `GET /routines`), keeping a cursor taken **before** that: the cursor it already has
 may be newer than changes it never looked at. Read exercises and workouts, then and whenever told to
 again, by `next_cursor`, not `offset` ([Paging](api.md#paging)): with `offset`, one that moves or goes
-between two pages makes another be skipped, and nothing sends that one later.
+between two pages makes another be skipped, and nothing sends that one later. The one that moved may
+still come twice or not at all, so store them by `id`, then pull `GET /changes` with the cursor from
+before: it has that one.
 
 - **`exercises`**: your own that you added or changed, and your versions of the built-in ones, as
   `GET /exercises` gives them. Undo your changes to a built-in one and it's here too, as it came

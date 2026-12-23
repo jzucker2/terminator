@@ -71,3 +71,15 @@ def decode_key(name: str, cursor: str, *types: type) -> list[Any]:
     except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError):
         pass
     raise CursorError("not a cursor")
+
+
+def key_id(text: str) -> uuid.UUID:
+    """An id in a key, only as `str` writes it: the order compares it as text. Raises
+    CursorError."""
+    try:
+        found = uuid.UUID(text)
+    except ValueError:
+        raise CursorError("not a cursor") from None
+    if str(found) != text:
+        raise CursorError("not a cursor")
+    return found

@@ -46,7 +46,9 @@ async def list_workouts(
     """Your workouts, latest day first, each with its entries. `total` counts every match.
 
     Page with `next_cursor` (send it as `cursor`, with the same filters) rather than `offset`,
-    so workouts added, moved or deleted while you page don't repeat or skip one."""
+    so one added, moved or deleted while you page doesn't make another repeat or be skipped. One
+    whose day changes meanwhile may itself come twice or not at all: keep them by `id`, and
+    `GET /changes`, with a cursor from before you started, has it."""
     filters = workouts.WorkoutFilters(first, last, activity_id, exercise_id)
     if cursor is not None and offset:
         raise HTTPException(

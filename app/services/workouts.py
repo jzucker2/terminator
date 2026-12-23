@@ -181,11 +181,11 @@ def _after_cursor(cursor: str) -> ColumnElement[bool]:
     day, added, row_id = paging.decode_key("workouts", cursor, str, str, str)
     try:
         done_on, created_at = date.fromisoformat(day), datetime.fromisoformat(added)
-        last_id = uuid.UUID(row_id)
     except ValueError:
         raise paging.CursorError("not a cursor") from None
     if created_at.tzinfo is None:
         raise paging.CursorError("not a cursor")
+    last_id = paging.key_id(row_id)
     same_day = col(Workout.done_on) == done_on
     return or_(
         col(Workout.done_on) < done_on,

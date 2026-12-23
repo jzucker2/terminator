@@ -91,6 +91,9 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", re.sub("['\u2019]", "", letters)).split())
 
 
+WORST_RANK = 3  # of a match
+
+
 def _rank(item: ExercisePublic, wanted: str) -> int | None:
     """How well it matches a search (lower is better), or None: every word must be in its
     names, however they're joined ("pushup" finds "Push-Up")."""
@@ -104,8 +107,17 @@ def _rank(item: ExercisePublic, wanted: str) -> int | None:
     if all(w in name for w in wanted.split()):
         return 2
     if all(w in text or w in joined for w in wanted.split()):
-        return 3
-    return 3 if wanted.replace(" ", "") in joined else None
+        return WORST_RANK
+    return WORST_RANK if wanted.replace(" ", "") in joined else None
+
+
+def _after(cursor: str, *, searching: bool) -> tuple[int, str, str]:
+    """The rank, plain name and id a page ended with. Raises paging.CursorError."""
+    rank, name, item_id = paging.decode_key("exercises", cursor, int, str, str)
+    paging.key_id(item_id)
+    if not 0 <= rank <= (WORST_RANK if searching else 0):
+        raise paging.CursorError("not a cursor")
+    return rank, name, item_id
 
 
 def _matches(item: ExercisePublic, f: ExerciseFilters) -> bool:
@@ -138,10 +150,8 @@ async def find(
     """What matches, by name; with a search, the closest names first. From `offset`, or right
     after `cursor` (a page's `next_cursor`; raises paging.CursorError for one it didn't give).
     `last_page`: past the end, give the last page (of `limit`) instead of nothing."""
-    after = (
-        tuple(paging.decode_key("exercises", cursor, int, str, str)) if cursor is not None else None
-    )
     wanted = _plain(filters.q)
+    after = _after(cursor, searching=bool(wanted)) if cursor is not None else None
     if filters.q.strip() and not wanted:
         return ExerciseList(total=0, items=[])  # nothing but punctuation
     found = []
