@@ -1637,10 +1637,9 @@ async def _rotation_page(
 ) -> Response:
     """The rotation page: yesterday, today and tomorrow, then a day and a routine for each name
     preset (`chosen`, workout -> day number, `paused`, and `picked`, workout -> routine id, as
-    given on an error)."""
+    given on an error; a workout not in `picked` has the routine it has now)."""
     rules = await rotation.rules_with_routines(session, user)
-    if picked is None:
-        picked = {name: str(link) for name, link in (rules.routines or {}).items()}
+    links = {presets.key(name): str(link) for name, link in (rules.routines or {}).items()}
     if chosen is None:
         chosen = {w: str(n) for n, day in enumerate(rules.days, 1) for w in day}
     if paused is None:
@@ -1655,7 +1654,8 @@ async def _rotation_page(
         rules=rules,
         choices=rotation.choices(user),
         routines=await routines.choices(session, user.id),
-        picked={presets.key(name): link for name, link in picked.items()},
+        picked=links | {presets.key(name): link for name, link in (picked or {}).items()},
+        keep_routine=KEEP_ROUTINE,
         # By key: a preset may be spelled otherwise now than in its day, or on the page sent.
         chosen={presets.key(name): number for name, number in chosen.items()},
         paused={presets.key(name) for name in paused},
@@ -1663,6 +1663,11 @@ async def _rotation_page(
         day_numbers=range(1, rotation.MAX_DAYS + 1),
         rotation_error=error,
     )
+
+
+# Sent in place of a routine for a workout that can't be given one (no longer a preset), so it
+# isn't taken for one cleared.
+KEEP_ROUTINE = "keep"
 
 
 @router.get("/rotation")
@@ -1681,33 +1686,31 @@ async def save_rotation(
     paused: Annotated[list[str] | None, Form()] = None,
     routine: Annotated[list[str] | None, Form()] = None,
 ) -> Response:
-    """Replace the rotation: a `day` number and a `routine` ("" for none) for each `workout`, in
-    the same order, and the workouts `paused` for now."""
+    """Replace the rotation: a `day` number and a `routine` ("" for none, KEEP_ROUTINE to leave
+    it) for each `workout`, in the same order, and the workouts `paused` for now. Workouts it
+    doesn't list, and all of them when it has no routines (a page opened before an update),
+    keep their routines."""
     workouts, numbers = workout or [], day or []
     had_days = bool(rotation.rules(user).days)
-    # None: not given, by a page from before it had them, which leaves them as they are.
-    picked = None
+    picked: dict[str, str] = {}
     try:
-        if len(numbers) != len(workouts) or (routine and len(routine) != len(workouts)):
+        if len(numbers) != len(workouts) or len(routine or workouts) != len(workouts):
             raise rotation.RotationError("Part of the form was missing: try again.")
+        given = zip(workouts, routine or [], strict=False)  # none, or one each
+        picked = {name: link for name, link in given if link != KEEP_ROUTINE}
         new: dict[str, Any] = {
             "days": rotation.days_from_choices(workouts, numbers),
             "show_on_home": show_on_home,
             "paused": paused or [],
         }
         if routine is not None:
-            listed = {presets.key(name) for name in workouts}
-            now = (await rotation.rules_with_routines(session, user)).routines or {}
-            # Those of presets added since the page was opened stay: it didn't have them.
-            new["routines"] = {n: r for n, r in now.items() if presets.key(n) not in listed} | {
-                n: r for n, r in zip(workouts, routine, strict=True) if r
-            }
-        saved = await rotation.set_rules(session, user, RotationRules.model_validate(new))
+            new["routines"] = {name: link for name, link in picked.items() if link}
+        saved = await rotation.set_rules(
+            session, user, RotationRules.model_validate(new), offered=picked
+        )
     except (ValidationError, rotation.RotationError) as error:
         wrong = "Pick each routine from the list." if isinstance(error, ValidationError) else error
         chosen = dict(zip(workouts, numbers, strict=False))
-        if routine is not None and len(routine) == len(workouts):
-            picked = dict(zip(workouts, routine, strict=True))
         return await _rotation_page(
             request, session, user, chosen, show_on_home, str(wrong), paused or [], picked
         )

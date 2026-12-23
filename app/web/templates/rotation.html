@@ -36,7 +36,7 @@
         </td>
         <td><input type="checkbox" name="paused" value="{{ name }}" aria-label="Pause {{ name }}" {% if name | preset_key in paused %}checked{% endif %}></td>
         <td>
-          {% if not sport %}<input type="hidden" name="routine" value="">{% else %}
+          {% if not sport %}<input type="hidden" name="routine" value="{{ keep_routine }}">{% else %}
           <select name="routine" aria-label="Routine for {{ name }}">
             <option value="">—</option>
             {% for label, those in (("Yours", routines.own), ("Built in", routines.library)) if those %}

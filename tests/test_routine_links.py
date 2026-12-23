@@ -166,6 +166,75 @@ async def test_a_preset_added_since_the_page_was_opened(client, auth_headers):
     assert (await client.post("/rotation", data=form)).status_code == 303
     assert (await _rules(client, auth_headers))["routines"] == {"Lift": PUSH_ID}
 
+    # Nor does an error lose it, once put right on the page that comes back, which has it.
+    links = {"Lift": PUSH_ID, "Row": PUSH_ID}
+    await _put(client, auth_headers, days=[], routines=links)
+    r = await client.post("/rotation", data={**form, "day": ["1", "3"]})
+    again = _RotationForm(r.text).data
+    assert r.status_code == 400
+    assert dict(zip(again["workout"], again["routine"], strict=True)) == {
+        "Row": "",  # as it was sent
+        "Swim": "",
+        "Lift": PUSH_ID,
+    }
+    again["day"] = ["1", "2", ""]
+    assert (await client.post("/rotation", data=again)).status_code == 303
+    assert (await _rules(client, auth_headers))["routines"] == {"Lift": PUSH_ID}
+
+
+@pytest.mark.parametrize("numbers", [["1", "2"], ["1", "3"]])
+async def test_a_preset_back_since_the_page_was_opened(client, auth_headers, numbers):
+    """The page had no routine to pick for it: that isn't clearing it, also after an error."""
+    await signup_session(client)
+    await _presets(client, auth_headers, "Lift", "Swim")
+    await _put(client, auth_headers, days=[["Lift"], ["Swim"]], routines={"Lift": PUSH_ID})
+    await _presets(client, auth_headers, "Swim")
+    form = _RotationForm((await client.get("/rotation")).text).data
+    await _presets(client, auth_headers, "Lift", "Swim")
+    days = dict(zip(["Lift", "Swim"], numbers, strict=True))
+    r = await client.post("/rotation", data={**form, "day": [days[w] for w in form["workout"]]})
+    if r.status_code == 400:
+        again = _RotationForm(r.text).data
+        r = await client.post("/rotation", data={**again, "day": ["1", "2"]})
+    assert r.status_code == 303
+    assert (await _rules(client, auth_headers))["routines"] == {"Lift": PUSH_ID}
+
+
+async def test_a_routine_changed_while_an_older_page_is_saved(client, auth_headers):
+    """The page didn't have that preset, so what it's changed to meanwhile stays."""
+    await signup_session(client)
+    await _presets(client, auth_headers, "Row", "Swim")
+    form = _RotationForm((await client.get("/rotation")).text).data
+    await _presets(client, auth_headers, "Row", "Swim", "Lift")
+    await _put(client, auth_headers, days=[], routines={"Lift": PUSH_ID})
+    mine = (await _routine(client, auth_headers))["id"]
+    with sync_session() as other:
+        user = other.exec(select(User).with_for_update(key_share=True)).one()
+        user.preset_routines = {"lift": mine}
+        other.add(user)
+        other.flush()
+        saving = asyncio.create_task(
+            client.post("/rotation", data={**form, "routine": [PUSH_ID, ""]})
+        )
+        while not await _lock_waits():
+            assert not saving.done()
+            await asyncio.sleep(0.01)
+        other.commit()
+    assert (await saving).status_code == 303
+    assert (await _rules(client, auth_headers))["routines"] == {"Row": PUSH_ID, "Lift": mine}
+
+
+async def test_links_never_go_past_the_limit(client, auth_headers, monkeypatch):
+    """Not even by sending unused ones back: they go first, never a preset's there is."""
+    monkeypatch.setattr(rotation, "MAX_LINKS", 3)
+    await _presets(client, auth_headers, "A", "B", "C")
+    await _put(client, auth_headers, days=[], routines=dict.fromkeys("ABC", PUSH_ID))
+    await _presets(client, auth_headers, "D", "E")
+    saved = await _put(client, auth_headers, days=[], routines=dict.fromkeys("ABCDE", PUSH_ID))
+    assert saved["routines"] == {"D": PUSH_ID, "E": PUSH_ID}
+    with sync_session() as s:
+        assert len(s.exec(select(User)).one().preset_routines or {}) == 3
+
 
 @pytest.mark.parametrize(("most", "kept"), [(3, ["A", "B", "C"]), (2, ["A", "B"])])
 async def test_unused_links_go_only_past_the_limit(client, auth_headers, monkeypatch, most, kept):

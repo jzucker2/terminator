@@ -23,7 +23,7 @@ deleted is never shown. They're the user's, not the rotation's: clearing it keep
 """
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlmodel import col, select
@@ -175,10 +175,14 @@ async def rules_with_routines(session: AsyncSession, user: User) -> RotationRule
 
 
 async def _new_links(
-    session: AsyncSession, user: User, given: Mapping[str, uuid.UUID]
+    session: AsyncSession,
+    user: User,
+    given: Mapping[str, uuid.UUID],
+    offered: Collection[str] | None,
 ) -> dict[str, str]:
-    """What to store for these: they replace the links of the user's presets, and those of
-    names that are no longer presets stay. Raises RotationError."""
+    """What to store for these: they replace the links of the user's presets (only of those
+    `offered`, if given), and the rest stay, those of names that are no longer presets as long
+    as there's room. Raises RotationError."""
     stored = user.preset_routines or {}
     known = _preset_keys(user)
     by_source = await routines.choices(session, user.id)
@@ -192,18 +196,26 @@ async def _new_links(
             if link not in there:
                 raise RotationError(f"The routine for {name} isn't there any more: pick another.")
         links[key] = link
-    unused = {key: link for key, link in stored.items() if key not in known}
-    every = unused | links  # one sent back as it was may be in both
-    return every if len(every) <= MAX_LINKS else links
+    replaced = known if offered is None else known & {_key(name) for name in offered}
+    every = {key: link for key, link in stored.items() if key not in replaced} | links
+    # The presets there are first, then what was sent, so only unused ones are ever dropped.
+    first = sorted(every, key=lambda key: (key not in known, key not in links))
+    return {key: every[key] for key in first[:MAX_LINKS]}
 
 
-async def set_rules(session: AsyncSession, user: User, new: RotationRules) -> RotationRules:
+async def set_rules(
+    session: AsyncSession,
+    user: User,
+    new: RotationRules,
+    offered: Collection[str] | None = None,
+) -> RotationRules:
     """Replace the rotation, and the workouts' routines if they're given. No days removes the
-    rotation. Raises RotationError."""
+    rotation. `offered`: the workouts whose routine could be picked, when that may not be all
+    (a page opened a while ago); the others keep theirs. Raises RotationError."""
     await locks.hold_user(session, user.id)
     await session.refresh(user, ["name_presets", "workout_rotation", "preset_routines"])
     if new.routines is not None:
-        links = await _new_links(session, user, new.routines)
+        links = await _new_links(session, user, new.routines, offered)
     days = clean_days(new.days, (name for name, _sport in choices(user)))
     in_days = {_key(name): name for day in days for name in day}
     paused = list({_key(n): in_days[_key(n)] for n in new.paused if _key(n) in in_days}.values())

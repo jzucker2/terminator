@@ -833,7 +833,9 @@ that applies. Much of it is from bugs that got past the tests and `make check` (
   `textarea`. What a form's values depend on (the user's units) may change while it's open: send
   it with the form. Fields matched up by place (a list each) are
   refused unless the lists are as long as each other, and one that's missing altogether (a page
-  open since before an update) changes nothing, also after an error.
+  open since before an update) changes nothing, also after an error. What the page didn't have
+  or couldn't change (something added since it was opened) stays as it is: the form says what it
+  offered, and the service keeps the rest, read under the lock, never from before it.
 - **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
 - **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
   part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
