@@ -1,13 +1,11 @@
 """GET /changes for exercises, workouts and routines: what's sent when one changes, when another
 thing changes how it looks (an exercise's name, an activity going), and when it's too much."""
 
-import asyncio
 import base64
 import json
 import uuid
 
 import pytest
-from sqlalchemy import text
 from sqlmodel import select
 
 from app.core.db import sync_session
@@ -15,7 +13,7 @@ from app.models import Deletion, StravaActivity
 from app.services import changes, exercise_library, routines
 from tests.test_activities import _add as _activity
 from tests.test_activities import _user_id
-from tests.test_changes import API, START, _cursor, _pull
+from tests.test_changes import API, START, _age, _cursor, _pull
 from tests.test_routines import API as ROUTINES
 from tests.test_routines import EXERCISES, _exercise
 from tests.test_routines import _add as _routine
@@ -241,30 +239,82 @@ async def test_deleting_an_account_leaves_no_records(client, auth_headers):
         assert s.exec(select(Deletion)).all() == []
 
 
-async def test_a_rename_during_the_pull_is_never_missed(client, auth_headers, monkeypatch):
-    """After the names were read, before the workouts were: sent now or with the next cursor."""
+async def test_a_rename_during_the_pull_and_back(client, auth_headers, monkeypatch):
+    """The answer is of one moment: the cursor's names are those it sent, so a change between
+    the two reads, undone before the next pull, leaves nothing stale on the phone."""
     mine = await _exercise(client, auth_headers)
     logged = (await _log(client, auth_headers, entries=_with(mine)))["id"]
+    planned = (await _routine(client, auth_headers, entries=_with(mine)))["id"]
     cursor = await _cursor(client, auth_headers)
+    url = f"{EXERCISES}/{mine}"
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Heavy"}))
     rows = changes._rows
 
     async def renamed_first(*args):
-        def rename() -> None:
-            with sync_session() as s:
-                s.exec(
-                    text("UPDATE exercises SET name = 'Prowler', updated_at = now()")  # type: ignore[call-overload]
-                )
-                s.commit()
-
-        await asyncio.to_thread(rename)
+        await _ok(client.patch(url, headers=auth_headers, json={"name": "Light"}))
         return await rows(*args)
+
+    def named(got: dict) -> dict[str, str]:
+        kept = [*got["workouts"], *(got["routines"] or [])]
+        return {k["id"]: k["entries"][0]["name"] for k in kept if k["id"] in (logged, planned)}
 
     monkeypatch.setattr(changes, "_rows", renamed_first)
     got = await _pull(client, auth_headers, cursor)
     monkeypatch.setattr(changes, "_rows", rows)
-    again = await _pull(client, auth_headers, got["cursor"])
-    names = {w["id"]: w["entries"][0]["name"] for w in [*got["workouts"], *again["workouts"]]}
-    assert names == {logged: "Prowler"}
+    phone = named(got)
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Heavy"}))
+    phone |= named(await _pull(client, auth_headers, got["cursor"]))
+    assert phone == {logged: "Heavy", planned: "Heavy"}
+
+
+async def test_changed_and_back_while_the_phone_pulls_everything(client, auth_headers):
+    """After a `reset` the phone reads the lists later than the cursor was made."""
+    mine = await _exercise(client, auth_headers)
+    logged = (await _log(client, auth_headers, entries=_with(mine)))["id"]
+    _age()
+    first = await _pull(client, auth_headers)
+    url = f"{EXERCISES}/{mine}"
+    routine = (await _routine(client, auth_headers))["id"]
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Prowler"}))
+    # ... here it pulls GET /workouts and GET /routines, and then both go back.
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Sled"}))
+    await _ok(client.delete(f"{ROUTINES}/{routine}", headers=auth_headers))
+    got = await _pull(client, auth_headers, first["cursor"])
+    assert [(w["id"], w["entries"][0]["name"]) for w in got["workouts"]] == [(logged, "Sled")]
+    assert got["routines"] is not None and routine not in _ids(got["routines"])
+    got = await _pull(client, auth_headers, got["cursor"])
+    assert got["workouts"] == [] and got["routines"] is None
+
+
+async def test_an_exercise_come_and_gone_while_the_phone_pulls_everything(client, auth_headers):
+    first = await _pull(client, auth_headers)
+    mine = await _exercise(client, auth_headers)
+    logged = (await _log(client, auth_headers, entries=_with(mine)))["id"]
+    _age(0)
+    await _ok(client.delete(f"{EXERCISES}/{mine}", headers=auth_headers))
+    got = await _pull(client, auth_headers, first["cursor"])
+    assert got["deleted"]["exercises"] == [mine]
+    assert [(w["id"], w["entries"][0]["exercise_deleted"]) for w in got["workouts"]] == [
+        (logged, True)
+    ]
+
+
+async def test_changed_and_back_while_the_phone_pulls_workouts(client, auth_headers, monkeypatch):
+    """The same after `refetch_workouts`."""
+    monkeypatch.setattr(changes, "MAX_WORKOUTS", 1)
+    mine = await _exercise(client, auth_headers)
+    for _ in range(2):
+        await _log(client, auth_headers, entries=_with(mine))
+    cursor = await _cursor(client, auth_headers)
+    url = f"{EXERCISES}/{mine}"
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Prowler"}))
+    got = await _pull(client, auth_headers, cursor)
+    assert got["refetch_workouts"] is True
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Skis"}))
+    await _ok(client.patch(url, headers=auth_headers, json={"name": "Prowler"}))
+    got = await _pull(client, auth_headers, got["cursor"])
+    assert got["refetch_workouts"] is True
+    assert (await _pull(client, auth_headers, got["cursor"]))["refetch_workouts"] is False
 
 
 @pytest.mark.parametrize("path", ["workouts", "exercises"])

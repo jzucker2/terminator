@@ -52,9 +52,12 @@ async def _pull(client, headers, since: str | None = None) -> dict:
 
 
 async def _cursor(client, headers) -> str:
-    """A cursor now, with everything before it aged out of its overlap."""
+    """A cursor now, with everything before it aged out of its overlap, for a phone that has
+    pulled everything (the first pull after a `reset` sends the lists once more)."""
     _age()
-    return (await _pull(client, headers))["cursor"]
+    first = await _pull(client, headers)
+    assert first["reset"] is True
+    return (await _pull(client, headers, first["cursor"]))["cursor"]
 
 
 def _measurement(value: float = 70.0, sample: str = "s1") -> AppleHealthMeasurement:
@@ -221,6 +224,18 @@ async def test_gear_and_injuries_whole_when_changed(client, auth_headers):
     assert (await _pull(client, auth_headers, later))["injuries"] == []
 
 
+async def test_a_list_changed_while_the_phone_pulls_everything(client, auth_headers):
+    """An injury added after the cursor, pulled, then deleted: the list is what it was, but not
+    what the phone has. So it's sent once more after a `reset`."""
+    first = await _pull(client, auth_headers)
+    injury = await _injury(client, auth_headers)  # ... and the phone pulls GET /injuries
+    await client.delete(f"/api/v1/injuries/{injury}", headers=auth_headers)
+    got = await _pull(client, auth_headers, first["cursor"])
+    assert got["injuries"] == [] and got["gear"] == [] and got["reset"] is False
+    got = await _pull(client, auth_headers, got["cursor"])
+    assert got["injuries"] is None and got["gear"] is None
+
+
 async def _injury(client, headers, name: str = "Sprained ankle") -> str:
     r = await client.post(
         "/api/v1/injuries", headers=headers, json={"name": name, "started_on": "2026-12-01"}
@@ -330,10 +345,9 @@ async def test_only_your_own(client, auth_headers):
         theirs = await _other_headers(other)
         cursor = (await _pull(other, theirs))["cursor"]
         got = await _pull(other, theirs, cursor)
-        assert got["activities"] == [] and got["gear"] is None
+        assert got["activities"] == [] and got["gear"] == []  # once more after a `reset`
         # Nor anyone else's check-ins, added or deleted.
-        _age()
-        cursor = (await _pull(other, theirs))["cursor"]
+        cursor = await _cursor(other, theirs)
         ankle = await _injury(client, auth_headers)
         check_in = await _check_in(client, auth_headers, ankle, 3)
         r = await client.delete(

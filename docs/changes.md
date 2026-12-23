@@ -109,6 +109,9 @@ may be newer than changes it never looked at.
 - **`routines`**: the whole list, as `GET /routines` gives it, built-in ones too, if anything in it
   changed since (also an exercise's name); otherwise `null`. Replace yours with it.
 
+The answer after a `reset` has `routines` once more, as it has `gear` and `injuries`: they may have
+changed while you were pulling them.
+
 With a cursor from a server before 0.96.0, both flags are `true` and `routines` is sent, once.
 The [rotation's](api.md#workout-rotation) rules and each preset's routine aren't here: read
 `GET /rotation/rules`.

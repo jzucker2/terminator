@@ -29,6 +29,12 @@
   activity's `updated_at` isn't touched, since syncs fetch gear used by activities written
   since the gear was (`strava.gear_to_fetch`).
 
+All of an answer is read from one snapshot of the database, so its cursor says exactly what was
+sent. What the app then pulls the usual way (after a `reset`, or `refetch_workouts`) it reads
+later, so something may change and change back meanwhile, leaving the hashes as they were: the
+cursor of a `reset` has none for the lists sent whole, so they come once more, and after either
+one the names of exercises count as changed if any exercise has been touched at all (`_touched`).
+
 What a cursor from an older server doesn't have counts as changed, so an update never makes
 the app start again.
 
@@ -41,7 +47,7 @@ import binascii
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -72,6 +78,7 @@ from app.services import (
     exercises,
     gear,
     injuries,
+    locks,
     presets,
     push,
     routines,
@@ -87,6 +94,8 @@ MAX_ITEMS = 1000
 # Workouts are large (each has all its sets): at most a page of GET /workouts in one answer.
 MAX_WORKOUTS = 100
 CURSOR_VERSION = 1
+# Starts a cursor's `names` when the app pulls workouts itself: `_touched`, not their names.
+TOUCHED = "?"
 # How often the worker clears old deletions (a Redis key, so once across workers).
 PURGE_KEY = "terminator:deletions-purged"
 PURGE_EVERY_S = 3600
@@ -102,7 +111,7 @@ class Cursor:
     injuries: str
     # Since 0.96.0: "" in a cursor from before.
     library: str = ""
-    names: str = ""  # of the user's exercises
+    names: str = ""  # of the user's exercises, or TOUCHED and `_touched`
     routines: str = ""
 
     def encode(self) -> str:
@@ -207,7 +216,28 @@ async def _check_in_ids(session: AsyncSession, user: User) -> list[str]:
     return [str(r) for r in rows]
 
 
+async def _touched(session: AsyncSession, user: User) -> str:
+    """Another once any of the user's exercises is added, changed or deleted, whatever it is
+    now: unlike a hash of their names, it never goes back to what it was."""
+    query = select(func.max(Deletion.id)).where(
+        col(Deletion.user_id) == user.id, col(Deletion.kind) == "exercise"
+    )
+    last_deleted = (await session.exec(query)).one()
+    return TOUCHED + _hash([await exercises.stamps(session, user.id), last_deleted])
+
+
+async def _snapshot(session: AsyncSession, user: User) -> None:
+    """From here to the end of the transaction, everything is read as it is now, the user
+    too."""
+    await session.commit()  # the login's; an isolation level is set before the first query
+    await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    query = select(User).where(col(User.id) == user.id)
+    if (await session.exec(query.execution_options(populate_existing=True))).first() is None:
+        raise locks.AccountGoneError
+
+
 async def changes(session: AsyncSession, user: User, since: str | None) -> Changes:
+    await _snapshot(session, user)
     now: datetime = (await session.exec(select(func.now()))).one()
     gear_list = await gear.list_gear(session, user.id)
     injury_list = await injuries.list_injuries(session, user.id)
@@ -230,23 +260,28 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
         ),
     )
     cursor = current.encode()
+    touched = await _touched(session, user)
+    # For when the app goes on to pull everything, or workouts, itself.
+    pulling = replace(current, gear="", injuries="", names=touched, routines="").encode()
     last = Cursor.decode(since) if since else None
     after = last.at - OVERLAP if last is not None else None
     if last is None or after is None or after < now - KEEP or last.at > now + OVERLAP:
-        return Changes(cursor=cursor, reset=True)
+        return Changes(cursor=pulling, reset=True)
     found = await _rows(session, user, after)
     if found is None:
-        return Changes(cursor=cursor, reset=True)
+        return Changes(cursor=pulling, reset=True)
     changed, measurements, days, check_ins, deleted = found
     await activities.fill_missing(session, user, changed)
-    # Read after the hashes above, so a change made meanwhile is sent now, again, or both.
     moved = {*await exercises.changed_since(session, user.id, after), *deleted.exercises}
     items = await exercises.by_ids(session, user.id, moved)
     deleted.exercises = [key for key in deleted.exercises if key not in items]
     logged = None
     if current.library == last.library:
-        renamed = moved if current.names != last.names else set()
+        names_now = touched if last.names.startswith(TOUCHED) else current.names
+        renamed = moved if names_now != last.names else set()
         logged = await workouts.changed_since(session, user.id, after, renamed, MAX_WORKOUTS)
+    if logged is None:
+        cursor = replace(current, names=touched).encode()
     return Changes(
         cursor=cursor,
         refetch_activities=current.basis != last.basis,

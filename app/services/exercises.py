@@ -195,6 +195,12 @@ async def own_names(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uui
     return [(key, name) for key, name in rows if key not in came or came[key].name != name]
 
 
+async def stamps(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uuid.UUID, datetime]]:
+    """Each row of theirs, with when it last changed."""
+    query = select(Exercise.id, Exercise.updated_at).where(col(Exercise.user_id) == user_id)
+    return list(await session.exec(query.order_by(col(Exercise.id))))
+
+
 async def changed_since(
     session: AsyncSession, user_id: uuid.UUID, after: datetime
 ) -> list[uuid.UUID]:
