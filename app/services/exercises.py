@@ -34,7 +34,7 @@ from app.models.exercise import (
     ExerciseUpdate,
     Muscle,
 )
-from app.services import locks, names
+from app.services import locks, names, paging
 from app.services.exercise_library import library
 
 MAX_PER_USER = 500  # added and changed together
@@ -133,9 +133,14 @@ async def find(
     offset: int = 0,
     *,
     last_page: bool = False,
+    cursor: str | None = None,
 ) -> ExerciseList:
-    """What matches, by name; with a search, the closest names first. `last_page`: past the
-    end, give the last page (of `limit`) instead of nothing."""
+    """What matches, by name; with a search, the closest names first. From `offset`, or right
+    after `cursor` (a page's `next_cursor`; raises paging.CursorError for one it didn't give).
+    `last_page`: past the end, give the last page (of `limit`) instead of nothing."""
+    after = (
+        tuple(paging.decode_key("exercises", cursor, int, str, str)) if cursor is not None else None
+    )
     wanted = _plain(filters.q)
     if filters.q.strip() and not wanted:
         return ExerciseList(total=0, items=[])  # nothing but punctuation
@@ -149,7 +154,15 @@ async def find(
     found.sort(key=lambda entry: entry[:3])
     if last_page and found:
         offset = min(offset, (len(found) - 1) // limit * limit)
-    return ExerciseList(total=len(found), items=[e[3] for e in found[offset : offset + limit]])
+    if after is not None:
+        offset = sum(entry[:3] <= after for entry in found)
+    page = found[offset : offset + limit]
+    more = page and len(found) > offset + limit
+    return ExerciseList(
+        total=len(found),
+        items=[entry[3] for entry in page],
+        next_cursor=paging.encode_key("exercises", *page[-1][:3]) if more else None,
+    )
 
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> Exercise | None:

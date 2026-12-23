@@ -215,7 +215,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/activities?limit=200&cursor=<next_c
 A cursor starts right after the last page's last activity, so activities added or deleted
 while you page don't make one come twice or go missing, as they can with `offset` (which still
 works; not both at once). `total` counts everything matching the filters. A cursor is opaque:
-don't build or change one; one this server didn't give is a `422`. Measurements and daily
+don't build or change one; one this server didn't give is a `422`. `GET /workouts` and
+`GET /exercises` page the same way (since 0.96.0). Measurements and daily
 totals page too ([Apple Health](apple-health.md#reading-them)).
 
 ## Text that can't be stored

@@ -195,7 +195,7 @@ async def test_listing(client, auth_headers):
     assert await names(exercise_id=CURL, limit=1, offset=1) == ["2026-12-02"]
     assert await names(exercise_id=DOG) == []
     r = await client.get(API, headers=auth_headers, params={"offset": 50})
-    assert r.json() == {"total": 4, "items": []}
+    assert r.json() == {"total": 4, "items": [], "next_cursor": None}
     for bad in ({"limit": 101}, {"offset": -1}, {"first": "x"}, {"exercise_id": "x"}):
         assert (await client.get(API, headers=auth_headers, params=bad)).status_code == 422
 

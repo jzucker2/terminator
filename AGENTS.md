@@ -354,6 +354,9 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   changed when something else changes what its public form says (an exercise's name in a workout,
   an activity going): list those for each kind, with a test each. A new part of the cursor has a
   default for cursors from before it, so an update never makes every phone start again.
+  Whatever it pulls a page at a time needs a `cursor` (`services/paging.py`): an `offset` skips a row
+  when another goes, and no later answer brings it. A hash in the cursor misses what changes and
+  changes back while the app is pulling: test that too.
 - **Safe to send again (`client_id`)**: the app queues changes offline and retries any whose
   answer was lost (a timeout, a dropped connection), so an endpoint the app uses to add
   something must not add it twice. Uploads with their own natural key use it (Apple Health

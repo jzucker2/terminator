@@ -65,7 +65,7 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /workouts` | Yours, latest day first, each with its entries: `first` and `last` (days), `activity_id`, `exercise_id`, `limit` (up to 100) and `offset`; `total` counts every match |
+| `GET /workouts` | Yours, latest day first, each with its entries: `first` and `last` (days), `activity_id`, `exercise_id`, `limit` (up to 100) and `offset`, or `cursor` ([Paging](api.md#paging)); `total` counts every match |
 | `POST /workouts` | Log one: `name`, `done_on`, `note`, `activity_id`, `entries` or a `routine_id` to copy them from ([Routines](routines.md)), `client_id` ([below](#sending-one-again-safely)), all optional |
 | `GET /workouts/{id}` | One |
 | `PATCH /workouts/{id}` | Change the fields given. `entries` replaces all of them, so send the whole list; `activity_id: null` detaches it |
