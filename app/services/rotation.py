@@ -193,7 +193,8 @@ async def _new_links(
                 raise RotationError(f"The routine for {name} isn't there any more: pick another.")
         links[key] = link
     unused = {key: link for key, link in stored.items() if key not in known}
-    return links if len(unused) + len(links) > MAX_LINKS else unused | links
+    every = unused | links  # one sent back as it was may be in both
+    return every if len(every) <= MAX_LINKS else links
 
 
 async def set_rules(session: AsyncSession, user: User, new: RotationRules) -> RotationRules:

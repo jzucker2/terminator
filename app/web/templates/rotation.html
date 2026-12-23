@@ -24,14 +24,14 @@
       <thead><tr><th>Workout</th><th>Preset for</th><th>Day</th><th>Paused</th><th>Routine</th></tr></thead>
       <tbody>
       {% for name, sport in choices %}
-      <tr{% if chosen.get(name) %} class="chosen"{% endif %}>
+      <tr{% if chosen.get(name | preset_key) %} class="chosen"{% endif %}>
         <td>{{ preset_icon(name) }}{{ name }}</td>
         <td class="muted">{{ sport or "No longer a preset" }}</td>
         <td>
           <input type="hidden" name="workout" value="{{ name }}">
           <select name="day" aria-label="Day for {{ name }}">
             <option value="">—</option>
-            {% for n in day_numbers %}<option value="{{ n }}" {% if chosen.get(name) == n | string %}selected{% endif %}>Day {{ n }}</option>{% endfor %}
+            {% for n in day_numbers %}<option value="{{ n }}" {% if chosen.get(name | preset_key) == n | string %}selected{% endif %}>Day {{ n }}</option>{% endfor %}
           </select>
         </td>
         <td><input type="checkbox" name="paused" value="{{ name }}" aria-label="Pause {{ name }}" {% if name | preset_key in paused %}checked{% endif %}></td>
@@ -40,7 +40,7 @@
           <select name="routine" aria-label="Routine for {{ name }}">
             <option value="">—</option>
             {% for label, those in (("Yours", routines.own), ("Built in", routines.library)) if those %}
-            <optgroup label="{{ label }}">{% for id, title in those %}<option value="{{ id }}"{% if picked.get(name) == id | string %} selected{% endif %}>{{ title }}</option>{% endfor %}</optgroup>
+            <optgroup label="{{ label }}">{% for id, title in those %}<option value="{{ id }}"{% if picked.get(name | preset_key) == id | string %} selected{% endif %}>{{ title }}</option>{% endfor %}</optgroup>
             {% endfor %}
           </select>
           {% endif %}

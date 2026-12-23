@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import Routine, StravaActivity, User
 from app.models.routine import ENTRIES_MAX, SETS_MAX
+from app.services import rotation
 from tests.test_exercises import _Form
 from tests.test_password_change import _lock_waits
 from tests.test_rotation import DAYS, TODAY, _add
@@ -134,6 +135,48 @@ async def test_a_removed_preset_still_in_the_rotation(client, auth_headers):
     await _put(client, auth_headers, days=days, routines={})
     await _presets(client, auth_headers, "Row", "Swim", "Lift")
     assert (await _rules(client, auth_headers))["routines"] == links
+
+
+async def test_a_preset_spelled_otherwise_on_the_page(client, auth_headers):
+    """It's the same preset: the page has its day and its routine, also after an error."""
+    await signup_session(client)
+    await _presets(client, auth_headers, "Lift", "Row", "Swim", "Plank")
+    days, links = [["Lift", "Row"], ["Swim"]], {"Lift": PUSH_ID, "Plank": PUSH_ID}
+    await _put(client, auth_headers, days=days, routines=links)
+    old = _RotationForm((await client.get("/rotation")).text).data
+    await _presets(client, auth_headers, "LIFT", "Row", "Swim", "PLANK")
+    form = _RotationForm((await client.get("/rotation")).text).data
+    assert {k: form[k] for k in ("day", "routine")} == {k: old[k] for k in ("day", "routine")}
+    r = await client.post("/rotation", data={**old, "day": ["1", "1", "3", ""]})
+    again = _RotationForm(r.text).data
+    assert r.status_code == 400 and again["routine"] == old["routine"]
+    assert again["day"] == ["1", "1", "3", ""]
+    assert (await client.post("/rotation", data={**again, "day": old["day"]})).status_code == 303
+    now = await _rules(client, auth_headers)
+    assert now["routines"] == {"LIFT": PUSH_ID, "PLANK": PUSH_ID}
+    assert now["days"] == [["LIFT", "Row"], ["Swim"]]
+
+
+async def test_a_preset_added_since_the_page_was_opened(client, auth_headers):
+    await signup_session(client)
+    await _presets(client, auth_headers, "Row", "Swim")
+    form = _RotationForm((await client.get("/rotation")).text).data
+    await _presets(client, auth_headers, "Row", "Swim", "Lift")
+    await _put(client, auth_headers, days=[], routines={"Lift": PUSH_ID, "Row": PUSH_ID})
+    assert (await client.post("/rotation", data=form)).status_code == 303
+    assert (await _rules(client, auth_headers))["routines"] == {"Lift": PUSH_ID}
+
+
+@pytest.mark.parametrize(("most", "kept"), [(3, ["A", "B", "C"]), (2, ["A", "B"])])
+async def test_unused_links_go_only_past_the_limit(client, auth_headers, monkeypatch, most, kept):
+    """Those sent back count once, though they're stored already."""
+    monkeypatch.setattr(rotation, "MAX_LINKS", most)
+    await _presets(client, auth_headers, "A", "B", "C")
+    await _put(client, auth_headers, days=[], routines=dict.fromkeys("ABC", PUSH_ID))
+    await _presets(client, auth_headers, "D")
+    await _put(client, auth_headers, days=[], routines=dict.fromkeys("AB", PUSH_ID))
+    await _presets(client, auth_headers, "A", "B", "C")
+    assert list((await _rules(client, auth_headers))["routines"]) == kept
 
 
 async def test_the_account_deleted_meanwhile(client, auth_headers):

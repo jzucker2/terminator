@@ -1655,8 +1655,9 @@ async def _rotation_page(
         rules=rules,
         choices=rotation.choices(user),
         routines=await routines.choices(session, user.id),
-        picked=picked,
-        chosen=chosen,
+        picked={presets.key(name): link for name, link in picked.items()},
+        # By key: a preset may be spelled otherwise now than in its day, or on the page sent.
+        chosen={presets.key(name): number for name, number in chosen.items()},
         paused={presets.key(name) for name in paused},
         show_on_home=rules.show_on_home if show_on_home is None else show_on_home,
         day_numbers=range(1, rotation.MAX_DAYS + 1),
@@ -1695,7 +1696,12 @@ async def save_rotation(
             "paused": paused or [],
         }
         if routine is not None:
-            new["routines"] = {n: r for n, r in zip(workouts, routine, strict=True) if r}
+            listed = {presets.key(name) for name in workouts}
+            now = (await rotation.rules_with_routines(session, user)).routines or {}
+            # Those of presets added since the page was opened stay: it didn't have them.
+            new["routines"] = {n: r for n, r in now.items() if presets.key(n) not in listed} | {
+                n: r for n, r in zip(workouts, routine, strict=True) if r
+            }
         saved = await rotation.set_rules(session, user, RotationRules.model_validate(new))
     except (ValidationError, rotation.RotationError) as error:
         wrong = "Pick each routine from the list." if isinstance(error, ValidationError) else error
