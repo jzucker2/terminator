@@ -4,7 +4,8 @@ This server is built to work with an iPhone and iPad app, terminator-iOS
 ([its docs](https://jzucker2.github.io/terminator-iOS/), [its code](https://github.com/jzucker2/terminator-iOS)). The app logs in as a
 [device](accounts.md#phone-app-devices), shows your activities and Apple Health data (and keeps
 them for offline use), renames and edits activities, keeps your gear's settings and your
-injuries and check-ins (queued offline, since its 0.7.0), sends Apple Health measurements and daily
+injuries and check-ins (queued offline, since its 0.7.0), your exercises and workouts (likewise,
+since its 0.47.0 and 0.48.0), sends Apple Health measurements and daily
 totals in the background, and gets the server's [push notifications](push-notifications.md) for
 new activities, with their actions (shoes, presets, a name), and (since its 0.23.0) for a sync
 finishing and injury check-in reminders. Its docs' [Getting started](https://jzucker2.github.io/terminator-iOS/getting-started.html) says how to build
@@ -39,7 +40,9 @@ Paths are under `/api/v1` unless they start with `/version`.
 | Inviting someone (its 0.38.0, superusers only) | `POST /admin/invites` from Settings › Invite someone, with an empty body for the defaults, showing `code`, `link` and a QR code of the link; offered only when `GET /users/me`'s `is_superuser` is true. Once it sends its own id as `client_id` (the server's 0.82.0), a retry within 10 minutes gets the same code back ([Sending an invite again safely](accounts.md#sending-an-invite-again-safely)) |
 | Records (since its 0.33.0) | `GET /activities/records` for all time, or a year as `after=YYYY-01-01&before=YYYY+1-01-01` without an offset (read in the account's time zone), offering the answer's `years` (from a 0.77.0 server, which sends none, each year back to its oldest run); the runs without full details, whose best efforts may be missing, as `GET /activities?limit=50&details=false` with `sport_type` `Run`, `TrailRun` and `VirtualRun` and the same period's `after` and `before`, then `cursor` ([Records](api.md#records)) |
 | Weather and air quality (since its 0.40.0) | `GET /activities/{id}/conditions` on an activity's page, reading every source's (`weather_sources`, `air_quality_sources`, each with its `source` to credit) and kept with the cached activity; the three switches in Settings (`look_up_weather`, `look_up_air_quality`, `look_up_open_meteo` in `PATCH /users/me/preferences`), shown only for the sources `GET /client-config`'s `conditions` offers; "Look up missing" (`POST /activities/conditions/lookup-missing`), and since its 0.43.0 what its job queued (`GET /jobs/{id}`'s `result`: `queued`, `deferred`, `tried_before`) and then the lookups themselves, polling `GET /activities/conditions/lookup-missing` every 5 seconds for up to 10 minutes until `done`, also on opening Settings ([Following the lookups](follow-ups.md#following-the-lookups)); since its 0.42.0, each activity's `conditions_summary` on the rows in Activities and in Home's week, credited with its source, kept on the cached activity and refreshed by `/changes` ([In the API](weather-and-air-quality.md#in-the-api)) ([Weather and air quality](weather-and-air-quality.md)) |
-| Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
+| Apple Health | `POST /apple-health/samples` (new samples, deleted ids and the last week's daily totals, at most 1000 of each per upload), `GET /apple-health/measurements`, `DELETE /apple-health/measurements/{id}`, since its 0.46.0 `POST /apple-health/measurements` for one added by hand, in the user's units, with its local id as `client_id` ([Sending one again safely](apple-health.md#sending-one-again-safely)), `GET /apple-health/daily` (the two `GET`s on a `reset` since its 0.16.0, else from `/changes`; since its 0.29.0, paged: measurements with `limit=5000` (and `kind`) following the `Link` header on the same server until an answer has none, days with `limit=5000` and `until` the day before the oldest received until a page comes back short, [Reading them](apple-health.md#reading-them)), `DELETE /apple-health/daily/{day}`; since its 0.27.0, `GET /apple-health/kinds` for each kind's `keep_within`, colouring each measurement's change by its goal ([Goals](apple-health.md#goals)); since its 0.29.0, each measurement's change over about a week and a month, worked out from its cache by the server's rule, checked against its copy of `tests/measurement_change_cases.json` ([Against a week and a month ago](apple-health.md#against-a-week-and-a-month-ago)) |
+| Exercises and yoga poses (since its 0.47.0) | `GET /exercises?limit=500` with `offset` (each page begins with the last of the one before, and it starts again if that changed), kept on the phone: everything when `GET /version` changes, else only the user's own and those they changed (`source=own`, `source=customized`), with the counts from `limit=1`; `GET /exercises/{id}` for one whose changes were undone; queued offline: `POST /exercises` with every field and its local id as `client_id`, `PATCH /exercises/{id}` with only the fields edited, `DELETE /exercises/{id}` (one of the user's own, or their changes to a built-in one) ([Exercises](exercises.md)) |
+| Workouts (since its 0.48.0) | `GET /workouts?limit=100` as its screen opens, then older ones as it scrolls with `last` (the last day it read), and by `offset` only within a day; `GET /workouts?activity_id=` (`limit=1`) on an activity's page, and `GET /workouts/{id}`; queued offline: `POST /workouts` with its local id as `client_id`, `PATCH /workouts/{id}` with only what was edited (`entries` whole), `DELETE /workouts/{id}`; `GET /home` without a `tz` for the server's time zone (`timezone`), whose today is the latest day a workout can have when the account has none of its own ([Workouts](workouts.md)) |
 | Notification actions | `PATCH /activities/{id}` with the picked shoes' `gear_id` (`shoes:<id>`), `POST /activities/{id}/rename` with a preset and `preset: true` (`preset:<index>`) or the typed name (`rename`); the shoes and presets come from a notification content extension ([Actions](push-notifications.md#actions)) |
 
 It also shows the [post-run stretch](post-run-stretch.md) (since its 0.13.0): `stretch` in a
@@ -57,13 +60,14 @@ its 0.27.0 and 0.28.0 0.71.0 (measurement goals, `is_superuser`), and its 0.29.0
 0.73.0 (paging past its cache, a sync's `full`). Its Records (its 0.33.0) needs 0.77.0, and
 offers the server's `years` from 0.78.0. Its 0.40.0 needs 0.86.0 (weather and air quality from
 every source, and which sources the server offers), and its 0.43.0 0.88.0 (following "Look up
-missing"); its 0.42.0 needs nothing newer, as the conditions summary is optional there.
+missing"); its 0.42.0 needs nothing newer, as the conditions summary is optional there. Its
+0.47.0 needs 0.91.0 (exercises), and its 0.48.0 0.92.0 (workouts).
 
-The server has more the app doesn't use yet: adding a measurement by hand
-(`POST /apple-health/measurements`, which the app's API client dropped in its 0.13.0 until a
-screen uses it), with a
-`client_id` so a retry can't add it twice
-([Sending one again safely](apple-health.md#sending-one-again-safely)); `missing=` on
+The server has more the app doesn't use yet: workouts' totals and progress, routines, and
+routines in the rotation (0.93.0 to 0.95.0,
+[terminator-iOS#91](https://github.com/jzucker2/terminator-iOS/pull/91)); exercises, workouts and
+routines in `GET /changes`, and `next_cursor` on the lists of them (0.96.0,
+[terminator-iOS#90](https://github.com/jzucker2/terminator-iOS/issues/90)); `missing=` on
 `GET /activities` for a "needs doing" list beyond the app's cache
 ([filters](api.md#reading-activities)); `GET /labels`, the web app's words and icons ([below](#the-web-apps-words-and-icons));
 since 0.72.0, `recent_weeks` in `GET /home` (the last 8 weeks, ending with this one, and
@@ -267,7 +271,7 @@ app's names against it. A change to them is made in the server first, then copie
 encodes them. Each answer is checked against what the app decodes: its data types (from the
 app's `TerminatorKit/API/DTOs.swift`) are written out in the test, required and optional fields
 alike, with the JSON type Swift reads (and those in `API/Home.swift`, `Rotation.swift`,
-`NamePresets.swift`, `BugReports.swift` and `Users.swift`). It also takes each notification action from the payload
+`NamePresets.swift`, `Exercises.swift`, `Workouts.swift`, `BugReports.swift` and `Users.swift`). It also takes each notification action from the payload
 a fake APNs received, as the spec says. A server change that fails it would break the app, so
 the app changes with it (or the change is rethought). When the app starts using another
 endpoint or field, add it there.

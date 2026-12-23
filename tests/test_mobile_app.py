@@ -3,13 +3,13 @@ makes, sent as it sends it, and every answer checked against what it decodes.
 
 The shapes below mirror the app's `TerminatorKit` (`API/DTOs.swift`, `API/Users.swift`,
 `API/Home.swift`, `API/Rotation.swift`, `API/NamePresets.swift`, `API/BugReports.swift`,
-`API/Changes.swift`, `API/InjuryCourse.swift`, `API/ActivityTotals.swift`,
-`API/ActivityDetails.swift`, `API/ActivityRecords.swift`, `API/Invites.swift`,
-`Support/PushPayload.swift`, `API/JSONCoding.swift`): a field the app requires must be there
-and not null, with the JSON type Swift decodes; an optional one (`String?`) may be null or
-missing. Renaming or retyping a field here breaks the app, so a failure in this module means
-the app needs changing too (or the server change needs rethinking). Keep the shapes in step
-with the app's DTOs.
+`API/Changes.swift`, `API/Exercises.swift`, `API/Workouts.swift`, `API/Measurements.swift`,
+`API/InjuryCourse.swift`, `API/ActivityTotals.swift`, `API/ActivityDetails.swift`,
+`API/ActivityRecords.swift`, `API/Invites.swift`, `Support/PushPayload.swift`,
+`API/JSONCoding.swift`): a field the app requires must be there and not null, with the JSON
+type Swift decodes; an optional one (`String?`) may be null or missing. Renaming or retyping a
+field here breaks the app, so a failure in this module means the app needs changing too (or the
+server change needs rethinking). Keep the shapes in step with the app's DTOs.
 """
 
 import re
@@ -26,7 +26,9 @@ from app.core.config import get_settings
 from app.core.db import get_async_session, sync_session
 from app.core.security import encrypt
 from app.models import Device, StravaAccount, StravaActivity, StravaBestEffort, StravaGear, User
+from app.models.exercise import ExerciseKind
 from app.services import apns, names, pairing, presets, push, strava, users
+from app.services.exercise_library import item_id
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
 from tests.test_activities import _add, _user_id
@@ -375,6 +377,7 @@ ROTATION_DAY = {  # RotationDayDTO: done and garmin_devices decodeIfPresent
     "garmin_devices": Opt([str]),
 }
 HOME = {  # HomeDTO
+    "timezone": str,  # without a `tz`, the server's, which its workouts' today goes by (0.48.0)
     "strava": Opt(STRAVA_FRESHNESS),
     "rotation": Opt(
         {  # RotationStatusDTO
@@ -392,6 +395,42 @@ ROTATION_RULES = {  # RotationRules (API/Rotation.swift, its 0.12.0): every key 
 }
 NAME_PRESETS = {"presets": Map([str]), "defaults": bool}  # NamePresets
 BUG_REPORT_RECEIPT = {"id": UUID, "created_at": DATE, "client_id": Opt(str)}  # its 0.12.0
+EXERCISE = {  # ExerciseDTO (API/Exercises.swift, its 0.47.0)
+    "id": UUID,
+    "kind": str,
+    "source": str,
+    "name": str,
+    **dict.fromkeys(("attribution", "client_id"), Opt(str)),
+    # ExerciseFields, all but the name decodeIfPresent.
+    **dict.fromkeys(("sanskrit", "category", "level", "equipment", "mechanic"), Opt(str)),
+    **dict.fromkeys(("force", "description", "breath", "gaze"), Opt(str)),
+    **dict.fromkeys(("alt_names", "muscles", "secondary_muscles"), Opt([str])),
+    **dict.fromkeys(("cues", "modifications", "avoid_if"), Opt([str])),
+    "hold_s": Opt(int),
+}
+EXERCISES = {"total": int, "items": [EXERCISE]}  # ExerciseListDTO
+WORKOUT = {  # WorkoutDTO (API/Workouts.swift, its 0.48.0)
+    "id": UUID,
+    "created_at": DATE,
+    "client_id": Opt(str),
+    "name": Opt(str),
+    "done_on": DAY,
+    "note": Opt(str),
+    "activity_id": Opt(UUID),
+    "entries": [
+        {  # WorkoutEntry
+            "id": UUID,
+            "exercise_id": UUID,
+            "name": str,
+            "kind": str,
+            "exercise_deleted": Opt(bool),
+            "attribution": Opt(str),
+            "sets": Opt([{"reps": Opt(int), "weight_kg": Opt(float), "duration_s": Opt(int)}]),
+            "note": Opt(str),
+        }
+    ],
+}
+WORKOUTS = {"total": int, "items": [WORKOUT]}  # WorkoutListDTO
 CHANGES = {  # ChangesDTO (API/Changes.swift, its 0.16.0): all but `cursor` decodeIfPresent
     "cursor": str,
     "reset": Opt(bool),
@@ -1462,14 +1501,19 @@ async def test_apple_health_upload_and_screens(client, account):
     )
     assert {k["kind"] for k in kinds} >= {"weight", "waist", "body_fat"}
 
-    # One added by hand, as the app's API client sends it (MeasurementCreate: no client_id;
-    # no screen uses it yet), and deleting.
-    r = await client.post(
-        f"{API}/apple-health/measurements",
-        json={"kind": "weight", "measured_at": "2026-12-07T19:00:00Z", "unit": "lb", "value": 180},
-        headers=headers,
-    )
-    added = _decoded(r, MEASUREMENT, 201)
+    # One added by hand (its 0.46.0), in the user's units, with its local id as its `client_id`:
+    # sent again after a lost answer, the same one comes back. Then deleting.
+    body = {
+        "kind": "weight",
+        "measured_at": "2026-12-07T19:00:00Z",
+        "unit": "lb",
+        "value": 180,
+        "client_id": "1E2D3C4B-5A69-4788-96A5-B4C3D2E1F001",
+    }
+    url = f"{API}/apple-health/measurements"
+    added = _decoded(await client.post(url, json=body, headers=headers), MEASUREMENT, 201)
+    again = _decoded(await client.post(url, json=body, headers=headers), MEASUREMENT)
+    assert again == added
     assert (added["unit"], added["source"]) == ("kg", "manual")
     assert added["value"] == pytest.approx(180 * 0.45359237)
     r = await client.delete(
@@ -1600,6 +1644,289 @@ async def test_an_injurys_course(client, account):
     # One that isn't there (deleted on the web, say): 404, with a detail the app shows.
     r = await client.get(f"{API}/injuries/{uuid.uuid4()}/course", headers=headers)
     assert _decoded(r, ERROR, 404)["detail"]
+
+
+# What the app sends of an exercise: every field, explicit nulls and empty lists for the rest.
+EXERCISE_TEXTS = (
+    *("sanskrit", "category", "level", "equipment", "mechanic", "force"),
+    *("description", "breath", "gaze", "hold_s"),
+)
+EXERCISE_LISTS = ("alt_names", "muscles", "secondary_muscles", "cues", "modifications", "avoid_if")
+# The page sizes it asks for.
+EXERCISE_PAGE, WORKOUT_PAGE = 500, 100
+CURL = str(item_id(ExerciseKind.exercise, "Barbell_Curl"))
+
+
+def _new_exercise(name: str, client_id: str, kind: str = "exercise", **fields: Any) -> dict:
+    """`WithClientID<NewExercise>`."""
+    return {
+        "name": name,
+        **dict.fromkeys(EXERCISE_TEXTS),
+        **{field: [] for field in EXERCISE_LISTS},
+        **fields,
+        "kind": kind,
+        "client_id": client_id,
+    }
+
+
+async def _all_exercises(client, headers, source: str | None = None) -> list[dict]:
+    """`allExercises`: every page by offset, each beginning with the last of the one before, just
+    as it was there (it starts again if it isn't, or if the total isn't the same)."""
+
+    async def page(offset: int) -> dict:
+        query = {"limit": EXERCISE_PAGE, "offset": offset, **({"source": source} if source else {})}
+        r = await client.get(f"{API}/exercises", params=query, headers=headers)
+        return _decoded(r, EXERCISES)
+
+    first = await page(0)
+    items = first["items"]
+    while len(items) < first["total"]:
+        more = await page(len(items) - 1)
+        assert more["total"] == first["total"] and more["items"][0] == items[-1]
+        assert len(more["items"]) > 1
+        items += more["items"][1:]
+    assert len({i["id"] for i in items}) == len(items) == first["total"]
+    return items
+
+
+async def _built_in_count(client, headers) -> int:
+    """`builtInExercisesOnServer`: the library's as they came and those changed."""
+    count = 0
+    for source in ("library", "customized"):
+        query = {"limit": 1, "offset": 0, "source": source}
+        r = await client.get(f"{API}/exercises", params=query, headers=headers)
+        count += _decoded(r, EXERCISES)["total"]
+    return count
+
+
+async def test_the_exercise_library_and_changes_to_it(client, account):
+    """The app's 0.47.0 keeps the library on the phone (read whole when the server's version
+    changes, else only the user's), and adds, changes and deletes exercises from its outbox."""
+    headers = _bearer(await _log_in(client))
+    library = await _all_exercises(client, headers)
+    assert {i["source"] for i in library} == {"library"}
+    assert await _built_in_count(client, headers) == len(library) > EXERCISE_PAGE
+
+    # Added offline: sent again after a lost answer, the first comes back.
+    url = f"{API}/exercises"
+    body = _new_exercise(
+        "Sled push",
+        "7A1B2C3D-4E5F-4061-8273-8495A6B7C8D9",
+        category="strength",
+        equipment="other",
+        muscles=["quadriceps", "glutes"],
+        cues=["Stay low"],
+    )
+    added = _decoded(await client.post(url, json=body, headers=headers), EXERCISE, 201)
+    assert (added["source"], added["client_id"]) == ("own", body["client_id"])
+    assert {key: added[key] for key in body} == body
+    assert _decoded(await client.post(url, json=body, headers=headers), EXERCISE) == added
+    pose = _new_exercise(
+        "Wall rest", "8B2C3D4E-5F60-4172-9384-95A6B7C8D9E0", "pose", category="floor", hold_s=60
+    )
+    pose = _decoded(await client.post(url, json=pose, headers=headers), EXERCISE, 201)
+
+    # Changed: only the fields edited, null for one cleared. A built-in one keeps its id.
+    change = {"name": "Heavy sled push", "equipment": None, "cues": []}
+    r = await client.patch(f"{url}/{added['id']}", json=change, headers=headers)
+    assert _decoded(r, EXERCISE) == {**added, **change}
+    curl = _decoded(await client.get(f"{url}/{CURL}", headers=headers), EXERCISE)
+    r = await client.patch(f"{url}/{CURL}", json={"name": "My curl"}, headers=headers)
+    changed = _decoded(r, EXERCISE)
+    assert changed == {**curl, "name": "My curl", "source": "customized"}
+
+    # What a later visit reads: the user's own, those changed, and the counts.
+    own = await _all_exercises(client, headers, "own")
+    assert {i["id"] for i in own} == {added["id"], pose["id"]}
+    assert await _all_exercises(client, headers, "customized") == [changed]
+    assert await _built_in_count(client, headers) == len(library)
+
+    # "Undo my changes": deleted, then read as it came. One of their own is gone, and deleting
+    # it again (a lost answer) is a 404, which the app takes as done.
+    assert (await client.delete(f"{url}/{CURL}", headers=headers)).status_code == 204
+    assert _decoded(await client.get(f"{url}/{CURL}", headers=headers), EXERCISE) == curl
+    for status in (204, 404):
+        r = await client.delete(f"{url}/{added['id']}", headers=headers)
+        assert r.status_code == status
+    _decoded(await client.get(f"{url}/{added['id']}", headers=headers), ERROR, 404)
+
+
+async def test_the_exercise_choices_the_app_offers(client, account):
+    """The app's lists (`ExerciseWords`), which its form offers and filters by: one the server
+    no longer took would be refused after it's queued."""
+    headers = _bearer(await _log_in(client))
+    offered = {
+        "muscles": "abdominals abductors adductors biceps calves chest forearms glutes hamstrings "
+        "hip_flexors lats lower_back middle_back neck quadriceps shoulders traps triceps",
+        "equipment": "band barbell body_weight cable dumbbell exercise_ball ez_curl_bar "
+        "foam_roller kettlebell machine medicine_ball other",
+        "levels": "beginner intermediate expert",
+        "mechanics": "compound isolation",
+        "forces": "push pull static",
+    }
+    categories = {
+        "exercise": "strength stretching plyometrics powerlifting cardio olympic_weightlifting "
+        "strongman",
+        "pose": "standing floor arm_balance inversion chair breath transition",
+    }
+    words = (await client.get(f"{API}/labels", headers=headers)).json()["exercises"]
+    for key, values in offered.items():
+        assert {w["value"] for w in words[key]} >= set(values.split()), key
+    for kind in words["kinds"]:
+        values = {c["value"] for c in kind["categories"]}
+        assert values >= set(categories.pop(kind["kind"]).split()), kind
+    assert not categories
+
+
+async def test_the_most_the_app_lets_through(client, account, clock):
+    """What the app checks before queueing (`ExerciseRules`, `WorkoutRules`): a lower limit here
+    would refuse what it already shows as saved."""
+    clock(datetime(2026, 12, 9, 12, tzinfo=NOW.tzinfo))
+    headers = _bearer(await _log_in(client))
+    line, lines = "é" * 200, [f"{n:02}" + "x" * 198 for n in range(20)]
+    body = _new_exercise(
+        "N" * 100,
+        "9C3D4E5F-6071-4283-94A5-A6B7C8D9E0F1",
+        "pose",
+        description="d" * 5000,
+        hold_s=3600,
+        **dict.fromkeys(("sanskrit", "breath", "gaze"), line),
+        **dict.fromkeys(("alt_names", "cues", "modifications", "avoid_if"), lines),
+    )
+    r = await client.post(f"{API}/exercises", json=body, headers=headers)
+    pose = _decoded(r, EXERCISE, 201)
+    assert {key: pose[key] for key in body} == body
+
+    most = {"reps": 10_000, "weight_kg": 1000, "duration_s": 86_400}
+    entries = [{"exercise_id": pose["id"].upper(), "sets": [most], "note": "n" * 500}] * 100
+    entries[0] = {**entries[0], "sets": [most] * 100}
+    body = {
+        "name": "N" * 100,
+        "done_on": "2026-12-09",
+        "note": "n" * 2000,
+        "entries": entries,
+        "client_id": "AD4E5F60-7182-4394-A5B6-B7C8D9E0F102",
+    }
+    r = await client.post(f"{API}/workouts", json=body, headers=headers)
+    workout = _decoded(r, WORKOUT, 201)
+    assert [len(e["sets"]) for e in workout["entries"]] == [100] + [1] * 99
+
+
+async def test_logging_workouts(client, account, clock):
+    """The app's 0.48.0 logs workouts from its outbox, on their own or for an activity. Nulls in
+    a new one, an entry and a set are left out; ids in bodies are uppercase."""
+    clock(datetime(2026, 12, 9, 12, tzinfo=NOW.tzinfo))
+    headers = _bearer(await _log_in(client))
+    url = f"{API}/workouts"
+    sled = _new_exercise("Sled push", "BE5F6071-8293-44A5-B6C7-C8D9E0F10213")
+    r = await client.post(f"{API}/exercises", json=sled, headers=headers)
+    sled = _decoded(r, EXERCISE, 201)["id"]
+    lifted = _add(account, 1, NOW, sport_type="WeightTraining", name="Lifting")
+
+    # For an activity, and sent again after a lost answer.
+    entries = [
+        {
+            "exercise_id": CURL.upper(),
+            "sets": [{"reps": 5, "weight_kg": 61.23496995}, {"reps": 12}],
+            "note": "Slow",
+        },
+        {"exercise_id": sled.upper(), "sets": [{"duration_s": 40, "weight_kg": 80}]},
+        {"exercise_id": CURL.upper(), "sets": []},
+    ]
+    body = {
+        "done_on": "2026-12-09",
+        "activity_id": str(lifted).upper(),
+        "entries": entries,
+        "client_id": "CF607182-93A4-45B6-87D8-D9E0F1021324",
+    }
+    first = _decoded(await client.post(url, json=body, headers=headers), WORKOUT, 201)
+    assert _decoded(await client.post(url, json=body, headers=headers), WORKOUT) == first
+    assert (first["activity_id"], first["client_id"]) == (str(lifted), body["client_id"])
+    assert [(e["exercise_id"], len(e["sets"])) for e in first["entries"]] == [
+        (CURL, 2),
+        (sled, 1),
+        (CURL, 0),
+    ]
+    assert first["entries"][0]["sets"][0]["weight_kg"] == 61.23496995  # exact, as it was sent
+
+    # Refused for good: the activity has one already, and a day after the account's today. The
+    # app keeps the workout, and shows why.
+    for refused in (
+        {**body, "client_id": "D0718293-A4B5-46C7-98E9-E0F102132435"},
+        {"done_on": "2026-12-10", "entries": [], "client_id": "x"},
+    ):
+        assert _decoded(await client.post(url, json=refused, headers=headers), ERROR, 422)
+
+    # Changed: only what was edited, null for what was cleared, the entries whole.
+    one = f"{url}/{first['id']}"
+    r = await client.patch(one, json={"name": "Arms", "note": "Good"}, headers=headers)
+    changed = _decoded(r, WORKOUT)
+    assert (changed["name"], changed["note"]) == ("Arms", "Good")
+    assert changed["entries"] == first["entries"]
+    edit = {"note": None, "activity_id": None, "done_on": "2026-12-08", "entries": entries[1:2]}
+    changed = _decoded(await client.patch(one, json=edit, headers=headers), WORKOUT)
+    assert (changed["name"], changed["note"], changed["activity_id"]) == ("Arms", None, None)
+    assert changed["done_on"] == "2026-12-08"
+    assert [e["exercise_id"] for e in changed["entries"]] == [sled]
+    r = await client.patch(one, json={"activity_id": str(lifted).upper()}, headers=headers)
+    changed = _decoded(r, WORKOUT)
+
+    # An activity's page: its workout, if any; and a cached one that isn't there any more, by id.
+    query = {"limit": 1, "offset": 0, "activity_id": str(lifted)}
+    found = _decoded(await client.get(url, params=query, headers=headers), WORKOUTS)
+    assert (found["total"], found["items"]) == (1, [changed])
+    assert _decoded(await client.get(one, headers=headers), WORKOUT) == changed
+
+    # An exercise deleted since: its entry keeps its name, and can be sent back.
+    r = await client.delete(f"{API}/exercises/{sled}", headers=headers)
+    assert r.status_code == 204
+    (entry,) = _decoded(await client.get(one, headers=headers), WORKOUT)["entries"]
+    assert (entry["name"], entry["exercise_deleted"]) == ("Sled push", True)
+    edit = {"entries": [*entries[1:2], entries[0]]}
+    changed = _decoded(await client.patch(one, json=edit, headers=headers), WORKOUT)
+    assert [e["exercise_deleted"] for e in changed["entries"]] == [True, False]
+
+    # Deleting it again (a lost answer) is a 404, which the app takes as done.
+    for status in (204, 404):
+        assert (await client.delete(one, headers=headers)).status_code == status
+    _decoded(await client.get(one, headers=headers), ERROR, 404)
+    found = _decoded(await client.get(url, params=query, headers=headers), WORKOUTS)
+    assert found == {**found, "total": 0, "items": []}
+
+
+async def test_reading_back_through_workouts(client, account, clock):
+    """The latest page, then older ones from the last day read back (`last`), that day again; a
+    day with more than a page is read on by offset, each page beginning with the last of the one
+    before, just as it was."""
+    clock(datetime(2026, 12, 9, 12, tzinfo=NOW.tzinfo))
+    headers = _bearer(await _log_in(client))
+    url = f"{API}/workouts"
+    for n, day in enumerate((9, 8, 8, 8, 7)):
+        body = {
+            "done_on": f"2026-12-0{day}",
+            "entries": [{"exercise_id": CURL.upper(), "sets": [{"reps": n + 1}]}],
+            "client_id": str(uuid.uuid4()).upper(),
+        }
+        _decoded(await client.post(url, json=body, headers=headers), WORKOUT, 201)
+
+    async def page(limit: int, offset: int = 0, **query: Any) -> dict:
+        params = {"limit": limit, "offset": offset, **query}
+        return _decoded(await client.get(url, params=params, headers=headers), WORKOUTS)
+
+    everything = (await page(WORKOUT_PAGE))["items"]
+    assert [w["done_on"][-1] for w in everything] == list("98887")
+    latest = await page(2)
+    assert (latest["total"], latest["items"]) == (5, everything[:2])
+    older = await page(2, last="2026-12-08")
+    assert (older["total"], older["items"]) == (4, everything[1:3])
+    more = await page(2, 1, last="2026-12-08")
+    assert (more["total"], more["items"]) == (4, everything[2:4])
+    more = await page(2, 2, last="2026-12-08")
+    assert more["items"] == everything[3:5]  # begins with the last again, and reaches the 7th
+
+    # The day it is for an account without a time zone: the server's, from Home without a `tz`.
+    home = _decoded(await client.get(f"{API}/home", headers=headers), HOME)
+    assert home["timezone"] == str(get_settings().timezone)
 
 
 async def test_devices_and_logging_out(client, account):
