@@ -613,6 +613,12 @@ def test_the_checks_catch_what_would_break_the_app():
 # --- Helpers ---------------------------------------------------------------------------------
 
 
+def _not_again(asked: list[Any], page: Any) -> None:
+    """Fails if a page asked for already is next: read on, it would never end."""
+    assert page not in asked, f"the same page again: {page}"
+    asked.append(page)
+
+
 def _bearer(body: dict) -> dict[str, str]:
     return {"Authorization": f"Bearer {body['access_token']}"}
 
@@ -1659,7 +1665,11 @@ async def test_injuries_and_check_ins_added_offline(client, account, clock):
     assert again["id"] == first["id"]
     injury = first["id"]
 
-    check_in = {"checked_on": "2026-12-08", "pain": 4, "feeling": "better", "note": None}
+    check_in = {
+        "checked_on": "2026-12-08",
+        "pain": 4,
+        "feeling": "better",
+    }  # the empty note left out
     url = f"{API}/injuries/{injury}/check-ins"
     sent = {**check_in, "client_id": "0D1C2B3A-4F5E-6D7C-8B9A-0F1E2D3C4B5A"}
     added = _decoded(await client.post(url, json=sent, headers=headers), CHECK_IN, 201)
@@ -1694,7 +1704,7 @@ async def test_an_injurys_course(client, account):
     injury = _decoded(await client.post(f"{API}/injuries", json=body, headers=headers), INJURY, 201)
     url = f"{API}/injuries/{injury['id']}"
     for on, pain in (("2026-12-02", 5), ("2026-12-04", 2)):
-        check_in = {"checked_on": on, "pain": pain, "feeling": None, "note": None}
+        check_in = {"checked_on": on, "pain": pain}
         r = await client.post(f"{url}/check-ins", json=check_in, headers=headers)
         _decoded(r, CHECK_IN, 201)
     noon = datetime(2026, 12, 2, 12, tzinfo=NOW.tzinfo)
@@ -1752,7 +1762,9 @@ async def _pages(client, headers, path: str, kind: Any, limit: int, **query: str
     """Every page by `next_cursor`, with the same filters, until it's null (its 0.49.0)."""
     items: list[dict] = []
     cursor: dict[str, str] = {}
+    asked: list[Any] = []
     while True:
+        _not_again(asked, cursor)
         params = {"limit": limit, **cursor, **query}
         r = await client.get(f"{API}/{path}", params=params, headers=headers)
         page = _decoded(r, kind)
@@ -2198,7 +2210,7 @@ async def test_an_add_sent_again_once_a_new_one_would_be_refused(
     await add("workouts", {"done_on": "2026-12-09", "entries": entries}, WORKOUT)
     await add("routines", {"name": "Own", "entries": entries}, ROUTINE)
     injury = await add("injuries", _injury_fields(), INJURY)
-    check_in = {"checked_on": "2026-12-08", "pain": 3, "feeling": None, "note": None}
+    check_in = {"checked_on": "2026-12-08", "pain": 3}
     await add(f"injuries/{injury['id']}/check-ins", check_in, CHECK_IN)
     weight = {"kind": "weight", "measured_at": "2026-12-07T19:00:00Z", "unit": "kg", "value": 80}
     await add("apple-health/measurements", weight, MEASUREMENT)
@@ -2566,7 +2578,9 @@ async def _activities(client, headers: dict[str, str]) -> list[dict]:
     `next_cursor`, with the same `limit`, until it's null (its 0.29.0)."""
     got: list[dict] = []
     url = f"{API}/activities?limit=2"
+    asked: list[Any] = []
     while True:
+        _not_again(asked, url)
         page = _decoded(await client.get(url, headers=headers), PAGE)
         got += page["items"]
         if page["next_cursor"] is None:
@@ -2580,7 +2594,9 @@ async def _measurements(client, headers: dict[str, str], query: str) -> list[dic
     port, until an answer has none."""
     url = f"http://test{API}/apple-health/measurements?{query}"
     got: list[dict] = []
+    asked: list[Any] = []
     while True:
+        _not_again(asked, url)
         r = await client.get(url, headers=headers)
         got += _decoded(r, [MEASUREMENT])
         link = r.headers.get("link")
@@ -2599,7 +2615,9 @@ async def _daily_totals(client, headers: dict[str, str], limit: int) -> list[dic
     oldest one received, until a page comes back short."""
     got: list[dict] = []
     query = f"limit={limit}"
+    asked: list[Any] = []
     while True:
+        _not_again(asked, query)
         r = await client.get(f"{API}/apple-health/daily?{query}", headers=headers)
         page = _decoded(r, [DAY_TOTALS])
         got += page
@@ -2650,7 +2668,7 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
     body = _injury_fields(ended_on="2026-12-05", client_id="0A6E8F2D-1B3C-4D5E-9F7A-8B6C5D4E3F2A")
     injury = _decoded(await client.post(f"{API}/injuries", json=body, headers=headers), INJURY, 201)
     check_ins = f"{API}/injuries/{injury['id']}/check-ins"
-    check_in = {"checked_on": "2026-12-04", "pain": 3, "feeling": "better", "note": None}
+    check_in = {"checked_on": "2026-12-04", "pain": 3, "feeling": "better"}
     r = await client.post(check_ins, json=check_in, headers=headers)
     first_check_in = _decoded(r, CHECK_IN, 201)["id"]
     _age()
