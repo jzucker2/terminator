@@ -27,7 +27,7 @@ from app.core.db import get_async_session, sync_session
 from app.core.security import encrypt
 from app.models import Device, StravaAccount, StravaActivity, StravaBestEffort, StravaGear, User
 from app.models.exercise import ExerciseKind
-from app.services import apns, names, pairing, presets, push, strava, users
+from app.services import apns, exercises, names, pairing, presets, push, strava, users
 from app.services.exercise_library import item_id
 from app.worker import followups
 from tests.fakes import ATHLETE_ID, FakeStrava, make_activity, make_gear
@@ -266,6 +266,8 @@ MEASUREMENT = {  # MeasurementDTO
     "source": str,
     "source_name": Opt(str),
     "sample_id": Opt(str),
+    # The local id it was added by hand with (its 0.46.0), which finds one still queued.
+    "client_id": Opt(str),
 }
 DAY_TOTALS = {  # DayDTO
     "day": DAY,
@@ -1513,7 +1515,7 @@ async def test_apple_health_upload_and_screens(client, account):
     url = f"{API}/apple-health/measurements"
     added = _decoded(await client.post(url, json=body, headers=headers), MEASUREMENT, 201)
     again = _decoded(await client.post(url, json=body, headers=headers), MEASUREMENT)
-    assert again == added
+    assert again == added and added["client_id"] == body["client_id"]
     assert (added["unit"], added["source"]) == ("kg", "manual")
     assert added["value"] == pytest.approx(180 * 0.45359237)
     r = await client.delete(
@@ -1783,6 +1785,7 @@ async def test_the_most_the_app_lets_through(client, account, clock):
     would refuse what it already shows as saved."""
     clock(datetime(2026, 12, 9, 12, tzinfo=NOW.tzinfo))
     headers = _bearer(await _log_in(client))
+    assert exercises.MAX_PER_USER >= 500  # added and changed together: its `maxPerUser`
     line, lines = "é" * 200, [f"{n:02}" + "x" * 198 for n in range(20)]
     body = _new_exercise(
         "N" * 100,
