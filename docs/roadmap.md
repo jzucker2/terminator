@@ -10,11 +10,6 @@ priority; **Done** is newest release first, each with the release it shipped in.
 Work in [terminator-iOS](https://github.com/jzucker2/terminator-iOS), for the server's side to be
 used fully ([The iOS app](ios-app.md)).
 
-- [ ] **Routines, workout totals and syncing them**: totals and progress, routines and the
-  rotation's ([terminator-iOS#91](https://github.com/jzucker2/terminator-iOS/pull/91)), then
-  exercises, workouts and routines from `GET /changes`
-  ([terminator-iOS#90](https://github.com/jzucker2/terminator-iOS/issues/90)). Each is then added
-  to the contract test and [The iOS app](ios-app.md).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -182,6 +177,10 @@ Loose ends of features that are done.
 
 ## Done
 
+- [x] **The iOS app caught up with 0.93.0 to 0.96.0** (0.96.2, the app's 0.49.0): routines and the
+  rotation's, workout totals and an exercise's progress, and exercises, workouts and routines with
+  each sync. [The iOS app](ios-app.md) and the app contract test (`tests/test_mobile_app.py`) now
+  cover them, and that an add sent again gets the stored one whatever has changed since.
 - [x] **The iOS app caught up with 0.91.0 and 0.92.0** (0.96.1, the app's 0.46.0 to 0.48.0): the
   exercise library and changes to it, logging workouts, and measurements added by hand with a
   `client_id`, all offline too. [The iOS app](ios-app.md) and the app contract test
