@@ -12,6 +12,7 @@ import unicodedata
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
@@ -182,6 +183,25 @@ async def by_ids(
         .execution_options(populate_existing=True)
     )
     return found | {item.id: item for item in map(_public, rows) if item.id in ids}
+
+
+async def own_names(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
+    """The id and name of each they added or renamed: with the library, what every exercise in
+    their workouts and routines is called."""
+    known_by = func.coalesce(col(Exercise.library_id), col(Exercise.id))
+    query = select(known_by, Exercise.name).where(col(Exercise.user_id) == user_id)
+    rows = await session.exec(query.order_by(known_by))
+    came = library()
+    return [(key, name) for key, name in rows if key not in came or came[key].name != name]
+
+
+async def changed_since(
+    session: AsyncSession, user_id: uuid.UUID, after: datetime
+) -> list[uuid.UUID]:
+    """The ids of those they added or changed after a time."""
+    query = select(func.coalesce(col(Exercise.library_id), col(Exercise.id)))
+    query = query.where(col(Exercise.user_id) == user_id, col(Exercise.updated_at) > after)
+    return list(await session.exec(query))
 
 
 async def working(session: AsyncSession, user_id: uuid.UUID, muscle: Muscle) -> list[uuid.UUID]:

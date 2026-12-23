@@ -84,7 +84,8 @@ curl -H "Authorization: Bearer $TOKEN" "$API/workouts?exercise_id=<id>&limit=5"
   and `muscles` and `exercises` over all of it, most volume first.
 - **Progress** has `heaviest`, `one_rep_max`, `most_reps` and `longest` (a set each, with its
   `done_on` and `workout_id`; `null` without one), and `days`, oldest first.
-- Workouts aren't in [`GET /changes`](changes.md) yet: list them.
+- [`GET /changes`](changes.md#exercises-workouts-and-routines) has those changed or deleted since the
+  last pull (0.96.0).
 
 ### Entries of a deleted exercise
 

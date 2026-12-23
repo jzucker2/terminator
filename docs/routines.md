@@ -69,7 +69,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 - **A built-in one** has `source: "library"` and no `created_at` or `updated_at`; changing or
   deleting it is a `422`. Its id is the same on every server. To copy it, `POST` its name, note
   and entries.
-- Routines aren't in [`GET /changes`](changes.md): list them.
+- [`GET /changes`](changes.md#exercises-workouts-and-routines) sends the whole list when anything in
+  it changed (0.96.0).
 
 ### Sending one again safely
 

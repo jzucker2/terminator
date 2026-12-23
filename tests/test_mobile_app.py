@@ -2065,6 +2065,8 @@ async def test_syncing_with_changes_since_the_last_pull(client, account):
         "measurements": [],
         "days": ["2026-12-06"],
         "check_ins": [first_check_in],
+        "exercises": [],
+        "workouts": [],
     }
     assert [(a["id"], a["local_name"]) for a in got["activities"]] == [(str(run), "Tempo")]
     assert [(d["day"], d["steps"]) for d in got["days"]] == [("2026-12-06", 500)]

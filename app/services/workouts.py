@@ -13,8 +13,9 @@ added to, what the last one stored.
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import ColumnElement
 from sqlmodel import case, col, delete, func, select
@@ -150,6 +151,23 @@ async def find(
     if offset >= total and not last_page:
         found = []
     return WorkoutList(total=total, items=await _public(session, user_id, found))
+
+
+async def changed_since(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    after: datetime,
+    renamed: Collection[uuid.UUID],
+    most: int,
+) -> list[WorkoutPublic] | None:
+    """Those that changed after a time, and those with any of these exercises (`renamed`, or
+    deleted: a workout shows each one's name as it is now). None: more than `most`."""
+    changed: ColumnElement[bool] = col(Workout.updated_at) > after
+    if renamed:
+        having = select(WorkoutEntry.workout_id).where(col(WorkoutEntry.exercise_id).in_(renamed))
+        changed = changed | col(Workout.id).in_(having)
+    total, found = await _read(session, [col(Workout.user_id) == user_id, changed], most)
+    return await _public(session, user_id, found) if total <= most else None
 
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID) -> Workout | None:

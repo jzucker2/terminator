@@ -35,6 +35,8 @@ def _age(hours: int = 2) -> None:
         "UPDATE apple_health_daily SET updated_at = now() - make_interval(hours => :h)",
         "UPDATE injuries SET updated_at = now() - make_interval(hours => :h)",
         "UPDATE injury_check_ins SET created_at = now() - make_interval(hours => :h)",
+        "UPDATE exercises SET updated_at = now() - make_interval(hours => :h)",
+        "UPDATE workouts SET updated_at = now() - make_interval(hours => :h)",
         "UPDATE deletions SET deleted_at = now() - make_interval(hours => :h)",
     )
     with sync_session() as s:
@@ -115,6 +117,8 @@ async def test_activities_changed_and_deleted(client, auth_headers):
         "measurements": [],
         "days": [],
         "check_ins": [],
+        "exercises": [],
+        "workouts": [],
     }
     with sync_session() as s:  # renamed here (the ORM moves updated_at, as renames do)
         row = s.get(StravaActivity, renamed)

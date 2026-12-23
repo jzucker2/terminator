@@ -402,7 +402,9 @@ async def test_it_outlives_its_activity(linked):
         s.exec(delete(StravaActivity).where(col(StravaActivity.strava_id) == 1))
         s.commit()
     after = (await linked.get(f"{API}/{made['id']}", headers=headers)).json()
-    assert after == {**made, "activity_id": None}
+    # Changed, for GET /changes, only in that.
+    assert after == {**made, "activity_id": None, "updated_at": after["updated_at"]}
+    assert after["updated_at"] > made["updated_at"]
 
 
 async def test_its_activity_deleted_during_a_change(linked, monkeypatch):

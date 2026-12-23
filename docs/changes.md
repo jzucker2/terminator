@@ -22,7 +22,13 @@ app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
  "gear": null,
  "injuries": null,
  "check_ins": [{"id": "...", "injury_id": "...", "checked_on": "2026-12-18", "pain": 3, "...": "..."}],
- "deleted": {"activities": ["..."], "measurements": [], "days": [], "check_ins": []}}
+ "exercises": [],
+ "refetch_exercises": false,
+ "workouts": [{"id": "...", "done_on": "2026-12-18", "entries": ["..."], "...": "..."}],
+ "refetch_workouts": false,
+ "routines": null,
+ "deleted": {"activities": ["..."], "measurements": [], "days": [], "check_ins": [],
+             "exercises": [], "workouts": []}}
 ```
 
 - `activities`, `measurements` and `days`: those that changed since the cursor, each as
@@ -30,7 +36,9 @@ app syncs with it since its 0.16.0 ([how](ios-app.md#what-the-app-uses)).
   day whole, every total it has). Store them by id: they replace what you have.
 - `check_ins`: check-ins added since (they're never edited), each as `GET /injuries/{id}` gives
   it, with its injury's `injury_id`. Store them by id under their injury.
-- `deleted`: the ids of activities, measurements and check-ins, and the days, deleted since.
+- `exercises`, `workouts` and `routines` (since 0.96.0): [below](#exercises-workouts-and-routines).
+- `deleted`: the ids of activities, measurements, check-ins, exercises and workouts, and the days,
+  deleted since.
   Some may never have reached you; drop what you have of them. A check-in deleted with its
   injury isn't listed: drop an injury's check-ins when the injury leaves `injuries`. **Apply `deleted` first**, then the rest:
   a day deleted and sent again since is in both.
@@ -62,9 +70,9 @@ pull, so nothing changed in between is missed. It happens:
 - without `since`: the first sync, or after logging in again;
 - with a cursor over 30 days old (deletions older than that aren't kept), or one that isn't
   this server's (another server, a newer cursor format);
-- when more than 1,000 activities, measurements, days, check-ins or deletions of one kind
+- when more than 1,000 activities, measurements, days or check-ins, or deletions of one kind,
   changed since
-  (a full Strava sync rewrites every activity, unlinking Strava deletes them all).
+  (workouts have a limit [of their own](#exercises-workouts-and-routines); a full Strava sync rewrites every activity, unlinking Strava deletes them all).
 
 ### Activities' `missing` (`refetch_activities`)
 
@@ -80,9 +88,35 @@ server records a deleted activity's start, and a moved one's old start, for this
 the run itself didn't change.
 Store it as any other changed activity.
 
+### Exercises, workouts and routines
+
+Since 0.96.0. An app that starts keeping them reads each whole once (`GET /exercises`,
+`GET /workouts`, `GET /routines`), keeping a cursor taken **before** that: the cursor it already has
+may be newer than changes it never looked at.
+
+- **`exercises`**: your own that you added or changed, and your versions of the built-in ones, as
+  `GET /exercises` gives them. Undo your changes to a built-in one and it's here too, as it came
+  (`source: "library"`), never in `deleted`: only your own are. Store them by id.
+- **`refetch_exercises`**: the built-in library itself changed, which only an update of the server
+  does. Pull `GET /exercises` again.
+- **`workouts`**: those logged or changed, as `GET /workouts` gives them, each with all its entries.
+  A workout also comes when something else changes how it looks: its activity was deleted
+  (`activity_id` is `null` then), or an exercise in it was renamed or deleted (its entries say so).
+- **`refetch_workouts`**: more than 100 workouts changed that way (you renamed an exercise you do
+  every week, say), or the built-in library did. `workouts` is empty: pull `GET /workouts` again.
+  Everything else in the answer, `deleted.workouts` included, still applies, so this isn't a
+  `reset`.
+- **`routines`**: the whole list, as `GET /routines` gives it, built-in ones too, if anything in it
+  changed since (also an exercise's name); otherwise `null`. Replace yours with it.
+
+With a cursor from a server before 0.96.0, both flags are `true` and `routines` is sent, once.
+The [rotation's](api.md#workout-rotation) rules and each preset's routine aren't here: read
+`GET /rotation/rules`.
+
 ## How long deletions are kept
 
-The server records each deletion of an activity, a measurement, a day of totals or a check-in
+The server records each deletion of an activity, a measurement, a day of totals, a workout, an
+exercise of yours (or your changes to a built-in one) or a check-in
 (not those deleted with their injury), whatever deleted it (you, the app, a sync finding it gone from Strava, unlinking Strava), as which one
 and when (and an activity's start time, for [runs' stretch](#activities-missing-refetch_activities)),
 never what it was. An activity whose start time changes gets a record of its old start too

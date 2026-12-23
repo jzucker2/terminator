@@ -20,13 +20,16 @@ async def read_changes(
     since: Annotated[str | None, Query(max_length=1000)] = None,
 ) -> Changes:
     """What changed since `since` (the `cursor` the last answer gave): activities, measurements
-    and days changed or deleted since, and your gear and injuries whole if anything in them
-    changed (else null). Apply `deleted` first, then the rest, and keep `cursor` for next time.
+    days, check-ins, exercises and workouts changed or deleted since, and your gear, injuries and
+    routines whole if anything in them changed (else null). Apply `deleted` first, then the
+    rest, and keep `cursor` for next time.
 
     Something changed shortly before the last answer may come again: store by id. `reset`
     (no `since`, one over 30 days old, or too much changed to send): pull everything the usual
     way, then keep this `cursor`. `refetch_activities`: your name presets or default gear
-    changed, so every activity's `missing` may have: pull activities again."""
+    changed, so every activity's `missing` may have: pull activities again. Likewise
+    `refetch_exercises` (the built-in library changed) and `refetch_workouts` (too many changed
+    to send, such as by renaming an exercise you do often)."""
     answer = await changes.changes(session, user, since)
     changes_events.answered(request, "reset" if answer.reset else "changes")
     return answer

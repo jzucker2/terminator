@@ -9,15 +9,18 @@ from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, func
 from sqlmodel import Field, SQLModel
 
 from app.models.apple_health import DayPublic, MeasurementPublic
+from app.models.exercise import ExercisePublic
 from app.models.injury import CheckInChange, InjuryPublic
+from app.models.routine import RoutinePublic
 from app.models.strava import ActivityPublic, GearPublic
+from app.models.workout import WorkoutPublic
 
 
 class Deletion(SQLModel, table=True):
     """Something of a user's that was deleted: which kind (`activity`, `measurement`, `day`,
-    `check_in`) and its id (an activity's, measurement's or check-in's, or a day as
-    YYYY-MM-DD). A check-in deleted with its injury isn't recorded (the injury leaving the
-    list says so). Ids only, never what
+    `check_in`, `exercise`, `workout`) and its id (a day's is YYYY-MM-DD; an exercise's the one
+    it's known by, the library's for a user's version of one of its items). A check-in deleted
+    with its injury isn't recorded (the injury leaving the list says so). Ids only, never what
     it was, except an activity's start (`at`): runs before it may have lost their post-run
     stretch, so GET /changes sends them again. An activity whose start changed is recorded
     too (`moved`, with its old start), for the same reason; it isn't a deletion. Written by
@@ -53,6 +56,9 @@ class Deleted(SQLModel):
     days: list[dt.date] = Field(default_factory=list)
     # Check-ins deleted on their own (those of a deleted injury go with it: not listed here).
     check_ins: list[uuid.UUID] = Field(default_factory=list)
+    # Yours, not your changes to a built-in one: undoing those sends it in `exercises`.
+    exercises: list[uuid.UUID] = Field(default_factory=list)
+    workouts: list[uuid.UUID] = Field(default_factory=list)
 
 
 class Changes(SQLModel):
@@ -81,4 +87,17 @@ class Changes(SQLModel):
     # Check-ins added since, each with its injury's id (check-ins are never edited). With
     # `deleted.check_ins`, enough to keep every injury's check-ins without GET /injuries/{id}.
     check_ins: list[CheckInChange] = Field(default_factory=list)
+    # As GET /exercises: those you added or changed since, and built-in ones whose changes you
+    # undid, as they came.
+    exercises: list[ExercisePublic] = Field(default_factory=list)
+    # True: the built-in library changed (the server was updated): pull GET /exercises again.
+    refetch_exercises: bool = False
+    # As GET /workouts, each with all its entries: those changed since, or whose activity was
+    # deleted, or with an exercise whose name changed or that was deleted.
+    workouts: list[WorkoutPublic] = Field(default_factory=list)
+    # True: more of them changed than are sent (many workouts have an exercise that was renamed,
+    # say), so `workouts` is empty: pull them again the usual way. `deleted` still applies.
+    refetch_workouts: bool = False
+    # The whole list, as GET /routines gives it, if anything in it changed; else null.
+    routines: list[RoutinePublic] | None = None
     deleted: Deleted = Field(default_factory=Deleted)

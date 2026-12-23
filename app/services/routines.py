@@ -9,9 +9,11 @@ it, since those are only ever read whole. An entry refers to its exercise as a w
 Every change holds the user's row, so changes go one at a time.
 """
 
+import hashlib
 import json
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,12 @@ def library() -> dict[uuid.UUID, dict[str, Any]]:
     return found
 
 
+@lru_cache(maxsize=1)
+def version() -> str:
+    """A hash of the built-in ones: another once a release changes any."""
+    return hashlib.sha256(DATA.read_bytes()).hexdigest()[:16]
+
+
 # --- Reading ------------------------------------------------------------------------------
 
 
@@ -119,6 +127,12 @@ async def find(
     if source is not RoutineSource.own:
         found += library().values()
     return await _public(session, user_id, found)
+
+
+async def stamps(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uuid.UUID, datetime]]:
+    """The user's own, each with when it last changed: whether any did, without reading them."""
+    query = select(Routine.id, Routine.updated_at).where(col(Routine.user_id) == user_id)
+    return list(await session.exec(query.order_by(col(Routine.id))))
 
 
 async def choices(
