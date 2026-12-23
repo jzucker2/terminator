@@ -2688,7 +2688,7 @@ wheels = [
 
 [[package]]
 name = "terminator"
-version = "0.96.1"
+version = "0.96.2"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
