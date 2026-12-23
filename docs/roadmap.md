@@ -5,6 +5,45 @@ priority; **Done** is newest release first, each with the release it shipped in.
 
 ## Planned
 
+### Backups and security
+
+First, before new features: workouts, routines, injuries and check-ins are typed in by hand and
+exist nowhere else, unlike what can be synced from Strava again.
+
+- [ ] **Backups that are known to restore**: today the [deploy guide](deploy/index.md#6-backups)
+  has one `pg_dump` command to run by hand and no steps to restore it, and no test restores
+  anything. It would take:
+  - **Docker**: a command to back up and one to restore (`make` targets, with their server
+    forms), a way to run the backup on a schedule and drop old ones, and a guide to restoring
+    onto a new server, with the `.env` that goes with it (`TOKEN_ENCRYPTION_KEY`).
+  - **Google Cloud**: `setup.sh` makes daily backups, kept for 7 days, so up to a day can be
+    lost, and they go when the instance does. Point-in-time recovery, and a copy outside the
+    instance (an export to a bucket), both opt-in since each costs storage, for servers already
+    set up too.
+  - **A test in CI** that backs up a database with data in it, restores it into an empty one,
+    migrates it and checks that everything is there and the stored tokens can still be read.
+  - **Knowing when they stop**: when the last backup finished, as a metric with an alert, at
+    least for backups the app's own tools make.
+  - **What a restore brings back**, to work out and document: accounts and data deleted since
+    the backup, and phones whose place in [`GET /changes`](changes.md) is later than the
+    restored data.
+  - **A practice restore** of a real server's backup into a separate database, once the guide is
+    written, following only the guide.
+- [ ] **Downloading your data**: a user's own export of everything they've entered (workouts,
+  exercises, routines, injuries and check-ins, measurements added by hand, presets and the
+  rotation), and what's stored from Strava and Apple Health if its terms and size allow. From
+  Settings and the API, in a documented format (JSON, perhaps CSV beside it), only for its user,
+  with no secrets in it, and a line on the privacy page.
+- [ ] **Changing `TOKEN_ENCRYPTION_KEY`**: a new key today makes the stored Strava tokens and
+  the webhooks' signing secrets unreadable, so everyone has to link Strava again and webhooks
+  have to be added again. Let the server read with an old key while it writes with the new one
+  (`cryptography`'s `MultiFernet` does this), with a command that encrypts what's stored again,
+  steps for both kinds of deployment, and a way to tell when the old key can go.
+- [ ] **GitHub's own security checks**: settings on the repositories, not code. Turn on secret
+  scanning and push protection here (on already for the app's; gitleaks runs either way),
+  Dependabot alerts on both (here it already opens weekly updates), and private vulnerability
+  reporting on the app's (on already here).
+
 ### The iOS app
 
 Work in [terminator-iOS](https://github.com/jzucker2/terminator-iOS), for the server's side to be
@@ -124,7 +163,7 @@ done. Next:
 
 ### Accounts
 
-- [ ] **Email (SMTP)**: the app sends no email today, so a forgotten password needs someone
+- [ ] **Email (SMTP)**, on hold for now: the app sends no email today, so a forgotten password needs someone
   with server access (`set-password`). With SMTP settings (host, port, TLS, user, a password
   as a secret, a From address), off until configured, it could send password-reset links
   (single-use, short-lived), verify addresses at sign-up, and send invites; perhaps
