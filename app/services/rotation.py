@@ -141,9 +141,16 @@ def days_from_choices(workouts: Sequence[str], day_numbers: Sequence[str]) -> li
     return days
 
 
+def _preset_keys(user: User) -> set[str]:
+    """The user's presets now. Not `choices`, which has old ones still in the rotation too."""
+    return {_key(name) for name in presets.ordered(user)}
+
+
 async def _links(session: AsyncSession, user: User) -> dict[str, tuple[uuid.UUID, str]]:
-    """The id and name of the routine for each workout's key, for routines there still are."""
-    stored = user.preset_routines or {}
+    """The id and name of the routine for each workout's key, for presets and routines there
+    still are."""
+    current = _preset_keys(user)
+    stored = {k: link for k, link in (user.preset_routines or {}).items() if k in current}
     if not stored:
         return {}
     by_source = await routines.choices(session, user.id)
@@ -162,19 +169,18 @@ async def routine_for(
 async def rules_with_routines(session: AsyncSession, user: User) -> RotationRules:
     links = await _links(session, user)
     found = rules(user)
-    found.routines = {
-        name: links[_key(name)][0] for name, _ in choices(user) if _key(name) in links
-    }
+    names = [name for name in presets.ordered(user) if _key(name) in links]
+    found.routines = {name: links[_key(name)][0] for name in names}
     return found
 
 
 async def _new_links(
     session: AsyncSession, user: User, given: Mapping[str, uuid.UUID]
 ) -> dict[str, str]:
-    """What to store for these: they replace the links of every workout there is to pick from,
-    and those of names that are no longer presets stay. Raises RotationError."""
+    """What to store for these: they replace the links of the user's presets, and those of
+    names that are no longer presets stay. Raises RotationError."""
     stored = user.preset_routines or {}
-    known = {_key(name) for name, _ in choices(user)}
+    known = _preset_keys(user)
     by_source = await routines.choices(session, user.id)
     there = {str(key) for found in by_source.values() for key, _ in found}
     links = {}

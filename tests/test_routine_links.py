@@ -7,13 +7,14 @@ from datetime import datetime, time
 from html.parser import HTMLParser
 
 import pytest
-from sqlmodel import select
+from sqlmodel import delete, select
 
 from app.core.config import get_settings
 from app.core.db import sync_session
 from app.models import Routine, StravaActivity, User
 from app.models.routine import ENTRIES_MAX, SETS_MAX
 from tests.test_exercises import _Form
+from tests.test_password_change import _lock_waits
 from tests.test_rotation import DAYS, TODAY, _add
 from tests.test_routines import API as ROUTINES
 from tests.test_routines import EXERCISES, PUSH, SETS, _exercise, _post, _stored, _what
@@ -106,6 +107,50 @@ async def test_a_link_follows_the_presets_name(client, auth_headers):
     await _put(client, auth_headers, days=days, routines={})
     await _presets(client, auth_headers, "Row", "Swim", "LIFT")
     assert (await _rules(client, auth_headers))["routines"] == {"LIFT": PUSH_ID}
+
+
+async def test_a_removed_preset_still_in_the_rotation(client, auth_headers):
+    """Its workout stays in its day, without its routine until the name is back."""
+    await signup_session(client)
+    await _presets(client, auth_headers, "Row", "Swim", "Lift")
+    days = [["Row"], ["Swim"]]
+    links = {"Row": PUSH_ID, "Lift": PUSH_ID}
+    await _put(client, auth_headers, days=days, routines=links)
+    await _presets(client, auth_headers, "Swim", "Heavy")
+    assert (await _rules(client, auth_headers))["routines"] == {}
+    today = (await client.get("/api/v1/rotation", headers=auth_headers)).json()["today"]
+    assert (today["workouts"], today["routines"]) == (["Row"], [])
+    _add(0, "Lift")
+    with sync_session() as s:
+        activity = s.exec(select(StravaActivity)).one().id
+    page = (await client.get(f"/workouts/new?activity_id={activity}")).text
+    assert _Form(page).data["routine_id"] == [""]
+    other = (await _routine(client, auth_headers))["id"]
+    await _put(client, auth_headers, 422, days=days, routines={"Row": other})
+    # The page doesn't offer it one, and saving it (or clearing the rest) keeps the link.
+    form = _RotationForm((await client.get("/rotation")).text).data
+    assert "Routine for Row" not in (await client.get("/rotation")).text
+    assert (await client.post("/rotation", data=form)).status_code == 303
+    await _put(client, auth_headers, days=days, routines={})
+    await _presets(client, auth_headers, "Row", "Swim", "Lift")
+    assert (await _rules(client, auth_headers))["routines"] == links
+
+
+async def test_the_account_deleted_meanwhile(client, auth_headers):
+    """Whatever waits for the user's row finds them gone: they aren't logged in."""
+    made = (await _routine(client, auth_headers))["id"]
+    with sync_session() as deleting:
+        deleting.exec(delete(User))
+        sent = [
+            asyncio.create_task(client.put(RULES, headers=auth_headers, json={"days": DAYS})),
+            asyncio.create_task(client.delete(f"{ROUTINES}/{made}", headers=auth_headers)),
+        ]
+        while not await _lock_waits():
+            assert not any(task.done() for task in sent)
+            await asyncio.sleep(0.01)
+        deleting.commit()
+    for r in await asyncio.gather(*sent):
+        assert r.status_code == 401
 
 
 async def test_a_deleted_routine_is_gone_from_its_workouts(client, auth_headers):
@@ -226,8 +271,30 @@ async def test_the_rotation_page(client, auth_headers):
     for bad, said in (("nonsense", "from the list"), (str(uuid.uuid4()), "pick another")):
         r = await client.post("/rotation", data={**form, "routine": [bad] * count})
         assert r.status_code == 400 and said in r.text
+    # Without them, an error doesn't lose those there are, once it's put right.
+    old = {k: v for k, v in form.items() if k != "routine"}
+    r = await client.post("/rotation", data={**old, "day": ["7"] * count})
+    assert r.status_code == 400 and _RotationForm(r.text).data["routine"] == form["routine"]
+    # Nor are they matched up wrong when some are missing.
+    for field in ("routine", "day"):
+        r = await client.post("/rotation", data={**form, field: form[field][:1]})
+        assert r.status_code == 400 and "Part of the form was missing" in r.text
+        assert await _rules(client, auth_headers) == before
     await client.post("/rotation", data={**form, "routine": [""] * count})
     assert await _rules(client, auth_headers) == {**before, "routines": {}}
+
+
+async def test_the_page_says_what_it_saved(client, auth_headers):
+    await signup_session(client)
+    form = _RotationForm((await client.get("/rotation")).text).data
+    count = len(form["workout"])
+    assert set(form["day"]) == {""}  # no rotation yet
+    r = await client.post("/rotation", data={**form, "routine": [PUSH_ID] * count})
+    assert "routines_saved" in r.headers["location"]
+    assert len((await _rules(client, auth_headers))["routines"]) == count
+    await _put(client, auth_headers)
+    r = await client.post("/rotation", data=form)
+    assert "rotation_removed" in r.headers["location"]
 
 
 # --- Saving a workout as a routine --------------------------------------------------------
@@ -257,6 +324,31 @@ async def test_a_workout_as_a_routine(client, auth_headers):
     assert (r.status_code, r.json()) == (200, made)
     r = await client.post(ROUTINES, headers=auth_headers, json={**body, "client_id": "s"})
     assert r.status_code == 422 and "one of your workouts" in r.json()["detail"]
+
+
+async def test_each_time_a_deleted_exercise_keeps_its_name(client, auth_headers):
+    """Logged as Sled, then as Prowler: so in the routine, in what's logged from it, and in both
+    after a change that sends them back."""
+    mine = await _exercise(client, auth_headers)
+    first, second = ({"exercise_id": mine, "sets": [{"reps": n}]} for n in (5, 10))
+    logged = await _log(client, auth_headers, entries=[first])
+    await client.patch(f"{EXERCISES}/{mine}", headers=auth_headers, json={"name": "Prowler"})
+    body = {"entries": [first, second]}
+    await client.patch(f"{WORKOUTS}/{logged['id']}", headers=auth_headers, json=body)
+    await client.delete(f"{EXERCISES}/{mine}", headers=auth_headers)
+    body = {"name": "x", "workout_id": logged["id"]}
+    made = (await client.post(ROUTINES, headers=auth_headers, json=body)).json()
+    body = {"routine_id": made["id"]}
+    again = (await client.post(WORKOUTS, headers=auth_headers, json=body)).json()
+    for found in (made, again):
+        assert [e["name"] for e in found["entries"]] == ["Sled", "Prowler"]
+    url = f"{ROUTINES}/{made['id']}"
+    for entries, names in (
+        ([second, first], ["Prowler", "Sled"]),
+        ([second, first, first], ["Prowler", "Sled", "Sled"]),
+    ):
+        r = await client.patch(url, headers=auth_headers, json={"entries": entries})
+        assert [e["name"] for e in r.json()["entries"]] == names
 
 
 async def test_workouts_that_cant_be_one(client, app, auth_headers):

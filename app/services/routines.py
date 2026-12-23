@@ -161,26 +161,29 @@ async def _entries(
     """These entries, each with its id, as a row stores them. One whose exercise is deleted can
     stay if the routine had it (`before`). Raises RoutineError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for _, entry in given})
-    had = {entry["exercise_id"]: (entry["name"], entry["kind"]) for entry in before}
-    stored = []
-    for entry_id, entry in given:
-        exercise = str(entry.exercise_id)
-        if item := known.get(entry.exercise_id):
-            name, kind = item.name, item.kind.value
-        elif exercise in had:
-            name, kind = had[exercise]
+    stored: list[dict[str, Any]] = [
+        {
+            "id": str(entry_id),
+            "exercise_id": str(entry.exercise_id),
+            "sets": [s.model_dump(exclude_none=True) for s in entry.sets],
+            "note": names.tidy_text(entry.note or ""),
+        }
+        for entry_id, entry in given
+    ]
+
+    def plain(entries: list[dict[str, Any]]) -> list[exercises.Entry]:
+        return [(uuid.UUID(e["exercise_id"]), e["sets"], e["note"]) for e in entries]
+
+    was = exercises.same_entries(plain(stored), plain(before))
+    last = {entry["exercise_id"]: entry for entry in before}
+    for place, entry in enumerate(stored):
+        exercise = entry["exercise_id"]
+        if item := known.get(uuid.UUID(exercise)):
+            entry |= {"name": item.name, "kind": item.kind.value}
+        elif old := before[was[place]] if place in was else last.get(exercise):
+            entry |= {"name": old["name"], "kind": old["kind"]}
         else:
             raise RoutineError(f"There's no exercise with the id {exercise}.")
-        stored.append(
-            {
-                "id": str(entry_id),
-                "exercise_id": exercise,
-                "name": name,
-                "kind": kind,
-                "sets": [s.model_dump(exclude_none=True) for s in entry.sets],
-                "note": names.tidy_text(entry.note or ""),
-            }
-        )
     return stored
 
 
@@ -214,7 +217,13 @@ async def _from_workout(
         for entry in logged
     ]
     before = [
-        {"exercise_id": str(e.exercise_id), "name": e.exercise_name, "kind": e.exercise_kind}
+        {
+            "exercise_id": str(e.exercise_id),
+            "name": e.exercise_name,
+            "kind": e.exercise_kind,
+            "sets": e.sets,
+            "note": e.note,
+        }
         for e in logged
     ]
     return given, before

@@ -36,12 +36,14 @@
         </td>
         <td><input type="checkbox" name="paused" value="{{ name }}" aria-label="Pause {{ name }}" {% if name | preset_key in paused %}checked{% endif %}></td>
         <td>
+          {% if not sport %}<input type="hidden" name="routine" value="">{% else %}
           <select name="routine" aria-label="Routine for {{ name }}">
             <option value="">—</option>
             {% for label, those in (("Yours", routines.own), ("Built in", routines.library)) if those %}
             <optgroup label="{{ label }}">{% for id, title in those %}<option value="{{ id }}"{% if picked.get(name) == id | string %} selected{% endif %}>{{ title }}</option>{% endfor %}</optgroup>
             {% endfor %}
           </select>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

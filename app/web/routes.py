@@ -328,6 +328,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
+    "routines_saved": ("ok", "Saved."),
     "injury_added": ("ok", "Injury added. Check in on it below whenever you like."),
     "injury_saved": ("ok", "Injury saved."),
     "injury_over": ("ok", "Marked as over today. Hope it stays that way."),
@@ -1682,24 +1683,31 @@ async def save_rotation(
     """Replace the rotation: a `day` number and a `routine` ("" for none) for each `workout`, in
     the same order, and the workouts `paused` for now."""
     workouts, numbers = workout or [], day or []
-    picked = dict(zip(workouts, routine or [], strict=False))
+    had_days = bool(rotation.rules(user).days)
+    # None: not given, by a page from before it had them, which leaves them as they are.
+    picked = None
     try:
-        days = rotation.days_from_choices(workouts, numbers)
-        new = {"days": days, "show_on_home": show_on_home, "paused": paused or []}
-        if routine is not None:  # a page from before it had them leaves them as they are
-            new["routines"] = {name: link for name, link in picked.items() if link}
-        saved = await rotation.set_rules(
-            session,
-            user,
-            RotationRules.model_validate(new),
-        )
+        if len(numbers) != len(workouts) or (routine and len(routine) != len(workouts)):
+            raise rotation.RotationError("Part of the form was missing: try again.")
+        new: dict[str, Any] = {
+            "days": rotation.days_from_choices(workouts, numbers),
+            "show_on_home": show_on_home,
+            "paused": paused or [],
+        }
+        if routine is not None:
+            new["routines"] = {n: r for n, r in zip(workouts, routine, strict=True) if r}
+        saved = await rotation.set_rules(session, user, RotationRules.model_validate(new))
     except (ValidationError, rotation.RotationError) as error:
         wrong = "Pick each routine from the list." if isinstance(error, ValidationError) else error
         chosen = dict(zip(workouts, numbers, strict=False))
+        if routine is not None and len(routine) == len(workouts):
+            picked = dict(zip(workouts, routine, strict=True))
         return await _rotation_page(
             request, session, user, chosen, show_on_home, str(wrong), paused or [], picked
         )
-    return redirect("/rotation", "rotation_saved" if saved.days else "rotation_removed")
+    if saved.days:
+        return redirect("/rotation", "rotation_saved")
+    return redirect("/rotation", "rotation_removed" if had_days else "routines_saved")
 
 
 @router.post("/rotation/clear", dependencies=[CSRFChecked])

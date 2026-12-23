@@ -831,13 +831,15 @@ that applies. Much of it is from bugs that got past the tests and `make check` (
   not built by hand in the test), and check that nothing changed. After an error, what was typed
   is still there. A one-line field drops line breaks, so text that may have them gets a
   `textarea`. What a form's values depend on (the user's units) may change while it's open: send
-  it with the form.
+  it with the form. Fields matched up by place (a list each) are
+  refused unless the lists are as long as each other, and one that's missing altogether (a page
+  open since before an update) changes nothing, also after an error.
 - **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
 - **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
   part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
   requests at once, not only copies of one. Read the answer before the commit that lets the next
   one in. A delete can arrive between any two steps, the user's own account included (a row for
-  a user who's gone is a `401`, `app/api/errors.py`). Not everything waits for the user's row
+  a user who's gone is a `401`, `app/api/errors.py`, and so is `hold_user` finding them gone). Not everything waits for the user's row
   (Strava's deletions don't): read again after writing what those may have changed. A list and
   its count come from one statement.
 

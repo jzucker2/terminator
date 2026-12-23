@@ -54,6 +54,18 @@ def _owner_gone(error: BaseException | None) -> bool:
     )
 
 
+async def account_gone(request: Request, exc: Exception) -> Response:
+    """The user was deleted while the request ran: answered as their next request will be, as
+    not logged in (on a page of the web app's, when it's on)."""
+    gone = HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "This account was deleted.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    answer: Response = await request.app.exception_handlers[HTTPException](request, gone)
+    return answer
+
+
 async def refused_by_database(request: Request, exc: Exception) -> Response:
     """Text with a NUL in it is the sender's mistake, so it's answered as any invalid request
     is, wherever it was sent. A row for a user whose account was deleted while the request ran is
@@ -64,13 +76,7 @@ async def refused_by_database(request: Request, exc: Exception) -> Response:
     of control characters (services/names.py), and what's never stored doesn't matter."""
     assert isinstance(exc, DBAPIError)
     if _owner_gone(exc.orig):
-        gone = HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "This account was deleted.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-        refused: Response = await request.app.exception_handlers[HTTPException](request, gone)
-        return refused
+        return await account_gone(request, exc)
     if not _holds_nul(exc.orig):
         raise exc
     problem = {
