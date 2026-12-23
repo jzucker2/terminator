@@ -168,6 +168,14 @@ Loose ends of features that are done.
 - [ ] **Testing a real Redis restart**: the failure-mode tests use fakeredis; a test against
   a real Redis that restarts (with and without its persistence) would check what
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
+- [ ] **`missing` going stale in the phone app**: change name presets, default gear or the
+  post-run stretch and change it back, all while the app is pulling every activity again (after a
+  `reset` or `refetch_activities`), and some may keep the wrong `missing` until they next change:
+  the cursor's hash of those settings is what it was, so
+  [`GET /changes`](changes.md#activities-missing-refetch_activities) doesn't notice. It would
+  need a marker that never goes back (when those settings last changed, default gear changed by a
+  sync included) in the cursor instead. Sending everything once more, as for gear, injuries and
+  routines, would make each `reset` pull all activities twice.
 
 ## Done
 
