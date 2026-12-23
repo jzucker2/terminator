@@ -124,8 +124,16 @@ class WorkoutCreate(SQLModel):
     note: str | None = Field(default=None, max_length=NOTE_MAX)
     activity_id: uuid.UUID | None = None  # one of your activities, without a workout yet
     entries: list[WorkoutEntryIn] = Field(default_factory=list, max_length=ENTRIES_MAX)
+    # Instead of `entries`: a routine's (GET /routines), as they are, and its name without one.
+    routine_id: uuid.UUID | None = None
     # Your own id for it, so it's safe to send again: a second send with it gets the first back.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
+
+    @model_validator(mode="after")
+    def _one_of_them(self) -> "WorkoutCreate":
+        if self.routine_id is not None and "entries" in self.model_fields_set:
+            raise ValueError("Give entries (even none) or a routine_id, not both.")
+        return self
 
 
 class WorkoutEntryPublic(SQLModel):

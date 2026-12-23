@@ -141,7 +141,7 @@ login left open somewhere isn't enough to do it (wrong ones count against the
    up for them, and your gear, including what was ours alone (local names, presets an activity
    was renamed with, gear marked retired or running, local defaults).
 3. Your account goes, and with it your phone app devices (logged out, no more notifications),
-   outbound webhooks, API keys, injuries and their check-ins, body measurements, exercises and yoga poses, logged workouts, name presets,
+   outbound webhooks, API keys, injuries and their check-ins, body measurements, exercises and yoga poses, logged workouts, routines, name presets,
    workout rotation
    and preferences. Every login
    ends: the GUI sends you to the login page saying it's done, and the API answers `204`.

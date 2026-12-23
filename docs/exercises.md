@@ -3,7 +3,7 @@
 A library to pick from: 897 exercises and 290 yoga poses, built in, which you can search, change
 to suit you and add to. The **Exercises** page (in the menu behind your initials) lists them;
 the API is under `/exercises`. [Workouts](workouts.md) log what you
-did with them; routines made of them are [planned](roadmap.md#activities-and-workouts).
+did with them, and [routines](routines.md) put them in order to do again.
 
 ## The library
 

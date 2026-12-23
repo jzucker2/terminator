@@ -14,13 +14,14 @@ works either way). Who can sign up is up to superusers, on Admin › Sign-ups (s
 | Exercises | A library of exercises and yoga poses to search and filter by muscle, equipment, category and level; change any to suit you (and undo it), or add your own ([Exercises and yoga poses](exercises.md)) |
 | Workouts | What you did, exercise by exercise, latest first: log one here or from an activity's page, pick exercises and poses from the library, and give each its sets (reps, weight in your units, seconds) and a note ([Workouts](workouts.md)) |
 | Workout totals | From the Workouts page: volume, sets, reps, time or workouts per week, month or year, for everything, a muscle or an exercise ([Totals and progress](workouts.md#totals-and-progress)). An exercise's own page has its best sets and a chart |
+| Routines | Exercises and poses in order with the sets to aim for: start a workout from one, copy a built-in one, or make your own ([Routines](routines.md)) |
 | Injuries | Your injuries, current ones first; each one's page has check-ins (pain, how it feels, a note), its course beside that day's activities, and its details. Current ones are listed on Home too ([Injuries](injuries.md)) |
 | Integrations | Where your data comes from, a section each: Strava and Apple Health. Link Strava (Strava's own Connect button) or unlink it (which deletes everything synced from it), start a sync (incremental, or full for superusers) and watch it run, refresh your gear; make keys for Apple Health and choose whether Home shows your steps; recent jobs ([Integrations](#integrations)) |
 | Admin | Superusers only: every account with its Strava link and activity count (deactivate, activate, log out everywhere), invite codes, the weather, air quality, webhooks and push notifications switches (turning push off asks first), test or sample notifications (a run's, workout's or yoga session's) to one device or all with each phone's last answer, a check that Apple takes the key, the phone app's features (Apple Health sync, background refresh, notification actions, verbose logging), full details overnight, and bug reports sent from the phone app, to read and delete ([Bug reports](bug-reports.md)) |
 | Settings | Name, password, log out everywhere, phone app devices and a [QR code to log the phone app in](accounts.md#logging-in-with-a-qr-code), [push notifications](push-notifications.md) to the phone app (always or only when something is missing), the [post-run stretch](post-run-stretch.md) (on or off, and its window), week start, units (metric or imperial) and clock (24-hour or 12-hour), measurement goals (lose, gain or keep, per kind; [Goals](apple-health.md#goals)), both display only, whether edits may remove gear, full details for your last 10, 50 or 100 activities without them, name presets, server settings, build info, and a "Report a bug" link that opens a GitHub issue with the version and commit filled in. Superusers also manage API keys here. And Delete account, which deletes yours and everything of it ([Deleting an account](accounts.md#deleting-an-account)) |
 | Privacy | Public: what this server keeps, who sees it, what it sends elsewhere, and how to have it deleted ([Privacy](privacy.md)) |
 
-Integrations, Rotation, Records, Gear, Workouts, Exercises, Injuries, Settings and Admin aren't in the bar along the top: they're in the menu behind
+Integrations, Rotation, Records, Gear, Workouts, Routines, Exercises, Injuries, Settings and Admin aren't in the bar along the top: they're in the menu behind
 your initials at its right ([The top bar](#the-top-bar)).
 
 Pages with a section in these docs link to it with a small **Docs** button beside their title
@@ -97,7 +98,7 @@ The bar along the top of every page has the everyday pages: Home, Activities, To
 Measurements (on phones, in a row under the logo that scrolls sideways if it must). At its
 right, a round avatar with your initials (from your name in Settings, or your email's first
 letter without one) opens a menu with your name and email, then **Integrations**,
-**Rotation**, **Records**, **Gear**, **Workouts**, **Exercises**, **Injuries**, **Settings**, **Admin** (superusers only, in amber) and
+**Rotation**, **Records**, **Gear**, **Workouts**, **Routines**, **Exercises**, **Injuries**, **Settings**, **Admin** (superusers only, in amber) and
 **Log out**. The avatar has a ring while you're on one of
 those pages. The menu works without JavaScript; with it, a click outside or Esc closes it.
 

@@ -106,6 +106,9 @@ app/
                         not (backs /workouts)
   services/workout_progress.py  What logged workouts add up to: totals by period, muscle and
                         exercise, and an exercise's bests and days (worked out, never stored)
+  services/routines.py  Routines: exercises in order with the sets to aim for, built in and users'
+                        own (backs /routines); workouts.create logs from one
+  data/routines.json    The built-in routines (ours), by the library's slugs
   services/periods.py   Weeks, months and years in SQL, for activity and workout totals
   services/exercise_library.py  The library, read from data/exercises/ into memory; item ids
   data/exercises/       The library's JSON, its licence and README (scripts/exercises/build.py)
@@ -351,7 +354,7 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   something must not add it twice. Uploads with their own natural key use it (Apple Health
   samples by `sample_id`); any other `POST` that adds a row and that the app sends (or will)
   takes an optional `client_id`, as `POST /apple-health/measurements`, `POST /injuries`,
-  `POST /injuries/{id}/check-ins`, `POST /exercises`, `POST /workouts` and the device at `POST /auth/device-login` do (sign-up,
+  `POST /injuries/{id}/check-ins`, `POST /exercises`, `POST /workouts`, `POST /routines` and the device at `POST /auth/device-login` do (sign-up,
   `POST /auth/register`, is keyed by its email instead: a retry gets `409`, and the app logs in
   with the same email and password, docs/accounts.md "Signing up in the app"):
   - optional (left out, each request adds one, as before), 1 to 100 characters, on the same
@@ -682,6 +685,11 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   Entries refer to exercises by public id with the name and kind kept beside it. Every change
   holds the user's row. Weights are kg (`weight_kg`); pages show and take the user's unit
   (`charts.load`, `stored_load`), and a weight sent back as it was shown keeps its exact value.
+- **Routines** (`services/routines.py`, docs/routines.md): entries have a workout's shape
+  (`WorkoutEntryIn`, `WorkoutEntryPublic`): keep it so, since one is copied into the other and
+  the pages share their templates (`_entries.html`, `_workout_pick.html`). A workout logged from
+  one is a copy and keeps no link to it. Built-in ones are never stored or changed; never change
+  a released one's slug or `NAMESPACE`, which make its id.
 - **Released exercise ids** (`tests/released_exercise_ids.txt`): workouts refer to them, so one
   in it must never go or change. A new library item adds its line.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and

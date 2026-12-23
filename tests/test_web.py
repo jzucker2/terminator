@@ -1130,3 +1130,14 @@ async def test_clear_filters_follows_in_place_updates(client, path, filtered, la
     part = (await client.get(path, headers=headers)).text
     assert f"{DISABLED_CLEAR}{label}</span>" in part
     assert "<html" not in part  # still a fragment
+
+
+async def test_every_page_in_the_menu_marks_it(client):
+    """The initials are ringed on each page behind them, so a new one isn't forgotten."""
+    await signup(client)
+    menu = (await client.get("/")).text.split('class="profile-head"', 1)[1].split("</details>")[0]
+    links = re.findall(r'<a href="(/[a-z]+)"', menu)
+    assert len(links) >= 9
+    for link in links:
+        page = (await client.get(link)).text
+        assert 'class="avatar current"' in page, link

@@ -1,0 +1,72 @@
+[
+  {
+    "slug": "push-day",
+    "name": "Push day",
+    "note": "Chest, shoulders and triceps.",
+    "entries": [
+      {"kind": "exercise", "exercise": "Barbell_Bench_Press_-_Medium_Grip", "sets": [{"reps": 6}, {"reps": 6}, {"reps": 6}, {"reps": 6}]},
+      {"kind": "exercise", "exercise": "Standing_Military_Press", "sets": [{"reps": 8}, {"reps": 8}, {"reps": 8}]},
+      {"kind": "exercise", "exercise": "Incline_Dumbbell_Press", "sets": [{"reps": 10}, {"reps": 10}, {"reps": 10}]},
+      {"kind": "exercise", "exercise": "Side_Lateral_Raise", "sets": [{"reps": 12}, {"reps": 12}, {"reps": 12}]},
+      {"kind": "exercise", "exercise": "Triceps_Pushdown", "sets": [{"reps": 12}, {"reps": 12}, {"reps": 12}]}
+    ]
+  },
+  {
+    "slug": "pull-day",
+    "name": "Pull day",
+    "note": "Back and biceps.",
+    "entries": [
+      {"kind": "exercise", "exercise": "Pullups", "sets": [{"reps": 6}, {"reps": 6}, {"reps": 6}]},
+      {"kind": "exercise", "exercise": "Bent_Over_Barbell_Row", "sets": [{"reps": 8}, {"reps": 8}, {"reps": 8}, {"reps": 8}]},
+      {"kind": "exercise", "exercise": "Seated_Cable_Rows", "sets": [{"reps": 10}, {"reps": 10}, {"reps": 10}]},
+      {"kind": "exercise", "exercise": "Face_Pull", "sets": [{"reps": 15}, {"reps": 15}, {"reps": 15}]},
+      {"kind": "exercise", "exercise": "Barbell_Curl", "sets": [{"reps": 10}, {"reps": 10}, {"reps": 10}]}
+    ]
+  },
+  {
+    "slug": "leg-day",
+    "name": "Leg day",
+    "note": "Quads, hamstrings, glutes and calves.",
+    "entries": [
+      {"kind": "exercise", "exercise": "Barbell_Squat", "sets": [{"reps": 6}, {"reps": 6}, {"reps": 6}, {"reps": 6}]},
+      {"kind": "exercise", "exercise": "Romanian_Deadlift", "sets": [{"reps": 8}, {"reps": 8}, {"reps": 8}]},
+      {"kind": "exercise", "exercise": "Leg_Press", "sets": [{"reps": 10}, {"reps": 10}, {"reps": 10}]},
+      {"kind": "exercise", "exercise": "Lying_Leg_Curls", "sets": [{"reps": 12}, {"reps": 12}, {"reps": 12}]},
+      {"kind": "exercise", "exercise": "Standing_Calf_Raises", "sets": [{"reps": 12}, {"reps": 12}, {"reps": 12}, {"reps": 12}]}
+    ]
+  },
+  {
+    "slug": "sun-salutation-a",
+    "name": "Sun Salutation A",
+    "note": "One round. Move with your breath, and stay in downward dog for about five.",
+    "entries": [
+      {"kind": "pose", "exercise": "mountain", "sets": [{"duration_s": 10}]},
+      {"kind": "pose", "exercise": "upward-salute", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "standing-forward-bend", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "half-standing-forward-bend", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "plank", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "four-limbed-staff", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "upward-facing-dog", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "downward-facing-dog", "sets": [{"duration_s": 30}]},
+      {"kind": "pose", "exercise": "half-standing-forward-bend", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "standing-forward-bend", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "upward-salute", "sets": [{"duration_s": 5}]},
+      {"kind": "pose", "exercise": "mountain", "sets": [{"duration_s": 10}]}
+    ]
+  },
+  {
+    "slug": "evening-wind-down",
+    "name": "Evening wind-down",
+    "note": "Slow and easy, about twelve minutes.",
+    "entries": [
+      {"kind": "pose", "exercise": "childs", "sets": [{"duration_s": 60}]},
+      {"kind": "pose", "exercise": "cat", "sets": [{"duration_s": 30}]},
+      {"kind": "pose", "exercise": "cow", "sets": [{"duration_s": 30}]},
+      {"kind": "pose", "exercise": "seated-forward-bend-i", "sets": [{"duration_s": 60}]},
+      {"kind": "pose", "exercise": "supine-spinal-twist", "sets": [{"duration_s": 60}, {"duration_s": 60}], "note": "A set each side."},
+      {"kind": "pose", "exercise": "reclining-butterfly", "sets": [{"duration_s": 90}]},
+      {"kind": "pose", "exercise": "legs-up-wall", "sets": [{"duration_s": 180}]},
+      {"kind": "pose", "exercise": "corpse", "sets": [{"duration_s": 180}]}
+    ]
+  }
+]

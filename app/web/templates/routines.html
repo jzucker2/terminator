@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Routines{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1>Routines <a class="docs-link" href="{{ docs_url('routines') }}" target="_blank" rel="noopener" title="More about Routines in the docs (opens in a new tab)">Docs</a></h1>
+  <a class="button small secondary" href="/routines/new">Add a routine</a>
+</div>
+<p class="muted">Exercises and poses in order, with the sets to aim for. Start a workout from one and it's all filled in, for you to change what went differently.</p>
+{% macro listed(those) %}
+<section class="card">
+  <div class="scroll">
+  <table class="workouts-table">
+    <thead><tr><th>Routine</th><th>What's in it</th><th></th></tr></thead>
+    <tbody>
+    {% for r in those %}
+    <tr>
+      <td><a href="/routines/{{ r.id }}">{{ r.name }}</a></td>
+      <td>{% for e in r.entries %}{{ e.name }}{% if e.sets | length > 1 %} <span class="muted">({{ e.sets | length }} sets)</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">nothing yet</span>{% endfor %}</td>
+      <td><a class="button small secondary" href="/workouts/new?routine_id={{ r.id }}" aria-label="Start {{ r.name }}">Start</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endmacro %}
+<h2>Yours</h2>
+{% if own %}{{ listed(own) }}{% else %}
+<p class="card">None yet. <a href="/routines/new">Add one</a>, or open a built-in one and make your own copy of it.</p>
+{% endif %}
+<h2>Built in</h2>
+{{ listed(library) }}
+{% if (own + library) | map(attribute="entries") | sum(start=[]) | selectattr("attribution") | list %}{% include "_pose_credit.html" %}{% endif %}
+{% endblock %}

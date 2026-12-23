@@ -47,6 +47,7 @@ follow-ups
 full-details
 exercises
 workouts
+routines
 injuries
 apple-health
 weather-and-air-quality

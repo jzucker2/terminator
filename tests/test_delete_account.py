@@ -21,6 +21,7 @@ from app.models import (
     Exercise,
     Injury,
     InjuryCheckIn,
+    Routine,
     StravaAccount,
     StravaActivity,
     StravaBestEffort,
@@ -61,6 +62,7 @@ def _counts() -> dict[str, int]:
         "webhooks": Webhook,
         "api_keys": ApiKey,
         "exercises": Exercise,
+        "routines": Routine,
         "workouts": Workout,
         "workout_entries": WorkoutEntry,
         "injuries": Injury,
@@ -85,6 +87,7 @@ EMPTY = dict.fromkeys(
         "webhooks",
         "api_keys",
         "exercises",
+        "routines",
         "workouts",
         "workout_entries",
         "injuries",
@@ -119,6 +122,7 @@ async def _user_with_everything(client) -> None:
         key, _ = new_api_key(user, "prometheus", [ApiKeyScope.metrics])
         s.add(key)
         s.add(Exercise(user_id=user.id, kind="exercise", name="Sled push"))
+        s.add(Routine(user_id=user.id, name="Push day"))
         injury = Injury(user_id=user.id, name="Sprained ankle", started_on=date(2026, 12, 1))
         s.add(injury)
         s.flush()
@@ -165,6 +169,7 @@ async def _user_with_everything(client) -> None:
         "webhooks": 1,
         "api_keys": 1,
         "exercises": 1,
+        "routines": 1,
         "workouts": 1,
         "workout_entries": 1,
         "injuries": 1,

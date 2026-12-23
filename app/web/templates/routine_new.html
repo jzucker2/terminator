@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Add a routine{% endblock %}
+{% block content %}
+<p><a href="/routines">← Routines</a></p>
+<h1>Add a routine</h1>
+<section class="card">
+  {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
+  <p class="muted">Then add its exercises and poses, each with the sets to aim for.</p>
+  {% include "_routine_fields.html" %}
+</section>
+{% endblock %}

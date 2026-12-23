@@ -33,7 +33,7 @@
     </nav>
     {#- The profile menu: a <details>, so it opens without JavaScript; app.js closes it on a
         click outside or Esc. #}
-    {% set in_menu = here.startswith(('/integrations', '/rotation', '/records', '/gear', '/exercises', '/workouts', '/injuries', '/settings', '/admin')) %}
+    {% set in_menu = here.startswith(('/integrations', '/rotation', '/records', '/gear', '/exercises', '/workouts', '/routines', '/injuries', '/settings', '/admin')) %}
     <details class="profile">
       <summary class="avatar{% if in_menu %} current{% endif %}" title="{{ user.full_name or user.email }}"><span aria-hidden="true">{{ initials(user) }}</span><span class="visually-hidden">Account menu</span></summary>
       <div class="profile-menu">
@@ -47,6 +47,7 @@
         <a href="/records" {% if here.startswith('/records') %}aria-current="page"{% endif %}>Records</a>
         <a href="/gear" {% if here.startswith('/gear') %}aria-current="page"{% endif %}>Gear</a>
         <a href="/workouts" {% if here.startswith('/workouts') %}aria-current="page"{% endif %}>Workouts</a>
+        <a href="/routines" {% if here.startswith('/routines') %}aria-current="page"{% endif %}>Routines</a>
         <a href="/exercises" {% if here.startswith('/exercises') %}aria-current="page"{% endif %}>Exercises</a>
         <a href="/injuries" {% if here.startswith('/injuries') %}aria-current="page"{% endif %}>Injuries</a>
         <a href="/settings" {% if here.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
