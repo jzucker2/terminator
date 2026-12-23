@@ -220,30 +220,6 @@ async def _attach(
     return activity
 
 
-def _logged_as(given: list[WorkoutEntry], before: list[WorkoutEntry]) -> dict[int, WorkoutEntry]:
-    """Which entry the workout had (`before`) each of these is, by place, for the names they were
-    logged with: two of one exercise may have different ones. They come without ids, so first
-    those unchanged where they were, then those unchanged but moved, then the rest in order.
-    More of an exercise than it had are new: they aren't here."""
-
-    def same(old: WorkoutEntry, new: WorkoutEntry) -> bool:
-        return (old.exercise_id, old.sets, old.note) == (new.exercise_id, new.sets, new.note)
-
-    found = {
-        place: old
-        for place, (old, new) in enumerate(zip(before, given, strict=False))
-        if same(old, new)
-    }
-    left = [old for place, old in enumerate(before) if place not in found]
-    for alike in (same, lambda old, new: old.exercise_id == new.exercise_id):
-        for place, new in enumerate(given):
-            if place not in found:
-                i = next((i for i, old in enumerate(left) if alike(old, new)), None)
-                if i is not None:
-                    found[place] = left.pop(i)
-    return found
-
-
 async def _entries(
     session: AsyncSession,
     user_id: uuid.UUID,
@@ -253,7 +229,7 @@ async def _entries(
     planned: RoutinePublic | None = None,
 ) -> list[WorkoutEntry]:
     """The rows for these entries. One whose exercise is deleted can stay if the workout had it
-    (`before`), or if it's from a routine (`planned`). Raises WorkoutError."""
+    (`before`), or if they're all a routine's (`planned`). Raises WorkoutError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for entry in given})
     rows = [
         WorkoutEntry(
@@ -268,17 +244,21 @@ async def _entries(
         for position, entry in enumerate(given)
     ]
     before = before or []
-    logged_as = _logged_as(rows, before)
+    was = exercises.same_entries(
+        [(row.exercise_id, row.sets, row.note) for row in rows],
+        [(old.exercise_id, old.sets, old.note) for old in before],
+    )
     last = {old.exercise_id: old for old in before}
-    in_plan = {entry.exercise_id: entry for entry in planned.entries} if planned else {}
     for place, row in enumerate(rows):
-        if old := logged_as.get(place):  # its name then, also if it's been renamed since
+        old = before[was[place]] if place in was else None
+        if old:  # its name then, also if it's been renamed since
             row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
         elif item := known.get(row.exercise_id):
             row.exercise_name, row.exercise_kind = item.name, item.kind.value
         elif old := last.get(row.exercise_id):  # one more of a deleted one
             row.exercise_name, row.exercise_kind = old.exercise_name, old.exercise_kind
-        elif plan := in_plan.get(row.exercise_id):
+        elif planned:  # the entries given are its own, in order
+            plan = planned.entries[place]
             row.exercise_name, row.exercise_kind = plan.name, plan.kind.value
         else:
             raise WorkoutError(f"There's no exercise with the id {row.exercise_id}.")

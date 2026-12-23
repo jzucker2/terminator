@@ -18,6 +18,17 @@ class RotationRules(SQLModel):
     # their days, but aren't planned, and a day whose workouts are all paused is skipped. Only
     # workouts in `days` can be paused; others are dropped. Their totals don't change.
     paused: list[str] = Field(default_factory=list)
+    # The routine (its id) for each workout that has one, for any of your name presets, in the
+    # rotation or not. Left out (or null) when saving: they stay as they are.
+    routines: dict[str, uuid.UUID] | None = None
+
+
+class RotationRoutine(SQLModel):
+    """A workout's routine, to log a workout from (`routine_id` of POST /workouts)."""
+
+    workout: str
+    routine_id: uuid.UUID
+    name: str  # the routine's
 
 
 class RotationActivity(SQLModel):
@@ -44,6 +55,7 @@ class RotationDay(SQLModel):
     done: list[str]  # those of them done on this date
     remaining: list[str]  # those not done (yet)
     activities: list[RotationActivity]  # everything done on this date, oldest first
+    routines: list[RotationRoutine] = Field(default_factory=list)  # of `workouts`, if any
 
     @computed_field  # type: ignore[prop-decorator]
     @property

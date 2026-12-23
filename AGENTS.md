@@ -97,7 +97,7 @@ app/
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/names.py     tidy(): how typed names (renames, presets) are cleaned up
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow;
-                        paused workouts
+                        paused workouts; each name preset's routine (users.preset_routines)
   services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
                         on), each one's course beside the activities
   services/exercises.py  Exercises and yoga poses: the built-in library with each user's own, and
@@ -689,7 +689,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   (`WorkoutEntryIn`, `WorkoutEntryPublic`): keep it so, since one is copied into the other and
   the pages share their templates (`_entries.html`, `_workout_pick.html`). A workout logged from
   one is a copy and keeps no link to it. Built-in ones are never stored or changed; never change
-  a released one's slug or `NAMESPACE`, which make its id.
+  a released one's slug or `NAMESPACE`, which make its id. A name preset's routine
+  (`users.preset_routines`, by `presets.key`) goes only through `services/rotation.py`, which
+  leaves out links whose preset or routine is gone; `PUT /rotation/rules` without `routines`
+  keeps them, since the app sends the rules whole.
 - **Released exercise ids** (`tests/released_exercise_ids.txt`): workouts refer to them, so one
   in it must never go or change. A new library item adds its line.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and
@@ -828,13 +831,17 @@ that applies. Much of it is from bugs that got past the tests and `make check` (
   not built by hand in the test), and check that nothing changed. After an error, what was typed
   is still there. A one-line field drops line breaks, so text that may have them gets a
   `textarea`. What a form's values depend on (the user's units) may change while it's open: send
-  it with the form.
+  it with the form. Fields matched up by place (a list each) are
+  refused unless the lists are as long as each other, and one that's missing altogether (a page
+  open since before an update) changes nothing, also after an error. What the page didn't have
+  or couldn't change (something added since it was opened) stays as it is: the form says what it
+  offered, and the service keeps the rest, read under the lock, never from before it.
 - **Not there, or not theirs**: an id that never existed, one already deleted, another user's.
 - **Two at once**: whatever reads and then writes (a limit, "is there one already?", an edit of
   part of a row) needs a lock (`locks.hold_user`) or a constraint, and a test with different
   requests at once, not only copies of one. Read the answer before the commit that lets the next
   one in. A delete can arrive between any two steps, the user's own account included (a row for
-  a user who's gone is a `401`, `app/api/errors.py`). Not everything waits for the user's row
+  a user who's gone is a `401`, `app/api/errors.py`, and so is `hold_user` finding them gone). Not everything waits for the user's row
   (Strava's deletions don't): read again after writing what those may have changed. A list and
   its count come from one statement.
 

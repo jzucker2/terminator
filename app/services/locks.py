@@ -14,6 +14,10 @@ def user_row(user_id: uuid.UUID) -> SelectOfScalar[uuid.UUID]:
     return select(User.id).where(col(User.id) == user_id).with_for_update(key_share=True)
 
 
+class AccountGoneError(Exception):
+    """The user was deleted while the request ran: answered with a 401 (app/api/errors.py)."""
+
+
 async def hold_user(session: AsyncSession, user_id: uuid.UUID) -> None:
     """Hold the user's row until the transaction ends, so changes to their logins (a password
     change, removing a device, logging out everywhere) go one at a time.
@@ -26,5 +30,8 @@ async def hold_user(session: AsyncSession, user_id: uuid.UUID) -> None:
 
     Take it before locking anything of the user's that another change also locks (their
     activities, their workouts), as unlinking Strava does too: in the other order, two of them
-    at once each wait for the other."""
-    await session.exec(user_row(user_id))
+    at once each wait for the other.
+
+    Raises AccountGoneError when there's no such user any more: nothing can be held, or changed."""
+    if (await session.exec(user_row(user_id))).first() is None:
+        raise AccountGoneError

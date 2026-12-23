@@ -1849,10 +1849,9 @@ async def test_home_the_rotation_and_name_presets(client, account):
     }
     for _ in range(2):
         r = await client.put(f"{API}/rotation/rules", json=rules, headers=headers)
-        assert _decoded(r, ROTATION_RULES) == rules
-    assert _decoded(await client.get(f"{API}/rotation/rules", headers=headers), ROTATION_RULES) == (
-        rules
-    )
+        assert _decoded(r, ROTATION_RULES) == {**rules, "routines": {}}
+    r = await client.get(f"{API}/rotation/rules", headers=headers)
+    assert _decoded(r, ROTATION_RULES) == {**rules, "routines": {}}
 
     # Home shows it: its first day's only workout is paused, so every day is the second.
     rotation = _decoded(await client.get(f"{API}/home?{tz}", headers=headers), HOME)["rotation"]

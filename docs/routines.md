@@ -9,7 +9,12 @@ built-in ones; the API is under `/routines`.
 
 - **Start a workout** on a routine's page, or pick the routine under **Start from a routine**
   when [logging a workout](workouts.md#logging-one), also one for an activity. The workout gets
-  its exercises, sets and notes, and its name unless you give another.
+  its exercises with their sets and notes, and its name unless you give another. The note on the
+  routine itself stays there.
+- **Tie one to a workout in your rotation**: on the Rotation page, pick a routine for a name
+  preset. That page and Home then offer to start today's, and it's picked already when you log
+  exercises for an activity renamed with that preset ([Workout
+  rotation](api.md#workout-rotation)).
 - The workout is a **copy**: change it as you like, and change or delete the routine later,
   without either touching the other.
 
@@ -24,6 +29,10 @@ advice.
 
 **Add a routine**, name it, then add exercises and poses from the [library](exercises.md), your
 own included, and give each its sets: reps, seconds or both, and the weight if you want one.
+
+Or start from what you did: **Save as a routine**, on a workout's page, makes one with its
+exercises and the sets and notes you logged. A workout with more than a routine can hold is
+refused, saying what's too many.
 
 A routine shows an exercise's name as it is now. Delete one of your exercises and it stays in the
 routine, marked as deleted, with the name it had when the routine was last changed; workouts
@@ -46,7 +55,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 | Endpoint | What it does |
 | --- | --- |
 | `GET /routines` | All of them with their entries: yours by name, then the built-in ones; `source` (`own` or `library`) for one of the two |
-| `POST /routines` | Add one: `name`, and optionally `note`, `entries` and `client_id` ([below](#sending-one-again-safely)) |
+| `POST /routines` | Add one: `name`, and optionally `note`, `entries` (or a `workout_id`, to copy one of your workouts') and `client_id` ([below](#sending-one-again-safely)) |
 | `GET /routines/{id}` | One, yours or built in |
 | `PATCH /routines/{id}` | Change the fields given. `entries` replaces all of them, so send the whole list |
 | `DELETE /routines/{id}` | Delete one; workouts logged from it stay |

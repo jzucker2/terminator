@@ -23,6 +23,7 @@ from app.models.base import utcnow
 from app.models.exercise import ExerciseKind
 from app.models.routine import (
     ENTRIES_MAX,
+    SETS_MAX,
     Routine,
     RoutineCreate,
     RoutineEntryIn,
@@ -30,7 +31,7 @@ from app.models.routine import (
     RoutineSource,
     RoutineUpdate,
 )
-from app.models.workout import WorkoutEntryPublic, WorkoutSet
+from app.models.workout import Workout, WorkoutEntry, WorkoutEntryPublic, WorkoutSet
 from app.services import exercises, locks, names
 from app.services.exercise_library import item_id
 
@@ -160,27 +161,72 @@ async def _entries(
     """These entries, each with its id, as a row stores them. One whose exercise is deleted can
     stay if the routine had it (`before`). Raises RoutineError."""
     known = await exercises.by_ids(session, user_id, {entry.exercise_id for _, entry in given})
-    had = {entry["exercise_id"]: (entry["name"], entry["kind"]) for entry in before}
-    stored = []
-    for entry_id, entry in given:
-        exercise = str(entry.exercise_id)
-        if item := known.get(entry.exercise_id):
-            name, kind = item.name, item.kind.value
-        elif exercise in had:
-            name, kind = had[exercise]
+    stored: list[dict[str, Any]] = [
+        {
+            "id": str(entry_id),
+            "exercise_id": str(entry.exercise_id),
+            "sets": [s.model_dump(exclude_none=True) for s in entry.sets],
+            "note": names.tidy_text(entry.note or ""),
+        }
+        for entry_id, entry in given
+    ]
+
+    def plain(entries: list[dict[str, Any]]) -> list[exercises.Entry]:
+        return [(uuid.UUID(e["exercise_id"]), e["sets"], e["note"]) for e in entries]
+
+    was = exercises.same_entries(plain(stored), plain(before))
+    last = {entry["exercise_id"]: entry for entry in before}
+    for place, entry in enumerate(stored):
+        exercise = entry["exercise_id"]
+        if item := known.get(uuid.UUID(exercise)):
+            entry |= {"name": item.name, "kind": item.kind.value}
+        elif old := before[was[place]] if place in was else last.get(exercise):
+            entry |= {"name": old["name"], "kind": old["kind"]}
         else:
             raise RoutineError(f"There's no exercise with the id {exercise}.")
-        stored.append(
-            {
-                "id": str(entry_id),
-                "exercise_id": exercise,
-                "name": name,
-                "kind": kind,
-                "sets": [s.model_dump(exclude_none=True) for s in entry.sets],
-                "note": names.tidy_text(entry.note or ""),
-            }
-        )
     return stored
+
+
+async def _from_workout(
+    session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID
+) -> tuple[list[RoutineEntryIn], list[dict[str, Any]]]:
+    """A workout's entries as a routine's, and as `_entries` takes what was there before (for
+    exercises deleted since). Raises RoutineError."""
+    query = (
+        select(Workout.id, WorkoutEntry)
+        .outerjoin(WorkoutEntry, col(WorkoutEntry.workout_id) == col(Workout.id))
+        .where(col(Workout.user_id) == user_id, col(Workout.id) == workout_id)
+        .order_by(col(WorkoutEntry.position))
+    )
+    rows = (await session.exec(query)).all()
+    if not rows:
+        raise RoutineError("That isn't one of your workouts.")
+    logged = [entry for _, entry in rows if entry is not None]
+    if len(logged) > ENTRIES_MAX:
+        raise RoutineError(
+            f"It has {len(logged)} exercises: a routine can have at most {ENTRIES_MAX}."
+        )
+    for entry in logged:
+        if len(entry.sets) > SETS_MAX:
+            raise RoutineError(
+                f"{entry.exercise_name} has {len(entry.sets)} sets: a routine can have at most "
+                f"{SETS_MAX} of each exercise."
+            )
+    given = [
+        RoutineEntryIn.model_validate(entry.model_dump(include={"exercise_id", "sets", "note"}))
+        for entry in logged
+    ]
+    before = [
+        {
+            "exercise_id": str(e.exercise_id),
+            "name": e.exercise_name,
+            "kind": e.exercise_kind,
+            "sets": e.sets,
+            "note": e.note,
+        }
+        for e in logged
+    ]
+    return given, before
 
 
 def _name(given: str) -> str:
@@ -226,11 +272,15 @@ async def create(
     count = select(func.count()).where(col(Routine.user_id) == user_id)
     if (await session.exec(count)).one() >= MAX_PER_USER:
         raise RoutineError(f"You already have {MAX_PER_USER} routines: delete one first.")
+    given = new.entries
+    before: list[dict[str, Any]] = []
+    if new.workout_id is not None:
+        given, before = await _from_workout(session, user_id, new.workout_id)
     row = Routine(
         user_id=user_id,
         name=_name(new.name),
         note=names.tidy_text(new.note or ""),
-        entries=await _entries(session, user_id, [(uuid.uuid4(), e) for e in new.entries], []),
+        entries=await _entries(session, user_id, [(uuid.uuid4(), e) for e in given], before),
         client_id=new.client_id,
     )
     return await _save(session, user_id, row), True

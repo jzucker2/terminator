@@ -26,9 +26,10 @@ async def read_status(session: SessionDep, user: CurrentUser, tz: TimeZoneDep) -
 
 
 @router.get("/rules")
-async def read_rules(user: CurrentUser) -> RotationRules:
-    """Your rotation: its days in order, each with its workouts."""
-    return rotation.rules(user)
+async def read_rules(session: SessionDep, user: CurrentUser) -> RotationRules:
+    """Your rotation: its days in order, each with its workouts, and `routines`: the routine
+    (`GET /routines`) for each of your name presets that has one."""
+    return await rotation.rules_with_routines(session, user)
 
 
 @router.put("/rules")
@@ -38,7 +39,10 @@ async def set_rules(body: RotationRules, session: SessionDep, user: CurrentUser)
     count as workouts by name. Two to 7 days, at most 10 workouts a day, each workout in only
     one day. 422 otherwise. `paused` workouts stay in their days but aren't planned, and a day
     whose workouts are all paused is skipped (for an injury, or a break from one kind of
-    workout); names not in `days` are dropped from it."""
+    workout); names not in `days` are dropped from it.
+
+    `routines` gives workouts a routine to do them by, `{"Leg Day": "<routine id>"}`, for any of
+    your name presets, in `days` or not. It replaces them all; left out, they stay as they are."""
     try:
         return await rotation.set_rules(session, user, body)
     except rotation.RotationError as error:
@@ -47,5 +51,6 @@ async def set_rules(body: RotationRules, session: SessionDep, user: CurrentUser)
 
 @router.delete("/rules", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_rules(session: SessionDep, user: CurrentUser) -> None:
-    """Remove your rotation (the same as `PUT` with empty `days`)."""
+    """Remove your rotation (the same as `PUT` with empty `days`). Workouts keep their
+    routines."""
     await rotation.clear(session, user)

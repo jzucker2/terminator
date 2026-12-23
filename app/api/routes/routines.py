@@ -48,6 +48,9 @@ async def create_routine(
     aim for. To change a built-in one, add your own copy of it. At most 50 entries of 20 sets,
     and 100 routines. 422 otherwise.
 
+    `workout_id`, instead of `entries` (422 with both, even an empty list), saves one of your
+    workouts as a routine: its exercises with the sets and notes you logged.
+
     `client_id` (optional, up to 100 characters) makes it safe to send again: give each new
     routine its own, and send the same one on a retry. If you have one with it already, that one
     is returned with 200 and nothing is stored, whatever the rest says."""

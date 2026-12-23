@@ -15,6 +15,8 @@ say). The **Workouts** page (in the menu behind your initials) lists yours; the 
 3. Give each its **sets**: reps, seconds or both, and the weight, in kg or lb as you chose in
    Settings. Leave the weight out for body weight. No sets at all is fine too.
 
+**Save as a routine** makes a [routine](routines.md) of it, to do it again.
+
 Move an entry up, remove it or change its sets whenever you like. An exercise's page shows the
 last times you did it.
 

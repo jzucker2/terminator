@@ -352,6 +352,15 @@ curl -H "Authorization: Bearer $TOKEN" $API/rotation   # yesterday, today and to
   paused, nothing is planned). Dates already done still count as the days they were, so doing
   a paused workout anyway still moves the rotation on; it's listed under "Also". `PUT`
   replaces the rules whole, so leaving `paused` out turns every workout back on.
+- **A workout's routine**: pick one of your [routines](routines.md) for any of your name presets,
+  in a day or not, on the Rotation page or with `routines` (`"routines": {"Leg Day": "<routine
+  id>"}` with `PUT`). The Rotation page and Home then offer to start today's, and logging
+  exercises for an activity that counts as that workout has the routine picked. In `GET
+  /rotation` and Home, each day has its workouts' `routines` (`workout`, `routine_id`, `name`).
+  The link goes by the preset's name: rename a preset and pick its routine again; remove one and
+  its link is kept, unused, until the name is back. Deleting a routine takes it off its workouts.
+  `routines` replaces them all; leave it out and they stay as they are, as they do when the
+  rotation is removed.
 - Two to 7 days, at most 10 workouts a day, and each workout in only one day.
   `DELETE /rotation/rules` (or Clear rotation on the page, which asks first) removes the
   rotation.

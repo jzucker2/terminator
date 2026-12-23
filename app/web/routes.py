@@ -328,6 +328,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "presets_reset": ("ok", "Name presets are back to the defaults."),
     "rotation_saved": ("ok", "Rotation saved."),
     "rotation_removed": ("ok", "Rotation removed."),
+    "routines_saved": ("ok", "Saved."),
     "injury_added": ("ok", "Injury added. Check in on it below whenever you like."),
     "injury_saved": ("ok", "Injury saved."),
     "injury_over": ("ok", "Marked as over today. Hope it stays that way."),
@@ -338,6 +339,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "workout_added": ("ok", "Logged. Now add what you did."),
     "workout_from_routine": ("ok", "Logged as planned. Now change what went differently."),
     "routine_added": ("ok", "Added. Now add its exercises and poses."),
+    "routine_from_workout": ("ok", "Saved as a routine. Change what to aim for, if you like."),
     "routine_copied": ("ok", "This copy is yours: change what you like."),
     "routine_saved": ("ok", "Routine saved."),
     "routine_deleted": ("ok", "Routine deleted."),
@@ -1631,10 +1633,13 @@ async def _rotation_page(
     show_on_home: bool | None = None,
     error: str | None = None,
     paused: list[str] | None = None,
+    picked: dict[str, str] | None = None,
 ) -> Response:
-    """The rotation page: yesterday, today and tomorrow, then a day for each name preset
-    (`chosen`, workout -> day number, and `paused`, as given on an error)."""
-    rules = rotation.rules(user)
+    """The rotation page: yesterday, today and tomorrow, then a day and a routine for each name
+    preset (`chosen`, workout -> day number, `paused`, and `picked`, workout -> routine id, as
+    given on an error; a workout not in `picked` has the routine it has now)."""
+    rules = await rotation.rules_with_routines(session, user)
+    links = {presets.key(name): str(link) for name, link in (rules.routines or {}).items()}
     if chosen is None:
         chosen = {w: str(n) for n, day in enumerate(rules.days, 1) for w in day}
     if paused is None:
@@ -1648,12 +1653,21 @@ async def _rotation_page(
         rotation=await rotation.status(session, user),
         rules=rules,
         choices=rotation.choices(user),
-        chosen=chosen,
+        routines=await routines.choices(session, user.id),
+        picked=links | {presets.key(name): link for name, link in (picked or {}).items()},
+        keep_routine=KEEP_ROUTINE,
+        # By key: a preset may be spelled otherwise now than in its day, or on the page sent.
+        chosen={presets.key(name): number for name, number in chosen.items()},
         paused={presets.key(name) for name in paused},
         show_on_home=rules.show_on_home if show_on_home is None else show_on_home,
         day_numbers=range(1, rotation.MAX_DAYS + 1),
         rotation_error=error,
     )
+
+
+# Sent in place of a routine for a workout that can't be given one (no longer a preset), so it
+# isn't taken for one cleared.
+KEEP_ROUTINE = "keep"
 
 
 @router.get("/rotation")
@@ -1670,23 +1684,39 @@ async def save_rotation(
     day: Annotated[list[str] | None, Form()] = None,
     show_on_home: Annotated[bool, Form()] = False,
     paused: Annotated[list[str] | None, Form()] = None,
+    routine: Annotated[list[str] | None, Form()] = None,
 ) -> Response:
-    """Replace the rotation: a `day` number ("" for none) for each `workout`, in pairs, and the
-    workouts `paused` for now."""
+    """Replace the rotation: a `day` number and a `routine` ("" for none, KEEP_ROUTINE to leave
+    it) for each `workout`, in the same order, and the workouts `paused` for now. Workouts it
+    doesn't list, and all of them when it has no routines (a page opened before an update),
+    keep their routines."""
     workouts, numbers = workout or [], day or []
+    had_days = bool(rotation.rules(user).days)
+    picked: dict[str, str] = {}
     try:
-        days = rotation.days_from_choices(workouts, numbers)
+        if len(numbers) != len(workouts) or len(routine or workouts) != len(workouts):
+            raise rotation.RotationError("Part of the form was missing: try again.")
+        given = zip(workouts, routine or [], strict=False)  # none, or one each
+        picked = {name: link for name, link in given if link != KEEP_ROUTINE}
+        new: dict[str, Any] = {
+            "days": rotation.days_from_choices(workouts, numbers),
+            "show_on_home": show_on_home,
+            "paused": paused or [],
+        }
+        if routine is not None:
+            new["routines"] = {name: link for name, link in picked.items() if link}
         saved = await rotation.set_rules(
-            session,
-            user,
-            RotationRules(days=days, show_on_home=show_on_home, paused=paused or []),
+            session, user, RotationRules.model_validate(new), offered=picked
         )
-    except rotation.RotationError as error:
+    except (ValidationError, rotation.RotationError) as error:
+        wrong = "Pick each routine from the list." if isinstance(error, ValidationError) else error
         chosen = dict(zip(workouts, numbers, strict=False))
         return await _rotation_page(
-            request, session, user, chosen, show_on_home, str(error), paused or []
+            request, session, user, chosen, show_on_home, str(wrong), paused or [], picked
         )
-    return redirect("/rotation", "rotation_saved" if saved.days else "rotation_removed")
+    if saved.days:
+        return redirect("/rotation", "rotation_saved")
+    return redirect("/rotation", "rotation_removed" if had_days else "routines_saved")
 
 
 @router.post("/rotation/clear", dependencies=[CSRFChecked])
@@ -2056,6 +2086,7 @@ def _workout_error(exc: ValidationError, units: str = "") -> str:
     words = {
         "done_on": "Date: ",
         "routine_id": "Routine: ",
+        "workout_id": "Workout: ",
         "duration_s": "seconds: ",
         "reps": "reps: ",
     }
@@ -2231,6 +2262,8 @@ async def _new_workout_page(
             logged = await workouts.for_activity(session, user.id, activity.id)
             if logged and not error:
                 return redirect(f"/workouts/{logged.id}")  # that's the one to change
+    if activity and not routine_id:  # the one for the preset it was renamed with
+        routine_id = str(await rotation.routine_for(session, user, activity) or "")
     day = await workouts.activity_day(session, user.id, activity) if activity else None
     today = server_time.today(user.time_zone)
     return render(
@@ -2474,7 +2507,8 @@ ROUTINE_LIMITS = WORKOUT_LIMITS | {"sets_max": routine_model.SETS_MAX}
 class RoutineForm(BaseModel):
     name: str = ""
     note: str = ""
-    client_id: str = ""  # only when it's added
+    client_id: str = ""  # only when it's added, as is the next
+    workout_id: str = ""
 
     def values(self) -> dict[str, Any]:
         """What it says, as the API takes it. Browsers send CRLF, which would count twice."""
@@ -2497,9 +2531,44 @@ async def routines_page(request: Request, session: SessionDep, user: WebUser) ->
     )
 
 
+async def _new_routine_page(
+    request: Request,
+    session: SessionDep,
+    user: User,
+    workout_id: str,
+    error: str = "",
+    form: RoutineForm | None = None,
+) -> Response:
+    """The form to add one, from a workout if there's one with this id. On an error the form
+    comes back as it was given, whatever became of the workout."""
+    workout = None
+    if workout_id:
+        try:
+            workout = await workouts.get(session, user.id, uuid.UUID(workout_id))
+        except ValueError:
+            workout = None
+        if workout is None and not error:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Workout not found")
+        if workout is None:
+            error = "That workout isn't here any more. You can add a routine without it."
+    return render(
+        request,
+        "routine_new.html",
+        user,
+        status_code=status.HTTP_400_BAD_REQUEST if error else status.HTTP_200_OK,
+        workout=workout,
+        error=error,
+        form=form,
+        **ROUTINE_LIMITS,
+    )
+
+
 @router.get("/routines/new")
-async def new_routine(request: Request, user: WebUser) -> Response:
-    return render(request, "routine_new.html", user, error="", form=None, **ROUTINE_LIMITS)
+async def new_routine(
+    request: Request, session: SessionDep, user: WebUser, workout_id: str = ""
+) -> Response:
+    """To add one. `workout_id`: a workout to save as one."""
+    return await _new_routine_page(request, session, user, workout_id)
 
 
 @router.post("/routines", dependencies=[CSRFChecked])
@@ -2507,19 +2576,16 @@ async def add_routine(
     request: Request, session: SessionDep, user: WebUser, form: Annotated[RoutineForm, Form()]
 ) -> Response:
     try:
-        values = form.values() | {"client_id": form.client_id or None}
+        values = form.values() | {
+            "client_id": form.client_id or None,
+            "workout_id": form.workout_id or None,
+        }
         routine, _ = await routines.create(session, user.id, RoutineCreate.model_validate(values))
     except (ValidationError, routines.RoutineError) as exc:
-        return render(
-            request,
-            "routine_new.html",
-            user,
-            status_code=status.HTTP_400_BAD_REQUEST,
-            error=_routine_error(exc),
-            form=form,
-            **ROUTINE_LIMITS,
-        )
-    return redirect(f"/routines/{routine.id}", "routine_added")
+        error = _routine_error(exc)
+        return await _new_routine_page(request, session, user, form.workout_id, error, form)
+    done = "routine_from_workout" if form.workout_id else "routine_added"
+    return redirect(f"/routines/{routine.id}", done)
 
 
 async def _routine(session: SessionDep, user: User, routine_id: uuid.UUID) -> RoutinePublic:

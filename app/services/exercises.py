@@ -10,7 +10,7 @@ library's back.
 import re
 import unicodedata
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -40,6 +40,9 @@ MAX_PER_USER = 500  # added and changed together
 LINE_FIELDS = ("alt_names", "cues", "modifications", "avoid_if")
 MUSCLE_FIELDS = ("muscles", "secondary_muscles")
 CONTENT = tuple(ExerciseUpdate.model_fields)  # what a user can change
+
+# An entry of a workout or a routine: its exercise's id, its sets as stored, and its note.
+Entry = tuple[uuid.UUID, list[dict[str, Any]], str | None]
 
 
 class ExerciseError(ValueError):
@@ -184,6 +187,30 @@ async def by_ids(
 async def working(session: AsyncSession, user_id: uuid.UUID, muscle: Muscle) -> list[uuid.UUID]:
     """The ids of those that work a muscle most, as the user has them."""
     return [i for i, item in (await _all(session, user_id)).items() if muscle in item.muscles]
+
+
+def same_entries(given: Sequence[Entry], before: Sequence[Entry]) -> dict[int, int]:
+    """Which of the entries a workout or a routine had (`before`) each of those given for it is,
+    by place, for the names kept with them: two of one deleted exercise may have different ones.
+    They come without ids, so first those unchanged where they were, then those unchanged but
+    moved, then the rest of the same exercise in order. More of an exercise than it had are new:
+    they aren't here."""
+    found = {
+        place: place
+        for place, (new, old) in enumerate(zip(given, before, strict=False))
+        if new == old
+    }
+    left = [place for place in range(len(before)) if place not in found]
+    for exactly in (True, False):
+        for place, new in enumerate(given):
+            if place in found:
+                continue
+            for was in left:
+                if new == before[was] if exactly else new[0] == before[was][0]:
+                    found[place] = was
+                    left.remove(was)
+                    break
+    return found
 
 
 # --- Changing -----------------------------------------------------------------------------

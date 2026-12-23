@@ -147,6 +147,7 @@ async def test_rules_are_tidied_and_can_be_removed(client, auth_headers):
         "days": [["Back & Bis", "Planks & Abs"], ["Leg Day"]],
         "show_on_home": False,
         "paused": [],
+        "routines": {},
     }
     await _set(client, auth_headers, [])
     assert (await client.get(f"{API}/rules", headers=auth_headers)).json()["days"] == []
