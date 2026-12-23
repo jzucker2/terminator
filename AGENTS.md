@@ -97,7 +97,7 @@ app/
   services/presets.py   Per-user name presets for renaming (DEFAULT_PRESETS until edited)
   services/names.py     tidy(): how typed names (renames, presets) are cleaned up
   services/rotation.py  Workout rotation (users.workout_rotation): yesterday, today, tomorrow;
-                        paused workouts
+                        paused workouts; each name preset's routine (users.preset_routines)
   services/injuries.py  Injuries and check-ins (health data: only for their user, never sent
                         on), each one's course beside the activities
   services/exercises.py  Exercises and yoga poses: the built-in library with each user's own, and
@@ -689,7 +689,10 @@ tests/                  pytest; fakes.py replaces stravalib's Client
   (`WorkoutEntryIn`, `WorkoutEntryPublic`): keep it so, since one is copied into the other and
   the pages share their templates (`_entries.html`, `_workout_pick.html`). A workout logged from
   one is a copy and keeps no link to it. Built-in ones are never stored or changed; never change
-  a released one's slug or `NAMESPACE`, which make its id.
+  a released one's slug or `NAMESPACE`, which make its id. A name preset's routine
+  (`users.preset_routines`, by `presets.key`) goes only through `services/rotation.py`, which
+  leaves out links whose preset or routine is gone; `PUT /rotation/rules` without `routines`
+  keeps them, since the app sends the rules whole.
 - **Released exercise ids** (`tests/released_exercise_ids.txt`): workouts refer to them, so one
   in it must never go or change. A new library item adds its line.
 - **Gear**: `strava_gear` mixes Strava's fields (set by `gear_values` and

@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Add a routine{% endblock %}
 {% block content %}
-<p><a href="/routines">← Routines</a></p>
-<h1>Add a routine</h1>
+<p><a href="{{ '/workouts/%s' | format(workout.id) if workout else '/routines' }}">← {{ "The workout" if workout else "Routines" }}</a></p>
+<h1>{{ "Save as a routine" if workout else "Add a routine" }}</h1>
 <section class="card">
   {% if error %}<p class="flash error">{{ error }}</p>{% endif %}
-  <p class="muted">Then add its exercises and poses, each with the sets to aim for.</p>
+  {% if workout %}<p class="muted">With the exercises of <a href="/workouts/{{ workout.id }}">{{ workout.name or "your workout" }}</a> ({{ workout.done_on.strftime("%-d %b %Y") }}), their sets and notes, for you to change after. The workout stays as it is.</p>
+  {% else %}<p class="muted">Then add its exercises and poses, each with the sets to aim for.</p>{% endif %}
   {% include "_routine_fields.html" %}
 </section>
 {% endblock %}

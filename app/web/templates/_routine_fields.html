@@ -4,7 +4,8 @@
 <form method="post" action="{{ '/routines/%s' | format(routine.id) if editing else '/routines' }}" class="stack">
   <input type="hidden" name="{{ csrf_field }}" value="{{ csrf }}">
   {% if not editing %}<input type="hidden" name="client_id" value="{{ (form.client_id if form else '') or new_client_id() }}">{% endif %}
-  <label>Name <input type="text" name="name" value="{{ form.name if form else (routine.name if editing else '') }}" maxlength="{{ workout_name_max }}" placeholder="Push day" required></label>
+  {% if not editing and workout %}<input type="hidden" name="workout_id" value="{{ workout.id }}">{% endif %}
+  <label>Name <input type="text" name="name" value="{{ form.name if form else (routine.name if editing else (workout.name if workout else '')) or '' }}" maxlength="{{ workout_name_max }}" placeholder="Push day" required></label>
   <label>Note <textarea name="note" rows="2" maxlength="{{ note_max }}" placeholder="optional">{{ (form.note if form else (routine.note if editing else "")) or "" }}</textarea></label>
   <button type="submit">{{ "Save" if editing else "Add it" }}</button>
 </form>

@@ -10,7 +10,8 @@
     <ul class="workouts">
       {% for w in d.workouts %}
       {% if w in d.done %}<li class="done"><span aria-hidden="true">✓</span> {{ preset_icon(w) }}{{ w }}<span class="visually-hidden"> (done)</span></li>
-      {% else %}<li>{{ preset_icon(w) }}{{ w }}</li>{% endif %}
+      {% else %}<li>{{ preset_icon(w) }}{{ w }}
+        {%- if label == "Today" %}{% for r in d.routines if r.workout == w %} <a class="button small secondary" href="/workouts/new?routine_id={{ r.routine_id }}" aria-label="Start {{ r.name }} for {{ w }}">Start {{ r.name }}</a>{% endfor %}{% endif %}</li>{% endif %}
       {% endfor %}
     </ul>
     {% elif d.rotation_day %}

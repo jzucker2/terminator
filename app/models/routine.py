@@ -64,8 +64,16 @@ class RoutineCreate(SQLModel):
     name: str = Field(max_length=NAME_MAX)  # "Push day"
     note: str | None = Field(default=None, max_length=NOTE_MAX)
     entries: list[RoutineEntryIn] = Field(default_factory=list, max_length=ENTRIES_MAX)
+    # Instead of `entries`: those of one of your workouts, with their sets and notes as logged.
+    workout_id: uuid.UUID | None = None
     # Your own id for it, so it's safe to send again: a second send with it gets the first back.
     client_id: str | None = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX)
+
+    @model_validator(mode="after")
+    def _one_of_them(self) -> "RoutineCreate":
+        if self.workout_id is not None and "entries" in self.model_fields_set:
+            raise ValueError("Give entries (even none) or a workout_id, not both.")
+        return self
 
 
 class RoutineUpdate(SQLModel):

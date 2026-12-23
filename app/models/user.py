@@ -279,6 +279,11 @@ class User(UserBase, UUIDPrimaryKey, Timestamps, table=True):
     workout_rotation: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB, nullable=True)
     )
+    # The routine picked for each name preset (see services/rotation.py): {preset's key: routine
+    # id}. A link stays when its preset or routine goes, unused, so read them only there.
+    preset_routines: dict[str, str] | None = Field(
+        default=None, sa_column=Column(JSONB, nullable=True)
+    )
     # Columns of the GUI's activity lists, in order (ActivityColumn values). None until the
     # user picks: until then they get DEFAULT_ACTIVITY_COLUMNS. Read with activity_columns().
     activity_columns: list[str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))

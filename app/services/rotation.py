@@ -15,9 +15,15 @@ A date counts as a rotation day when any of that day's workouts was done on it. 
 in only one day, so a date rarely matches two; when it does, the day with the most workouts done
 wins (the earlier day on a tie). Dates are in the caller's `tz`, else the user's time zone (or
 the server's TIMEZONE), as for weekly totals.
+
+A workout can have a routine (services/routines.py) to do it by. The link follows the preset's
+name (`presets.key`), since presets are only names: a renamed one needs its routine picked again,
+and one that's removed keeps its link, unused, in case it's back. A link to a routine that's
+deleted is never shown. They're the user's, not the rotation's: clearing it keeps them.
 """
 
-from collections.abc import Iterable, Sequence
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlmodel import col, select
@@ -25,15 +31,22 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
 from app.models import StravaActivity, User
-from app.models.rotation import RotationActivity, RotationDay, RotationRules, RotationStatus
+from app.models.rotation import (
+    RotationActivity,
+    RotationDay,
+    RotationRoutine,
+    RotationRules,
+    RotationStatus,
+)
 from app.models.strava import garmin_attribution, is_generic_name
-from app.services import presets
+from app.services import locks, presets, routines
 
 MAX_DAYS = 7
 MAX_WORKOUTS = 10  # per day
 # How far back to look for the last rotation day you did. Longer than any break worth
 # remembering: after it, the rotation starts again from its first day.
 LOOKBACK_DAYS = 60
+MAX_LINKS = 2000  # with routines, more than anyone's presets: past it, unused ones go
 
 
 class RotationError(ValueError):
@@ -41,6 +54,7 @@ class RotationError(ValueError):
 
 
 def rules(user: User) -> RotationRules:
+    """The rotation, without its workouts' routines (`rules_with_routines`)."""
     stored = user.workout_rotation or {}
     return RotationRules(
         days=[list(day) for day in stored.get("days", [])],
@@ -127,21 +141,77 @@ def days_from_choices(workouts: Sequence[str], day_numbers: Sequence[str]) -> li
     return days
 
 
+async def _links(session: AsyncSession, user: User) -> dict[str, tuple[uuid.UUID, str]]:
+    """The id and name of the routine for each workout's key, for routines there still are."""
+    stored = user.preset_routines or {}
+    if not stored:
+        return {}
+    by_source = await routines.choices(session, user.id)
+    there = {str(key): (key, name) for found in by_source.values() for key, name in found}
+    return {workout: there[link] for workout, link in stored.items() if link in there}
+
+
+async def routine_for(
+    session: AsyncSession, user: User, activity: StravaActivity
+) -> uuid.UUID | None:
+    """The routine of the workout an activity counts as, if it has one."""
+    link = (await _links(session, user)).get(_workout_key(activity))
+    return link[0] if link else None
+
+
+async def rules_with_routines(session: AsyncSession, user: User) -> RotationRules:
+    links = await _links(session, user)
+    found = rules(user)
+    found.routines = {
+        name: links[_key(name)][0] for name, _ in choices(user) if _key(name) in links
+    }
+    return found
+
+
+async def _new_links(
+    session: AsyncSession, user: User, given: Mapping[str, uuid.UUID]
+) -> dict[str, str]:
+    """What to store for these: they replace the links of every workout there is to pick from,
+    and those of names that are no longer presets stay. Raises RotationError."""
+    stored = user.preset_routines or {}
+    known = {_key(name) for name, _ in choices(user)}
+    by_source = await routines.choices(session, user.id)
+    there = {str(key) for found in by_source.values() for key, _ in found}
+    links = {}
+    for name, routine_id in given.items():
+        key, link = _key(name), str(routine_id)
+        if stored.get(key) != link:  # one sent back as it was is fine, whatever's gone since
+            if key not in known:
+                raise RotationError(f"Not one of your name presets: {name}.")
+            if link not in there:
+                raise RotationError(f"The routine for {name} isn't there any more: pick another.")
+        links[key] = link
+    unused = {key: link for key, link in stored.items() if key not in known}
+    return links if len(unused) + len(links) > MAX_LINKS else unused | links
+
+
 async def set_rules(session: AsyncSession, user: User, new: RotationRules) -> RotationRules:
-    """Replace the rotation. No days removes it. Raises RotationError."""
+    """Replace the rotation, and the workouts' routines if they're given. No days removes the
+    rotation. Raises RotationError."""
+    await locks.hold_user(session, user.id)
+    await session.refresh(user, ["name_presets", "workout_rotation", "preset_routines"])
+    if new.routines is not None:
+        links = await _new_links(session, user, new.routines)
     days = clean_days(new.days, (name for name, _sport in choices(user)))
     in_days = {_key(name): name for day in days for name in day}
     paused = list({_key(n): in_days[_key(n)] for n in new.paused if _key(n) in in_days}.values())
     user.workout_rotation = (
         {"days": days, "show_on_home": new.show_on_home, "paused": paused} if days else None
     )
+    if new.routines is not None:
+        user.preset_routines = links or None
     session.add(user)
     await session.commit()
-    return rules(user)
+    return await rules_with_routines(session, user)
 
 
 async def clear(session: AsyncSession, user: User) -> None:
-    """Remove the rotation (its days and the home page setting)."""
+    """Remove the rotation (its days and the home page setting). Workouts keep their routines."""
     user.workout_rotation = None
     session.add(user)
     await session.commit()
@@ -162,6 +232,7 @@ def _day(
     index: int | None,
     days: Sequence[Sequence[str]],
     activities: Sequence[StravaActivity],
+    links: Mapping[str, tuple[uuid.UUID, str]],
 ) -> RotationDay:
     planned = list(days[index]) if index is not None else []
     # Only this date's rotation day's workouts: an activity that's another day's workout is
@@ -187,6 +258,11 @@ def _day(
             )
             for a in activities
         ],
+        routines=[
+            RotationRoutine(workout=w, routine_id=links[_key(w)][0], name=links[_key(w)][1])
+            for w in planned
+            if _key(w) in links
+        ],
     )
 
 
@@ -199,6 +275,7 @@ async def status(
     today = today or server_time.now().astimezone(tz).date()
     current = rules(user)
     days = current.days
+    links = await _links(session, user) if days else {}
     paused = {_key(name) for name in current.paused}
     # Each day's workouts that aren't paused; an empty one is skipped.
     planned = [[name for name in day if _key(name) not in paused] for day in days]
@@ -242,7 +319,7 @@ async def status(
             tomorrow_index = after(today_index)
 
     def show(on: date, index: int | None) -> RotationDay:
-        return _day(on, index, planned, by_date.get(on, []))
+        return _day(on, index, planned, by_date.get(on, []), links)
 
     return RotationStatus(
         days=days,
