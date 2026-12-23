@@ -49,7 +49,8 @@ Server work that features on the app's roadmap wait for.
 ### Activities and workouts
 
 The library (0.91.0, [Exercises and yoga poses](exercises.md)), logging what was done (0.92.0,
-[Workouts](workouts.md)), its totals (0.93.0) and [routines](routines.md) (0.94.0) are done. Next:
+[Workouts](workouts.md)), its totals (0.93.0), [routines](routines.md) (0.94.0) and syncing them to the phone app (0.96.0) are
+done. Next:
 
 - [ ] **Pictures of exercises and poses**: users' own first. Uploads need storage (the database
   or a volume, and Google Cloud's equivalent), size limits (the reverse proxies allow 1 MB a
@@ -60,9 +61,6 @@ The library (0.91.0, [Exercises and yoga poses](exercises.md)), logging what was
   commercial site, so they were left out. [wger](https://github.com/wger-project/wger)'s are under
   Creative Commons licences, said entry by entry: check each, keep each one's credit, and match
   them by name. Or write our own for the most used ones.
-- [ ] **Exercises in the phone app**: the user's own, and their
-  workouts, in `GET /changes` (deletions too), and a way to tell whether
-  the library changed since the app's copy, once the app has a screen for them.
 
 ### Weather and air quality
 
@@ -170,9 +168,21 @@ Loose ends of features that are done.
 - [ ] **Testing a real Redis restart**: the failure-mode tests use fakeredis; a test against
   a real Redis that restarts (with and without its persistence) would check what
   [How jobs run](jobs.md#how-jobs-run-and-what-happens-when-something-fails) says.
+- [ ] **`missing` going stale in the phone app**: change name presets, default gear or the
+  post-run stretch and change it back, all while the app is pulling every activity again (after a
+  `reset` or `refetch_activities`), and some may keep the wrong `missing` until they next change:
+  the cursor's hash of those settings is what it was, so
+  [`GET /changes`](changes.md#activities-missing-refetch_activities) doesn't notice. It would
+  need a marker that never goes back (when those settings last changed, default gear changed by a
+  sync included) in the cursor instead. Sending everything once more, as for gear, injuries and
+  routines, would make each `reset` pull all activities twice.
 
 ## Done
 
+- [x] **Exercises, workouts and routines in `/changes`** (0.96.0): those changed or deleted since
+  the last pull, workouts whose exercise was renamed or activity deleted too, and whether an
+  update changed the built-in library
+  ([Changes since a time](changes.md#exercises-workouts-and-routines)).
 - [x] **Routines in the workout rotation** (0.95.0): a routine for each name preset, started from
   the Rotation page and Home, and picked already when logging an activity with that name
   ([Workout rotation](api.md#workout-rotation)).

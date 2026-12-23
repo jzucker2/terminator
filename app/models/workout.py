@@ -35,6 +35,7 @@ class Workout(UUIDPrimaryKey, Timestamps, table=True):
         # An activity has one log of what was done in it.
         UniqueConstraint("activity_id", name="uq_workouts_activity"),
         Index("ix_workouts_done", "user_id", "done_on"),
+        Index("ix_workouts_changed", "user_id", "updated_at"),  # GET /changes
     )
 
     user_id: uuid.UUID = Field(
@@ -162,6 +163,9 @@ class WorkoutPublic(SQLModel):
 class WorkoutList(SQLModel):
     total: int  # how many match, on every page
     items: list[WorkoutPublic]
+    # Send as `cursor` for the next page, whatever was added, changed or deleted meanwhile; null
+    # on the last.
+    next_cursor: str | None = None
 
 
 # --- Totals and progress (app/services/workout_progress.py) ---------------------------------

@@ -17,7 +17,7 @@ from app.models.workout import (
     WorkoutTotals,
     WorkoutUpdate,
 )
-from app.services import workout_progress, workouts
+from app.services import paging, workout_progress, workouts
 
 router = APIRouter(prefix="/workouts", tags=["workouts"])
 
@@ -41,10 +41,25 @@ async def list_workouts(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: Annotated[str | None, Query(max_length=500, description=paging.CURSOR_HELP)] = None,
 ) -> WorkoutList:
-    """Your workouts, latest day first, each with its entries. `total` counts every match."""
+    """Your workouts, latest day first, each with its entries. `total` counts every match.
+
+    Page with `next_cursor` (send it as `cursor`, with the same filters) rather than `offset`,
+    so one added, moved or deleted while you page doesn't make another repeat or be skipped. One
+    whose day changes meanwhile may itself come twice or not at all: keep them by `id`, and
+    `GET /changes`, with a cursor from before you started, has it."""
     filters = workouts.WorkoutFilters(first, last, activity_id, exercise_id)
-    return await workouts.find(session, user.id, filters, limit, offset)
+    if cursor is not None and offset:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Send cursor or offset, not both"
+        )
+    try:
+        return await workouts.find(session, user.id, filters, limit, offset, cursor=cursor)
+    except paging.CursorError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a cursor this server gave"
+        ) from None
 
 
 @router.post(

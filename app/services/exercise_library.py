@@ -3,6 +3,7 @@ process and kept in memory: it's the same for everyone and changes only with a r
 never in the database. app/data/exercises/README.md says where it comes from and its licences.
 """
 
+import hashlib
 import json
 import uuid
 from functools import lru_cache
@@ -38,3 +39,10 @@ def library() -> dict[uuid.UUID, ExercisePublic]:
                 id=key, kind=kind, source=ExerciseSource.library, attribution=attribution, **row
             )
     return items
+
+
+@lru_cache(maxsize=1)
+def version() -> str:
+    """A hash of the library: another once a release changes anything in it."""
+    text = "".join(item.model_dump_json() for item in library().values())
+    return hashlib.sha256(text.encode()).hexdigest()[:16]

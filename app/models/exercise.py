@@ -232,3 +232,6 @@ class ExercisePublic(SQLModel):
 class ExerciseList(SQLModel):
     total: int  # how many match, on every page
     items: list[ExercisePublic]
+    # Send as `cursor` for the next page, whatever was added, changed or deleted meanwhile; null
+    # on the last.
+    next_cursor: str | None = None

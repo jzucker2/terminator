@@ -12,6 +12,7 @@ import unicodedata
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
@@ -33,7 +34,7 @@ from app.models.exercise import (
     ExerciseUpdate,
     Muscle,
 )
-from app.services import locks, names
+from app.services import locks, names, paging
 from app.services.exercise_library import library
 
 MAX_PER_USER = 500  # added and changed together
@@ -90,6 +91,9 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", re.sub("['\u2019]", "", letters)).split())
 
 
+WORST_RANK = 3  # of a match
+
+
 def _rank(item: ExercisePublic, wanted: str) -> int | None:
     """How well it matches a search (lower is better), or None: every word must be in its
     names, however they're joined ("pushup" finds "Push-Up")."""
@@ -103,8 +107,17 @@ def _rank(item: ExercisePublic, wanted: str) -> int | None:
     if all(w in name for w in wanted.split()):
         return 2
     if all(w in text or w in joined for w in wanted.split()):
-        return 3
-    return 3 if wanted.replace(" ", "") in joined else None
+        return WORST_RANK
+    return WORST_RANK if wanted.replace(" ", "") in joined else None
+
+
+def _after(cursor: str, *, searching: bool) -> tuple[int, str, str]:
+    """The rank, plain name and id a page ended with. Raises paging.CursorError."""
+    rank, name, item_id = paging.decode_key("exercises", cursor, int, str, str)
+    paging.key_id(item_id)
+    if not 0 <= rank <= (WORST_RANK if searching else 0):
+        raise paging.CursorError("not a cursor")
+    return rank, name, item_id
 
 
 def _matches(item: ExercisePublic, f: ExerciseFilters) -> bool:
@@ -132,10 +145,13 @@ async def find(
     offset: int = 0,
     *,
     last_page: bool = False,
+    cursor: str | None = None,
 ) -> ExerciseList:
-    """What matches, by name; with a search, the closest names first. `last_page`: past the
-    end, give the last page (of `limit`) instead of nothing."""
+    """What matches, by name; with a search, the closest names first. From `offset`, or right
+    after `cursor` (a page's `next_cursor`; raises paging.CursorError for one it didn't give).
+    `last_page`: past the end, give the last page (of `limit`) instead of nothing."""
     wanted = _plain(filters.q)
+    after = _after(cursor, searching=bool(wanted)) if cursor is not None else None
     if filters.q.strip() and not wanted:
         return ExerciseList(total=0, items=[])  # nothing but punctuation
     found = []
@@ -148,7 +164,15 @@ async def find(
     found.sort(key=lambda entry: entry[:3])
     if last_page and found:
         offset = min(offset, (len(found) - 1) // limit * limit)
-    return ExerciseList(total=len(found), items=[e[3] for e in found[offset : offset + limit]])
+    if after is not None:
+        offset = sum(entry[:3] <= after for entry in found)
+    page = found[offset : offset + limit]
+    more = page and len(found) > offset + limit
+    return ExerciseList(
+        total=len(found),
+        items=[entry[3] for entry in page],
+        next_cursor=paging.encode_key("exercises", *page[-1][:3]) if more else None,
+    )
 
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> Exercise | None:
@@ -182,6 +206,31 @@ async def by_ids(
         .execution_options(populate_existing=True)
     )
     return found | {item.id: item for item in map(_public, rows) if item.id in ids}
+
+
+async def own_names(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
+    """The id and name of each they added or renamed: with the library, what every exercise in
+    their workouts and routines is called."""
+    known_by = func.coalesce(col(Exercise.library_id), col(Exercise.id))
+    query = select(known_by, Exercise.name).where(col(Exercise.user_id) == user_id)
+    rows = await session.exec(query.order_by(known_by))
+    came = library()
+    return [(key, name) for key, name in rows if key not in came or came[key].name != name]
+
+
+async def stamps(session: AsyncSession, user_id: uuid.UUID) -> list[tuple[uuid.UUID, datetime]]:
+    """Each row of theirs, with when it last changed."""
+    query = select(Exercise.id, Exercise.updated_at).where(col(Exercise.user_id) == user_id)
+    return list(await session.exec(query.order_by(col(Exercise.id))))
+
+
+async def changed_since(
+    session: AsyncSession, user_id: uuid.UUID, after: datetime
+) -> list[uuid.UUID]:
+    """The ids of those they added or changed after a time."""
+    query = select(func.coalesce(col(Exercise.library_id), col(Exercise.id)))
+    query = query.where(col(Exercise.user_id) == user_id, col(Exercise.updated_at) > after)
+    return list(await session.exec(query))
 
 
 async def working(session: AsyncSession, user_id: uuid.UUID, muscle: Muscle) -> list[uuid.UUID]:

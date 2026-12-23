@@ -9,6 +9,16 @@
 - Gear and injuries: small lists, sent whole when they changed. The cursor holds a hash of each
   as it was, so there's nothing to record. Adding or deleting any check-in still sends the
   injuries (for the app's 0.16.0, which fetches every injury's check-ins again then).
+- Exercises: the user's own and their versions of the library's that changed, and what was
+  deleted since. The library's comes back when their version of it goes, so that's sent as a
+  change, not a deletion. The cursor holds the library's version: when a release changes it,
+  `refetch_exercises`.
+- Workouts: those that changed (a trigger counts losing their activity as a change), and, when
+  the names of the user's exercises aren't as the cursor has them, those with one that changed
+  or was deleted: their entries show it. More than MAX_WORKOUTS, or another library:
+  `refetch_workouts`, not a `reset`, which would pull everything else too.
+- Routines: a small list, sent whole as gear is, but the hash is of when each changed and what
+  their exercises are called, so they're read only when they're sent.
 - `missing` on activities depends on the user's name presets, default gear and post-run
   stretch settings, not only on the activity: the cursor holds a hash of those too, and if it
   differs, `refetch_activities`. A run's `stretch` also depends on the workouts after it: runs
@@ -19,6 +29,15 @@
   activity's `updated_at` isn't touched, since syncs fetch gear used by activities written
   since the gear was (`strava.gear_to_fetch`).
 
+All of an answer is read from one snapshot of the database, so its cursor says exactly what was
+sent. What the app then pulls the usual way (after a `reset`, or `refetch_workouts`) it reads
+later, so something may change and change back meanwhile, leaving the hashes as they were: the
+cursor of a `reset` has none for the lists sent whole, so they come once more, and after either
+one the names of exercises count as changed if any exercise has been touched at all (`_touched`).
+
+What a cursor from an older server doesn't have counts as changed, so an update never makes
+the app start again.
+
 More than MAX_ITEMS of a kind, a cursor older than KEEP (its deletions may be cleared) or one
 that isn't this server's: `reset`, and the app pulls everything the usual way.
 """
@@ -28,7 +47,7 @@ import binascii
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -51,7 +70,20 @@ from app.models import (
 from app.models.changes import Changes, Deleted, Deletion
 from app.models.injury import CheckInChange
 from app.models.strava import ActivityPublic
-from app.services import activities, apple_health, conditions, gear, injuries, presets, push
+from app.services import (
+    activities,
+    apple_health,
+    conditions,
+    exercise_library,
+    exercises,
+    gear,
+    injuries,
+    locks,
+    presets,
+    push,
+    routines,
+    workouts,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -59,12 +91,16 @@ OVERLAP = timedelta(minutes=10)
 KEEP = timedelta(days=30)
 # At most this many of a kind (changed, or deleted) in one answer; more is a `reset`.
 MAX_ITEMS = 1000
+# Workouts are large (each has all its sets): at most a page of GET /workouts in one answer.
+MAX_WORKOUTS = 100
 CURSOR_VERSION = 1
+# Starts a cursor's `names` when the app pulls workouts itself: `_touched`, not their names.
+TOUCHED = "?"
 # How often the worker clears old deletions (a Redis key, so once across workers).
 PURGE_KEY = "terminator:deletions-purged"
 PURGE_EVERY_S = 3600
 # The kinds of deletion records sent in `deleted` (`moved` isn't a deletion).
-DELETED_KINDS = ("activity", "measurement", "day", "check_in")
+DELETED_KINDS = ("activity", "measurement", "day", "check_in", "exercise", "workout")
 
 
 @dataclass(frozen=True)
@@ -73,6 +109,10 @@ class Cursor:
     basis: str  # what `missing` depends on
     gear: str
     injuries: str
+    # Since 0.96.0: "" in a cursor from before.
+    library: str = ""
+    names: str = ""  # of the user's exercises, or TOUCHED and `_touched`
+    routines: str = ""
 
     def encode(self) -> str:
         raw = json.dumps(
@@ -82,6 +122,9 @@ class Cursor:
                 "b": self.basis,
                 "g": self.gear,
                 "i": self.injuries,
+                "l": self.library,
+                "n": self.names,
+                "r": self.routines,
             },
             separators=(",", ":"),
         )
@@ -97,7 +140,8 @@ class Cursor:
             at = datetime.fromisoformat(data["t"])
             if at.tzinfo is None:
                 return None
-            return cls(at, str(data["b"]), str(data["g"]), str(data["i"]))
+            later = (str(data.get(key, "")) for key in ("l", "n", "r"))
+            return cls(at, str(data["b"]), str(data["g"]), str(data["i"]), *later)
         except (ValueError, KeyError, TypeError, binascii.Error, UnicodeDecodeError):
             return None
 
@@ -172,10 +216,33 @@ async def _check_in_ids(session: AsyncSession, user: User) -> list[str]:
     return [str(r) for r in rows]
 
 
+async def _touched(session: AsyncSession, user: User) -> str:
+    """Another once any of the user's exercises is added, changed or deleted, whatever it is
+    now: unlike a hash of their names, it never goes back to what it was."""
+    query = select(func.max(Deletion.id)).where(
+        col(Deletion.user_id) == user.id, col(Deletion.kind) == "exercise"
+    )
+    last_deleted = (await session.exec(query)).one()
+    return TOUCHED + _hash([await exercises.stamps(session, user.id), last_deleted])
+
+
+async def _snapshot(session: AsyncSession, user: User) -> None:
+    """From here to the end of the transaction, everything is read as it is now, the user
+    too."""
+    await session.commit()  # the login's; an isolation level is set before the first query
+    await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    query = select(User).where(col(User.id) == user.id)
+    if (await session.exec(query.execution_options(populate_existing=True))).first() is None:
+        raise locks.AccountGoneError
+
+
 async def changes(session: AsyncSession, user: User, since: str | None) -> Changes:
+    await _snapshot(session, user)
     now: datetime = (await session.exec(select(func.now()))).one()
     gear_list = await gear.list_gear(session, user.id)
     injury_list = await injuries.list_injuries(session, user.id)
+    library = exercise_library.version()
+    names = _hash(await exercises.own_names(session, user.id))
     current = Cursor(
         at=now,
         basis=await _basis(session, user),
@@ -186,17 +253,35 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
                 "check_ins": await _check_in_ids(session, user),
             }
         ),
+        library=library,
+        names=names,
+        routines=_hash(
+            [library, names, routines.version(), await routines.stamps(session, user.id)]
+        ),
     )
     cursor = current.encode()
+    touched = await _touched(session, user)
+    # For when the app goes on to pull everything, or workouts, itself.
+    pulling = replace(current, gear="", injuries="", names=touched, routines="").encode()
     last = Cursor.decode(since) if since else None
     after = last.at - OVERLAP if last is not None else None
     if last is None or after is None or after < now - KEEP or last.at > now + OVERLAP:
-        return Changes(cursor=cursor, reset=True)
+        return Changes(cursor=pulling, reset=True)
     found = await _rows(session, user, after)
     if found is None:
-        return Changes(cursor=cursor, reset=True)
+        return Changes(cursor=pulling, reset=True)
     changed, measurements, days, check_ins, deleted = found
     await activities.fill_missing(session, user, changed)
+    moved = {*await exercises.changed_since(session, user.id, after), *deleted.exercises}
+    items = await exercises.by_ids(session, user.id, moved)
+    deleted.exercises = [key for key in deleted.exercises if key not in items]
+    logged = None
+    if current.library == last.library:
+        names_now = touched if last.names.startswith(TOUCHED) else current.names
+        renamed = moved if names_now != last.names else set()
+        logged = await workouts.changed_since(session, user.id, after, renamed, MAX_WORKOUTS)
+    if logged is None:
+        cursor = replace(current, names=touched).encode()
     return Changes(
         cursor=cursor,
         refetch_activities=current.basis != last.basis,
@@ -206,6 +291,13 @@ async def changes(session: AsyncSession, user: User, since: str | None) -> Chang
         gear=gear_list if current.gear != last.gear else None,
         injuries=injury_list if current.injuries != last.injuries else None,
         check_ins=check_ins,
+        exercises=sorted(items.values(), key=lambda item: (item.name.lower(), item.id)),
+        refetch_exercises=current.library != last.library,
+        workouts=logged or [],
+        refetch_workouts=logged is None,
+        routines=(
+            await routines.find(session, user.id) if current.routines != last.routines else None
+        ),
         deleted=deleted,
     )
 
@@ -282,7 +374,12 @@ async def _rows(
             deleted.days.append(date.fromisoformat(item))
         elif kind == "check_in":
             deleted.check_ins.append(uuid.UUID(item))
+        elif kind == "exercise":
+            deleted.exercises.append(uuid.UUID(item))
+        elif kind == "workout":
+            deleted.workouts.append(uuid.UUID(item))
     deleted.days = sorted(set(deleted.days), reverse=True)
+    deleted.exercises = list(dict.fromkeys(deleted.exercises))  # one changed and undone twice
     if len(gone) > len(DELETED_KINDS) * MAX_ITEMS or any(
         len(found) > MAX_ITEMS
         for found in (
@@ -294,6 +391,8 @@ async def _rows(
             deleted.measurements,
             deleted.days,
             deleted.check_ins,
+            deleted.exercises,
+            deleted.workouts,
         )
     ):
         return None

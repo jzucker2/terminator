@@ -13,11 +13,12 @@ added to, what the last one stored.
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import ColumnElement
-from sqlmodel import case, col, delete, func, select
+from sqlalchemy import ColumnElement, literal
+from sqlmodel import and_, case, col, delete, func, not_, or_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import time as server_time
@@ -37,7 +38,7 @@ from app.models.workout import (
     WorkoutSet,
     WorkoutUpdate,
 )
-from app.services import exercises, locks, names, routines
+from app.services import exercises, locks, names, paging, routines
 
 MAX_PER_USER = 10_000
 
@@ -85,38 +86,46 @@ async def _public(
 
 
 async def _read(
-    session: AsyncSession, where: list[ColumnElement[bool]], limit: int = 1, offset: int = 0
-) -> tuple[int, list[tuple[Workout, list[WorkoutEntry]]]]:
-    """How many match, and a page of them, latest first, each with its entries; past the end,
-    the last page. All from one statement, so a change made meanwhile can't leave a page that
-    doesn't fit its count, or a workout without its entries."""
+    session: AsyncSession,
+    where: list[ColumnElement[bool]],
+    limit: int = 1,
+    offset: int = 0,
+    after: ColumnElement[bool] | None = None,
+) -> tuple[int, int, list[tuple[Workout, list[WorkoutEntry]]]]:
+    """How many match, how many come before the page, and the page, latest first, each with its
+    entries: from `offset`, or the first `after` (a condition the list's end meets, from some
+    row on); past the end, the last page. All from one statement, so a change made meanwhile
+    can't leave a page that doesn't fit its count, or a workout without its entries."""
     latest_first = (col(Workout.done_on).desc(), col(Workout.created_at).desc(), col(Workout.id))
     matching = (
         select(
             col(Workout.id).label("id"),
             func.count().over().label("total"),
             func.row_number().over(order_by=latest_first).label("place"),
+            (literal(offset) if after is None else func.count().filter(not_(after)).over()).label(
+                "skipped"
+            ),
         )
         .where(*where)
         .subquery()
     )
-    total = matching.c.total
-    start = case((total > offset, offset), else_=(total - 1) // limit * limit)
+    total, skipped = matching.c.total, matching.c.skipped
+    start = case((total > skipped, skipped), else_=(total - 1) // limit * limit)
     query = (
-        select(Workout, WorkoutEntry, total)
+        select(Workout, WorkoutEntry, total, skipped)
         .join(matching, matching.c.id == col(Workout.id))
         .outerjoin(WorkoutEntry, col(WorkoutEntry.workout_id) == col(Workout.id))
         .where(matching.c.place > start, matching.c.place <= start + limit)
         .order_by(matching.c.place, col(WorkoutEntry.position))
         .execution_options(populate_existing=True)
     )
-    count = 0
+    count, before = 0, offset
     found: dict[uuid.UUID, tuple[Workout, list[WorkoutEntry]]] = {}
-    for row, entry, count in await session.exec(query):  # noqa: B007
+    for row, entry, count, before in await session.exec(query):  # noqa: B007
         entries = found.setdefault(row.id, (row, []))[1]
         if entry is not None:
             entries.append(entry)
-    return count, list(found.values())
+    return count, before, list(found.values())
 
 
 async def find(
@@ -127,9 +136,11 @@ async def find(
     offset: int = 0,
     *,
     last_page: bool = False,
+    cursor: str | None = None,
 ) -> WorkoutList:
-    """The user's workouts, latest first. `last_page`: past the end, give the last page (of
-    `limit`) instead of nothing."""
+    """The user's workouts, latest first: from `offset`, or right after `cursor` (a page's
+    `next_cursor`; raises paging.CursorError for one it didn't give). `last_page`: past the end,
+    give the last page (of `limit`) instead of nothing."""
     where = [col(Workout.user_id) == user_id]
     if filters.first is not None:
         where.append(col(Workout.done_on) >= filters.first)
@@ -146,10 +157,58 @@ async def find(
             )
         )
     offset = min(offset, MAX_PER_USER)  # past anyone's end, and a number Postgres takes
-    total, found = await _read(session, where, limit, offset)
-    if offset >= total and not last_page:
+    after = _after_cursor(cursor) if cursor is not None else None
+    total, before, found = await _read(session, where, limit, offset, after)
+    if before >= total and not last_page:
         found = []
-    return WorkoutList(total=total, items=await _public(session, user_id, found))
+    end = found[-1][0] if found and before + limit < total else None
+    return WorkoutList(
+        total=total,
+        items=await _public(session, user_id, found),
+        next_cursor=_cursor(end) if end else None,
+    )
+
+
+def _cursor(row: Workout) -> str:
+    return paging.encode_key(
+        "workouts", row.done_on.isoformat(), row.created_at.isoformat(), str(row.id)
+    )
+
+
+def _after_cursor(cursor: str) -> ColumnElement[bool]:
+    """Those after a page's last in the list's order: day and time added, latest first, then
+    id."""
+    day, added, row_id = paging.decode_key("workouts", cursor, str, str, str)
+    try:
+        done_on, created_at = date.fromisoformat(day), datetime.fromisoformat(added)
+    except ValueError:
+        raise paging.CursorError("not a cursor") from None
+    if created_at.tzinfo is None:
+        raise paging.CursorError("not a cursor")
+    last_id = paging.key_id(row_id)
+    same_day = col(Workout.done_on) == done_on
+    return or_(
+        col(Workout.done_on) < done_on,
+        and_(same_day, col(Workout.created_at) < created_at),
+        and_(same_day, col(Workout.created_at) == created_at, col(Workout.id) > last_id),
+    )
+
+
+async def changed_since(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    after: datetime,
+    renamed: Collection[uuid.UUID],
+    most: int,
+) -> list[WorkoutPublic] | None:
+    """Those that changed after a time, and those with any of these exercises (`renamed`, or
+    deleted: a workout shows each one's name as it is now). None: more than `most`."""
+    changed: ColumnElement[bool] = col(Workout.updated_at) > after
+    if renamed:
+        having = select(WorkoutEntry.workout_id).where(col(WorkoutEntry.exercise_id).in_(renamed))
+        changed = changed | col(Workout.id).in_(having)
+    total, _, found = await _read(session, [col(Workout.user_id) == user_id, changed], most)
+    return await _public(session, user_id, found) if total <= most else None
 
 
 async def _row(session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID) -> Workout | None:
@@ -162,7 +221,7 @@ async def get(
     session: AsyncSession, user_id: uuid.UUID, workout_id: uuid.UUID
 ) -> WorkoutPublic | None:
     where = [col(Workout.user_id) == user_id, col(Workout.id) == workout_id]
-    _, found = await _read(session, where)
+    _, _, found = await _read(session, where)
     return (await _public(session, user_id, found))[0] if found else None
 
 

@@ -195,7 +195,7 @@ async def test_listing(client, auth_headers):
     assert await names(exercise_id=CURL, limit=1, offset=1) == ["2026-12-02"]
     assert await names(exercise_id=DOG) == []
     r = await client.get(API, headers=auth_headers, params={"offset": 50})
-    assert r.json() == {"total": 4, "items": []}
+    assert r.json() == {"total": 4, "items": [], "next_cursor": None}
     for bad in ({"limit": 101}, {"offset": -1}, {"first": "x"}, {"exercise_id": "x"}):
         assert (await client.get(API, headers=auth_headers, params=bad)).status_code == 422
 
@@ -402,7 +402,9 @@ async def test_it_outlives_its_activity(linked):
         s.exec(delete(StravaActivity).where(col(StravaActivity.strava_id) == 1))
         s.commit()
     after = (await linked.get(f"{API}/{made['id']}", headers=headers)).json()
-    assert after == {**made, "activity_id": None}
+    # Changed, for GET /changes, only in that.
+    assert after == {**made, "activity_id": None, "updated_at": after["updated_at"]}
+    assert after["updated_at"] > made["updated_at"]
 
 
 async def test_its_activity_deleted_during_a_change(linked, monkeypatch):

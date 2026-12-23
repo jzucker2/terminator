@@ -49,7 +49,7 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /exercises` | The library and yours, by name: `q`, `kind` (`exercise` or `pose`), `category`, `muscle`, `equipment`, `level`, `source` (`library`, `customized` or `own`), `limit` (up to 500) and `offset`; `total` counts every match |
+| `GET /exercises` | The library and yours, by name: `q`, `kind` (`exercise` or `pose`), `category`, `muscle`, `equipment`, `level`, `source` (`library`, `customized` or `own`), `limit` (up to 500) and `offset`, or `cursor` ([Paging](api.md#paging)); `total` counts every match |
 | `POST /exercises` | Add your own: `name`, `kind` (`exercise` if left out; it can't be changed later) and any of the other fields, `client_id` ([below](#sending-one-again-safely)) |
 | `GET /exercises/{id}` | One, with your changes if you made any |
 | `GET /exercises/{id}/progress` | How it has gone in your workouts: best sets and each day ([Totals and progress](workouts.md#totals-and-progress)) |
@@ -60,6 +60,8 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 - `GET /labels` lists the categories of each kind, muscles, equipment and levels under
   `exercises`, with the words the web app uses.
 - Show `attribution` with a pose that has one: its licence asks for it.
+- [`GET /changes`](changes.md#exercises-workouts-and-routines) has those you changed or deleted since
+  the last pull, and says when an update changed the library (0.96.0).
 
 ### Sending one again safely
 
