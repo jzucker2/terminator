@@ -191,7 +191,17 @@ def _name(given: str) -> str:
 
 
 async def _save(session: AsyncSession, user_id: uuid.UUID, row: Routine) -> RoutinePublic:
-    """Store it: what was stored, read before the commit lets the next change in."""
+    """Store it, each entry with its exercise's name as it is now (one that's deleted keeps what
+    it had): what was stored, read before the commit lets the next change in."""
+    known = await exercises.by_ids(
+        session, user_id, {uuid.UUID(entry["exercise_id"]) for entry in row.entries}
+    )
+    row.entries = [
+        entry | {"name": item.name, "kind": item.kind.value}
+        if (item := known.get(uuid.UUID(entry["exercise_id"])))
+        else entry
+        for entry in row.entries
+    ]
     row.updated_at = utcnow()
     session.add(row)
     await session.flush()

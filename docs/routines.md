@@ -54,7 +54,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 
 - **Entries** are exactly a workout's ([Workouts](workouts.md#with-the-api)), so one becomes the
   other as it is. To log a changed version in one go, send the changed `entries` to
-  `POST /workouts` instead of `routine_id` (both is a `422`). Only `routine_id` can bring an
+  `POST /workouts` instead of `routine_id` (both is a `422`, also when
+  `entries` is an empty list). Only `routine_id` can bring an
   exercise you've deleted.
 - **A built-in one** has `source: "library"` and no `created_at` or `updated_at`; changing or
   deleting it is a `422`. Its id is the same on every server. To copy it, `POST` its name, note

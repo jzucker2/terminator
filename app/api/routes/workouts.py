@@ -59,8 +59,9 @@ async def create_workout(
     (`exercise_id`, from `GET /exercises`) with its `sets` (`reps`, `duration_s` or both, and
     `weight_kg` unless it's body weight). Nothing is required.
 
-    `routine_id`, instead of `entries`, copies a routine's (`GET /routines`) with its sets and
-    notes, and its name unless you give one: change what went differently after.
+    `routine_id`, instead of `entries` (422 with both, even an empty list), copies a routine's
+    (`GET /routines`) with their sets and notes, and its name unless you give one: change what
+    went differently after.
 
     `activity_id` attaches it to one of your activities, which can have one workout; it's kept
     without it if the activity is deleted. `done_on`: the activity's day if left out, or today

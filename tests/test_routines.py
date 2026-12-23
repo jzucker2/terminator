@@ -230,6 +230,34 @@ async def test_an_exercise_renamed_then_deleted(client, auth_headers):
     ] * 2
 
 
+@pytest.mark.parametrize("change", ["details", "sets", "add", "up", "drop"])
+async def test_any_change_keeps_the_names_as_they_are_then(client, auth_headers, change):
+    """For once an exercise is deleted: also those the change isn't about."""
+    await signup_session(client)
+    mine = await _exercise(client, auth_headers)
+    made = await _add(client, auth_headers, entries=[{"exercise_id": i} for i in (mine, CURL, DOG)])
+    first, second, _ = (e["id"] for e in made["entries"])
+    await client.patch(f"{EXERCISES}/{mine}", headers=auth_headers, json={"name": "Prowler"})
+    url = f"/routines/{made['id']}"
+    match change:
+        case "details":
+            await client.patch(f"/api/v1{url}", headers=auth_headers, json={"name": "New"})
+        case "sets":
+            await _post(client, f"{url}/entries/{first}", reps="5", weight="", duration_s="")
+        case "add":
+            await _post(client, f"{url}/entries", exercise_id=mine, entry_id=str(uuid.uuid4()))
+        case "up":
+            await _post(client, f"{url}/entries/{second}/up")
+        case "drop":
+            await _post(client, f"{url}/entries/{second}/delete")
+    await client.delete(f"{EXERCISES}/{mine}", headers=auth_headers)
+    r = await client.get(f"/api/v1{url}", headers=auth_headers)
+    logged = await client.post(WORKOUTS, headers=auth_headers, json={"routine_id": made["id"]})
+    for entries in (r.json()["entries"], logged.json()["entries"]):
+        names = [e["name"] for e in entries if e["exercise_id"] == mine]
+        assert names == ["Prowler"] * (2 if change == "add" else 1)
+
+
 # --- Logging a workout from one -----------------------------------------------------------
 
 
@@ -240,7 +268,7 @@ def _what(entries: list[dict]) -> list[dict]:
 async def test_a_workout_from_a_routine(client, auth_headers):
     entries = [{"exercise_id": CURL, "sets": SETS, "note": "slow"}, {"exercise_id": DOG}]
     made = await _add(client, auth_headers, note="Only for the routine", entries=entries)
-    body = {"routine_id": made["id"], "client_id": "w", "entries": []}
+    body = {"routine_id": made["id"], "client_id": "w"}
     r = await client.post(WORKOUTS, headers=auth_headers, json=body)
     assert r.status_code == 201, r.text
     logged = r.json()
@@ -264,9 +292,10 @@ async def test_from_a_built_in_one_with_another_name(client, auth_headers):
     planned = (await client.get(f"{API}/{PUSH}", headers=auth_headers)).json()
     assert (logged["name"], logged["done_on"]) == ("Chest", "2026-12-01")
     assert _what(logged["entries"]) == _what(planned["entries"])
-    both = {"routine_id": str(PUSH), "entries": [{"exercise_id": CURL}]}
-    r = await client.post(WORKOUTS, headers=auth_headers, json=both)
-    assert r.status_code == 422 and "not both" in r.text
+    for entries in ([{"exercise_id": CURL}], []):  # none is a choice too
+        both = {"routine_id": str(PUSH), "entries": entries}
+        r = await client.post(WORKOUTS, headers=auth_headers, json=both)
+        assert r.status_code == 422 and "not both" in r.text
 
 
 # --- The pages ----------------------------------------------------------------------------

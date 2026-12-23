@@ -131,8 +131,8 @@ class WorkoutCreate(SQLModel):
 
     @model_validator(mode="after")
     def _one_of_them(self) -> "WorkoutCreate":
-        if self.routine_id is not None and self.entries:
-            raise ValueError("Give entries or a routine_id, not both.")
+        if self.routine_id is not None and "entries" in self.model_fields_set:
+            raise ValueError("Give entries (even none) or a routine_id, not both.")
         return self
 
 
