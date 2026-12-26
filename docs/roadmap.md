@@ -49,6 +49,17 @@ exist nowhere else, unlike what can be synced from Strava again.
 Work in [terminator-iOS](https://github.com/jzucker2/terminator-iOS), for the server's side to be
 used fully ([The iOS app](ios-app.md)).
 
+- [ ] **Home that leads to details**: a tap on the last 8 weeks' chart opens a view with further
+  breakdowns (each week's count, distance, time and elevation, by sport, and its activities), and
+  one on a sport's row, the week's total or today's steps opens what's behind it. The app's work
+  alone: its cache has the 8 weeks, and `GET /activities/totals` goes further back
+  ([terminator-iOS#96](https://github.com/jzucker2/terminator-iOS/issues/96)).
+- [ ] **Health by day, with details and filters**: a list of days, each with every measurement and
+  daily total from that day, beside today's list by type; a page for a measurement with its
+  history, its goal (set from there too) and related ones (weight and body fat from the same
+  weigh-in); and filters by kind, source and date. The app's work alone, from what it already
+  syncs ([terminator-iOS#96](https://github.com/jzucker2/terminator-iOS/issues/96)).
+  The web app's version, and targets for goals, are under [Apple Health](#apple-health).
 - [ ] **The Home tab's "needs doing" beyond its cache**: `missing=` on `GET /activities`
   (0.50.0) for activities older than the app keeps. Home's "nothing today yet" already says why
   from `GET /home`'s `strava` (the app's 0.11.0).
@@ -80,6 +91,27 @@ Server work that features on the app's roadmap wait for.
 
 ### Apple Health
 
+- [ ] **Targets for measurement goals, with a date**: a goal today is only a direction (`lose`,
+  `gain` or `keep`). Add a number to reach and, optionally, a day to reach it by, with how far
+  there is to go and whether you're on pace. The server first, then the app (an issue there, with
+  the release):
+  - **Server**: a target per kind, stored in SI and checked against the kind's range, with its
+    day, and the value and day it started from (pace needs them). In `GET /users/me` and
+    `PATCH /users/me/preferences` as new fields: `measurement_goals` keeps its shape, which the
+    app decodes. Set in Settings and shown on Measurements, in the user's units, with the target
+    on the chart.
+  - **App**: set one from a measurement's page or Settings, offline too, and show the same
+    progress from its cache.
+  - **To decide**: how pace is worked out (a straight line from the start to the target is the
+    simplest) and how far off it still counts as on pace; which value it judges, since daily
+    weigh-ins wobble; what a target means for `keep`; and what shows once it's reached or its day
+    has passed. The rule goes in a cases file both sides test against, as
+    `tests/measurement_change_cases.json` is.
+- [ ] **Measurements by day on the web app**, after the phone app has it (above, under "The iOS
+  app"): the Measurements page grouped by day as well as by kind, a page for a measurement (its
+  history, goal and related ones), and filters by kind, source and date. Which measurements belong
+  to one weigh-in (the same source, a few minutes apart) then becomes a rule both sides share,
+  written down as cases, starting from what the app settled on.
 - [ ] **Apple Health workouts** beside Strava's: their own `apple_health_workouts` table, and a
   decision on how `/activities`, `/count` and `/totals` combine sources (see AGENTS.md).
 
@@ -157,6 +189,26 @@ done. Next:
   activities is big automatic work (ask first, off by default).
 
 ### Notifications
+
+- [ ] **When the activity was, in its notifications**: two in a row can look the same ("Morning
+  Run", "Which shoes did you wear?"). The body will start with the activity's start: "Today
+  7:12 AM · Which shoes did you wear?", in the user's time zone and `time_format`.
+  - **Server**: every notification about an activity (a run's shoes, name and stretch reminder, a
+    workout's preset, yoga), samples and ones sent again included. An activity from another day
+    says which ("Sat 7:12 AM"), and one without a start time keeps today's words. The start time
+    then goes through Apple, so the privacy page says so; the wording table and the examples in
+    [Push notifications](push-notifications.md#wording) change with it. Only words change, so the
+    payload's version stays 2.
+  - **App**: shows the words as they are; it copies the table and the examples into its tests
+    again (an issue there, with the release).
+- [ ] **Revisit: where that time goes**, once it's been used for a while. Chosen in December 2026:
+  the first of these.
+
+  | Option | Example | For and against |
+  | --- | --- | --- |
+  | **At the start of the body** (chosen) | "Today 7:12 AM · Which shoes did you wear?" | Leaves the title and Garmin's credit (the subtitle) alone, and shows even when the text is cut short. "Today" is wrong if it's read the next day |
+  | In the title | "Morning Run · 7:12 AM" | The most prominent, but a long name could cut it off |
+  | With the distance or duration | "Today 7:12 AM · 5.2 km · Which shoes did you wear?" | Tells two apart best, but it's longer and sends more about the activity through Apple |
 
 - [ ] **Web push**: notifications from the service worker (the Push API, with VAPID keys), for
   the same events as the phone app's. iOS allows it only for an app added to the home screen.
