@@ -195,8 +195,9 @@ done. Next:
   7:12 AM · Which shoes did you wear?", in the user's time zone and `time_format`.
   - **Server**: every notification about an activity (a run's shoes, name and stretch reminder, a
     workout's preset, yoga), samples and ones sent again included. An activity from another day
-    says which ("Sat 7:12 AM"), and one without a start time keeps today's words. The start time
-    then goes through Apple, so the privacy page says so; the wording table and the examples in
+    says which ("Sat 7:12 AM"), with the date once a weekday isn't enough (one of any age can be
+    sent again), and one without a start time keeps the words it has now. The start time then
+    goes through Apple, so the privacy page says so; the wording table and the examples in
     [Push notifications](push-notifications.md#wording) change with it. Only words change, so the
     payload's version stays 2.
   - **App**: shows the words as they are; it copies the table and the examples into its tests
